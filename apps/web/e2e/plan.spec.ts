@@ -243,8 +243,14 @@ test.describe("the plan", () => {
     await page.screenshot({ path: join(SCREENS, "plan-1440-match-panel.png") });
     await expectNoAccessibilityViolations(page);
 
-    // Everything is still there after a reload.
-    await page.waitForTimeout(800);
+    // Everything is still there after a reload, once the last change is saved.
+    await expect
+      .poll(async () => {
+        const stored = await page.request.get(`/api/projects/${projectId}/plan`);
+        const { plan } = (await stored.json()) as { plan: Plan };
+        return [plan.output.rowUnit, plan.output.columns.length, plan.output.rows.length];
+      })
+      .toEqual(["one case", 3, 1]);
     await page.reload();
     await expect(cardOf(page, "cases.csv")).toBeVisible();
     await expect(page.getByRole("button", { name: /^Match 1: / })).toBeVisible();
