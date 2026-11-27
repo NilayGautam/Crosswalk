@@ -424,6 +424,53 @@ test.describe("the command line tool and the canvas", () => {
     await running.stop();
   });
 
+  test("a project whose datasets cannot be read sends nothing until they are", async ({ page }) => {
+    await signUp(page);
+    const projectId = await createProject(page, "Litigation");
+    const terminal = new Terminal(SERVER_URL);
+    terminal.write("firms.csv", FIRMS);
+    terminal.write("cases.tsv", CASES);
+    const first = await startAndLink(page, terminal);
+    await openApproval(page, first);
+    await page.getByRole("radio", { name: /^Litigation/ }).check();
+    await page.getByRole("checkbox", { name: "Confidential: cases.tsv" }).check();
+    await page.getByRole("button", { name: "Send" }).click();
+    await expect(page).toHaveURL(new RegExp(`/project/\\?id=${projectId}$`));
+    await first.stop();
+    await page.goto("/");
+
+    // On the next start, reading what the project holds fails once.
+    let failed = 0;
+    await page.route(`**/api/projects/${projectId}/datasets`, async (route) => {
+      if (failed === 0) {
+        failed += 1;
+        await route.abort("connectionreset");
+        return;
+      }
+      await route.continue();
+    });
+    terminal.write("firms.csv", FIRMS.replace("first_year", "first_year,sector"));
+    const second = terminal.start(["--no-browser"]);
+    await openApproval(page, second);
+    await expect(problem(page)).toContainText(
+      "The datasets this project already holds could not be read, so which are confidential is not known yet.",
+    );
+    await expect(page.getByRole("button", { name: "Send" })).toBeDisabled();
+    await expectNoAccessibilityViolations(page);
+
+    await page.getByRole("button", { name: "Try again" }).click();
+    await expect(problem(page)).toHaveCount(0);
+    await expect(page.getByRole("checkbox", { name: "Confidential: cases.tsv" })).toBeChecked();
+    await page.getByRole("button", { name: "Send" }).click();
+    await expect(page).toHaveURL(new RegExp(`/project/\\?id=${projectId}$`));
+    const stored = await storedDatasets(page, projectId);
+    expect(stored.map((dataset) => [dataset.key, dataset.confidential])).toEqual([
+      ["cases.tsv", true],
+      ["firms.csv", false],
+    ]);
+    await second.stop();
+  });
+
   test("a folder with nothing readable says so and lists what it left out", async ({ page }) => {
     await signUp(page);
     const terminal = new Terminal(SERVER_URL);

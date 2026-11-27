@@ -184,6 +184,9 @@ function SendForm({ session }: { session: FolderSession }) {
   const [newName, setNewName] = useState(session.folderName.slice(0, 80));
   const [nameError, setNameError] = useState<string | null>(null);
   const [existing, setExisting] = useState<Map<string, Dataset> | null>(null);
+  // Why the chosen project's datasets could not be read, and how many times that was tried.
+  const [existingProblem, setExistingProblem] = useState<string | null>(null);
+  const [existingTries, setExistingTries] = useState(0);
   const [confidential, setConfidential] = useState<Set<string>>(new Set());
   const [sending, setSending] = useState(false);
   const [sendProblem, setSendProblem] = useState<string | null>(null);
@@ -214,8 +217,11 @@ function SendForm({ session }: { session: FolderSession }) {
 
   // What the chosen project already holds decides which datasets are new and
   // which are confidential to begin with. The project this form just made
-  // holds nothing yet, so what the person marked stands.
+  // holds nothing yet, so what the person marked stands. Until it is known,
+  // nothing is sent, so a confidential mark is never lost by sending too soon.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: each try is a reason to read again
   useEffect(() => {
+    setExistingProblem(null);
     if (choice !== null && choice === made.current) {
       made.current = null;
       setExisting(new Map());
@@ -244,15 +250,17 @@ function SendForm({ session }: { session: FolderSession }) {
           ),
         );
       })
-      .catch(() => {
+      .catch((error: unknown) => {
         if (current) {
-          setExisting(new Map());
+          setExistingProblem(
+            `The datasets this project already holds could not be read, so which are confidential is not known yet. ${message(error)}`,
+          );
         }
       });
     return () => {
       current = false;
     };
-  }, [choice, session.datasets]);
+  }, [choice, session.datasets, existingTries]);
 
   function mark(card: DatasetCard): "New" | "Changed" | null {
     if (choice === null || choice === NEW_PROJECT || existing === null) {
@@ -280,7 +288,7 @@ function SendForm({ session }: { session: FolderSession }) {
 
   async function send(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (choice === null) {
+    if (choice === null || existing === null) {
       return;
     }
     if (choice === NEW_PROJECT && newName.trim() === "") {
@@ -396,6 +404,12 @@ function SendForm({ session }: { session: FolderSession }) {
             {marked > 0 && `, ${marked} new or changed`}
           </p>
         </div>
+        {existingProblem !== null && (
+          <div className="mt-4 flex flex-col items-start gap-3">
+            <Problem>{existingProblem}</Problem>
+            <Button onClick={() => setExistingTries((tries) => tries + 1)}>Try again</Button>
+          </div>
+        )}
         <ul>
           {session.datasets.map((card) => (
             <DatasetRow
@@ -404,7 +418,7 @@ function SendForm({ session }: { session: FolderSession }) {
               mark={mark(card)}
               confidential={confidential.has(card.key)}
               onConfidential={(on) => toggle(card.key, on)}
-              disabled={sending}
+              disabled={sending || existing === null}
             />
           ))}
         </ul>
@@ -420,7 +434,7 @@ function SendForm({ session }: { session: FolderSession }) {
           className="min-h-11"
           busy={sending}
           busyLabel="Sending"
-          disabled={choice === null}
+          disabled={choice === null || existing === null}
         >
           Send
         </Button>
