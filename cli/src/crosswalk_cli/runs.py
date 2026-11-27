@@ -27,8 +27,25 @@ Say = Callable[[str], None]
 OUTPUT_FOLDER = "crosswalk_out"
 
 
+# The longest step and error the server takes in a report (reportBodySchema in folder.ts).
+MOST_STEP = 200
+MOST_ERROR = 2000
+
+
+def _shorten(text: str, most: int) -> str:
+    if len(text) <= most:
+        return text
+    return text[: most - 3].rstrip() + "..."
+
+
 def _body(run_id: str, state: str, step: str, result=None, error=None) -> dict[str, Any]:
-    return {"runId": run_id, "state": state, "step": step, "result": result, "error": error}
+    return {
+        "runId": run_id,
+        "state": state,
+        "step": _shorten(step, MOST_STEP),
+        "result": result,
+        "error": None if error is None else _shorten(error, MOST_ERROR),
+    }
 
 
 def handle_plan_command(
@@ -40,43 +57,58 @@ def handle_plan_command(
     with its `runId`, `plan`, and `datasets`. `folder` is the folder the
     command runs in, which every dataset path is relative to. `report` posts
     one report body, as `reportBodySchema` defines it.
+
+    The reports are sent outside the work, so a report the server could not
+    take is never mistaken for the work failing.
     """
+    estimating = command["type"] == "estimate"
+    what = "estimate" if estimating else "run"
+
+    def send(body: dict[str, Any]) -> None:
+        try:
+            report(body)
+        except Exception as error:
+            done = (
+                "finished" if body["state"] in ("estimated", "succeeded", "failed") else "moved on"
+            )
+            say(f"Crosswalk could not be told the {what} {done}: {error}")
+
+    send(_final(command, folder, send, say))
+
+
+def _final(command: dict[str, Any], folder: Path, send: Report, say: Say) -> dict[str, Any]:
+    """Carry out the command, sending each step as it starts, and give the last report."""
     run_id = command["runId"]
     plan = command["plan"]
     datasets = command["datasets"]
     estimating = command["type"] == "estimate"
     started = "estimating" if estimating else "running"
     try:
-        report(_body(run_id, started, "Checking the plan on made-up rows"))
+        send(_body(run_id, started, "Checking the plan on made-up rows"))
         # The made-up rows are shaped by each dataset's profiled columns.
         cards = [{**dataset, "id": dataset["datasetId"]} for dataset in datasets]
         problems = synthetic_check(plan, cards)
         if problems:
-            report(_body(run_id, "failed", "", error=" ".join(problems)))
-            return
+            return _body(run_id, "failed", "", error=" ".join(problems))
         if estimating:
-            report(_body(run_id, started, "Reading the files"))
-            result = estimate(plan, datasets, folder)
-            report(_body(run_id, "estimated", "", result=result))
-            return
-        report(_body(run_id, started, "Building the output file"))
+            send(_body(run_id, started, "Reading the files"))
+            return _body(run_id, "estimated", "", result=estimate(plan, datasets, folder))
+        send(_body(run_id, started, "Building the output file"))
         result = run(plan, datasets, folder, folder / OUTPUT_FOLDER, datetime.now())
         say(f"Wrote {result['outputPath']}")
-        report(_body(run_id, "succeeded", "", result=result))
+        return _body(run_id, "succeeded", "", result=result)
     except PlanError as error:
-        report(_body(run_id, "failed", "", error=" ".join(error.problems) or str(error)))
+        return _body(run_id, "failed", "", error=" ".join(error.problems) or str(error))
     except Exception:
         # The details may quote a cell, so they stay in this terminal.
         say(traceback.format_exc())
         what = "estimate" if estimating else "run"
-        report(
-            _body(
-                run_id,
-                "failed",
-                "",
-                error=f"The {what} stopped because of a problem reading or writing the files. "
-                "The terminal where crosswalk is running shows the details.",
-            )
+        return _body(
+            run_id,
+            "failed",
+            "",
+            error=f"The {what} stopped because of a problem reading or writing the files. "
+            "The terminal where crosswalk is running shows the details.",
         )
 
 

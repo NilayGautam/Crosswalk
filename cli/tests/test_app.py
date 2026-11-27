@@ -38,16 +38,44 @@ def stream(*events: tuple[str, str], then: Exception | None = None) -> httpx.Res
     return httpx.Response(200, headers={"content-type": "text/event-stream"}, content=chunks())
 
 
+RUN_STATES = {"estimating", "estimated", "running", "succeeded", "failed"}
+
+
+def report_problem(body: object) -> str | None:
+    """What the server's reportBodySchema (packages/contract/src/folder.ts) refuses, or None."""
+    if not isinstance(body, dict) or set(body) != {"runId", "state", "step", "result", "error"}:
+        return "A report has the wrong fields."
+    if not isinstance(body["runId"], str) or body["state"] not in RUN_STATES:
+        return "A report names no run or an unknown state."
+    if not isinstance(body["step"], str) or len(body["step"]) > 200:
+        return "A report's step is over 200 characters."
+    error = body["error"]
+    if error is not None and (not isinstance(error, str) or len(error) > 2000):
+        return "A report's error is over 2000 characters."
+    if body["result"] is not None and not isinstance(body["result"], dict):
+        return "A report's result is not an object."
+    return None
+
+
 class Server:
     """Stands in for the Crosswalk server and records what it was sent.
 
     `streams` is what each request for the commands stream gets, in turn: a
-    response, an exception to raise, or nothing more once it runs out.
+    response, an exception to raise, or nothing more once it runs out. A
+    report the real server would refuse is answered 400, as it would be, and
+    a report in one of `failing_states` is answered 503.
     """
 
-    def __init__(self, streams: list[httpx.Response | Exception], up_to_date: bool = False) -> None:
+    def __init__(
+        self,
+        streams: list[httpx.Response | Exception],
+        up_to_date: bool = False,
+        failing_states: frozenset[str] = frozenset(),
+    ) -> None:
         self.streams = streams
         self.up_to_date = up_to_date
+        self.failing_states = failing_states
+        self.refused: list[dict] = []
         self.valid_tokens = {"good-token"}
         self.issued = 0
         self.scans: list[dict] = []
@@ -92,7 +120,14 @@ class Server:
             if session in self.gone:
                 return httpx.Response(404, json={"error": "This scan is not waiting."})
             if kind == "reports":
-                self.reports.append((session, json.loads(request.content)))
+                body = json.loads(request.content)
+                problem = report_problem(body)
+                if problem is not None:
+                    self.refused.append(body)
+                    return httpx.Response(400, json={"error": problem})
+                if body["state"] in self.failing_states:
+                    return httpx.Response(503, json={"error": "Crosswalk is restarting."})
+                self.reports.append((session, body))
                 return httpx.Response(200, json={"ok": True})
             self.commands_asked.append(session)
             if not self.streams:
@@ -513,6 +548,54 @@ def test_a_failed_run_reports_plain_words_and_never_a_cell(
     assert final["error"]
     for value in ("A-1", "001004"):
         assert all(value not in json.dumps(body) for _, body in server.reports)
+
+
+def test_a_plan_with_many_problems_is_reported_within_the_servers_limits(
+    folder: Path, monkeypatch, opened: list[str]
+):
+    link()
+    (folder / "cases.csv").write_text(CASES_CSV, encoding="utf-8")
+    plan = plan_keeping()
+    template = plan["output"]["columns"][0]
+    plan["output"]["columns"] = [
+        {
+            **template,
+            "id": f"c{number}",
+            "name": f"a column whose source went away when the files changed {number}",
+            "source": {
+                **template["source"],
+                "from": {"datasetId": "d1", "column": f"gone{number}"},
+            },
+        }
+        for number in range(30)
+    ]
+    command = {"type": "run", "runId": "run-10", "plan": plan, "datasets": [CASES]}
+    server = Server([stream(READY, ("command", json.dumps(command)), STOP)])
+    result = run(monkeypatch, server)
+    assert result.exit_code == 0, result.output
+    assert server.refused == []
+    final = server.reports[-1][1]
+    assert final["state"] == "failed"
+    assert final["error"].startswith('Output column "a column whose source went away')
+    assert len(final["error"]) <= 2000
+
+
+def test_a_report_that_fails_after_the_file_is_written_is_not_turned_into_a_failure(
+    folder: Path, monkeypatch, opened: list[str]
+):
+    link()
+    (folder / "cases.csv").write_text(CASES_CSV, encoding="utf-8")
+    command = {"type": "run", "runId": "run-11", "plan": plan_keeping(), "datasets": [CASES]}
+    server = Server(
+        [stream(READY, ("command", json.dumps(command)), STOP)],
+        failing_states=frozenset({"succeeded"}),
+    )
+    result = run(monkeypatch, server)
+    assert result.exit_code == 0, result.output
+    assert [body["state"] for _, body in server.reports] == ["running", "running"]
+    assert "Crosswalk could not be told the run finished" in result.output
+    assert "Wrote crosswalk_out/" in result.output
+    assert len(list((folder / "crosswalk_out").glob("*/cases_out.csv"))) == 1
 
 
 def test_a_command_it_does_not_know_is_named_and_passed_over(
