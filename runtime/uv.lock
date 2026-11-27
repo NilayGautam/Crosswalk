@@ -43,7 +43,7 @@ dev = [
 requires-dist = [
     { name = "fastexcel", specifier = ">=0.12" },
     { name = "pandas", specifier = ">=2.2" },
-    { name = "polars", specifier = ">=1.20" },
+    { name = "polars", specifier = ">=1.24" },
     { name = "pyarrow", specifier = ">=17" },
     { name = "pyreadstat", specifier = ">=1.2.8" },
     { name = "xlsxwriter", specifier = ">=3.2" },

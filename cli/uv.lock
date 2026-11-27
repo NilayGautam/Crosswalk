@@ -146,7 +146,7 @@ requires-dist = [
     { name = "httpx", specifier = ">=0.27" },
     { name = "keyring", specifier = ">=25" },
     { name = "pandas", specifier = ">=2.2" },
-    { name = "polars", specifier = ">=1.20" },
+    { name = "polars", specifier = ">=1.24" },
     { name = "pyarrow", specifier = ">=17" },
     { name = "pyreadstat", specifier = ">=1.2.8" },
     { name = "rich", specifier = ">=13.7" },
@@ -178,7 +178,7 @@ dependencies = [
 requires-dist = [
     { name = "fastexcel", specifier = ">=0.12" },
     { name = "pandas", specifier = ">=2.2" },
-    { name = "polars", specifier = ">=1.20" },
+    { name = "polars", specifier = ">=1.24" },
     { name = "pyarrow", specifier = ">=17" },
     { name = "pyreadstat", specifier = ">=1.2.8" },
     { name = "xlsxwriter", specifier = ">=3.2" },
