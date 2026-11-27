@@ -6,7 +6,7 @@ import {
   type RunRecord,
   startRunBodySchema,
 } from "@crosswalk/contract/folder";
-import { and, asc, desc, eq } from "drizzle-orm";
+import { and, asc, desc, eq, notInArray } from "drizzle-orm";
 import { Hono } from "hono";
 import { ownedProject } from "../datasets";
 import type { Database } from "../db/client";
@@ -17,7 +17,8 @@ import { type AppEnv, firstIssue, readJson } from "../http";
 
 /** A run that has not reported for this long is taken to have died with its command. */
 const STALE_AFTER_MS = 10 * 60 * 1000;
-const FINISHED = new Set(["estimated", "succeeded", "failed"]);
+const FINISHED_STATES = ["estimated", "succeeded", "failed"] as const;
+const FINISHED = new Set<string>(FINISHED_STATES);
 
 export interface RunRouteDeps {
   db: Database;
@@ -59,7 +60,13 @@ export async function recordReport(
       error: report.error,
       updatedAt: new Date(),
     })
-    .where(and(eq(run.id, report.runId), eq(run.projectId, projectId)))
+    .where(
+      and(
+        eq(run.id, report.runId),
+        eq(run.projectId, projectId),
+        notInArray(run.state, [...FINISHED_STATES]),
+      ),
+    )
     .returning({ id: run.id });
   if (updated.length > 0) {
     deps.events.publish(projectId, "runs");

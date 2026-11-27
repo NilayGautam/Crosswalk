@@ -196,6 +196,28 @@ describe("reports", () => {
     await commands.cancel();
   });
 
+  it("leave a finished run as it finished", async () => {
+    const { browser, projectId, send, sessionId, commands, datasets } = await connected();
+    const started = await browser.json(`/api/projects/${projectId}/runs`, "POST", {
+      kind: "run",
+      plan: completePlan(datasets[0]?.id ?? ""),
+    });
+    const { run } = (await started.json()) as { run: RunRecord };
+    const failed = { runId: run.id, state: "failed", step: "", result: null, error: "Stopped." };
+    expect((await report(send, sessionId, failed)).status).toBe(200);
+
+    // A step report that was slow on the way arrives after the run finished.
+    const late = { runId: run.id, state: "running", step: "Reading the files", result: null };
+    expect((await report(send, sessionId, { ...late, error: null })).status).toBe(200);
+    expect(await latest(browser, projectId)).toMatchObject({
+      id: run.id,
+      state: "failed",
+      step: "",
+      error: "Stopped.",
+    });
+    await commands.cancel();
+  });
+
   it("are taken only from the command that owns the session, and only for its project's runs", async () => {
     const ada = await connected();
     const started = await ada.browser.json(`/api/projects/${ada.projectId}/runs`, "POST", {
