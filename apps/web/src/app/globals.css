@@ -34,6 +34,23 @@
   --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
 }
 
+/*
+ * The match palette. A match and every output column that came through it
+ * wear one of these, always beside the match's number. Each is at least 3:1
+ * against Leaf and Paper, and the eight stay apart under the common colour
+ * blindnesses. Emitted whole, because the canvas picks a colour by number.
+ */
+@theme static {
+  --color-match-0: #0b4f9c;
+  --color-match-1: #d55e00;
+  --color-match-2: #b04fc0;
+  --color-match-3: #00857a;
+  --color-match-4: #c2185b;
+  --color-match-5: #7a5c00;
+  --color-match-6: #3d8bd6;
+  --color-match-7: #5b3a1e;
+}
+
 @layer base {
   html {
     background: var(--color-paper);
@@ -174,6 +191,102 @@
 
 .react-flow__attribution a {
   color: inherit;
+}
+
+/*
+ * A column's connection points. They show on the card under the pointer or
+ * holding focus, on every card while a line is being drawn, and always where
+ * a match is attached.
+ */
+.react-flow__handle.column-handle {
+  width: 10px;
+  height: 10px;
+  min-width: 0;
+  min-height: 0;
+  border: 1px solid var(--color-ink);
+  border-radius: 0;
+  background: var(--color-leaf);
+  opacity: 0;
+  transition: opacity 150ms var(--ease-out-expo);
+}
+
+/* A larger target than the square that is drawn. */
+.react-flow__handle.column-handle::before {
+  content: "";
+  position: absolute;
+  inset: -7px;
+}
+
+.react-flow__handle.column-handle[data-hidden="true"] {
+  visibility: hidden;
+}
+
+.react-flow__node:where(:hover, :focus-within) .react-flow__handle.column-handle,
+.is-connecting .react-flow__handle.column-handle,
+.react-flow__handle.column-handle[data-match] {
+  opacity: 1;
+}
+
+.react-flow__handle.column-handle[data-match] {
+  border-color: var(--handle-color);
+  background: var(--handle-color);
+}
+
+.react-flow__handle.column-handle.connectingto,
+.react-flow__handle.column-handle:hover {
+  border-color: var(--color-ink);
+  background: var(--color-ink);
+}
+
+/*
+ * The output area is what the canvas leads into: an ink arrowhead on its
+ * edge points from the paper into the file.
+ */
+.output-arrow {
+  position: absolute;
+  z-index: 1;
+  width: 0;
+  height: 0;
+  border-style: solid;
+  border-color: transparent;
+  left: 50%;
+  top: -12px;
+  margin-left: -9px;
+  border-width: 10px 9px 0;
+  border-top-color: var(--color-ink);
+}
+
+@media (min-width: 768px) {
+  .output-arrow {
+    left: -14px;
+    top: 26px;
+    margin-left: 0;
+    border-width: 9px 0 9px 11px;
+    border-color: transparent;
+    border-left-color: var(--color-ink);
+  }
+}
+
+.reading > summary {
+  list-style: none;
+}
+
+.reading > summary::-webkit-details-marker {
+  display: none;
+}
+
+/* A drawn triangle that turns when the reading opens. */
+.reading-mark {
+  width: 0;
+  height: 0;
+  border-style: solid;
+  border-width: 5px 0 5px 7px;
+  border-color: transparent transparent transparent currentColor;
+  transition: transform 150ms var(--ease-out-expo);
+}
+
+.reading[open] .reading-mark {
+  transform: rotate(90deg);
 }
 
 .column-list {
