@@ -280,7 +280,7 @@ The approval page lists every dataset the command found, with its row count and 
 
 - Nothing is sent before the user presses it.
 - The page is where the user picks or creates the project, and marks a dataset confidential.
-- Anything in the folder that was not read is listed with the reason: a file type Crosswalk does not read, a file or folder that is a link, a file that could not be opened.
+- Anything in the folder that was not read is listed with the reason: a file type Crosswalk does not read, a file or folder that is a link, a followed link that leads outside the folder or to a folder read already, a file or folder that could not be opened.
 - The command looks inside subfolders.
 - The choice is remembered for the folder, so the next start goes straight to the canvas and only new or changed files need approving.
 
