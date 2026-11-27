@@ -277,6 +277,12 @@ test.describe("running the plan", () => {
     await expect(outputArea(page).getByRole("heading", { name: "The estimate" })).toBeVisible();
     await expect(figure(page, "The file", "Rows")).toHaveText("3");
     await expect(button(page, "Run")).toHaveCount(0);
+    // It was made from the plan this window shows, so it is not stale here, and it can be written.
+    await expect(outputArea(page).getByRole("alert")).toHaveCount(0);
+    await button(page, "Write the file").click();
+    await expect(
+      outputArea(page).getByRole("heading", { name: "The file is written" }),
+    ).toBeVisible();
     await other.close();
   });
 

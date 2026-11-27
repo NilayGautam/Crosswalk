@@ -31,30 +31,40 @@ export function isGoing(run: RunRecord | null): boolean {
   return run !== null && (run.state === "estimating" || run.state === "running");
 }
 
-/** The latest run this window knows of, and which run the output area shows. */
+/** The latest run this window knows of, which run the output area shows, and which was closed. */
 export interface RunView {
   latest: RunRecord | null;
   shownId: string | null;
+  /** The run the person went back to the plan from, which is not opened again on its own. */
+  closedId: string | null;
 }
+
+export const NO_RUN: RunView = { latest: null, shownId: null, closedId: null };
 
 /**
  * The view once the server answers with its latest run. An answer that left
  * before a newer run started, or that found none yet, never replaces the run
  * this window knows. A run that is going, started here or in another window,
- * is shown as it goes.
+ * is shown as it goes, unless the person went back to the plan from it.
  */
 export function withLatest(view: RunView, run: RunRecord | null): RunView {
   const known = view.latest;
   if (run === null || (known !== null && known.id !== run.id && known.createdAt > run.createdAt)) {
     return view;
   }
-  return { latest: run, shownId: isGoing(run) ? run.id : view.shownId };
+  const opens = isGoing(run) && run.id !== view.closedId;
+  return { ...view, latest: run, shownId: opens ? run.id : view.shownId };
+}
+
+/** The view once the person goes back to the plan: the shown run stays closed as it goes on. */
+export function closed(view: RunView): RunView {
+  return { ...view, shownId: null, closedId: view.shownId ?? view.closedId };
 }
 
 export interface RunFlow {
   /** The estimate or run the output area shows, or null while it shows the plan. */
   shown: RunRecord | null;
-  /** The plan the shown estimate was made from, or null when this window did not ask for it. */
+  /** The plan the shown estimate was made from, whichever window asked for it, or null. */
   estimated: Plan | null;
   /** True while a request to start is on its way, or the latest estimate or run is going. */
   going: boolean;
@@ -76,9 +86,7 @@ export interface RunFlow {
  * `signal` counts those messages; each one reads the latest run again.
  */
 export function useRunFlow(projectId: string, signal: number, store: PlanStore): RunFlow {
-  const [view, setView] = useState<RunView>({ latest: null, shownId: null });
-  // The estimate this window asked for, with the plan it was asked about.
-  const [asked, setAsked] = useState<{ runId: string; plan: Plan } | null>(null);
+  const [view, setView] = useState<RunView>(NO_RUN);
   const [starting, setStarting] = useState<RunKind | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
 
@@ -106,10 +114,7 @@ export function useRunFlow(projectId: string, signal: number, store: PlanStore):
       setProblem(null);
       try {
         const run = await api.startRun(projectId, kind, plan);
-        if (kind === "estimate") {
-          setAsked({ runId: run.id, plan });
-        }
-        setView({ latest: run, shownId: run.id });
+        setView({ latest: run, shownId: run.id, closedId: null });
       } catch (error) {
         setProblem(error instanceof Error ? error.message : "Something went wrong. Try again.");
       } finally {
@@ -121,7 +126,9 @@ export function useRunFlow(projectId: string, signal: number, store: PlanStore):
 
   const { latest, shownId } = view;
   const shown = latest !== null && latest.id === shownId ? latest : null;
-  const estimated = shown !== null && asked?.runId === shown.id ? asked.plan : null;
+  // The server keeps the plan each run was asked about, so an estimate another
+  // window asked for can be checked against the canvas and written as well.
+  const estimated = shown?.kind === "estimate" ? shown.plan : null;
   return {
     shown,
     estimated,
@@ -135,7 +142,7 @@ export function useRunFlow(projectId: string, signal: number, store: PlanStore):
       }
     },
     close: () => {
-      setView((known) => ({ ...known, shownId: null }));
+      setView(closed);
       setProblem(null);
     },
   };

@@ -1,7 +1,7 @@
 import { emptyPlan, type Plan } from "@crosswalk/contract";
 import type { RunRecord } from "@crosswalk/contract/folder";
 import { describe, expect, it } from "vitest";
-import { isGoing, samePlan, withLatest } from "./run-flow";
+import { closed, isGoing, NO_RUN, samePlan, withLatest } from "./run-flow";
 
 describe("samePlan", () => {
   it("compares what a plan says, not the order its keys were written in", () => {
@@ -52,25 +52,40 @@ describe("withLatest", () => {
   const second = run("second", "estimating", "2026-11-27T10:05:00.000Z");
 
   it("shows a newer run another window started, in place of the one shown", () => {
-    expect(withLatest({ latest: first, shownId: "first" }, second)).toEqual({
+    expect(withLatest({ ...NO_RUN, latest: first, shownId: "first" }, second)).toEqual({
+      ...NO_RUN,
       latest: second,
       shownId: "second",
     });
   });
 
   it("keeps a run this window started when a slower answer finds none or an older one", () => {
-    const view = { latest: second, shownId: "second" };
+    const view = { ...NO_RUN, latest: second, shownId: "second" };
     expect(withLatest(view, null)).toBe(view);
     expect(withLatest(view, first)).toBe(view);
   });
 
+  it("leaves a run closed while it goes on, once the person went back to the plan", () => {
+    const view = closed({ ...NO_RUN, latest: second, shownId: "second" });
+    expect(view.shownId).toBeNull();
+    const progressed = { ...second, step: "Reading cases.csv" };
+    expect(withLatest(view, progressed).shownId).toBeNull();
+    expect(withLatest(view, { ...progressed, state: "estimated" }).shownId).toBeNull();
+
+    // A newer run, from this window or another, opens as it starts.
+    const third = run("third", "running", "2026-11-27T10:09:00.000Z");
+    expect(withLatest(view, third).shownId).toBe("third");
+  });
+
   it("follows the shown run as it finishes, and leaves a finished one closed", () => {
     const done = { ...second, state: "estimated" as const };
-    expect(withLatest({ latest: second, shownId: "second" }, done)).toEqual({
+    expect(withLatest({ ...NO_RUN, latest: second, shownId: "second" }, done)).toEqual({
+      ...NO_RUN,
       latest: done,
       shownId: "second",
     });
-    expect(withLatest({ latest: first, shownId: null }, done)).toEqual({
+    expect(withLatest({ ...NO_RUN, latest: first, shownId: null }, done)).toEqual({
+      ...NO_RUN,
       latest: done,
       shownId: null,
     });
