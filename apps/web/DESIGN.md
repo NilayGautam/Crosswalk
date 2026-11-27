@@ -460,6 +460,7 @@ Folded, it is a 44px Leaf strip holding one button with a drawn speech box and t
 Below 768px it is a bar above the output area, and opens to at most 46% of the height.
 The person's messages hang from a 2px Ink rule on their left; replies are plain.
 Each message is labelled "You" or "Crosswalk" in Mute Caption type, with "Declined" or "Stopped" beside the label when that happened.
+A reply that stopped after proposing changes keeps its turn and says, in Mute Caption type, how many changes are dashed on the canvas.
 
 ### Proposed parts
 

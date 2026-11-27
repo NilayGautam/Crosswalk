@@ -18,7 +18,8 @@ import { useWorkspace } from "@/lib/workspace";
 import { SmallButton } from "./plan-ui";
 import { Button, Problem } from "./ui";
 
-const STOPPED_EARLY = "The reply stopped before it finished. Send your message again.";
+const BROKE_OFF = "The reply stopped before it finished.";
+const STOPPED_EARLY = `${BROKE_OFF} Send your message again.`;
 
 /** The chat icon of the folded panel: a ruled speech box. */
 function ChatIcon() {
@@ -116,6 +117,7 @@ export function ChatPanel({ projectId }: { projectId: string }) {
     abort.current = controller;
     let text = "";
     let latest: Plan | null = null;
+    let proposals = 0;
     let done: ChatDone | null = null;
     let failure: string | null = null;
     const apply = (proposed: Plan) =>
@@ -125,6 +127,41 @@ export function ChatPanel({ projectId }: { projectId: string }) {
       setDraft(message);
       setProblem(why);
       setSaid(why);
+    };
+    /**
+     * Ends a reply that stopped early, because the person pressed Stop or
+     * because it broke off with `failure`, the server's words when it gave
+     * any. What it proposed stays on the canvas, so the turn stays in the
+     * conversation and the message is not offered again. With nothing
+     * proposed, and nothing written before a Stop, the message goes back in
+     * the box instead.
+     */
+    const cutShort = (stopped: boolean, failure: string | null) => {
+      if (latest !== null) {
+        apply(latest);
+      }
+      if (latest === null && (!stopped || text.trim() === "")) {
+        putBack(
+          stopped
+            ? "Stopped. Nothing was written yet, so the message is back in the box."
+            : (failure ?? STOPPED_EARLY),
+        );
+        return;
+      }
+      setEntries([
+        ...before,
+        { role: "user", text: message },
+        { role: "assistant", text, stopped: true, proposed: proposals },
+      ]);
+      const why = stopped ? "Stopped." : (failure ?? BROKE_OFF);
+      if (!stopped) {
+        setProblem(why);
+      }
+      const kept =
+        proposals === 0
+          ? ""
+          : ` ${plural(proposals, "change")} it proposed ${proposals === 1 ? "is" : "are"} dashed on the canvas.`;
+      setSaid(`${why}${kept}`);
     };
 
     try {
@@ -142,7 +179,8 @@ export function ChatPanel({ projectId }: { projectId: string }) {
           setReply(text);
         } else if (item.event === "plan") {
           latest = item.data.plan;
-          setChanges((count) => count + 1);
+          proposals += 1;
+          setChanges(proposals);
         } else if (item.event === "done") {
           done = item.data;
         } else {
@@ -165,26 +203,13 @@ export function ChatPanel({ projectId }: { projectId: string }) {
             : `Crosswalk replied: ${finished.reply}`,
         );
       } else {
-        if (latest !== null) {
-          apply(latest);
-        }
-        putBack(failure ?? STOPPED_EARLY);
+        cutShort(false, failure);
       }
     } catch (error) {
-      if (latest !== null) {
-        apply(latest);
-      }
       if (controller.signal.aborted) {
-        if (text.trim() === "") {
-          putBack("Stopped. Nothing was written yet, so the message is back in the box.");
-        } else {
-          setEntries([
-            ...before,
-            { role: "user", text: message },
-            { role: "assistant", text, stopped: true },
-          ]);
-          setSaid("Stopped.");
-        }
+        cutShort(true, null);
+      } else if (latest !== null) {
+        cutShort(false, error instanceof Error ? error.message : null);
       } else if (error instanceof ApiError && error.status === 409) {
         const code = (error.body as { code?: string } | null)?.code;
         if (code === "no_key") {
@@ -363,7 +388,13 @@ function Message({ entry }: { entry: ChatEntry }) {
           )}
         </p>
       ) : (
-        <p className="whitespace-pre-wrap break-words">{entry.text}</p>
+        entry.text.trim() !== "" && <p className="whitespace-pre-wrap break-words">{entry.text}</p>
+      )}
+      {entry.stopped === true && (entry.proposed ?? 0) > 0 && (
+        <p className="mt-1 text-xs text-mute">
+          {plural(entry.proposed ?? 0, "change")} proposed before it stopped.{" "}
+          {entry.proposed === 1 ? "It is" : "They are"} dashed on the canvas.
+        </p>
       )}
     </li>
   );

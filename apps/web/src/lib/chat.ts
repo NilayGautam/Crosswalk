@@ -12,8 +12,10 @@ export interface ChatEntry {
   text: string;
   /** The model declined to help with the message before it. */
   refused?: boolean;
-  /** The person stopped the reply before it finished. */
+  /** The reply stopped before it finished: the person stopped it, or it broke off. */
   stopped?: boolean;
+  /** How many changes a reply that stopped had proposed by then. They stay dashed on the canvas. */
+  proposed?: number;
 }
 
 /**

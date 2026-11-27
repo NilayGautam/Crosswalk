@@ -242,6 +242,67 @@ test.describe("the chat", () => {
   });
 });
 
+test.describe("stopping the chat", () => {
+  test("after it proposed a change keeps the turn and says what was proposed", async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await signUp(page);
+    const projectId = await createProject(page, "Stopped panel");
+    await seedDatasets(page, projectId);
+    expect((await page.request.put("/api/ai-keys/anthropic", { data: { key: KEY } })).ok()).toBe(
+      true,
+    );
+    await page.goto(`/project/?id=${projectId}`);
+    await expect(page.getByRole("article", { name: "Dataset cases.csv" })).toBeVisible();
+    await page.getByRole("button", { name: "Open the chat" }).click();
+
+    // The model proposes a column, then is still thinking, with no words yet, when Stop is pressed.
+    fake.reply(
+      (request) => {
+        const cases = canvasOf(request).datasets.find((item) => item.name === "cases.csv");
+        return {
+          content: [
+            {
+              type: "tool_use",
+              name: "add_output_column",
+              input: {
+                name: "case_id",
+                from: { datasetId: cases?.id, column: "case_id" },
+                formula: null,
+              },
+            },
+          ],
+          stopReason: "tool_use",
+        };
+      },
+      () => ({ content: [], stopReason: "end_turn", hold: true }),
+    );
+    const message = chat(page).getByLabel("Message");
+    await message.fill("Add the case id.");
+    await message.press("Enter");
+    await expect(chat(page)).toContainText("1 change proposed so far.");
+    await chat(page).getByRole("button", { name: "Stop" }).click();
+
+    // The proposal stays dashed on the canvas, and the conversation says so, so it is not sent twice.
+    const conversation = chat(page).getByRole("list", { name: "Conversation" });
+    await expect(conversation.getByRole("listitem")).toHaveText([
+      /You\s*Add the case id\./,
+      /Crosswalk\s*Stopped\s*1 change proposed before it stopped\. It is dashed on the canvas\./,
+    ]);
+    await expect(message).toHaveValue("");
+    await expect(message).toBeEnabled();
+    await expect(chat(page)).not.toContainText("Nothing was written yet");
+    await expect(
+      outputArea(page)
+        .getByRole("list", { name: "Output columns" })
+        .getByRole("listitem")
+        .filter({ hasText: "case_id" }),
+    ).toHaveClass(/border-dashed/);
+    await expect.poll(() => fake.cutOff).toBe(1);
+    await page.screenshot({ path: join(SCREENS, "chat-stopped-1440.png") });
+    await expectNoAccessibilityViolations(page);
+  });
+});
+
 test.describe("a file name from the chat", () => {
   test("is a dashed suggestion that changes nothing until it is accepted", async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
