@@ -1,6 +1,12 @@
-"""The command as a person runs it: in a folder, against a server."""
+"""The command as a person runs it: in a folder, against a server that stands in for Crosswalk."""
+
+from __future__ import annotations
 
 import json
+import re
+import uuid
+import webbrowser
+from collections.abc import Iterator
 from pathlib import Path
 
 import httpx
@@ -12,48 +18,132 @@ from crosswalk_cli import store
 from crosswalk_cli.api import Client
 
 SERVER = "http://crosswalk.test"
+DEVICE_URL = f"{SERVER}/device?user_code=ABCD1234"
+CANVAS_URL = f"{SERVER}/project/?id=p1"
+
+READY = ("ready", "")
+STOP = ("command", json.dumps({"type": "stop", "reason": "Testing is over."}))
+APPROVED = ("command", json.dumps({"type": "approved", "projectId": "p1", "url": CANVAS_URL}))
+
+
+def stream(*events: tuple[str, str], then: Exception | None = None) -> httpx.Response:
+    """A commands stream that sends these events and ends, or fails with `then`."""
+
+    def chunks() -> Iterator[bytes]:
+        for name, data in events:
+            yield f"event: {name}\ndata: {data}\n\n".encode()
+        if then is not None:
+            raise then
+
+    return httpx.Response(200, headers={"content-type": "text/event-stream"}, content=chunks())
 
 
 class Server:
-    """Stands in for the Crosswalk server and records what it was sent."""
+    """Stands in for the Crosswalk server and records what it was sent.
 
-    def __init__(self, project_name: str = "Cases") -> None:
-        self.project_name = project_name
-        self.sent: list[list[dict]] = []
+    `streams` is what each request for the commands stream gets, in turn: a
+    response, an exception to raise, or nothing more once it runs out.
+    """
+
+    def __init__(self, streams: list[httpx.Response | Exception], up_to_date: bool = False) -> None:
+        self.streams = streams
+        self.up_to_date = up_to_date
+        self.valid_tokens = {"good-token"}
+        self.issued = 0
+        self.scans: list[dict] = []
+        self.reports: list[tuple[str, dict]] = []
+        self.commands_asked: list[str] = []
+        self.gone: set[str] = set()
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
-        if request.url.path == "/api/projects":
-            return httpx.Response(200, json={"projects": [{"id": "p1", "name": self.project_name}]})
-        if request.url.path == "/api/config":
-            return httpx.Response(200, json={"publicUrl": SERVER})
-        if request.method == "PUT" and request.url.path == "/api/projects/p1/datasets":
-            cards = json.loads(request.content)["datasets"]
-            self.sent.append(cards)
-            return httpx.Response(200, json={"added": len(cards), "updated": 0})
+        path = request.url.path
+        if path == "/api/auth/device/code":
+            return httpx.Response(
+                200,
+                json={
+                    "device_code": "device-1",
+                    "user_code": "ABCD1234",
+                    "verification_uri": f"{SERVER}/device",
+                    "verification_uri_complete": DEVICE_URL,
+                    "expires_in": 600,
+                    "interval": 0,
+                },
+            )
+        if path == "/api/auth/device/token":
+            self.issued += 1
+            token = f"linked-token-{self.issued}"
+            self.valid_tokens.add(token)
+            return httpx.Response(200, json={"access_token": token})
+        token = request.headers.get("authorization", "").removeprefix("Bearer ")
+        if token not in self.valid_tokens:
+            return httpx.Response(401, json={"error": "You are not signed in."})
+        if path == "/api/me":
+            return httpx.Response(200, json={"email": "ada@example.com"})
+        if path == "/api/folder-sessions" and request.method == "POST":
+            self.scans.append(json.loads(request.content))
+            session = f"s{len(self.scans)}"
+            url = CANVAS_URL if self.up_to_date else f"{SERVER}/folder/?session={session}"
+            return httpx.Response(
+                201, json={"sessionId": session, "url": url, "upToDate": self.up_to_date}
+            )
+        match = re.fullmatch(r"/api/folder-sessions/(\w+)/(commands|reports)", path)
+        if match is not None:
+            session, kind = match.groups()
+            if session in self.gone:
+                return httpx.Response(404, json={"error": "This scan is not waiting."})
+            if kind == "reports":
+                self.reports.append((session, json.loads(request.content)))
+                return httpx.Response(200, json={"ok": True})
+            self.commands_asked.append(session)
+            if not self.streams:
+                raise AssertionError("The command asked for more streams than the test gave.")
+            answer = self.streams.pop(0)
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
         return httpx.Response(404, json={"error": "Not found."})
-
-    @property
-    def keys(self) -> list[str]:
-        return [card["key"] for cards in self.sent for card in cards]
 
 
 @pytest.fixture
 def folder(tmp_path: Path, monkeypatch) -> Path:
-    """An empty folder to run the command in, linked to project p1."""
-    monkeypatch.chdir(tmp_path)
+    """A folder to run the command in, on a computer whose token is kept in a file."""
+    here = tmp_path / "survey data"
+    here.mkdir()
+    monkeypatch.chdir(here)
     monkeypatch.setenv("COLUMNS", "200")
-    return tmp_path
+    monkeypatch.setenv("CROSSWALK_TOKEN_FILE", str(tmp_path / "tokens.json"))
+    monkeypatch.setenv("CROSSWALK_SERVER", SERVER)
+    return here
 
 
-def run(monkeypatch, server: Server, arguments: list[str]):
-    monkeypatch.setattr(
-        cli, "_client", lambda _address: Client(SERVER, "t", httpx.MockTransport(server))
-    )
-    return CliRunner().invoke(cli.app, arguments)
+@pytest.fixture
+def opened(monkeypatch) -> list[str]:
+    """Every page the command opened in the browser."""
+    pages: list[str] = []
+    monkeypatch.setattr(webbrowser, "open", lambda url: pages.append(url) or True)
+    return pages
 
 
-def link(folder: Path, name: str = "Cases") -> None:
-    store.save_link(folder, store.Link(SERVER, "p1", name))
+@pytest.fixture
+def sleeps(monkeypatch) -> list[float]:
+    """Every wait the command made, without waiting."""
+    waits: list[float] = []
+    monkeypatch.setattr(cli.time, "sleep", waits.append)
+    return waits
+
+
+def link() -> None:
+    store.save_token(SERVER, "good-token")
+
+
+def run(monkeypatch, server: Server, arguments: list[str] | None = None):
+    def client(address: str, token: str | None = None) -> Client:
+        assert address == SERVER
+        return Client(address, token, httpx.MockTransport(server))
+
+    monkeypatch.setattr(cli, "_client", client)
+    # No input is given, so a question in the terminal would end the command with an error.
+    return CliRunner().invoke(cli.app, arguments or [])
 
 
 def write_csv(path: Path, header: str = "a,b") -> None:
@@ -61,36 +151,271 @@ def write_csv(path: Path, header: str = "a,b") -> None:
     path.write_text(f"{header}\n1,2\n", encoding="utf-8")
 
 
-def test_the_bare_command_sends_the_datasets_in_the_folder(folder: Path, monkeypatch):
-    link(folder)
+def test_a_first_start_links_the_computer_then_opens_the_approval_page(
+    folder: Path, monkeypatch, opened: list[str], sleeps: list[float]
+):
     write_csv(folder / "firms.csv")
-    server = Server()
-    result = run(monkeypatch, server, ["--yes"])
+    server = Server([stream(READY, APPROVED, STOP)])
+    result = run(monkeypatch, server)
     assert result.exit_code == 0, result.output
-    assert server.keys == ["firms.csv"]
-    assert "Sent. 1 new card, 0 updated." in result.output
+    assert opened == [DEVICE_URL, f"{SERVER}/folder/?session=s1"]
+    assert store.load_token(SERVER) == "linked-token-1"
+    lines = result.output.splitlines()
+    assert f"Confirm the code ABCD-1234 in the browser to link it: {DEVICE_URL}" in lines
+    assert "Linked to ada@example.com." in lines
+    assert (
+        f"Choose a project and send the datasets in the browser: {SERVER}/folder/?session=s1"
+        in lines
+    )
+    assert "Connected. Keep this running, and press Ctrl+C to stop." in lines
+    assert f"Sent. The datasets are on the canvas: {CANVAS_URL}" in lines
+    assert lines[-1] == "Stopped. Testing is over."
+    assert sleeps == []
+
+    [scan] = server.scans
+    assert scan["folderName"] == "survey data"
+    assert [card["key"] for card in scan["datasets"]] == ["firms.csv"]
+    assert scan["notRead"] == []
 
 
-def test_send_is_not_a_second_spelling_of_the_command(folder: Path, monkeypatch):
-    link(folder)
+def test_no_browser_prints_the_pages_and_opens_none(folder: Path, monkeypatch, opened: list[str]):
     write_csv(folder / "firms.csv")
-    server = Server()
-    result = run(monkeypatch, server, ["send", "--yes"])
-    assert result.exit_code != 0
-    assert server.sent == []
+    result = run(monkeypatch, Server([stream(READY, STOP)]), ["--no-browser"])
+    assert result.exit_code == 0, result.output
+    assert opened == []
+    assert DEVICE_URL in result.output
+    assert f"{SERVER}/folder/?session=s1" in result.output
 
 
-def test_names_with_brackets_and_colons_are_printed_as_they_are(folder: Path, monkeypatch):
+def test_a_folder_already_on_its_canvas_opens_the_canvas(
+    folder: Path, monkeypatch, opened: list[str]
+):
+    link()
+    write_csv(folder / "firms.csv")
+    result = run(monkeypatch, Server([stream(READY, STOP)], up_to_date=True))
+    assert result.exit_code == 0, result.output
+    assert opened == [CANVAS_URL]
+    assert f"Every dataset is already on the canvas: {CANVAS_URL}" in result.output
+
+
+def test_the_folder_keeps_its_key_between_starts(folder: Path, monkeypatch, opened: list[str]):
+    link()
+    server = Server([stream(READY, STOP), stream(READY, STOP)])
+    assert run(monkeypatch, server).exit_code == 0
+    assert run(monkeypatch, server).exit_code == 0
+    saved = json.loads((folder / ".crosswalk" / "folder.json").read_text(encoding="utf-8"))
+    assert str(uuid.UUID(saved["folderKey"])) == saved["folderKey"]
+    assert [scan["folderKey"] for scan in server.scans] == [saved["folderKey"]] * 2
+
+
+def test_a_damaged_folder_file_is_replaced_with_a_new_key(folder: Path):
+    path = folder / ".crosswalk" / "folder.json"
+    path.parent.mkdir()
+    path.write_text("{not json", encoding="utf-8")
+    key = store.folder_key(folder)
+    assert str(uuid.UUID(key)) == key
+    assert store.folder_key(folder) == key
+    path.write_text(json.dumps({"folderKey": "not-a-uuid"}), encoding="utf-8")
+    assert store.folder_key(folder) != key
+
+
+def test_everything_left_out_is_listed_with_its_reason(
+    folder: Path, monkeypatch, opened: list[str]
+):
+    link()
+    outside = folder.parent / "outside"
+    write_csv(outside / "far.csv")
+    write_csv(folder / "firms.csv")
+    (folder / "notes.txt").write_text("not a dataset", encoding="utf-8")
+    (folder / "README").write_text("no extension", encoding="utf-8")
+    (folder / ".DS_Store").write_text("hidden files are passed over", encoding="utf-8")
+    (folder / "raw.csv").write_text(
+        "001001,Northwind,2019\n001002,Contoso,2020\n", encoding="utf-8"
+    )
+    (folder / "broken.parquet").write_text("this is not parquet", encoding="utf-8")
+    # The server takes column names of at most 500 characters.
+    write_csv(folder / "prose.csv", header=f"{'x' * 501},b")
+    (folder / "utf16.csv").write_bytes("a,b\n1,2\n".encode("utf-16-le"))
+    write_csv(folder / "node_modules" / "inner.csv")
+    write_csv(folder / ".cache" / "inner.csv")
+    (folder / "linked.csv").symlink_to(outside / "far.csv")
+    (folder / "linked").symlink_to(outside, target_is_directory=True)
+
+    server = Server([stream(READY, STOP)])
+    result = run(monkeypatch, server)
+    assert result.exit_code == 0, result.output
+    [scan] = server.scans
+    assert [card["key"] for card in scan["datasets"]] == ["firms.csv"]
+    assert [(item["path"], item["reason"]) for item in scan["notRead"]] == [
+        (".cache", "folder"),
+        ("README", "format"),
+        ("linked", "link"),
+        ("linked.csv", "link"),
+        ("node_modules", "folder"),
+        ("notes.txt", "format"),
+        ("broken.parquet", "unreadable"),
+        ("raw.csv", "header"),
+        ("prose.csv", "limits"),
+        ("utf16.csv", "limits"),
+    ]
+    details = {item["path"]: item["detail"] for item in scan["notRead"]}
+    assert details["notes.txt"] == "Crosswalk does not read .txt files."
+    assert details["broken.parquet"] == "It could not be opened as a Parquet file."
+    assert "--follow-links" in details["linked"]
+    assert "UTF-16" in details["utf16.csv"]
+
+    # Nothing the server is told quotes a cell, but this machine may see the first row.
+    sent = json.dumps(server.scans)
+    assert "Northwind" not in sent
+    assert "001001" not in sent
+    assert "Not read: raw.csv. Its first row looks like data" in result.output
+    assert "These names look like values: 001001, 2019." in result.output
+
+
+def test_links_are_read_when_asked(folder: Path, monkeypatch, opened: list[str]):
+    link()
+    outside = folder.parent / "outside"
+    write_csv(outside / "far.csv")
+    (folder / "linked").symlink_to(outside, target_is_directory=True)
+    server = Server([stream(READY, STOP)])
+    assert run(monkeypatch, server, ["--follow-links"]).exit_code == 0
+    assert [card["key"] for card in server.scans[0]["datasets"]] == ["linked/far.csv"]
+    assert server.scans[0]["notRead"] == []
+
+
+def test_show_prints_what_would_be_sent_and_contacts_nobody(folder: Path, monkeypatch, capsys):
+    write_csv(folder / "firms.csv", "firm_id,firm_name")
+    (folder / "notes.txt").write_text("hello", encoding="utf-8")
+
+    def refuse(_address: str, _token: str | None = None) -> Client:
+        raise AssertionError("--show must not reach the server.")
+
+    monkeypatch.setattr(cli, "_client", refuse)
+    with pytest.raises(SystemExit) as stopped:
+        monkeypatch.setattr("sys.argv", ["crosswalk", "--show"])
+        cli.app()
+    assert stopped.value.code == 0
+    body = json.loads(capsys.readouterr().out)
+    assert set(body) == {"folderKey", "folderName", "datasets", "notRead"}
+    assert body["folderKey"] == store.folder_key(folder)
+    assert [column["name"] for column in body["datasets"][0]["columns"]] == [
+        "firm_id",
+        "firm_name",
+    ]
+    assert body["notRead"] == [
+        {"path": "notes.txt", "reason": "format", "detail": "Crosswalk does not read .txt files."}
+    ]
+
+
+def test_a_dropped_stream_is_reconnected_with_a_growing_wait(
+    folder: Path, monkeypatch, opened: list[str], sleeps: list[float]
+):
+    link()
+    server = Server(
+        [
+            stream(READY, then=httpx.ReadError("the network went away")),
+            httpx.ConnectError("refused"),
+            httpx.Response(503, json={"error": "The server is restarting."}),
+            stream(READY, STOP),
+        ]
+    )
+    result = run(monkeypatch, server)
+    assert result.exit_code == 0, result.output
+    assert sleeps == [1, 2, 4]
+    assert server.commands_asked == ["s1", "s1", "s1", "s1"]
+    assert "The server is restarting." in result.output
+    assert "Connected again." in result.output
+    assert result.output.splitlines()[-1] == "Stopped. Testing is over."
+
+
+def test_the_wait_starts_over_once_a_connection_works(
+    folder: Path, monkeypatch, opened: list[str], sleeps: list[float]
+):
+    link()
+    server = Server([stream(READY), stream(READY), stream(READY, STOP)])
+    assert run(monkeypatch, server).exit_code == 0
+    assert sleeps == [1, 1]
+
+
+def test_an_unlinked_computer_is_linked_again_through_the_browser(
+    folder: Path, monkeypatch, opened: list[str]
+):
+    store.save_token(SERVER, "revoked-token")
+    server = Server([stream(READY, STOP)])
+    result = run(monkeypatch, server)
+    assert result.exit_code == 0, result.output
+    assert opened[0] == DEVICE_URL
+    assert store.load_token(SERVER) == "linked-token-1"
+    assert len(server.scans) == 1
+
+
+def test_a_token_revoked_while_running_links_again_and_sends_the_scan_again(
+    folder: Path, monkeypatch, opened: list[str]
+):
+    link()
+    server = Server(
+        [httpx.Response(401, json={"error": "You are not signed in."}), stream(READY, STOP)]
+    )
+    result = run(monkeypatch, server)
+    assert result.exit_code == 0, result.output
+    assert opened == [f"{SERVER}/folder/?session=s1", DEVICE_URL, f"{SERVER}/folder/?session=s2"]
+    assert server.commands_asked == ["s1", "s2"]
+    assert store.load_token(SERVER) == "linked-token-1"
+
+
+def test_a_scan_the_server_dropped_is_sent_again(
+    folder: Path, monkeypatch, opened: list[str], sleeps: list[float]
+):
+    link()
+    server = Server([stream(READY, STOP)])
+    server.gone.add("s1")
+    result = run(monkeypatch, server)
+    assert result.exit_code == 0, result.output
+    assert len(server.scans) == 2
+    assert server.commands_asked == ["s2"]
+    assert sleeps == [1]
+
+
+def test_an_estimate_is_answered_with_a_report(folder: Path, monkeypatch, opened: list[str]):
+    link()
+    estimate = {"type": "estimate", "runId": "run-7", "plan": {}, "datasets": []}
+    server = Server([stream(READY, ("command", json.dumps(estimate)), STOP)])
+    result = run(monkeypatch, server)
+    assert result.exit_code == 0, result.output
+    assert "The canvas asked for an estimate." in result.output
+    assert server.reports == [
+        (
+            "s1",
+            {
+                "runId": "run-7",
+                "state": "failed",
+                "step": "",
+                "result": None,
+                "error": "This version of crosswalk cannot run plans yet.",
+            },
+        )
+    ]
+
+
+def test_a_command_it_does_not_know_is_named_and_passed_over(
+    folder: Path, monkeypatch, opened: list[str]
+):
+    link()
+    server = Server([stream(READY, ("command", '{"type": "dance"}'), ("command", "{"), STOP)])
+    result = run(monkeypatch, server)
+    assert result.exit_code == 0, result.output
+    assert result.output.count("does not know") == 2
+
+
+def test_names_with_brackets_and_colons_are_printed_as_they_are(
+    folder: Path, monkeypatch, opened: list[str]
+):
     # Square brackets are markup to the library that prints, and :name: is an emoji code.
-    name = "[/x] [bold]Cases :smile:"
-    link(folder, name)
+    link()
     write_csv(folder / "survey[clean] :smile:.csv")
-    server = Server(project_name=name)
-    result = run(monkeypatch, server, ["--yes"])
+    result = run(monkeypatch, Server([stream(READY, STOP)]))
     assert result.exit_code == 0, result.output
     assert "survey[clean] :smile:.csv" in result.output
-    assert f"This will be sent to the project {name}:" in result.output
-    assert server.keys == ["survey[clean] :smile:.csv"]
 
 
 def test_a_server_error_with_brackets_is_printed_as_it_is(capsys, monkeypatch):
@@ -104,106 +429,30 @@ def test_a_server_error_with_brackets_is_printed_as_it_is(capsys, monkeypatch):
     assert "columns[/0].name: Too big" in capsys.readouterr().err
 
 
-def test_a_file_the_server_would_refuse_is_skipped_and_the_rest_is_sent(folder: Path, monkeypatch):
-    link(folder)
-    write_csv(folder / "firms.csv")
-    # The server takes column names of at most 500 characters.
-    write_csv(folder / "prose.csv", header=f"{'x' * 501},b")
-    server = Server()
-    result = run(monkeypatch, server, ["--yes"])
-    assert result.exit_code == 0, result.output
-    assert server.keys == ["firms.csv"]
-    assert "Skipped prose.csv" in result.output
+@pytest.mark.parametrize("arguments", [["login"], ["link"], ["status"], ["logout"], ["--yes"]])
+def test_the_old_commands_are_gone(folder: Path, monkeypatch, arguments: list[str]):
+    server = Server([])
+    result = run(monkeypatch, server, arguments)
+    assert result.exit_code == 2
+    assert server.scans == []
 
 
-def test_the_summary_names_what_was_not_read(folder: Path, monkeypatch):
-    link(folder)
-    outside = folder.parent / f"{folder.name}-outside"
-    write_csv(outside / "far.csv")
-    write_csv(folder / "firms.csv")
-    write_csv(folder / "node_modules" / "inner.csv")
-    write_csv(folder / ".cache" / "inner.csv")
-    (folder / "linked.csv").symlink_to(outside / "far.csv")
-    (folder / "linked").symlink_to(outside, target_is_directory=True)
-    server = Server()
-    result = run(monkeypatch, server, ["--yes"])
-    assert result.exit_code == 0, result.output
-    assert server.keys == ["firms.csv"]
-    assert "Skipped 2 folders: .cache, node_modules" in result.output
-    assert "Skipped 1 linked folder and 1 linked file." in result.output
-
-    followed = run(monkeypatch, server, ["--yes", "--follow-links"])
-    assert followed.exit_code == 0, followed.output
-    assert {card["key"] for card in server.sent[-1]} == {
-        "firms.csv",
-        "linked.csv",
-        "linked/far.csv",
-    }
-    assert "linked f" not in followed.output
-
-
-def test_a_name_with_a_nul_character_is_skipped_and_the_rest_is_sent(folder: Path, monkeypatch):
-    link(folder)
-    (folder / "utf16.csv").write_bytes("a,b\n1,2\n".encode("utf-16-le"))
-    write_csv(folder / "good.csv")
-    server = Server()
-    result = run(monkeypatch, server, ["--yes"])
-    assert result.exit_code == 0, result.output
-    assert server.keys == ["good.csv"]
-    assert "UTF-16" in result.output
-
-
-def test_the_column_names_are_listed_before_sending(folder: Path, monkeypatch):
-    link(folder)
-    write_csv(folder / "firms.csv", "firm_id,firm_name")
-    result = run(monkeypatch, Server(), ["--yes"])
-    assert "firms.csv: firm_id, firm_name" in result.output
-
-
-def test_a_headerless_file_is_held_back_and_named(folder: Path, monkeypatch):
-    link(folder)
-    (folder / "raw.csv").write_text(
-        "001001,Northwind,2019\n001002,Contoso,2020\n", encoding="utf-8"
-    )
-    write_csv(folder / "good.csv")
-    server = Server()
-    result = run(monkeypatch, server, ["--yes"])
-    assert server.keys == ["good.csv"]
-    assert "raw.csv" in result.output
-    assert "looks like data" in result.output
-
-
-def test_server_before_a_subcommand_is_used(tmp_path: Path, monkeypatch):
-    monkeypatch.chdir(tmp_path)
-    monkeypatch.setenv("CROSSWALK_TOKEN_FILE", str(tmp_path / "tokens.json"))
-    monkeypatch.delenv("CROSSWALK_SERVER", raising=False)
-    result = CliRunner().invoke(cli.app, ["--server", "http://other.test:9000", "status"])
-    assert result.exit_code == 0, result.output
-    assert "Server: http://other.test:9000" in result.output
-
-
-@pytest.mark.parametrize(
-    "arguments",
-    [
-        ["--server", "http://other.test:9000", "status"],
-        ["status", "--server", "http://other.test:9000"],
-    ],
-)
-def test_an_explicit_server_wins_over_the_environment(
-    tmp_path: Path, monkeypatch, arguments: list[str]
-):
-    monkeypatch.chdir(tmp_path)
-    monkeypatch.setenv("CROSSWALK_TOKEN_FILE", str(tmp_path / "tokens.json"))
+def test_an_explicit_server_wins_over_the_environment(folder: Path, monkeypatch, opened):
     monkeypatch.setenv("CROSSWALK_SERVER", "http://env.test:8787")
-    result = CliRunner().invoke(cli.app, arguments)
-    assert result.exit_code == 0, result.output
-    assert "Server: http://other.test:9000" in result.output
+    asked: list[str] = []
+    server = Server([stream(READY, STOP)])
 
+    def client(address: str, token: str | None = None) -> Client:
+        asked.append(address)
+        return Client(SERVER, token, httpx.MockTransport(server))
 
-def test_the_environment_server_is_used_without_a_flag(tmp_path: Path, monkeypatch):
-    monkeypatch.chdir(tmp_path)
-    monkeypatch.setenv("CROSSWALK_TOKEN_FILE", str(tmp_path / "tokens.json"))
-    monkeypatch.setenv("CROSSWALK_SERVER", "http://env.test:8787")
-    result = CliRunner().invoke(cli.app, ["status"])
-    assert result.exit_code == 0, result.output
-    assert "Server: http://env.test:8787" in result.output
+    store.save_token("http://flag.test:9000", "good-token")
+    monkeypatch.setattr(cli, "_client", client)
+    assert CliRunner().invoke(cli.app, ["--server", "http://flag.test:9000"]).exit_code == 0
+    assert set(asked) == {"http://flag.test:9000"}
+
+    asked.clear()
+    store.save_token("http://env.test:8787", "good-token")
+    server.streams.append(stream(READY, STOP))
+    assert CliRunner().invoke(cli.app, []).exit_code == 0
+    assert set(asked) == {"http://env.test:8787"}

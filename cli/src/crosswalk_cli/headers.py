@@ -28,20 +28,25 @@ _DATE = re.compile(r"^(\d{4}[-/.]\d{1,2}[-/.]\d{1,2}|\d{1,2}[-/.]\d{1,2}[-/.]\d{
 
 
 class HeaderLooksLikeData(Exception):
-    """The first row of a table looks like a row of data, not column names."""
+    """The first row of a table looks like a row of data, not column names.
+
+    The message is sent to the server, so it never quotes the row. The names
+    that gave it away are kept in `suspects`, to be shown on this machine only.
+    """
+
+    def __init__(self, suspects: list[str]) -> None:
+        super().__init__(
+            "Its first row looks like data rather than column names. "
+            "Column names are sent, so add a header row and run crosswalk again."
+        )
+        self.suspects = suspects
 
 
-def check_header(frame: pl.DataFrame, sheet: str | None = None) -> None:
+def check_header(frame: pl.DataFrame) -> None:
     """Raise HeaderLooksLikeData when the column names look like cell values."""
     suspects = [name for name in frame.columns if _looks_like_value(name, frame.get_column(name))]
-    if not suspects:
-        return
-    where = "its first row" if sheet is None else f"the first row of sheet {sheet}"
-    shown = ", ".join(suspects[:3]) + (", ..." if len(suspects) > 3 else "")
-    raise HeaderLooksLikeData(
-        f"held back, because {where} looks like data rather than column names ({shown}). "
-        "Column names are sent, so add a header row and run crosswalk again."
-    )
+    if suspects:
+        raise HeaderLooksLikeData(suspects)
 
 
 def _looks_like_value(name: str, values: pl.Series) -> bool:
