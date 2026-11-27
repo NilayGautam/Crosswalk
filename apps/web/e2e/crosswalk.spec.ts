@@ -1,7 +1,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
 import { SERVER_URL } from "../playwright.config";
-import { Terminal, waitForOutput } from "./cli";
+import { type Running, Terminal, waitForOutput } from "./cli";
 
 const PASSWORD = "a long enough password";
 let counter = 0;
@@ -32,18 +32,43 @@ async function createProject(page: Page, name: string): Promise<string> {
   return id as string;
 }
 
-/** Runs `crosswalk login` and confirms the code in the browser, like a person would. */
-async function linkTerminal(page: Page, terminal: Terminal): Promise<void> {
-  const login = terminal.start(["login", "--no-browser"]);
-  const [, url] = await waitForOutput(login.output, /Open (http\S+)/);
-  const [, shown] = await waitForOutput(login.output, /^\s+([A-Z0-9]{4}-[A-Z0-9]{4})\s*$/m);
+const LINK_LINE = /Confirm the code (\S+) in the browser to link it: (http\S+)/;
+const APPROVAL_LINE = /send the datasets in the browser: (http\S+)/;
+const CONNECTED_LINE = /Connected\. Keep this running/;
+
+/**
+ * Starts `crosswalk` in the terminal's folder and confirms its code in the
+ * browser, like a person would. The command opens no browser itself here, so
+ * the test opens the pages it prints.
+ */
+async function startAndLink(page: Page, terminal: Terminal): Promise<Running> {
+  const running = terminal.start(["--no-browser"]);
+  const [, shown, url] = await waitForOutput(running.output, LINK_LINE);
   await page.goto(url as string);
   await expect(page.getByText(shown as string, { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Link this computer" }).click();
   await expect(page.getByText("The computer is linked.")).toBeVisible();
-  const result = await login.done;
-  expect(result.output).toContain("Linked to ");
-  expect(result.code).toBe(0);
+  await waitForOutput(running.output, /Linked to /);
+  return running;
+}
+
+/** Waits for the approval page the command printed, once it is connected, and opens it. */
+async function openApproval(page: Page, running: Running, from = 0): Promise<string> {
+  const [, url] = await waitForOutput(running.output, APPROVAL_LINE, from);
+  await waitForOutput(running.output, CONNECTED_LINE, from);
+  await page.goto(url as string);
+  await expect(page.getByRole("heading", { name: "Send datasets to a project" })).toBeVisible();
+  return url as string;
+}
+
+async function storedDatasets(page: Page, projectId: string) {
+  return page.evaluate(async (id) => {
+    const response = await fetch(`/api/projects/${id}/datasets`);
+    const data = (await response.json()) as {
+      datasets: { key: string; x: number; y: number; confidential: boolean }[];
+    };
+    return data.datasets;
+  }, projectId);
 }
 
 /** The page's own error message. Next.js keeps an empty alert of its own for route changes. */
@@ -162,60 +187,106 @@ test.describe("projects", () => {
 });
 
 test.describe("the command line tool and the canvas", () => {
-  test("link a computer, send datasets, and arrange them", async ({ page }) => {
+  test("one command links the computer, sends the approved datasets, and stays connected", async ({
+    page,
+    context,
+  }) => {
     await signUp(page);
     const projectId = await createProject(page, "Litigation");
     const terminal = new Terminal(SERVER_URL);
     terminal.write("firms.csv", FIRMS);
     terminal.write("nested/cases.tsv", CASES);
     terminal.write("notes.txt", "not a dataset");
+    terminal.write("raw.csv", "001001,Northwind,2019\n001002,Contoso,2020\n");
 
-    // Before linking, the tool says what to do.
-    const early = await terminal.run(["--yes"]);
-    expect(early.code).toBe(1);
-    expect(early.output).toContain("crosswalk login");
-
-    await linkTerminal(page, terminal);
-
-    // The empty canvas teaches the three steps, and is live.
-    await page.goto(`/project/?id=${projectId}`);
-    await expect(
-      page.getByRole("heading", { name: "Put your datasets on this canvas" }),
-    ).toBeVisible();
-    await expect(page.getByText("Live", { exact: true })).toBeVisible();
-    await expect(page.getByText("Cards appear here on their own.")).toBeVisible();
-    await expectNoAccessibilityViolations(page);
-
-    // --show prints what would be sent and sends nothing.
+    // --show prints what would be sent and sends nothing, even before linking.
     const preview = await terminal.run(["--show"]);
     expect(preview.code).toBe(0);
-    const body = JSON.parse(preview.output) as { datasets: { key: string }[] };
+    const body = JSON.parse(preview.output) as {
+      folderName: string;
+      datasets: { key: string }[];
+      notRead: { path: string; reason: string }[];
+    };
+    expect(body.folderName).toBe("data");
     expect(body.datasets.map((dataset) => dataset.key)).toEqual(["firms.csv", "nested/cases.tsv"]);
+    expect(body.notRead.map((item) => [item.path, item.reason])).toEqual([
+      ["notes.txt", "format"],
+      ["raw.csv", "header"],
+    ]);
     for (const value of ["Northwind", "Contoso", "001001", "AB-1001", "2020-01-05"]) {
       expect(preview.output).not.toContain(value);
     }
 
-    // Send. The cards appear on the open canvas with no reload.
-    expect((await terminal.run(["link", "--project", projectId])).code).toBe(0);
-    const sent = await terminal.run(["--yes"]);
-    expect(sent.output).toContain("No cell values are sent.");
-    expect(sent.output).toContain("Sent. 2 new cards, 0 updated.");
-    expect(sent.output).toContain(`/project/?id=${projectId}`);
-    expect(sent.code).toBe(0);
+    // An open canvas waits for the datasets, live.
+    const canvas = await context.newPage();
+    await canvas.goto(`/project/?id=${projectId}`);
+    await expect(
+      canvas.getByRole("heading", { name: "Put your datasets on this canvas" }),
+    ).toBeVisible();
+    await expect(canvas.getByText("Live", { exact: true })).toBeVisible();
+    await expect(canvas.getByText("No folder connected")).toBeVisible();
+    await expectNoAccessibilityViolations(canvas);
 
-    const firms = page.getByRole("article", { name: "Dataset firms.csv" });
-    const cases = page.getByRole("article", { name: "Dataset cases.tsv" });
+    // One command: the computer is linked in the browser, and the approval page follows.
+    const running = await startAndLink(page, terminal);
+    const approval = await openApproval(page, running);
+    await expect(page.getByText("data", { exact: true }).first()).toBeVisible();
+    const firmsRow = page.getByRole("listitem").filter({
+      has: page.getByRole("heading", { name: "firms.csv" }),
+    });
+    await expect(firmsRow.getByText("3 rows, 3 columns")).toBeVisible();
+    await expect(
+      firmsRow.getByRole("list", { name: "Columns of firms.csv" }).getByRole("listitem"),
+    ).toHaveText(["firm_id", "firm_name", "first_year"]);
+    await expect(page.getByText("nested/cases.tsv")).toBeVisible();
+    const notRead = page.getByRole("region", { name: "Not read" });
+    await expect(notRead.getByText("notes.txt")).toBeVisible();
+    await expect(notRead.getByText("Not a data file")).toBeVisible();
+    await expect(notRead.getByText("raw.csv")).toBeVisible();
+    await expect(notRead.getByText("Held back")).toBeVisible();
+    await expect(page.getByText("Northwind")).toHaveCount(0);
+    // A folder with no project yet starts a new one, named after the folder, unless told otherwise.
+    await expect(page.getByRole("radio", { name: "A new project" })).toBeChecked();
+    await expect(page.getByLabel("Name of the new project")).toHaveValue("data");
+    await expectNoAccessibilityViolations(page);
+
+    await page.getByRole("radio", { name: /^Litigation/ }).check();
+    await page.getByRole("checkbox", { name: "Confidential: cases.tsv" }).check();
+    await page.getByRole("button", { name: "Send" }).click();
+    await expect(page).toHaveURL(new RegExp(`/project/\\?id=${projectId}$`));
+    await waitForOutput(
+      running.output,
+      /Sent\. The datasets are on the canvas: \S+\/project\/\?id=/,
+    );
+
+    // The cards appear on the open canvas with no reload, and the folder shows as connected.
+    const firms = canvas.getByRole("article", { name: "Dataset firms.csv" });
+    const cases = canvas.getByRole("article", { name: "Dataset cases.tsv" });
     await expect(firms).toBeVisible();
     await expect(cases).toBeVisible();
-    await expect(
-      page.getByRole("heading", { name: "Put your datasets on this canvas" }),
-    ).toHaveCount(0);
-    await expect(page.getByText("2 new datasets from the terminal")).toBeVisible();
-    await page.getByRole("button", { name: "Dismiss" }).click();
-    await expect(firms.getByText("3 rows, 3 columns")).toBeVisible();
+    await expect(canvas.getByText("2 new datasets from the terminal")).toBeVisible();
+    await expect(canvas.getByText("Folder connected:")).toBeVisible();
+    await expect(canvas.getByText("data", { exact: true })).toBeVisible();
+    await canvas.close();
+
+    const stored = await storedDatasets(page, projectId);
+    expect(stored.map((dataset) => [dataset.key, dataset.confidential])).toEqual([
+      ["firms.csv", false],
+      ["nested/cases.tsv", true],
+    ]);
+
+    // The approval page, opened again, says the scan was sent.
+    await page.goto(approval);
+    await expect(page.getByRole("heading", { name: "These datasets were sent" })).toBeVisible();
+    await page.getByRole("link", { name: "Open the canvas" }).click();
+
+    const cardFirms = page.getByRole("article", { name: "Dataset firms.csv" });
+    const cardCases = page.getByRole("article", { name: "Dataset cases.tsv" });
+    await expect(cardFirms.getByText("3 rows, 3 columns")).toBeVisible();
+    await expect(page.getByText("Folder connected:")).toBeVisible();
 
     // A column shows its profile, and no cell value is on the page.
-    await firms.getByRole("button", { name: /firm_id/ }).hover();
+    await cardFirms.getByRole("button", { name: /firm_id/ }).hover();
     const entry = page.getByRole("tooltip");
     await expect(entry).toContainText("6 digits, some with leading zeros.");
     await expect(entry).toContainText("3, all different");
@@ -224,8 +295,8 @@ test.describe("the command line tool and the canvas", () => {
     await expect(entry).toHaveCount(0);
 
     // The cards do not overlap.
-    const firmsBox = await firms.boundingBox();
-    const casesBox = await cases.boundingBox();
+    const firmsBox = await cardFirms.boundingBox();
+    const casesBox = await cardCases.boundingBox();
     if (firmsBox === null || casesBox === null) {
       throw new Error("The cards have no position.");
     }
@@ -247,43 +318,67 @@ test.describe("the command line tool and the canvas", () => {
     await page.mouse.move(firmsBox.x + 260, firmsBox.y + 270, { steps: 8 });
     await page.mouse.up();
     await saved;
-    const moved = await firms.boundingBox();
+    const moved = await cardFirms.boundingBox();
     // The card follows the pointer, less the few pixels it takes to tell a drag from a click.
     expect(Math.abs((moved?.x ?? 0) - firmsBox.x - 200)).toBeLessThan(20);
     expect(Math.abs((moved?.y ?? 0) - firmsBox.y - 250)).toBeLessThan(20);
 
-    const stored = await page.evaluate(async (id) => {
-      const response = await fetch(`/api/projects/${id}/datasets`);
-      const data = (await response.json()) as { datasets: { key: string; x: number; y: number }[] };
-      return data.datasets;
-    }, projectId);
-    const storedFirms = stored.find((dataset) => dataset.key === "firms.csv");
-    const storedCases = stored.find((dataset) => dataset.key === "nested/cases.tsv");
+    const beforeReload = await storedDatasets(page, projectId);
+    const storedFirms = beforeReload.find((dataset) => dataset.key === "firms.csv");
+    const storedCases = beforeReload.find((dataset) => dataset.key === "nested/cases.tsv");
 
     await page.reload();
-    await expect(firms).toBeVisible();
-    const after = await page.evaluate(async (id) => {
-      const response = await fetch(`/api/projects/${id}/datasets`);
-      const data = (await response.json()) as { datasets: { key: string; x: number; y: number }[] };
-      return data.datasets;
-    }, projectId);
+    await expect(cardFirms).toBeVisible();
+    const after = await storedDatasets(page, projectId);
     expect(after.find((dataset) => dataset.key === "firms.csv")).toEqual(storedFirms);
     // On screen, the two cards keep the same offset from each other after the reload.
-    const firmsAfter = await firms.boundingBox();
-    const casesAfter = await cases.boundingBox();
+    const firmsAfter = await cardFirms.boundingBox();
+    const casesAfter = await cardCases.boundingBox();
     const scale = (firmsAfter?.width ?? 0) / firmsBox.width;
     const expectedX = ((storedFirms?.x ?? 0) - (storedCases?.x ?? 0)) * scale;
     const expectedY = ((storedFirms?.y ?? 0) - (storedCases?.y ?? 0)) * scale;
     expect(Math.abs((firmsAfter?.x ?? 0) - (casesAfter?.x ?? 0) - expectedX)).toBeLessThan(2);
     expect(Math.abs((firmsAfter?.y ?? 0) - (casesAfter?.y ?? 0) - expectedY)).toBeLessThan(2);
 
-    // Sending again updates the cards in place and keeps the moved one where it is.
+    // Starting again in the same folder takes over from the running command, and only
+    // the changed file is marked. The moved card keeps its place.
     terminal.write("firms.csv", FIRMS.replace("first_year", "first_year,sector"));
-    const again = await terminal.run(["--yes"]);
-    expect(again.output).toContain("Sent. 0 new cards, 2 updated.");
-    await expect(firms.getByText("3 rows, 4 columns")).toBeVisible();
-    const afterUpdate = await firms.boundingBox();
+    const second = terminal.start(["--no-browser"]);
+    const first = await running.done;
+    expect(first.output).toContain("Stopped. This folder was started again, in another terminal.");
+    expect(first.code).toBe(0);
+    await openApproval(page, second);
+    await expect(page.getByRole("radio", { name: /^Litigation/ })).toBeChecked();
+    const changedRow = page.getByRole("listitem").filter({
+      has: page.getByRole("heading", { name: "firms.csv" }),
+    });
+    await expect(changedRow.getByText("Changed", { exact: true })).toBeVisible();
+    const sameRow = page.getByRole("listitem").filter({
+      has: page.getByRole("heading", { name: "cases.tsv" }),
+    });
+    await expect(sameRow.getByText("Changed", { exact: true })).toHaveCount(0);
+    // What was marked confidential before stays marked.
+    await expect(page.getByRole("checkbox", { name: "Confidential: cases.tsv" })).toBeChecked();
+    await expect(page.getByText("2 datasets with 7 columns, 1 new or changed")).toBeVisible();
+    await page.getByRole("button", { name: "Send" }).click();
+    await expect(cardFirms.getByText("3 rows, 4 columns")).toBeVisible();
+    const afterUpdate = await cardFirms.boundingBox();
     expect(Math.abs((afterUpdate?.x ?? 0) - (firmsAfter?.x ?? 0))).toBeLessThan(2);
+
+    // Stopping the command disconnects the folder.
+    const stopped = await second.stop();
+    expect(stopped.output).toContain("Stopped. The folder is no longer connected.");
+    await expect(page.getByText("No folder connected")).toBeVisible();
+
+    // With nothing new, a start goes straight to the canvas.
+    const third = terminal.start(["--no-browser"]);
+    const [, canvasUrl] = await waitForOutput(
+      third.output,
+      /Every dataset is already on the canvas: (http\S+)/,
+    );
+    expect(canvasUrl).toBe(`${SERVER_URL}/project/?id=${projectId}`);
+    await waitForOutput(third.output, CONNECTED_LINE);
+    await expect(page.getByText("Folder connected:")).toBeVisible();
 
     // The keyboard moves a card too, and the move is saved.
     const keyboardSave = page.waitForResponse(
@@ -297,43 +392,82 @@ test.describe("the command line tool and the canvas", () => {
     await keyboardSave;
 
     // The arrow keys inside a card walk its columns instead of moving it.
-    await firms.getByRole("button", { name: /firm_id/ }).focus();
+    await cardFirms.getByRole("button", { name: /firm_id/ }).focus();
     await page.keyboard.press("ArrowDown");
-    await expect(firms.getByRole("button", { name: /firm_name/ })).toBeFocused();
+    await expect(cardFirms.getByRole("button", { name: /firm_name/ })).toBeFocused();
     await expect(page.getByRole("tooltip")).toContainText("firm_name");
 
     // Remove a card, with a way back.
-    await cases.getByRole("button", { name: "Remove cases.tsv from the canvas" }).click();
-    await cases.getByRole("button", { name: "Keep" }).click();
-    await expect(cases).toBeVisible();
-    await cases.getByRole("button", { name: "Remove cases.tsv from the canvas" }).click();
-    await cases.getByRole("button", { name: "Remove", exact: true }).click();
-    await expect(cases).toHaveCount(0);
-    await expect(firms).toBeVisible();
+    await cardCases.getByRole("button", { name: "Remove cases.tsv from the canvas" }).click();
+    await cardCases.getByRole("button", { name: "Keep" }).click();
+    await expect(cardCases).toBeVisible();
+    await cardCases.getByRole("button", { name: "Remove cases.tsv from the canvas" }).click();
+    await cardCases.getByRole("button", { name: "Remove", exact: true }).click();
+    await expect(cardCases).toHaveCount(0);
+    await expect(cardFirms).toBeVisible();
 
-    // The linked computer is listed and can be unlinked.
+    // Unlinking the computer stops its running command.
     await page.getByRole("link", { name: "Linked devices" }).click();
     await expect(page.getByText(/linked .*, last used /)).toBeVisible();
     await expectNoAccessibilityViolations(page);
     await page.getByRole("button", { name: /^Unlink / }).click();
     await page.getByRole("button", { name: "Unlink", exact: true }).click();
     await expect(page.getByText("No computer is linked yet.")).toBeVisible();
+    const unlinked = await third.done;
+    expect(unlinked.output).toContain("Stopped. This computer was unlinked from Crosswalk.");
 
-    const refused = await terminal.run(["--yes"]);
-    expect(refused.code).toBe(1);
-    expect(refused.output).toContain("crosswalk login");
+    // The next start links the computer again through the browser, and asks nothing.
+    const relink = terminal.start(["--no-browser"]);
+    await waitForOutput(relink.output, LINK_LINE);
+    expect(relink.output()).toContain("This computer is not linked to Crosswalk yet.");
+    await relink.stop();
+  });
+
+  test("a new project can be made on the approval page", async ({ page }) => {
+    await signUp(page);
+    const terminal = new Terminal(SERVER_URL);
+    terminal.write("firms.csv", FIRMS);
+    const running = await startAndLink(page, terminal);
+    await openApproval(page, running);
+    await page.getByLabel("Name of the new project").fill("");
+    await page.getByRole("button", { name: "Send" }).click();
+    await expect(page.getByText("Give the project a name.")).toBeVisible();
+    await page.getByLabel("Name of the new project").fill("Supplier panel");
+    await page.getByRole("button", { name: "Send" }).click();
+    await expect(page.getByRole("heading", { name: "Supplier panel", level: 1 })).toBeVisible();
+    await expect(page.getByRole("article", { name: "Dataset firms.csv" })).toBeVisible();
+    await expect(page.getByText("Folder connected:")).toBeVisible();
+    await running.stop();
+  });
+
+  test("a folder with nothing readable says so and lists what it left out", async ({ page }) => {
+    await signUp(page);
+    const terminal = new Terminal(SERVER_URL);
+    terminal.write("notes.txt", "not a dataset");
+    const running = await startAndLink(page, terminal);
+    const [, url] = await waitForOutput(running.output, APPROVAL_LINE);
+    expect(running.output()).toContain("No datasets were found in this folder.");
+    await page.goto(url as string);
+    await expect(page.getByRole("heading", { name: "Nothing here could be read" })).toBeVisible();
+    await expect(page.getByText("notes.txt")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Send" })).toHaveCount(0);
+    await expectNoAccessibilityViolations(page);
+    await running.stop();
+
+    await page.goto("/folder/?session=not-a-session");
+    await expect(page.getByRole("heading", { name: "This scan is not waiting" })).toBeVisible();
   });
 
   test("a refused code links nothing", async ({ page }) => {
     await signUp(page);
     const terminal = new Terminal(SERVER_URL);
-    const login = terminal.start(["login", "--no-browser"]);
-    const [, url] = await waitForOutput(login.output, /Open (http\S+)/);
+    const running = terminal.start(["--no-browser"]);
+    const [, , url] = await waitForOutput(running.output, LINK_LINE);
     await page.goto(url as string);
     await expectNoAccessibilityViolations(page);
     await page.getByRole("button", { name: "Refuse" }).click();
     await expect(page.getByText("The request was refused.")).toBeVisible();
-    const result = await login.done;
+    const result = await running.done;
     expect(result.code).toBe(1);
     expect(result.output).toContain("refused in the browser");
   });
@@ -347,38 +481,14 @@ test.describe("the command line tool and the canvas", () => {
     await page.getByRole("button", { name: "Type a code" }).click();
 
     const terminal = new Terminal(SERVER_URL);
-    const login = terminal.start(["login", "--no-browser"]);
-    const [, shown] = await waitForOutput(login.output, /^\s+([A-Z0-9]{4}-[A-Z0-9]{4})\s*$/m);
+    terminal.write("firms.csv", FIRMS);
+    const running = terminal.start(["--no-browser"]);
+    const [, shown] = await waitForOutput(running.output, LINK_LINE);
     await page.getByLabel("Code from the terminal").fill((shown as string).toLowerCase());
     await page.getByRole("button", { name: "Continue" }).click();
     await page.getByRole("button", { name: "Link this computer" }).click();
     await expect(page.getByText("The computer is linked.")).toBeVisible();
-    expect((await login.done).code).toBe(0);
-  });
-
-  test("the tool links a folder by asking which project", async ({ page }) => {
-    await signUp(page);
-    await createProject(page, "First project");
-    const second = await createProject(page, "Second project");
-    const terminal = new Terminal(SERVER_URL);
-    terminal.write("firms.csv", FIRMS);
-    await linkTerminal(page, terminal);
-
-    const status = await terminal.run(["status"]);
-    expect(status.output).toContain("this folder is not linked");
-
-    // An unlinked folder asks which project to send to, and remembers the answer.
-    // Projects are listed most recently changed first, so the second one is number 1.
-    const sent = await terminal.run(["--yes"], "1\n");
-    expect(sent.output).toContain("Which project should this folder send its datasets to?");
-    expect(sent.output).toContain("This folder is linked to Second project.");
-    expect(sent.code).toBe(0);
-    expect((await terminal.run(["status"])).output).toContain("Project: Second project");
-    await page.goto(`/project/?id=${second}`);
-    await expect(page.getByRole("article", { name: "Dataset firms.csv" })).toBeVisible();
-
-    const empty = new Terminal(SERVER_URL);
-    const nothing = await empty.run(["--yes"]);
-    expect(nothing.output).toContain("No datasets were found in this folder.");
+    await waitForOutput(running.output, APPROVAL_LINE);
+    await running.stop();
   });
 });

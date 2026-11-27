@@ -44,18 +44,13 @@ function Command({ text, label }: { text: string; label: string }) {
 
 const STEPS = [
   {
-    title: "Install the command line tool",
-    body: "Open a terminal in the Crosswalk folder and run this once.",
+    title: "Install the command line tool, once",
+    body: "Open a terminal in the Crosswalk folder and run this.",
     command: "pnpm install-cli",
   },
   {
-    title: "Link this computer to your account",
-    body: "It shows a short code and opens a page here to confirm it.",
-    command: "crosswalk login",
-  },
-  {
-    title: "Send your datasets",
-    body: "Open a terminal in the folder that holds your data files, run this, and choose this project.",
+    title: "Run it in your data folder",
+    body: "Open a terminal in the folder that holds your data files and run this. It opens this site to link the computer if it needs to, then shows what it found so you can choose this project and send.",
     command: "crosswalk",
   },
 ];
@@ -87,7 +82,7 @@ export function LinkSteps({ live }: { live: boolean }) {
       <div className="border-t border-hair px-6 py-4 text-sm text-mute">
         <p>
           Only file names, column names, and a profile of each column are sent. No cell values leave
-          your computer, and the tool shows what it will send and asks first.
+          your computer, and nothing is added here until you approve it in the browser.
         </p>
         <p className="mt-2 font-medium text-ink" role="status">
           {live

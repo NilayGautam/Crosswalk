@@ -7,6 +7,7 @@ A command line tool reads the files on your machine and sends only column names 
 The constitution is in [`spec/`](spec/): [Mission](spec/Mission.md), [Tech](spec/Tech.md), and [Roadmap](spec/Roadmap.md).
 
 Version 1 is the walking skeleton: accounts, projects, linking the command line tool, schema cards, and a canvas with draggable cards.
+Version 2 starts with one terminal action: `crosswalk` links, scans, and stays connected, and the browser approves what is sent.
 
 ## Run it
 
@@ -29,34 +30,48 @@ pnpm install-cli
 
 ## Use it
 
-1. Open <http://localhost:8787>, create an account, and create a project.
-2. In a terminal, run `crosswalk login` and confirm the code in the browser.
-3. Open a terminal in a folder that holds datasets and run `crosswalk`.
-   It lists what it found and every column name it will send, and asks before sending.
-   A file, or a single workbook sheet, whose first row looks like data rather than column names is held back, because column names are sent.
-   The other sheets of that workbook are still sent.
-   Add a header row to what was held back and run `crosswalk` again.
-4. The cards appear on the open canvas.
-   Drag them where you want them.
+1. Open <http://localhost:8787> and create an account.
+2. Open a terminal in a folder that holds datasets and run `crosswalk`.
+   This is the only thing you type in a terminal, and it never asks a question there.
+3. The first time, the browser opens a page to link this computer.
+   Check that it shows the code the terminal printed, and link it.
+4. The browser then opens the approval page.
+   It lists every dataset with its row count and every column name, and what was not read and why.
+   Pick a project or make a new one, mark any dataset confidential, and press Send.
+   Nothing is added to a project until you do.
+5. The cards appear on the canvas, and the top bar says the folder is connected.
+   Drag the cards where you want them.
+6. Leave `crosswalk` running.
+   Press Ctrl+C to stop it, which disconnects the folder.
 
-Useful commands:
+The folder remembers its project, so the next `crosswalk` in it goes straight to the canvas.
+When files were added or changed, the approval page opens again and marks what is new or changed.
+To unlink a computer, open Linked devices in the web app.
 
-| Command                    | What it does                                                  |
-| -------------------------- | ------------------------------------------------------------- |
-| `crosswalk`                | Scan this folder and send its datasets to the linked project. |
-| `crosswalk --show`         | Print exactly what would be sent, and send nothing.           |
-| `crosswalk link`           | Choose which project this folder sends to.                    |
-| `crosswalk status`         | Show the account and the project this folder is linked to.    |
-| `crosswalk logout`         | Unlink this computer.                                         |
-| `crosswalk --follow-links` | Also read files and folders that are links.                   |
+| Command                    | What it does                                                            |
+| -------------------------- | ----------------------------------------------------------------------- |
+| `crosswalk`                | Link if needed, scan this folder, open the browser, and stay connected. |
+| `crosswalk --show`         | Print exactly what would be sent, and send nothing.                     |
+| `crosswalk --no-browser`   | Print the pages to open instead of opening them.                        |
+| `crosswalk --follow-links` | Also read files and folders that are links.                             |
+| `crosswalk --server <url>` | Talk to another Crosswalk server.                                       |
 
 The tool reads CSV, TSV, XLSX, XLS, Parquet, and Stata `.dta` files.
 It never sends a cell value.
 
-Files and folders that are links are not read unless you pass `--follow-links`.
-Hidden folders and the tool folders `node_modules`, `__pycache__`, `site-packages`, and `crosswalk_out` are never read.
-The summary names every folder it skipped and counts the links, so you can see when a folder holds more than datasets.
-A file the server would refuse, for example one with more than 5,000 columns, is skipped and named, and the rest is still sent.
+Everything it does not read is listed on the approval page with the reason:
+
+- a file of another type,
+- a file or folder that is a link, unless you pass `--follow-links`,
+- a hidden folder, or one of the tool folders `node_modules`, `__pycache__`, `site-packages`, and `crosswalk_out`,
+- a file that could not be opened,
+- a file, or a single workbook sheet, whose first row looks like data rather than column names, because column names are sent,
+- a table the server would refuse, for example one with more than 5,000 columns.
+
+The other sheets of a workbook are still read.
+Add a header row to what was held back and run `crosswalk` again.
+
+The folder's own key is kept in `.crosswalk/folder.json` inside the folder, so renaming or moving the folder keeps its project.
 
 ## Develop
 
@@ -96,7 +111,7 @@ For Google sign-in, create an OAuth client in Google Cloud with the redirect add
 ## Layout
 
 ```
-apps/api/           Hono server: accounts, projects, datasets, live events
+apps/api/           Hono server: accounts, projects, datasets, folder sessions, live events
 apps/web/           Next.js web app: the canvas and every other screen
 packages/contract/  Types and card geometry shared by the server and the web app
 cli/                The crosswalk command, in Python

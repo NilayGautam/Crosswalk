@@ -213,6 +213,22 @@ Prices are updated from the providers' published pricing, never guessed.
 - The command then opens the browser on the folder's approval page and stays running.
 - Stopping the command, or closing the terminal, disconnects the folder.
   The canvas shows whether a folder is connected.
+- If the server stops knowing the computer's token, the command clears it and links the computer through the browser again.
+  Unlinking is done from the web app's Linked devices page, which also stops a command running on that computer.
+- `--show` prints exactly what would be sent and contacts nobody, and `--no-browser` prints the pages to open instead of opening them.
+
+### The folder session
+
+The protocol is written down in `packages/contract/src/folder.ts`.
+
+- A folder is known by a random key the command keeps in `.crosswalk/folder.json` inside it, so renaming or moving the folder keeps its project.
+- Each start opens a folder session with the scan: the cards it could read and the list of what it did not read.
+  The server holds the scan as pending, and a scan never approved is gone after a day.
+- When the folder already has a project and every card equals what the project holds, the session needs no approval and the browser opens the canvas.
+- The command then holds one server-sent event stream open, reconnecting with a growing wait when it drops.
+  The server sends it commands on that stream, and it answers runs with reports.
+- A folder has one connected command at a time, and so does a project.
+  A newer start tells the older one to stop.
 
 ### Approving what is sent
 
@@ -232,6 +248,7 @@ A file whose first row is really data would leak cell values that way.
 - The command checks each file's first row before offering it.
   Names that look like values, such as numbers, dates, or names with the same shape as the rows beneath them, mark the file as suspect.
 - A suspect file is held back and shown on the approval page with the reason.
+  What is sent about it never quotes the row; the names that looked like values are printed in the terminal only.
   The user can say which row holds the headers, or that the file has none, in which case its columns are named by position.
 
 ### What is sent to the server
@@ -239,6 +256,7 @@ A file whose first row is really data would leak cell values that way.
 | What            | Contents                                                                 |
 | --------------- | ------------------------------------------------------------------------ |
 | Schema cards    | File names, sheet names, row counts, and column names.                   |
+| Not read list   | The path of each thing not read, and a reason written by the command.    |
 | Column profiles | Inferred type, null rate, uniqueness, and value shape.                   |
 | Run status      | Step reached, row counts, match rates, time, cost, and the audit result. |
 

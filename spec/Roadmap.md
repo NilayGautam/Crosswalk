@@ -52,14 +52,14 @@ v2 has no AI matching: every match is exact or a normalized ID.
 
 ### Phase 4: One terminal action
 
-- [ ] `crosswalk` becomes one long-running command that never asks a question in the terminal.
-- [ ] It links the computer through the browser when needed, with no separate login command.
-- [ ] The approval page: pick or create the project, see every dataset with every column name, and send.
+- [x] `crosswalk` becomes one long-running command that never asks a question in the terminal.
+- [x] It links the computer through the browser when needed, with no separate login command.
+- [x] The approval page: pick or create the project, see every dataset with every column name, and send.
 - [ ] The header check, with a way to say which row holds the headers.
-- [ ] A "not read" list on the approval page: other file types, links, and files that could not be opened.
-- [ ] The folder's choices are remembered, so a second start goes straight to the canvas.
-- [ ] The canvas shows whether the folder's command is connected.
-- [ ] Remove the `login`, `link`, and `status` commands and the terminal prompt.
+- [x] A "not read" list on the approval page: other file types, links, and files that could not be opened.
+- [x] The folder's choices are remembered, so a second start goes straight to the canvas.
+- [x] The canvas shows whether the folder's command is connected.
+- [x] Remove the `login`, `link`, and `status` commands and the terminal prompt.
 - [ ] **Replace-me check:** my professor gets their own files onto a canvas by typing one word.
 
 ### Phase 5: The Plan, lines, and the output area

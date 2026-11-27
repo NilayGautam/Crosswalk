@@ -1,4 +1,5 @@
 import type { Dataset, Project, PublicConfig } from "@crosswalk/contract";
+import type { FolderSession, ProjectFolder } from "@crosswalk/contract/folder";
 
 /** An error whose message is written for the person using the app. */
 export class ApiError extends Error {
@@ -111,6 +112,16 @@ export const api = {
     request<unknown>(`/api/projects/${projectId}/datasets/${datasetId}`, "PATCH", { x, y }, true),
   removeDataset: (projectId: string, datasetId: string) =>
     request<unknown>(`/api/projects/${projectId}/datasets/${datasetId}`, "DELETE"),
+
+  projectFolder: (projectId: string) => request<ProjectFolder>(`/api/projects/${projectId}/folder`),
+
+  folderSession: (sessionId: string) =>
+    request<FolderSession>(`/api/folder-sessions/${encodeURIComponent(sessionId)}`),
+  approveFolderSession: (sessionId: string, projectId: string, confidentialKeys: string[]) =>
+    request<unknown>(`/api/folder-sessions/${encodeURIComponent(sessionId)}/approve`, "POST", {
+      projectId,
+      confidentialKeys,
+    }),
 
   devices: async () => (await request<{ devices: Device[] }>("/api/devices")).devices,
   unlinkDevice: (id: string) => request<unknown>(`/api/devices/${id}`, "DELETE"),

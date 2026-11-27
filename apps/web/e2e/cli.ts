@@ -11,6 +11,14 @@ export interface CliResult {
   output: string;
 }
 
+export interface Running {
+  process: ChildProcess;
+  done: Promise<CliResult>;
+  output: () => string;
+  /** Presses Ctrl+C and waits for the command to end. */
+  stop: () => Promise<CliResult>;
+}
+
 /** One person's terminal: its own token store and its own folder of datasets. */
 export class Terminal {
   readonly home = mkdtempSync(join(tmpdir(), "crosswalk-e2e-"));
@@ -28,13 +36,10 @@ export class Terminal {
   }
 
   /**
-   * Starts `crosswalk` with the given arguments, in the dataset folder.
-   * `input` is typed into the command, as a person would answer its prompts.
+   * Starts `crosswalk` with the given arguments, in the dataset folder. Nothing
+   * is ever typed into it: it takes no input.
    */
-  start(
-    args: string[],
-    input?: string,
-  ): { process: ChildProcess; done: Promise<CliResult>; output: () => string } {
+  start(args: string[]): Running {
     const child = spawn(
       "uv",
       ["run", "--quiet", "--no-editable", "--project", CLI_PROJECT, "crosswalk", ...args],
@@ -48,12 +53,9 @@ export class Terminal {
           NO_COLOR: "1",
           TERM: "dumb",
         },
-        stdio: [input === undefined ? "ignore" : "pipe", "pipe", "pipe"],
+        stdio: ["ignore", "pipe", "pipe"],
       },
     );
-    if (input !== undefined) {
-      child.stdin?.end(input);
-    }
     let output = "";
     child.stdout?.on("data", (chunk: Buffer) => {
       output += chunk.toString();
@@ -65,23 +67,35 @@ export class Terminal {
       child.on("error", reject);
       child.on("close", (code) => resolve({ code, output }));
     });
-    return { process: child, done, output: () => output };
+    return {
+      process: child,
+      done,
+      output: () => output,
+      stop: () => {
+        child.kill("SIGINT");
+        return done;
+      },
+    };
   }
 
-  async run(args: string[], input?: string): Promise<CliResult> {
-    return this.start(args, input).done;
+  async run(args: string[]): Promise<CliResult> {
+    return this.start(args).done;
   }
 }
 
-/** Waits until the running command has printed something that matches. */
+/**
+ * Waits until the running command has printed something that matches, in
+ * what it printed after the first `from` characters.
+ */
 export async function waitForOutput(
   read: () => string,
   pattern: RegExp,
+  from = 0,
   timeoutMs = 30_000,
 ): Promise<RegExpMatchArray> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
-    const match = read().match(pattern);
+    const match = read().slice(from).match(pattern);
     if (match !== null) {
       return match;
     }
