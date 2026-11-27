@@ -52,14 +52,19 @@ v2 has no AI matching: every match is exact or a normalized ID.
 
 ### Phase 4: One terminal action
 
-- [x] `crosswalk` becomes one long-running command that never asks a question in the terminal.
+- [x] `crosswalk` becomes one long-running command.
+- [ ] The command lists every file found and the user picks which to send with the arrow keys, with every readable file ticked so Enter sends all.
+- [ ] Office lock files and hidden files are listed with their reason, never skipped silently.
+- [ ] Runs show live progress in the terminal and on the canvas: step, rows, time so far and left, output size.
+- [ ] Every step is cached by input hash, plan part, and runtime version, so a stopped run resumes and a changed plan redoes only what changed.
+- [ ] Ctrl+C stops a run cleanly and tells the canvas.
 - [x] It links the computer through the browser when needed, with no separate login command.
 - [x] The approval page: pick or create the project, see every dataset with every column name, and send.
 - [ ] The header check, with a way to say which row holds the headers.
 - [x] A "not read" list on the approval page: other file types, links, and files that could not be opened.
 - [x] The folder's choices are remembered, so a second start goes straight to the canvas.
 - [x] The canvas shows whether the folder's command is connected.
-- [x] Remove the `login`, `link`, and `status` commands and the terminal prompt.
+- [x] Remove the `login`, `link`, and `status` commands.
 - [ ] **Replace-me check:** my professor gets their own files onto a canvas by typing one word.
 
 ### Phase 5: The Plan, lines, and the output area
@@ -102,6 +107,9 @@ v2 has no AI matching: every match is exact or a normalized ID.
 ### Phase 8: Name matching and accuracy
 
 - [ ] Name match template: clean, match exactly, retrieve candidates, AI picks only from candidates.
+- [ ] Match evidence: the folder's command measures how many keys find a partner under each cleaning, and sends back counts only.
+- [ ] The match panel shows the evidence and suggests the cleaning that fits best.
+- [ ] The chat sees match evidence when it proposes or explains a match.
 - [ ] Time-aware match template.
 - [ ] AI classify and AI extract templates, with their prompts shown and editable through the nuance note.
 - [ ] AI client with retries, bounded concurrency, and a versioned, checkpointed cache.
@@ -141,7 +149,9 @@ v2 has no AI matching: every match is exact or a normalized ID.
 - [ ] Deploy on merge to `main`.
 - [ ] Email verification and password reset.
 - [ ] Shared projects.
-- [ ] Saved plans that can be reused on new datasets.
+- [ ] Saved definitions: save a confirmed match, formula column, or row rule with a name and description, and reuse it in another project by choosing which column plays each role.
+- [ ] A plan records which definition and version each part came from.
+- [ ] Definitions shared across a research group.
 - [ ] Windows and Linux installers.
 - [ ] A short guide written for someone who has never used a terminal.
 

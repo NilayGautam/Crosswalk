@@ -156,6 +156,14 @@ Because the canvas is only a view of the Plan, no AI is needed to read it.
 Drawing a line writes a match or an output column.
 The chat changes the Plan by calling tools such as `add_match` and `add_output_column`, and its changes arrive as proposed parts.
 
+### Saved definitions
+
+- A definition is a reviewed piece of a plan: a match, a formula column, or a row rule, with a name, a description, the account that saved it, and a version number.
+- It refers to columns by role, such as "the firm identifier", not by a file's column names, so it can be used with another project's datasets.
+- Adding it to a project asks the user which column plays each role, then adds it as proposed parts drawn dashed, like the chat's suggestions.
+- A plan records the definition and version each part came from, and the run record lists them.
+- Definitions belong to an account until sharing exists, then to a research group.
+
 ## Templates
 
 A template is a tested piece of the runtime that does one job.
@@ -251,7 +259,14 @@ Prices are updated from the providers' published pricing, never guessed.
 - One installer command sets up `uv` and installs the `crosswalk` command.
   `uv` downloads its own Python, so the user needs neither Python nor an editor.
 - The user opens a terminal in the folder with their files and runs `crosswalk`.
-  Nothing else is ever typed in the terminal, and the command never asks a question there.
+- The command lists every file it found, readable or not, and the user chooses which to send:
+  - The arrow keys move through the list, Space ticks or unticks a file, and Enter sends the ticked files.
+  - Every readable file starts ticked, so pressing Enter at once sends them all.
+  - A file that cannot be sent (an unreadable format, a link, a held-back header, an Office lock file) is shown with its reason and cannot be ticked.
+  - An Office lock file (`~$name.xlsx`) means the workbook is open in Excel; the list says so and suggests closing it and starting again.
+  - Hidden files are listed too, at the end, so nothing is skipped without the user seeing it.
+  - This is the only choice made in the terminal; everything else happens in the browser.
+  - With `--all`, or when the terminal is not interactive, the choice is skipped and every readable file is sent.
 - If the computer is not linked yet, the command opens the browser on a page that links it.
   The token is stored in the operating system's keychain.
 - The command then opens the browser on the folder's approval page and stays running.
@@ -278,7 +293,8 @@ The protocol is written down in `packages/contract/src/folder.ts`.
 
 The approval page lists every dataset the command found, with its row count and every column name, and has one button to send them.
 
-- Nothing is sent before the user presses it.
+- Only the files chosen in the terminal reach the page.
+  Their names and profiles are held by the server as a pending scan, and nothing is added to a project before the user presses Send.
 - The page is where the user picks or creates the project, and marks a dataset confidential.
 - Anything in the folder that was not read is listed with the reason: a file type Crosswalk does not read, a file or folder that is a link, a followed link that leads outside the folder or to a folder read already, a file or folder that could not be opened.
 - The command looks inside subfolders.
@@ -295,6 +311,17 @@ A file whose first row is really data would leak cell values that way.
 - A suspect file is held back and shown on the approval page with the reason.
   What is sent about it never quotes the row; the names that looked like values are printed in the terminal only.
   The user can say which row holds the headers, or that the file has none, in which case its columns are named by position.
+
+### Match evidence
+
+When a match line is drawn or suggested, the server asks the folder's command to measure it.
+
+- The command reads both columns in full, on the user's machine.
+- For each cleaning the match could use (as is, trimmed, punctuation stripped, padded with zeros to the common width), it counts the distinct keys on each side, the keys that find a partner, and the keys with more than one partner.
+- It sends back only those counts and the share they make, never a key or a cell.
+- A confidential dataset is measured the same way, since only counts leave the machine.
+- The canvas shows the best cleaning on the match's panel, and the chat sees the counts when it proposes or explains a match.
+- Measuring is deterministic and uses no AI.
 
 ### What is sent to the server
 
@@ -339,7 +366,18 @@ This is the same idea as the pointer tokens in `src/lex_machina_vault`, made gen
    The user agrees.
 7. The command runs the script.
    Outputs go to a new `crosswalk_out/<run>/` folder, and inputs are opened read-only.
+   While it runs, the terminal shows the step, rows done, time so far and time left, and the output's size on disk; once AI steps exist it also shows the cost so far.
+   The canvas shows the same step and figures.
 8. The chosen audit runs, and the result is shown in the output area and saved with the output.
+
+### Caching and resuming
+
+- Every step's result is cached in `crosswalk_out/.cache/`, keyed by the SHA-256 of the input files it reads, the part of the plan it carries out, and the runtime's version.
+- A later estimate or run of the same or a changed plan reuses every cached step whose key still matches, so only what changed is done again.
+- Ctrl+C stops the run in progress: the command tells the canvas the run was stopped in the terminal, leaves what was written in that run's own folder, and exits.
+  A second Ctrl+C exits at once.
+- Starting the command again and pressing Run resumes from the cache; deleting a run's folder removes that run, and deleting `crosswalk_out/.cache/` removes the cache.
+- The cache only ever holds data that was already on the user's machine, and it never leaves it.
 
 The script is saved next to its output, so anyone can read what was done.
 It is thin: it imports the runtime and calls templates with the Plan's settings.

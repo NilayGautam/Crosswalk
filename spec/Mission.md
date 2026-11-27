@@ -46,11 +46,13 @@ Crosswalk must serve both without asking either to configure anything.
 
 1. **Install once and make an account.**
 2. **Put the input files in a folder, open a terminal there, and run `crosswalk`.**
-   This is the only thing ever typed in a terminal.
-   The command stays running and does the rest of its work when the website asks it to.
+   The command lists every file it found, with a warning beside any it cannot read, and every readable file starts out chosen.
+   The user moves through the list with the arrow keys, unticks anything they do not want sent, and presses Enter.
+   Pressing Enter at once sends everything readable, so the shortest path is still one command and one key.
+   The command then stays running and does the rest of its work when the website asks it to.
 3. **The browser opens.**
-   The user logs in if needed, picks or creates a project, and sees the files that were found with every column name.
-   Nothing is sent until the user approves it there.
+   The user logs in if needed, picks or creates a project, and sees the chosen files with every column name.
+   The names and profiles of the chosen files are held as a pending scan, and nothing is added to a project until the user approves it there.
 4. **The datasets appear as cards on the canvas.**
 5. **The user describes the output file, in any order, by drawing lines or by chatting.**
 6. **The user confirms the plan.**
@@ -113,6 +115,28 @@ Every match line has a kind, chosen first, and an optional note describing the n
 | Normalized ID | The same identifier in different formats, checked against a second field to catch collisions. |
 | Name match    | Company, person, or organization names that are written differently.                          |
 | Time-aware    | The link only holds in certain years or within a window around a date.                        |
+
+### Matches backed by evidence
+
+A line between two columns is a claim that they identify the same thing.
+Crosswalk checks that claim against the files before anyone relies on it.
+The command reads the two columns on the user's machine and measures how many keys on each side find a partner, under each way of cleaning the keys.
+A suggested match shows that evidence, for example "92% of gvkey in cases.csv found in firms.xlsx after padding to 6 digits".
+Only the counts and percentages leave the machine, never a key.
+
+### Definitions you can reuse
+
+Research groups use the same ideas again and again: an S&P 500 firm, a filing year, the link from Compustat to CRSP.
+A confirmed match, formula, or row rule can be saved as a named definition, with a plain description, who reviewed it, and when.
+A saved definition can be added to any project in one step and shows where it came from.
+Changing a definition never changes a plan that already used it; the plan keeps the version it was built with.
+
+### Runs you can watch, stop, and resume
+
+While a run works, the command shows where it is: the step, rows done, time so far and time left, the output's size on disk, and, once AI steps exist, the cost so far.
+Every step's result is cached on the user's machine, keyed by the input files, the part of the plan it carries out, and the runtime's version.
+Stopping a run with Ctrl+C leaves what it wrote in that run's own folder, and starting it again reuses every cached step instead of redoing it.
+Ending a run for good is as simple as deleting its folder.
 
 ### Templates, not generated code
 
@@ -187,8 +211,8 @@ A non-technical user is never asked and never told, and gets the default.
 
 ## Principles
 
-- **One terminal action.**
-  Open the folder, run `crosswalk`, and never type in the terminal again.
+- **One command, one choice.**
+  Open the folder, run `crosswalk`, choose the files with the arrow keys or press Enter for all of them, and do everything else in the browser.
 - **The files stay on the user's machine.**
   Values leave only for an AI step, only for the columns shown, and only after the user agrees.
 - **Deterministic.**
@@ -204,7 +228,7 @@ A non-technical user is never asked and never told, and gets the default.
 - **Raw inputs are never overwritten.**
   Every output goes to a new file in a new folder.
 - **No surprise spending.**
-  Time and cost are estimated from real counts before any paid call, and paid answers are cached so an interrupted run resumes for free.
+  Time, cost, and storage are estimated from real counts before a run, shown as it goes, and every step is cached so an interrupted run resumes without redoing work or paying twice.
 - **Reproducible.**
   Every output has a record with input hashes, the plan, template versions, the models used, and the cost.
 - **Simple for the least technical user.**
