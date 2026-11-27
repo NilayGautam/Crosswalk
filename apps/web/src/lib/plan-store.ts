@@ -114,7 +114,9 @@ export function createPlanStore(backend: PlanBackend, delayMs = SAVE_DELAY_MS): 
             set({ status: "ready" });
             return;
           }
-          if (current.status !== "ready" || stored.revision !== current.revision) {
+          // A load that was answered before a later save arrives after it. Only a
+          // newer revision replaces the plan on screen, never an older one.
+          if (current.status !== "ready" || stored.revision > current.revision) {
             set({ status: "ready", plan: stored.plan, revision: stored.revision, error: null });
           }
         } catch (error) {

@@ -102,6 +102,28 @@ describe("the plan store", () => {
     expect(store.getState().plan.output.fileName).toBe("mine");
   });
 
+  it("never goes back to an older revision when a slow load arrives after a save", async () => {
+    const server = new FakeServer();
+    const store = createPlanStore(server, 0);
+    await store.getState().load();
+    // The server answers this load with revision 0, but the answer is slow to arrive.
+    let arrive: () => void = () => {};
+    const slow = server.load();
+    server.load = () =>
+      new Promise<StoredPlan>((resolve) => {
+        arrive = () => void slow.then(resolve);
+      });
+    const loading = store.getState().load();
+    store.getState().change(named("mine"));
+    await settle(store);
+    expect(store.getState()).toMatchObject({ revision: 1, dirty: false });
+
+    arrive();
+    await loading;
+    expect(store.getState().revision).toBe(1);
+    expect(store.getState().plan.output.fileName).toBe("mine");
+  });
+
   it("keeps a change that could not be sent and sends it on the next try", async () => {
     const server = new FakeServer();
     const store = createPlanStore(server, 0);
