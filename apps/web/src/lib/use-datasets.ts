@@ -15,6 +15,8 @@ export interface LiveDatasets {
   /** True while the canvas is connected and will show new datasets on its own. */
   live: boolean;
   reload: () => Promise<void>;
+  /** Counts the server's signals that the project changed, including its plan. */
+  changes: number;
 }
 
 /**
@@ -24,6 +26,7 @@ export interface LiveDatasets {
 export function useLiveDatasets(projectId: string | null): LiveDatasets {
   const [state, setState] = useState<DatasetsState>({ status: "loading" });
   const [live, setLive] = useState(false);
+  const [changes, setChanges] = useState(0);
   const latest = useRef(0);
 
   const reload = useCallback(async () => {
@@ -61,10 +64,14 @@ export function useLiveDatasets(projectId: string | null): LiveDatasets {
     const source = new EventSource(`/api/projects/${projectId}/events`);
     const onReady = () => {
       setLive(true);
+      setChanges((count) => count + 1);
       // Anything sent while the connection was down is picked up here.
       void reload();
     };
-    const onDatasets = () => void reload();
+    const onDatasets = () => {
+      setChanges((count) => count + 1);
+      void reload();
+    };
     const onError = () => setLive(false);
     source.addEventListener("ready", onReady);
     source.addEventListener("datasets", onDatasets);
@@ -75,5 +82,5 @@ export function useLiveDatasets(projectId: string | null): LiveDatasets {
     };
   }, [projectId, reload]);
 
-  return { state, live, reload };
+  return { state, live, reload, changes };
 }

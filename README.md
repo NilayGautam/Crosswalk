@@ -73,6 +73,28 @@ Add a header row to what was held back and run `crosswalk` again.
 
 The folder's own key is kept in `.crosswalk/folder.json` inside the folder, so renaming or moving the folder keeps its project.
 
+## Describe the output file
+
+The panel at the right edge of the canvas is the one file the project makes.
+Everything you draw is saved as the project's plan, and every open window of the project shows the same plan.
+
+- **Match two columns** by dragging from the square at the edge of a column's row to a column on another card.
+  Each match gets a number and a colour.
+  Click its line or its number to choose how the columns compare, write a note, and say what happens to rows with no match or with several.
+- **Add a column to the file** with the Output button on a card's row.
+  It wears the number and colour of the match it comes through.
+  Point at it in the output area to see its line back to the card.
+- **Add a formula column, keep only some rows, remove duplicates, and sort** in the output area.
+  Formulas are checked as you type.
+- **Read the plan in plain words** at the top of the output area.
+
+Everything works from the keyboard too.
+On a focused column row, press `A` to add it to the output and `M` to match it with a column of another dataset.
+In the output area, `Alt` with the up or down arrow moves the focused column, `F2` renames it, and `Delete` removes it.
+
+Anything an assistant proposes is dashed until you accept it.
+Run stays off, and says why, until the plan has no problems and nothing is left to accept.
+
 ## Develop
 
 ```sh
@@ -111,9 +133,9 @@ For Google sign-in, create an OAuth client in Google Cloud with the redirect add
 ## Layout
 
 ```
-apps/api/           Hono server: accounts, projects, datasets, folder sessions, live events
+apps/api/           Hono server: accounts, projects, datasets, plans, folder sessions, runs, live events
 apps/web/           Next.js web app: the canvas and every other screen
-packages/contract/  Types and card geometry shared by the server and the web app
+packages/contract/  Types, card geometry, the Plan, and the formula parser, shared by the server and the web app
 cli/                The crosswalk command, in Python
 runtime/            The runtime that carries out a Plan, in Python, used by the command
 scripts/            The installer for the command line tool

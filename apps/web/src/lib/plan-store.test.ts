@@ -1,0 +1,118 @@
+import { emptyPlan, type Plan, type StoredPlan } from "@crosswalk/contract";
+import { describe, expect, it } from "vitest";
+import { setOutput } from "./plan-edit";
+import { CONFLICT_NOTICE, createPlanStore, type PlanBackend } from "./plan-store";
+
+/** A stand-in for the server that keeps one plan and refuses stale revisions, as the server does. */
+class FakeServer implements PlanBackend {
+  stored: StoredPlan = { plan: emptyPlan(), revision: 0, updatedAt: "" };
+  saves: { fileName: string; revision: number }[] = [];
+  failNext = false;
+
+  load = async (): Promise<StoredPlan> => structuredClone(this.stored);
+
+  save = async (plan: Plan, revision: number) => {
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    if (this.failNext) {
+      this.failNext = false;
+      throw new Error("Crosswalk could not be reached.");
+    }
+    this.saves.push({ fileName: plan.output.fileName, revision });
+    if (revision !== this.stored.revision) {
+      return { ok: false as const, current: structuredClone(this.stored) };
+    }
+    this.stored = { plan: structuredClone(plan), revision: revision + 1, updatedAt: "" };
+    return { ok: true as const, stored: structuredClone(this.stored) };
+  };
+
+  /** Another window saves a plan. */
+  elsewhere(fileName: string) {
+    this.stored = {
+      plan: setOutput(this.stored.plan, { fileName }),
+      revision: this.stored.revision + 1,
+      updatedAt: "",
+    };
+  }
+}
+
+const named = (fileName: string) => (plan: Plan) => setOutput(plan, { fileName });
+
+async function settle(store: ReturnType<typeof createPlanStore>) {
+  await store.getState().flush();
+}
+
+describe("the plan store", () => {
+  it("shows a change at once and saves a burst of changes as one", async () => {
+    const server = new FakeServer();
+    const store = createPlanStore(server, 20);
+    await store.getState().load();
+    store.getState().change(named("a"));
+    store.getState().change(named("ab"));
+    store.getState().change(named("abc"));
+    expect(store.getState().plan.output.fileName).toBe("abc");
+    expect(store.getState().dirty).toBe(true);
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    expect(server.saves).toEqual([{ fileName: "abc", revision: 0 }]);
+    expect(store.getState()).toMatchObject({ revision: 1, dirty: false });
+  });
+
+  it("saves a change made while the last save was on its way, on the new revision", async () => {
+    const server = new FakeServer();
+    const store = createPlanStore(server, 0);
+    await store.getState().load();
+    store.getState().change(named("first"));
+    const flushing = store.getState().flush();
+    store.getState().change(named("second"));
+    await flushing;
+    await settle(store);
+    expect(server.saves).toEqual([
+      { fileName: "first", revision: 0 },
+      { fileName: "second", revision: 1 },
+    ]);
+    expect(server.stored.plan.output.fileName).toBe("second");
+    expect(store.getState().revision).toBe(2);
+  });
+
+  it("takes the server's plan when a change conflicts, and says so", async () => {
+    const server = new FakeServer();
+    const store = createPlanStore(server, 0);
+    await store.getState().load();
+    server.elsewhere("theirs");
+    store.getState().change(named("mine"));
+    await settle(store);
+    expect(store.getState()).toMatchObject({ revision: 1, dirty: false, notice: CONFLICT_NOTICE });
+    expect(store.getState().plan.output.fileName).toBe("theirs");
+    store.getState().change(named("again"));
+    expect(store.getState().notice).toBeNull();
+    await settle(store);
+    expect(server.stored.plan.output.fileName).toBe("again");
+  });
+
+  it("picks up a plan saved elsewhere, but not over a change still waiting", async () => {
+    const server = new FakeServer();
+    const store = createPlanStore(server, 1000);
+    await store.getState().load();
+    server.elsewhere("theirs");
+    await store.getState().load();
+    expect(store.getState().plan.output.fileName).toBe("theirs");
+
+    store.getState().change(named("mine"));
+    server.elsewhere("later");
+    await store.getState().load();
+    expect(store.getState().plan.output.fileName).toBe("mine");
+  });
+
+  it("keeps a change that could not be sent and sends it on the next try", async () => {
+    const server = new FakeServer();
+    const store = createPlanStore(server, 0);
+    await store.getState().load();
+    server.failNext = true;
+    store.getState().change(named("kept"));
+    await settle(store);
+    expect(store.getState().error).toBe("The plan was not saved. Crosswalk could not be reached.");
+    expect(store.getState().dirty).toBe(true);
+    await settle(store);
+    expect(store.getState().error).toBeNull();
+    expect(server.stored.plan.output.fileName).toBe("kept");
+  });
+});

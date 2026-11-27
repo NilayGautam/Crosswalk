@@ -1,0 +1,146 @@
+import { emptyPlan, type Plan, type StoredPlan } from "@crosswalk/contract";
+import { createStore, type StoreApi } from "zustand/vanilla";
+
+/** What saving a plan can come back with. */
+export type SaveResult = { ok: true; stored: StoredPlan } | { ok: false; current: StoredPlan };
+
+/** Where the plan lives: the server, or a stand-in for it. */
+export interface PlanBackend {
+  load: () => Promise<StoredPlan>;
+  save: (plan: Plan, revision: number) => Promise<SaveResult>;
+}
+
+export const CONFLICT_NOTICE =
+  "Your last change conflicted with a change made in another window, so the plan now shows the saved version. Make the change again if you still want it.";
+
+export interface PlanState {
+  status: "loading" | "ready" | "error";
+  plan: Plan;
+  /** The revision the plan on screen was made from. */
+  revision: number;
+  /** True while a change has not been saved yet. */
+  dirty: boolean;
+  /** Shown once after a change was refused because the plan moved on elsewhere. */
+  notice: string | null;
+  /** Why the last save or load failed, until one works. */
+  error: string | null;
+  /** Reads the plan from the backend, keeping a change that is still waiting to be saved. */
+  load: () => Promise<void>;
+  /** Applies a change on screen at once and saves it shortly after. */
+  change: (edit: (plan: Plan) => Plan) => void;
+  /** Sends a waiting change now. */
+  flush: () => Promise<void>;
+  dismissNotice: () => void;
+}
+
+export type PlanStore = StoreApi<PlanState>;
+
+export const SAVE_DELAY_MS = 400;
+
+function messageOf(error: unknown): string {
+  return error instanceof Error ? error.message : "Something went wrong.";
+}
+
+/**
+ * The plan as the canvas holds it. Changes are shown at once and saved after a
+ * short pause, one save at a time, each naming the revision it was made on.
+ * When the server says the plan changed elsewhere first, the server's plan
+ * wins and the user is told.
+ */
+export function createPlanStore(backend: PlanBackend, delayMs = SAVE_DELAY_MS): PlanStore {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  let inFlight: Promise<void> | null = null;
+
+  const store = createStore<PlanState>((set, get) => {
+    async function send(): Promise<void> {
+      while (inFlight !== null) {
+        await inFlight;
+      }
+      const { plan, revision, dirty } = get();
+      if (!dirty) {
+        return;
+      }
+      const attempt = (async () => {
+        try {
+          const result = await backend.save(plan, revision);
+          if (result.ok) {
+            const unchanged = get().plan === plan;
+            set({ revision: result.stored.revision, dirty: !unchanged, error: null });
+            if (!unchanged) {
+              schedule();
+            }
+          } else {
+            set({
+              plan: result.current.plan,
+              revision: result.current.revision,
+              dirty: false,
+              error: null,
+              notice: CONFLICT_NOTICE,
+            });
+          }
+        } catch (error) {
+          set({ error: `The plan was not saved. ${messageOf(error)}` });
+        }
+      })();
+      inFlight = attempt;
+      await attempt;
+      inFlight = null;
+    }
+
+    function schedule() {
+      if (timer !== null) {
+        clearTimeout(timer);
+      }
+      timer = setTimeout(() => {
+        timer = null;
+        void send();
+      }, delayMs);
+    }
+
+    return {
+      status: "loading",
+      plan: emptyPlan(),
+      revision: 0,
+      dirty: false,
+      notice: null,
+      error: null,
+      load: async () => {
+        try {
+          const stored = await backend.load();
+          const current = get();
+          // A change still waiting is saved on the revision it was made on,
+          // and the server refuses it if this newer plan should win.
+          if (current.dirty || inFlight !== null) {
+            set({ status: "ready" });
+            return;
+          }
+          if (current.status !== "ready" || stored.revision !== current.revision) {
+            set({ status: "ready", plan: stored.plan, revision: stored.revision, error: null });
+          }
+        } catch (error) {
+          if (get().status === "loading") {
+            set({ status: "error", error: messageOf(error) });
+          }
+        }
+      },
+      change: (edit) => {
+        const before = get().plan;
+        const after = edit(before);
+        if (after === before) {
+          return;
+        }
+        set({ plan: after, dirty: true, notice: null });
+        schedule();
+      },
+      flush: async () => {
+        if (timer !== null) {
+          clearTimeout(timer);
+          timer = null;
+        }
+        await send();
+      },
+      dismissNotice: () => set({ notice: null }),
+    };
+  });
+  return store;
+}

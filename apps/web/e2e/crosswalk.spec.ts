@@ -286,7 +286,7 @@ test.describe("the command line tool and the canvas", () => {
     await expect(page.getByText("Folder connected:")).toBeVisible();
 
     // A column shows its profile, and no cell value is on the page.
-    await cardFirms.getByRole("button", { name: /firm_id/ }).hover();
+    await cardFirms.getByRole("button", { name: /^firm_id/ }).hover();
     const entry = page.getByRole("tooltip");
     await expect(entry).toContainText("6 digits, some with leading zeros.");
     await expect(entry).toContainText("3, all different");
@@ -392,9 +392,9 @@ test.describe("the command line tool and the canvas", () => {
     await keyboardSave;
 
     // The arrow keys inside a card walk its columns instead of moving it.
-    await cardFirms.getByRole("button", { name: /firm_id/ }).focus();
+    await cardFirms.getByRole("button", { name: /^firm_id/ }).focus();
     await page.keyboard.press("ArrowDown");
-    await expect(cardFirms.getByRole("button", { name: /firm_name/ })).toBeFocused();
+    await expect(cardFirms.getByRole("button", { name: /^firm_name/ })).toBeFocused();
     await expect(page.getByRole("tooltip")).toContainText("firm_name");
 
     // Remove a card, with a way back.

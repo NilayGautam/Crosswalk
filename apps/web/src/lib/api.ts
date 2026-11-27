@@ -1,11 +1,14 @@
-import type { Dataset, Project, PublicConfig } from "@crosswalk/contract";
+import type { Dataset, Plan, Project, PublicConfig, StoredPlan } from "@crosswalk/contract";
 import type { FolderSession, ProjectFolder } from "@crosswalk/contract/folder";
+import type { SaveResult } from "./plan-store";
 
 /** An error whose message is written for the person using the app. */
 export class ApiError extends Error {
   constructor(
     message: string,
     readonly status: number,
+    /** The response body, for a caller that needs more than the message. */
+    readonly body: unknown = null,
   ) {
     super(message);
     this.name = "ApiError";
@@ -56,7 +59,7 @@ async function request<T>(
     }
   }
   if (!response.ok) {
-    throw new ApiError(errorMessage(parsed, response.status), response.status);
+    throw new ApiError(errorMessage(parsed, response.status), response.status, parsed);
   }
   return parsed as T;
 }
@@ -122,6 +125,22 @@ export const api = {
       projectId,
       confidentialKeys,
     }),
+
+  plan: (projectId: string) => request<StoredPlan>(`/api/projects/${projectId}/plan`),
+  savePlan: async (projectId: string, plan: Plan, revision: number): Promise<SaveResult> => {
+    try {
+      const stored = await request<StoredPlan>(`/api/projects/${projectId}/plan`, "PUT", {
+        plan,
+        revision,
+      });
+      return { ok: true, stored };
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 409) {
+        return { ok: false, current: (error.body as { current: StoredPlan }).current };
+      }
+      throw error;
+    }
+  },
 
   devices: async () => (await request<{ devices: Device[] }>("/api/devices")).devices,
   unlinkDevice: (id: string) => request<unknown>(`/api/devices/${id}`, "DELETE"),

@@ -1,0 +1,199 @@
+import { emptyPlan, type Plan, planProblems } from "@crosswalk/contract";
+import { describe, expect, it } from "vitest";
+import {
+  acceptPart,
+  addFormulaColumn,
+  addMatch,
+  addSourceColumn,
+  moveColumn,
+  proposedCount,
+  rejectPart,
+  removeColumn,
+  removeMatch,
+  renameColumn,
+  setMainDataset,
+  setOrder,
+  updateMatch,
+} from "./plan-edit";
+
+const DATASETS = [
+  { id: "cases", columns: ["case_id", "gvkey", "filed"] },
+  { id: "firms", columns: ["gvkey", "name", "cik"] },
+  { id: "filings", columns: ["cik", "form"] },
+  { id: "sp500", columns: ["gvkey", "ticker"] },
+];
+
+const ref = (datasetId: string, column: string) => ({ datasetId, column });
+
+function started(): Plan {
+  return setMainDataset(emptyPlan(), "cases");
+}
+
+function via(plan: Plan, name: string): string | null | undefined {
+  const column = plan.output.columns.find((item) => item.name === name);
+  return column?.source.kind === "column" ? column.source.viaMatch : undefined;
+}
+
+describe("matches", () => {
+  it("numbers matches in turn and takes the colour of the number", () => {
+    let plan = started();
+    const numbers: [number, number][] = [];
+    for (const [left, right] of [
+      ["cases", "firms"],
+      ["firms", "filings"],
+      ["cases", "sp500"],
+    ] as const) {
+      const made = addMatch(plan, ref(left, "gvkey"), ref(right, "gvkey"));
+      plan = made.plan;
+      const match = plan.matches.find((item) => item.id === made.id);
+      numbers.push([match?.number ?? 0, match?.color ?? -1]);
+    }
+    expect(numbers).toEqual([
+      [1, 0],
+      [2, 1],
+      [3, 2],
+    ]);
+    // A removed number is not reused while a higher one exists.
+    plan = removeMatch(plan, plan.matches[1]?.id ?? "");
+    const again = addMatch(plan, ref("firms", "cik"), ref("filings", "cik"));
+    expect(again.plan.matches.at(-1)?.number).toBe(4);
+  });
+
+  it("starts exact, refuses a dataset joined to itself, and does not duplicate a match", () => {
+    const made = addMatch(started(), ref("cases", "gvkey"), ref("firms", "gvkey"));
+    expect(made.plan.matches[0]).toMatchObject({
+      kind: "exact",
+      normalize: null,
+      status: "confirmed",
+      createdBy: "user",
+    });
+    expect(addMatch(made.plan, ref("cases", "gvkey"), ref("cases", "filed")).id).toBeNull();
+    const same = addMatch(made.plan, ref("firms", "gvkey"), ref("cases", "gvkey"));
+    expect(same.id).toBe(made.id);
+    expect(same.plan.matches).toHaveLength(1);
+  });
+
+  it("cleans keys only for a normalized ID match", () => {
+    const made = addMatch(started(), ref("cases", "gvkey"), ref("firms", "gvkey"));
+    const id = made.id ?? "";
+    const normalized = updateMatch(made.plan, id, { kind: "normalized_id" });
+    expect(normalized.matches[0]?.normalize).not.toBeNull();
+    const confirmed = updateMatch(normalized, id, {
+      confirmWith: { left: ref("cases", "filed"), right: ref("firms", "cik") },
+    });
+    const exact = updateMatch(confirmed, id, { kind: "exact" });
+    expect(exact.matches[0]).toMatchObject({ normalize: null, confirmWith: null });
+  });
+});
+
+describe("output columns", () => {
+  it("brings a column across the match whose far side is its dataset", () => {
+    let plan = started();
+    const first = addMatch(plan, ref("cases", "gvkey"), ref("firms", "gvkey"));
+    // Drawn from the far side first, so the order of the two ends does not matter.
+    const second = addMatch(first.plan, ref("filings", "cik"), ref("firms", "cik"));
+    plan = second.plan;
+    plan = addSourceColumn(plan, ref("cases", "case_id"), "cases.csv").plan;
+    plan = addSourceColumn(plan, ref("firms", "name"), "firms.csv").plan;
+    plan = addSourceColumn(plan, ref("filings", "form"), "filings.csv").plan;
+    expect(via(plan, "case_id")).toBeNull();
+    expect(via(plan, "name")).toBe(first.id);
+    expect(via(plan, "form")).toBe(second.id);
+  });
+
+  it("follows the lowest-numbered match when two would reach a dataset", () => {
+    let plan = started();
+    const low = addMatch(plan, ref("cases", "gvkey"), ref("firms", "gvkey"));
+    const high = addMatch(low.plan, ref("cases", "filed"), ref("firms", "cik"));
+    plan = addSourceColumn(high.plan, ref("firms", "name"), "firms.csv").plan;
+    expect(via(plan, "name")).toBe(low.id);
+    plan = removeMatch(plan, low.id ?? "");
+    expect(via(plan, "name")).toBe(high.id);
+  });
+
+  it("prefers a confirmed route over a proposed one, and uses a proposed one when it is all there is", () => {
+    const proposed = { status: "proposed", createdBy: "ai" } as const;
+    let plan = started();
+    const ai = addMatch(plan, ref("cases", "gvkey"), ref("firms", "gvkey"), proposed);
+    plan = addSourceColumn(ai.plan, ref("firms", "name"), "firms.csv").plan;
+    expect(via(plan, "name")).toBe(ai.id);
+    const mine = addMatch(plan, ref("cases", "filed"), ref("firms", "cik"));
+    expect(via(mine.plan, "name")).toBe(mine.id);
+  });
+
+  it("adds a column from a dataset that is not connected yet, and says what is missing", () => {
+    let plan = addSourceColumn(started(), ref("sp500", "ticker"), "sp500.csv").plan;
+    expect(via(plan, "ticker")).toBeNull();
+    expect(planProblems(plan, DATASETS)).toEqual([
+      'Output column "ticker" needs a confirmed match that connects its dataset to the main one.',
+    ]);
+    const made = addMatch(plan, ref("sp500", "gvkey"), ref("cases", "gvkey"));
+    plan = made.plan;
+    expect(via(plan, "ticker")).toBe(made.id);
+    expect(planProblems(plan, DATASETS)).toEqual([]);
+  });
+
+  it("starts a plan with no main dataset from the first column's dataset", () => {
+    const plan = addSourceColumn(emptyPlan(), ref("firms", "name"), "firms.csv").plan;
+    expect(plan.output.mainDatasetId).toBe("firms");
+    expect(via(plan, "name")).toBeNull();
+  });
+
+  it("keeps names unique, naming the dataset first", () => {
+    let plan = started();
+    plan = addSourceColumn(plan, ref("cases", "gvkey"), "cases.csv").plan;
+    plan = addSourceColumn(plan, ref("firms", "gvkey"), "firms.csv").plan;
+    plan = addSourceColumn(plan, ref("firms", "gvkey"), "firms.csv").plan;
+    plan = addFormulaColumn(plan, "GVKEY", "1").plan;
+    expect(plan.output.columns.map((column) => column.name)).toEqual([
+      "gvkey",
+      "gvkey (firms.csv)",
+      "gvkey 2",
+      "GVKEY 3",
+    ]);
+  });
+
+  it("renames, moves, and removes, keeping the sort order in step", () => {
+    let plan = started();
+    plan = addSourceColumn(plan, ref("cases", "case_id"), "cases.csv").plan;
+    plan = addSourceColumn(plan, ref("cases", "filed"), "cases.csv").plan;
+    const [first, second] = plan.output.columns.map((column) => column.id);
+    plan = setOrder(plan, [{ column: "filed", direction: "desc" }]);
+    plan = renameColumn(plan, second ?? "", "filed_on");
+    expect(plan.output.order).toEqual([{ column: "filed_on", direction: "desc" }]);
+    plan = moveColumn(plan, second ?? "", -1);
+    expect(plan.output.columns.map((column) => column.name)).toEqual(["filed_on", "case_id"]);
+    expect(moveColumn(plan, second ?? "", -1)).toBe(plan);
+    plan = removeColumn(plan, second ?? "");
+    expect(plan.output.columns.map((column) => column.id)).toEqual([first]);
+    expect(plan.output.order).toEqual([]);
+  });
+
+  it("flags columns whose match was removed when no other route is left", () => {
+    let plan = started();
+    const made = addMatch(plan, ref("cases", "gvkey"), ref("firms", "gvkey"));
+    plan = addSourceColumn(made.plan, ref("cases", "case_id"), "cases.csv").plan;
+    plan = addSourceColumn(plan, ref("firms", "name"), "firms.csv").plan;
+    plan = removeMatch(plan, made.id ?? "");
+    expect(via(plan, "name")).toBeNull();
+    expect(planProblems(plan, DATASETS)).toEqual([
+      'Output column "name" needs a confirmed match that connects its dataset to the main one.',
+    ]);
+  });
+});
+
+describe("proposed parts", () => {
+  it("counts, accepts, and rejects them", () => {
+    const proposed = { status: "proposed", createdBy: "ai" } as const;
+    let plan = started();
+    const match = addMatch(plan, ref("cases", "gvkey"), ref("firms", "gvkey"), proposed);
+    const column = addSourceColumn(match.plan, ref("firms", "name"), "firms.csv", proposed);
+    plan = column.plan;
+    expect(proposedCount(plan)).toBe(2);
+    plan = acceptPart(plan, "match", match.id ?? "");
+    expect(plan.matches[0]?.status).toBe("confirmed");
+    plan = rejectPart(plan, "column", column.id);
+    expect(plan.output.columns).toEqual([]);
+    expect(proposedCount(plan)).toBe(0);
+  });
+});

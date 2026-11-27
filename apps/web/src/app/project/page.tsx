@@ -27,7 +27,7 @@ function LiveStatus({ live }: { live: boolean }) {
 function ProjectCanvas() {
   const account = useAccount();
   const projectId = useSearchParams().get("id");
-  const { state, live, reload } = useLiveDatasets(account === null ? null : projectId);
+  const { state, live, reload, changes } = useLiveDatasets(account === null ? null : projectId);
   const [name, setName] = useState<string | null>(null);
 
   useEffect(() => {
@@ -91,7 +91,12 @@ function ProjectCanvas() {
       />
       <main className="relative min-h-0 flex-1">
         {state.status === "ready" && (
-          <Canvas projectId={projectId} datasets={state.datasets} onRemoved={reload} />
+          <Canvas
+            projectId={projectId}
+            datasets={state.datasets}
+            onRemoved={reload}
+            changes={changes}
+          />
         )}
         {state.status === "ready" && state.datasets.length === 0 && (
           <div className="absolute inset-0 grid place-items-center overflow-y-auto bg-paper p-4 sm:p-8">

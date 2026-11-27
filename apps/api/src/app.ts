@@ -19,6 +19,7 @@ import type { ProjectEvents } from "./events";
 import type { FolderHub } from "./folder-hub";
 import { type AppEnv, CLI_USER_AGENT_PREFIX, firstIssue, readJson } from "./http";
 import { folderRoutes } from "./routes/folders";
+import { planRoutes } from "./routes/plans";
 import { recordReport, runRoutes } from "./routes/runs";
 import { holdStream } from "./stream";
 
@@ -294,6 +295,8 @@ export function createApp(deps: AppDeps) {
     deps.hub.unlinkDevice(c.req.param("deviceId"));
     return c.json({ ok: true });
   });
+
+  api.route("/", planRoutes({ db, events }));
 
   app.route("/api", api);
   app.all("/api/*", (c) => c.json({ error: "There is nothing at this address." }, 404));

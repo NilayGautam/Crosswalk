@@ -65,13 +65,13 @@ v2 has no AI matching: every match is exact or a normalized ID.
 ### Phase 5: The Plan, lines, and the output area
 
 - [ ] The Plan schema in Zod, exported as JSON Schema, with three example Plans written by hand.
-- [ ] The fixed output area: columns, what one row is, and which rows are kept.
-- [ ] Match lines between cards: numbered, colour coded, with a match kind and a nuance note.
-- [ ] Output columns added from a card, wearing their match's number and colour, with the line drawn on hover, focus, or selection.
-- [ ] Choose the main dataset, and what happens to rows that find no match.
-- [ ] Row rules: keep rows where a rule holds, and keep rows found in another dataset.
-- [ ] The Plan read back in plain language.
-- [ ] Everything that can be drawn can also be done from the keyboard.
+- [x] The fixed output area: columns, what one row is, and which rows are kept.
+- [x] Match lines between cards: numbered, colour coded, with a match kind and a nuance note.
+- [x] Output columns added from a card, wearing their match's number and colour, with the line drawn on hover, focus, or selection.
+- [x] Choose the main dataset, and what happens to rows that find no match.
+- [x] Row rules: keep rows where a rule holds, and keep rows found in another dataset.
+- [x] The Plan read back in plain language.
+- [x] Everything that can be drawn can also be done from the keyboard.
 - [ ] **Replace-me check:** I draw one of my past join tasks and my professor reads the plain-language Plan correctly.
 
 ### Phase 6: Templates and the first output

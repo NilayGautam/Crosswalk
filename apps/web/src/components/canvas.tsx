@@ -1,12 +1,16 @@
 "use client";
 
-import type { Dataset } from "@crosswalk/contract";
+import { CARD_WIDTH, cardHeight, type Dataset } from "@crosswalk/contract";
 import {
+  type Connection,
+  ConnectionMode,
   Controls,
+  type EdgeTypes,
   type NodeChangeset,
   type NodeTypes,
   ReactFlow,
   ReactFlowProvider,
+  useConnection,
   useNodesInitialized,
   useNodesState,
   useReactFlow,
@@ -14,10 +18,17 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "@/lib/api";
 import { plural } from "@/lib/format";
-import { DatasetCard, type DatasetNode } from "./dataset-card";
+import { createPlanStore } from "@/lib/plan-store";
+import { columnName, useCanvasUi, usePlan, useWorkspace, WorkspaceProvider } from "@/lib/workspace";
+import { DatasetCard, type DatasetNode, handleId, handleIndex } from "./dataset-card";
+import { type MatchEdge, MatchLine } from "./match-edge";
+import { MatchPanel } from "./match-panel";
+import { OutputArea } from "./output-area";
+import { OutputLine } from "./output-line";
 import { Button } from "./ui";
 
 const NODE_TYPES: NodeTypes = { dataset: DatasetCard };
+const EDGE_TYPES: EdgeTypes = { match: MatchLine };
 const SAVE_DELAY_MS = 350;
 const FIRST_CARD_MARGIN = 16;
 // A fit never shrinks cards past the point where their column names can be read.
@@ -27,22 +38,90 @@ interface CanvasProps {
   projectId: string;
   datasets: Dataset[];
   onRemoved: () => Promise<void>;
+  /** Bumped whenever the server says the project changed, so the plan is read again. */
+  changes: number;
+  /** Called by the output area's Run button once the plan is complete. */
+  onRun?: () => void;
 }
 
-export function Canvas(props: CanvasProps) {
+export function Canvas({ projectId, datasets, onRemoved, changes, onRun }: CanvasProps) {
+  const store = useMemo(
+    () =>
+      createPlanStore({
+        load: () => api.plan(projectId),
+        save: (plan, revision) => api.savePlan(projectId, plan, revision),
+      }),
+    [projectId],
+  );
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: every change the server announces is a reason to read the plan again
+  useEffect(() => {
+    void store.getState().load();
+  }, [store, changes]);
+
+  // A change still waiting to be saved is sent when the page goes away.
+  useEffect(() => {
+    const flush = () => void store.getState().flush();
+    window.addEventListener("pagehide", flush);
+    return () => {
+      window.removeEventListener("pagehide", flush);
+      flush();
+    };
+  }, [store]);
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: another project starts with nothing open
+  useEffect(() => {
+    useCanvasUi.setState({
+      openMatchId: null,
+      pointedColumnId: null,
+      selectedColumnId: null,
+      announcement: "",
+    });
+  }, [projectId]);
+
   return (
-    <ReactFlowProvider>
-      <CanvasInner {...props} />
-    </ReactFlowProvider>
+    <WorkspaceProvider store={store} datasets={datasets}>
+      <ReactFlowProvider>
+        <Workspace projectId={projectId} datasets={datasets} onRemoved={onRemoved} onRun={onRun} />
+      </ReactFlowProvider>
+    </WorkspaceProvider>
   );
 }
 
-function CanvasInner({ projectId, datasets, onRemoved }: CanvasProps) {
+function Workspace({ projectId, datasets, onRemoved, onRun }: Omit<CanvasProps, "changes">) {
+  const root = useRef<HTMLDivElement>(null);
+  const announcement = useCanvasUi((state) => state.announcement);
+  return (
+    <div ref={root} className="relative flex h-full w-full flex-col md:flex-row">
+      <div className="relative min-h-0 min-w-0 flex-1">
+        <CardsCanvas projectId={projectId} datasets={datasets} onRemoved={onRemoved} />
+        <MatchPanel />
+      </div>
+      <OutputArea onRun={onRun} />
+      <OutputLine root={root} />
+      <p className="sr-only" aria-live="polite">
+        {announcement}
+      </p>
+    </div>
+  );
+}
+
+function CardsCanvas({
+  projectId,
+  datasets,
+  onRemoved,
+}: Pick<CanvasProps, "projectId" | "datasets" | "onRemoved">) {
   const [nodes, setNodes, applyChanges] = useNodesState<DatasetNode>([]);
   const [arrivals, setArrivals] = useState<string[]>([]);
   const [saveFailed, setSaveFailed] = useState(false);
   const flow = useReactFlow<DatasetNode>();
   const initialized = useNodesInitialized();
+  const connecting = useConnection((connection) => connection.inProgress);
+  const { matchColumns, store } = useWorkspace();
+  const matches = usePlan((state) => state.plan.matches);
+  const notice = usePlan((state) => state.notice);
+  const planError = usePlan((state) => (state.status === "ready" ? state.error : null));
+  const openMatch = useCanvasUi((state) => state.openMatch);
   const seen = useRef<Set<string> | null>(null);
   const fitted = useRef(false);
   const pending = useRef(
@@ -85,6 +164,66 @@ function CanvasInner({ projectId, datasets, onRemoved }: CanvasProps) {
       });
     });
   }, [datasets, remove, setNodes]);
+
+  // A match line runs between the facing sides of its two cards.
+  const edges = useMemo(() => {
+    const byId = new Map(nodes.map((node) => [node.id, node]));
+    const named = new Map(datasets.map((item) => [item.id, item]));
+    return matches.flatMap((match): MatchEdge[] => {
+      const leftNode = byId.get(match.left.datasetId);
+      const rightNode = byId.get(match.right.datasetId);
+      const leftData = named.get(match.left.datasetId);
+      const rightData = named.get(match.right.datasetId);
+      if (!leftNode || !rightNode || !leftData || !rightData) {
+        return [];
+      }
+      const leftIndex = leftData.columns.findIndex((item) => item.name === match.left.column);
+      const rightIndex = rightData.columns.findIndex((item) => item.name === match.right.column);
+      if (leftIndex < 0 || rightIndex < 0) {
+        return [];
+      }
+      const leftFirst = leftNode.position.x <= rightNode.position.x;
+      const obstacles = nodes
+        .filter((node) => node.id !== leftNode.id && node.id !== rightNode.id)
+        .map((node) => ({
+          ...node.position,
+          width: node.measured?.width ?? CARD_WIDTH,
+          height: node.measured?.height ?? cardHeight(node.data.dataset.columns.length),
+        }));
+      return [
+        {
+          id: match.id,
+          type: "match",
+          ariaLabel: `Line of match ${match.number}`,
+          source: leftNode.id,
+          sourceHandle: handleId(leftFirst ? "right" : "left", leftIndex),
+          target: rightNode.id,
+          targetHandle: handleId(leftFirst ? "left" : "right", rightIndex),
+          data: {
+            match,
+            obstacles,
+            description: `Match ${match.number}: ${columnName(match.left.column)} of ${leftData.name} and ${columnName(match.right.column)} of ${rightData.name}`,
+          },
+        },
+      ];
+    });
+  }, [matches, nodes, datasets]);
+
+  const onConnect = useCallback(
+    (connection: Connection) => {
+      const left = datasets.find((item) => item.id === connection.source);
+      const right = datasets.find((item) => item.id === connection.target);
+      const leftColumn = left?.columns[handleIndex(connection.sourceHandle) ?? -1];
+      const rightColumn = right?.columns[handleIndex(connection.targetHandle) ?? -1];
+      if (left && right && leftColumn && rightColumn) {
+        matchColumns(
+          { datasetId: left.id, column: leftColumn.name },
+          { datasetId: right.id, column: rightColumn.name },
+        );
+      }
+    },
+    [datasets, matchColumns],
+  );
 
   // The first time cards are on screen, bring them all into view. On a small
   // window they cannot all fit at a readable size, so start at the first card
@@ -170,12 +309,22 @@ function CanvasInner({ projectId, datasets, onRemoved }: CanvasProps) {
   );
 
   return (
-    <div className="relative h-full w-full">
+    <div className={`relative h-full w-full ${connecting ? "is-connecting" : ""}`}>
       <ReactFlow
         nodes={nodes}
+        edges={edges}
         onNodesChange={onNodesChange}
         nodeTypes={NODE_TYPES}
-        nodesConnectable={false}
+        edgeTypes={EDGE_TYPES}
+        connectionMode={ConnectionMode.Loose}
+        onConnect={onConnect}
+        isValidConnection={(connection) => connection.source !== connection.target}
+        onEdgeClick={(_event, edge) => openMatch(edge.id)}
+        connectionLineStyle={{ stroke: "var(--color-ink)", strokeWidth: 2 }}
+        edgesFocusable={false}
+        // Lines and their labels stay under the cards. The card in use is
+        // raised by the stylesheet instead.
+        zIndexMode="manual"
         deleteKeyCode={null}
         minZoom={0.2}
         maxZoom={1.5}
@@ -194,7 +343,7 @@ function CanvasInner({ projectId, datasets, onRemoved }: CanvasProps) {
       )}
 
       <div
-        className="pointer-events-none absolute top-4 left-1/2 flex -translate-x-1/2 flex-col items-center gap-2"
+        className="pointer-events-none absolute top-4 left-1/2 flex w-max max-w-[calc(100%-2rem)] -translate-x-1/2 flex-col items-center gap-2"
         aria-live="polite"
       >
         {arrivedNodes.length > 0 && (
@@ -221,6 +370,28 @@ function CanvasInner({ projectId, datasets, onRemoved }: CanvasProps) {
           >
             The last move was not saved. Check that the server is running, then move the card again.
           </p>
+        )}
+        {notice !== null && (
+          <div
+            role="alert"
+            className="pointer-events-auto flex max-w-xl items-start gap-3 border border-ink bg-leaf py-2 pr-1.5 pl-3.5 text-sm"
+          >
+            <p className="py-1">{notice}</p>
+            <Button kind="quiet" onClick={() => store.getState().dismissNotice()}>
+              Dismiss
+            </Button>
+          </div>
+        )}
+        {planError !== null && (
+          <div
+            role="alert"
+            className="pointer-events-auto flex max-w-xl items-center gap-3 border border-rubric bg-rubric-wash py-1.5 pr-1.5 pl-3.5 text-sm font-medium text-rubric-deep"
+          >
+            <p>{planError}</p>
+            <Button className="min-h-8 px-3" onClick={() => void store.getState().flush()}>
+              Try again
+            </Button>
+          </div>
         )}
       </div>
     </div>
