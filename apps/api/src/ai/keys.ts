@@ -6,11 +6,12 @@ import { aiKey } from "../db/schema";
 
 const ALGORITHM = "aes-256-gcm";
 const IV_BYTES = 12;
+/** The full 16-byte GCM tag, pinned so a sealed key with a cut-down tag is never opened. */
+const TAG_BYTES = 16;
 
 /**
- * Seals and opens AI keys. The secret lives outside the database (in the
- * server's data folder or an environment variable), so a copy of the database
- * alone does not reveal any key.
+ * Seals and opens AI keys. The secret lives outside the database, in the
+ * server's data folder, so a copy of the database alone does not reveal any key.
  */
 export class KeySealer {
   private readonly secret: Buffer;
@@ -26,7 +27,7 @@ export class KeySealer {
   /** The user and provider are bound into the seal, so a sealed key cannot be moved to another row. */
   seal(plain: string, userId: string, provider: AiProvider): string {
     const iv = randomBytes(IV_BYTES);
-    const cipher = createCipheriv(ALGORITHM, this.secret, iv);
+    const cipher = createCipheriv(ALGORITHM, this.secret, iv, { authTagLength: TAG_BYTES });
     cipher.setAAD(Buffer.from(`${userId}:${provider}`));
     const body = Buffer.concat([cipher.update(plain, "utf8"), cipher.final()]);
     return [iv, cipher.getAuthTag(), body].map((part) => part.toString("base64url")).join(".");
@@ -34,10 +35,15 @@ export class KeySealer {
 
   open(sealed: string, userId: string, provider: AiProvider): string {
     const [iv, tag, body] = sealed.split(".").map((part) => Buffer.from(part, "base64url"));
-    if (iv === undefined || tag === undefined || body === undefined) {
+    if (
+      iv?.length !== IV_BYTES ||
+      tag?.length !== TAG_BYTES ||
+      body === undefined ||
+      sealed.split(".").length !== 3
+    ) {
       throw new Error("A stored AI key is damaged.");
     }
-    const decipher = createDecipheriv(ALGORITHM, this.secret, iv);
+    const decipher = createDecipheriv(ALGORITHM, this.secret, iv, { authTagLength: TAG_BYTES });
     decipher.setAAD(Buffer.from(`${userId}:${provider}`));
     decipher.setAuthTag(tag);
     return Buffer.concat([decipher.update(body), decipher.final()]).toString("utf8");

@@ -148,6 +148,15 @@ export class PlanEditor {
             left: this.ref(input.confirmWith.left.datasetId, input.confirmWith.left.column),
             right: this.ref(input.confirmWith.right.datasetId, input.confirmWith.right.column),
           };
+    if (
+      confirmWith !== null &&
+      (confirmWith.left.datasetId !== left.datasetId ||
+        confirmWith.right.datasetId !== right.datasetId)
+    ) {
+      throw new EditRefused(
+        "The confirming columns must be on the two datasets the match joins: confirmWith.left on the left key's dataset and confirmWith.right on the right key's.",
+      );
+    }
     const duplicate = this.plan.matches.find(
       (match) =>
         (sameRef(match.left, left) && sameRef(match.right, right)) ||

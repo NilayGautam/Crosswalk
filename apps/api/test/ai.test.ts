@@ -73,6 +73,17 @@ describe("KeySealer", () => {
     ).toThrow();
   });
 
+  it("refuses a seal whose tag was cut short", () => {
+    const sealer = new KeySealer(SECRET);
+    const [iv, tag, body] = sealer.seal("sk-ant-secret", "u1", "anthropic").split(".");
+    const short = Buffer.from(tag ?? "", "base64url")
+      .subarray(0, 4)
+      .toString("base64url");
+    expect(() => sealer.open(`${iv}.${short}.${body}`, "u1", "anthropic")).toThrow(
+      "A stored AI key is damaged.",
+    );
+  });
+
   it("refuses a secret of the wrong size", () => {
     expect(() => new KeySealer("short")).toThrow(/32 bytes/);
   });
@@ -136,6 +147,41 @@ describe("PlanEditor", () => {
       source: { kind: "column", viaMatch: match?.id },
     });
     expect(edit.changed).toBe(true);
+  });
+
+  it("refuses confirming columns that are not on the two datasets the match joins", () => {
+    const edit = editor();
+    const attempt = (confirmWith: Plan["matches"][number]["confirmWith"]) =>
+      edit.addMatch({
+        left: { datasetId: "cases", column: "gvkey" },
+        right: { datasetId: "firms", column: "gvkey" },
+        kind: "normalized_id",
+        normalize: { trim: true, stripPunctuation: false, case: "keep", padZerosTo: 6 },
+        confirmWith,
+        note: "",
+        unmatched: "keep",
+        multiple: "all",
+      });
+    const refused =
+      "The confirming columns must be on the two datasets the match joins: confirmWith.left on the left key's dataset and confirmWith.right on the right key's.";
+    expect(() =>
+      attempt({
+        left: { datasetId: "firms", column: "name" },
+        right: { datasetId: "cases", column: "case_id" },
+      }),
+    ).toThrow(refused);
+    expect(() =>
+      attempt({
+        left: { datasetId: "cases", column: "case_id" },
+        right: { datasetId: "cases", column: "gvkey" },
+      }),
+    ).toThrow(refused);
+    expect(edit.changed).toBe(false);
+    attempt({
+      left: { datasetId: "cases", column: "case_id" },
+      right: { datasetId: "firms", column: "name" },
+    });
+    expect(edit.plan.matches).toHaveLength(1);
   });
 
   it("refuses names that are not on the canvas exactly", () => {
