@@ -117,7 +117,8 @@ export function folderRoutes(deps: FolderRouteDeps) {
       throw new Error("The folder was not saved.");
     }
 
-    // Old scans are cleared out, except those whose command is still connected.
+    // Scans never approved are cleared out after a day, except those whose command is
+    // still connected. An approved session stays, however old, so its command can reconnect.
     const owned = db.select({ id: folder.id }).from(folder).where(eq(folder.userId, userId));
     const connected = hub.connectedSessionIds();
     await db
@@ -126,6 +127,7 @@ export function folderRoutes(deps: FolderRouteDeps) {
         and(
           inArray(folderSession.folderId, owned),
           lt(folderSession.createdAt, new Date(now.getTime() - SESSION_LIFETIME_MS)),
+          isNull(folderSession.approvedAt),
           connected.length > 0 ? notInArray(folderSession.id, connected) : undefined,
         ),
       );
@@ -216,8 +218,8 @@ export function folderRoutes(deps: FolderRouteDeps) {
     }
 
     events.publish(target.id);
-    hub.link(found.session.id, target.id);
-    hub.sendToSession(found.session.id, {
+    hub.link(found.folder.id, target.id);
+    hub.sendToFolder(found.folder.id, {
       type: "approved",
       projectId: target.id,
       url: canvasUrl(target.id),

@@ -274,6 +274,20 @@ describe("expiry", () => {
     await reader.cancel();
   });
 
+  it("keeps an approved session however old, even while its command is away", async () => {
+    const { browser, projectId, send } = await person();
+    const approved = await openSession(send, [card("a.csv")], FOLDER_KEY);
+    await approve(browser, approved.sessionId, projectId);
+    await age(approved.sessionId, 3 * DAY_MS);
+
+    await openSession(send, [card("b.csv")], OTHER_FOLDER_KEY);
+    expect(await exists(approved.sessionId)).toBe(true);
+    // Its command, briefly disconnected, can come back to it.
+    const reader = await listen(send, approved.sessionId);
+    expect((await sessionOf(browser, approved.sessionId)).connected).toBe(true);
+    await reader.cancel();
+  });
+
   it("does not clear another user's old scans", async () => {
     const ada = await person();
     const stale = await openSession(ada.send, [card("a.csv")], FOLDER_KEY);
@@ -350,6 +364,25 @@ describe("the commands stream", () => {
     });
     expect((await nextCommand(newer)).type).toBe("approved");
     await newer.cancel();
+  });
+
+  it("links the folder's newer start when an older scan of it is approved", async () => {
+    const { browser, projectId, send } = await person();
+    const older = await openSession(send, [card("a.csv")], FOLDER_KEY);
+    const newer = await openSession(send, [card("a.csv")], FOLDER_KEY);
+    const reader = await listen(send, newer.sessionId);
+
+    expect((await approve(browser, older.sessionId, projectId)).status).toBe(200);
+    expect(await nextCommand(reader)).toEqual({
+      type: "approved",
+      projectId,
+      url: `${ORIGIN}/project/?id=${projectId}`,
+    });
+    expect((await folderOf(browser, projectId)).connected).toBe(true);
+    const stop: Command = { type: "stop", reason: "Testing." };
+    expect(server.hub.send(projectId, stop)).toBe(true);
+    expect(await nextCommand(reader)).toEqual(stop);
+    await reader.cancel();
   });
 
   it("lets a command that lost its connection come back to the same session", async () => {

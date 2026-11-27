@@ -53,10 +53,13 @@ export class FolderHub {
     };
   }
 
-  /** Records that a connected session's folder is now linked to a project. */
-  link(sessionId: string, projectId: string): void {
-    const connection = this.connections.get(sessionId);
-    if (connection === undefined || connection.projectId === projectId) {
+  /**
+   * Records that a folder is now linked to a project, on whichever of its
+   * sessions is connected: the one approved, or a newer start of the same folder.
+   */
+  link(folderId: string, projectId: string): void {
+    const connection = this.forFolder(folderId);
+    if (connection === null || connection.projectId === projectId) {
       return;
     }
     for (const other of [...this.connections.values()]) {
@@ -89,14 +92,23 @@ export class FolderHub {
     return true;
   }
 
-  /** Sends a command to one session. False when it is not connected. */
-  sendToSession(sessionId: string, command: Command): boolean {
-    const connection = this.connections.get(sessionId);
-    if (connection === undefined) {
+  /** Sends a command to the folder's connected session. False when none is connected. */
+  sendToFolder(folderId: string, command: Command): boolean {
+    const connection = this.forFolder(folderId);
+    if (connection === null) {
       return false;
     }
     connection.send(command);
     return true;
+  }
+
+  private forFolder(folderId: string): FolderConnection | null {
+    for (const connection of this.connections.values()) {
+      if (connection.folderId === folderId) {
+        return connection;
+      }
+    }
+    return null;
   }
 
   forProject(projectId: string): FolderConnection | null {
