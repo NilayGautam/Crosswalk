@@ -14,13 +14,15 @@ export interface Config {
   /** Origins allowed to call the API with a session cookie. */
   trustedOrigins: string[];
   secret: string;
+  /** Seals the AI keys users add. Kept out of the database on purpose. */
+  aiKeySecret: string;
   google: { clientId: string; clientSecret: string } | null;
   /** The built web app to serve, or null when the web dev server runs separately. */
   webDist: string | null;
 }
 
-function loadOrCreateSecret(dataDir: string): string {
-  const path = join(dataDir, "auth-secret");
+function loadOrCreateSecret(dataDir: string, name = "auth-secret"): string {
+  const path = join(dataDir, name);
   if (existsSync(path)) {
     return readFileSync(path, "utf8").trim();
   }
@@ -49,6 +51,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     publicUrl,
     trustedOrigins: [...new Set([publicUrl, serverUrl])],
     secret: loadOrCreateSecret(dataDir),
+    aiKeySecret: loadOrCreateSecret(dataDir, "ai-key-secret"),
     google: clientId && clientSecret ? { clientId, clientSecret } : null,
     webDist: webDist !== null && existsSync(webDist) ? webDist : null,
   };

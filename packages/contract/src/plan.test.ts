@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   emptyPlan,
+  joinedVia,
   type Match,
   nextMatchSlot,
   type OutputColumn,
@@ -140,5 +141,23 @@ describe("nextMatchSlot", () => {
     expect(nextMatchSlot(plan)).toEqual({ number: 1, color: 0 });
     plan.matches.push(match("m", 9, "a", "b"));
     expect(nextMatchSlot(plan)).toEqual({ number: 10, color: 1 });
+  });
+});
+
+describe("joinedVia", () => {
+  it("joins by lowest number among the matches that touch what is already joined", () => {
+    // Match 1 touches neither cases nor anything joined yet, so match 2 goes first.
+    const matches = [match("m1", 1, "firms", "sp500"), match("m2", 2, "cases", "firms")];
+    expect([...joinedVia("cases", matches)]).toEqual([
+      ["firms", "m2"],
+      ["sp500", "m1"],
+    ]);
+  });
+
+  it("does not join a dataset twice, and leaves unreachable ones out", () => {
+    const matches = [match("m1", 1, "cases", "firms"), match("m2", 2, "cases", "firms", "name")];
+    expect([...joinedVia("cases", matches)]).toEqual([["firms", "m1"]]);
+    expect(joinedVia("sp500", matches).size).toBe(0);
+    expect(joinedVia(null, matches).size).toBe(0);
   });
 });

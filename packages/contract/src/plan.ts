@@ -161,7 +161,8 @@ export const outputSchema = z.object({
     .string()
     .min(1)
     .max(120)
-    .regex(/^[^/\\:*?"<>|\u0000]+$/, 'A file name cannot contain / \\ : * ? " < > |'),
+    .regex(/^[^/\\:*?"<>|]+$/, 'A file name cannot contain / \\ : * ? " < > |')
+    .refine((value) => !value.includes("\u0000"), "A file name cannot contain a NUL character."),
   format: z.enum(OUTPUT_FORMATS),
 });
 export type PlanOutput = z.infer<typeof outputSchema>;
@@ -342,4 +343,30 @@ export function reachableDatasets(mainId: string | null, matches: Match[]): Set<
 export function nextMatchSlot(plan: Plan): { number: number; color: number } {
   const number = plan.matches.reduce((highest, match) => Math.max(highest, match.number), 0) + 1;
   return { number, color: (number - 1) % MATCH_COLOR_COUNT };
+}
+
+/**
+ * The join order PLAN.md defines: for each dataset reached from the main one,
+ * the id of the match it is joined through. Pass the matches that take part,
+ * for example only confirmed ones for a run.
+ */
+export function joinedVia(mainId: string | null, matches: Match[]): Map<string, string> {
+  const via = new Map<string, string>();
+  if (mainId === null) {
+    return via;
+  }
+  const reached = new Set([mainId]);
+  const pending = [...matches].sort((a, b) => a.number - b.number);
+  for (;;) {
+    const next = pending.find(
+      (match) => reached.has(match.left.datasetId) !== reached.has(match.right.datasetId),
+    );
+    if (next === undefined) {
+      return via;
+    }
+    const far = reached.has(next.left.datasetId) ? next.right.datasetId : next.left.datasetId;
+    reached.add(far);
+    via.set(far, next.id);
+    pending.splice(pending.indexOf(next), 1);
+  }
 }

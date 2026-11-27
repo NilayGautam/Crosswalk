@@ -18,3 +18,5 @@ __pycache__/
 next-env.d.ts
 # Written by next dev on every run.
 apps/web/AGENTS.md
+# Local agent worktrees and settings.
+.claude/

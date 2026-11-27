@@ -6,6 +6,7 @@ import {
   integer,
   jsonb,
   pgTable,
+  primaryKey,
   text,
   timestamp,
   uniqueIndex,
@@ -128,4 +129,23 @@ export const dataset = pgTable(
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [uniqueIndex("dataset_project_key_idx").on(table.projectId, table.key)],
+);
+
+/**
+ * A user's own key for an AI provider, sealed with a secret that is not in the
+ * database. See ../ai/keys.ts.
+ */
+export const aiKey = pgTable(
+  "ai_key",
+  {
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    provider: text("provider").$type<"anthropic" | "openai" | "typesafe">().notNull(),
+    sealed: text("sealed").notNull(),
+    last4: text("last4").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [primaryKey({ columns: [table.userId, table.provider] })],
 );
