@@ -161,6 +161,7 @@ export const outputSchema = z.object({
     .string()
     .min(1)
     .max(120)
+    // biome-ignore lint/suspicious/noControlCharactersInRegex: a NUL cannot be in a file name, so it is refused on purpose
     .regex(/^[^/\\:*?"<>|\u0000]+$/, 'A file name cannot contain / \\ : * ? " < > |'),
   format: z.enum(OUTPUT_FORMATS),
 });
