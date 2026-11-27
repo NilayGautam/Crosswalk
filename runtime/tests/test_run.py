@@ -6,6 +6,8 @@ import ast
 import datetime as dt
 import hashlib
 import json
+import subprocess
+import sys
 from pathlib import Path
 
 import fastexcel
@@ -182,7 +184,17 @@ def test_run_writes_a_new_folder_with_every_file(tmp_path: Path) -> None:
         "script.py",
     ]
     assert (out / "output.csv").read_text(encoding="utf-8") == EXPECTED_CSV
-    assert (out / "script.py").read_text(encoding="utf-8") == compile_plan(full_plan(), DATASETS)
+    # The saved script, run on its own from the folder as its header says, writes the same file.
+    again = subprocess.run(
+        [sys.executable, str(out / "script.py")],
+        cwd=folder,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    rerun = folder / again.stdout.strip()
+    assert rerun.parent != out
+    assert rerun.read_text(encoding="utf-8") == EXPECTED_CSV
 
     record = json.loads((out / "run.json").read_text(encoding="utf-8"))
     assert record["runtimeVersion"] == __version__

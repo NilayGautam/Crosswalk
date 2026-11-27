@@ -577,22 +577,76 @@ def test_a_run_writes_the_output_folder(folder: Path, monkeypatch, opened: list[
     assert (folder / "cases.csv").read_text(encoding="utf-8") == CASES_CSV
 
 
+FIRMS_CSV = "gvkey,name\n001004,Northwind Traders\n001004,Northwind East\n"
+FIRMS = {
+    "datasetId": "d2",
+    "key": "firms.csv",
+    "path": "firms.csv",
+    "sheet": None,
+    "format": "csv",
+    "name": "firms.csv",
+    "columns": [
+        {
+            "name": "gvkey",
+            "type": "text",
+            "nullRate": 0,
+            "distinctCount": 1,
+            "uniqueRate": 0.5,
+            "shape": "6 digits, some with leading zeros",
+        },
+        {
+            "name": "name",
+            "type": "text",
+            "nullRate": 0,
+            "distinctCount": 2,
+            "uniqueRate": 1,
+            "shape": "text, 14 to 17 characters",
+        },
+    ],
+}
+
+
 def test_a_failed_run_reports_plain_words_and_never_a_cell(
     folder: Path, monkeypatch, opened: list[str]
 ):
     link()
     (folder / "cases.csv").write_text(CASES_CSV, encoding="utf-8")
+    # Two firms share the key 001004, and the match is set to refuse a row with two partners.
+    (folder / "firms.csv").write_text(FIRMS_CSV, encoding="utf-8")
     plan = plan_keeping()
-    plan["output"]["columns"][0]["source"]["from"]["column"] = "missing"
-    command = {"type": "run", "runId": "run-9", "plan": plan, "datasets": [CASES]}
+    plan["matches"] = [
+        {
+            "id": "m1",
+            "status": "confirmed",
+            "createdBy": "user",
+            "number": 1,
+            "color": 0,
+            "left": {"datasetId": "d1", "column": "gvkey"},
+            "right": {"datasetId": "d2", "column": "gvkey"},
+            "kind": "exact",
+            "normalize": None,
+            "confirmWith": None,
+            "note": "",
+            "unmatched": "keep",
+            "multiple": "refuse",
+        }
+    ]
+    command = {"type": "run", "runId": "run-9", "plan": plan, "datasets": [CASES, FIRMS]}
     server = Server([stream(READY, ("command", json.dumps(command)), STOP)])
     result = run(monkeypatch, server)
     assert result.exit_code == 0, result.output
     final = server.reports[-1][1]
     assert final["state"] == "failed"
-    assert final["error"]
-    for value in ("A-1", "001004"):
-        assert all(value not in json.dumps(body) for _, body in server.reports)
+    assert final["error"] == (
+        "Match 1 found more than one partner in firms.csv for row 1 of cases.csv, "
+        "and it is set to refuse that."
+    )
+    sent = json.dumps([body for _, body in server.reports])
+    for value in ("A-1", "001004", "Northwind"):
+        assert value not in sent
+    # The files were read: the key that stopped the run is in the run's own log, on this machine.
+    [log] = (folder / "crosswalk_out").glob("*/log.txt")
+    assert "'001004' has 2 partners in firms.csv" in log.read_text(encoding="utf-8")
 
 
 def test_a_plan_with_many_problems_is_reported_within_the_servers_limits(

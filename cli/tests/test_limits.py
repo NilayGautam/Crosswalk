@@ -6,6 +6,18 @@ from crosswalk_cli import limits
 from crosswalk_cli.datasets import DatasetCard, NotRead
 from crosswalk_cli.profile import ColumnProfile
 
+# What the server takes, read from packages/contract/src/folder.ts and the body
+# limit in apps/api/src/app.ts, written here rather than taken from the code under test.
+SERVER_DATASETS = 500
+SERVER_NOT_READ = 5000
+SERVER_PATH = 1000
+SERVER_DETAIL = 500
+SERVER_BODY_BYTES = 16 * 1024 * 1024
+
+
+def sent_bytes(value: object) -> int:
+    return len(json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
+
 
 def card(key: str, column_name: str = "id") -> DatasetCard:
     column = ColumnProfile(column_name, "text", 0.0, 1, 1.0, "text, 2 characters")
@@ -13,9 +25,9 @@ def card(key: str, column_name: str = "id") -> DatasetCard:
 
 
 def test_cards_past_the_most_one_folder_sends_are_reported_as_not_read():
-    cards = [card(f"{number:03}.csv") for number in range(limits.MAX_DATASETS_PER_REQUEST + 2)]
+    cards = [card(f"{number:03}.csv") for number in range(SERVER_DATASETS + 2)]
     fitted = limits.fit(cards, [])
-    assert [item.key for item in fitted.cards] == [item.key for item in cards[:500]]
+    assert [item.key for item in fitted.cards] == [item.key for item in cards[:SERVER_DATASETS]]
     assert [(item.path, item.reason) for item in fitted.not_read] == [
         ("500.csv", "limits"),
         ("501.csv", "limits"),
@@ -42,22 +54,27 @@ def test_heavy_cards_stop_before_the_size_limit():
         for number in range(4)
     ]
     fitted = limits.fit(heavy, [])
-    size = sum(limits.card_bytes(item.to_json()) for item in fitted.cards)
-    assert size <= limits.MAX_CARD_BYTES
+    body = {
+        "datasets": [item.to_json() for item in fitted.cards],
+        "notRead": [item.to_json() for item in fitted.not_read],
+    }
+    assert sent_bytes(body) <= SERVER_BODY_BYTES
+    assert fitted.cards
     assert len(fitted.cards) + len(fitted.not_read) == 4
     assert fitted.not_read
     assert {item.reason for item in fitted.not_read} == {"limits"}
 
 
 def test_the_not_read_list_is_cut_to_what_the_server_takes():
-    many = [NotRead(f"{number:05}.txt", "format", "x") for number in range(limits.MAX_NOT_READ + 3)]
+    many = [NotRead(f"{number:05}.txt", "format", "x") for number in range(SERVER_NOT_READ + 3)]
     long = NotRead("deep/" * 300 + "file.txt", "format", "y" * 900)
     fitted = limits.fit([], [long, *many])
-    assert len(fitted.not_read) == limits.MAX_NOT_READ
+    assert len(fitted.not_read) == SERVER_NOT_READ
     assert fitted.dropped == 4
     first = fitted.not_read[0]
-    assert len(first.path) == limits.MAX_NOT_READ_PATH_LENGTH
+    assert len(first.path) == SERVER_PATH
+    assert first.path.startswith("deep/deep/")
     assert first.path.endswith("...")
-    assert len(first.detail) == limits.MAX_NOT_READ_DETAIL_LENGTH
-    body = json.dumps([item.to_json() for item in fitted.not_read])
-    assert len(body) <= limits.MAX_NOT_READ_BYTES
+    assert len(first.detail) == SERVER_DETAIL
+    assert first.detail.startswith("yyy")
+    assert sent_bytes([item.to_json() for item in fitted.not_read]) <= SERVER_BODY_BYTES
