@@ -105,11 +105,15 @@ export function mergeChatPlan(current: Plan, base: Plan, proposed: Plan): Plan {
 
   const changed =
     settingsChanged ||
-    numbered.length !== current.matches.length ||
-    numbered.some((match, index) => match !== current.matches[index]) ||
-    columns.length !== current.output.columns.length ||
-    rows.length !== current.output.rows.length;
+    !sameItems(numbered, current.matches) ||
+    !sameItems(columns, current.output.columns) ||
+    !sameItems(rows, current.output.rows);
   return changed ? { ...current, matches: numbered, output } : current;
+}
+
+/** Whether two lists hold the very same items in the same order. */
+function sameItems<T>(next: T[], now: T[]): boolean {
+  return next.length === now.length && next.every((item, index) => item === now[index]);
 }
 
 /** What a chat reply's stream can carry, as packages/contract/src/ai.ts describes it. */

@@ -125,6 +125,27 @@ describe("mergeChatPlan", () => {
     expect(merged.output.columns.map((item) => item.id)).toEqual(["b"]);
   });
 
+  it("shows a part the AI proposed in place of one it withdrew", () => {
+    const rule = (id: string, expression: string): Plan["output"]["rows"][number] => ({
+      id,
+      status: "proposed",
+      createdBy: "ai",
+      kind: "where",
+      expression,
+    });
+    const base = plan((p) => {
+      p.output.columns.push(column("x", "old"));
+      p.output.rows.push(rule("rx", "1 = 1"));
+    });
+    const proposed = plan((p) => {
+      p.output.columns.push(column("y", "new"));
+      p.output.rows.push(rule("ry", "2 = 2"));
+    });
+    const merged = mergeChatPlan(structuredClone(base), base, proposed);
+    expect(merged.output.columns.map((item) => item.id)).toEqual(["y"]);
+    expect(merged.output.rows.map((item) => item.id)).toEqual(["ry"]);
+  });
+
   it("answers the plan itself when the chat changed nothing", () => {
     const current = plan((p) => {
       p.output.columns.push(column("c1", "case_id", "confirmed"));
