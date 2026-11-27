@@ -30,7 +30,6 @@ const HEADINGS: Record<RunRecord["state"], (run: RunRecord) => string> = {
  */
 export function RunView({ flow, run }: { flow: RunFlow; run: RunRecord }) {
   const { datasets } = useWorkspace();
-  const plan = usePlan((state) => state.plan);
   const stale = useStale(flow);
   const heading = useRef<HTMLHeadingElement>(null);
   const title = HEADINGS[run.state](run);
@@ -78,7 +77,7 @@ export function RunView({ flow, run }: { flow: RunFlow; run: RunRecord }) {
               Nothing is written yet. Written now, the file would hold:
             </p>
           )}
-          <Figures result={run.result} plan={flow.estimated ?? plan} datasets={datasets} />
+          <Figures result={run.result} plan={run.plan} datasets={datasets} />
           <p className="mt-5 text-sm">
             This run has no AI steps, so no data leaves your computer. The file is written in your
             folder by the crosswalk command.
@@ -94,20 +93,25 @@ export function RunView({ flow, run }: { flow: RunFlow; run: RunRecord }) {
           <p className="mt-2 text-xs text-mute">
             The same folder holds the script that made it and a record of the run.
           </p>
-          <Figures result={run.result} plan={plan} datasets={datasets} />
+          <Figures result={run.result} plan={run.plan} datasets={datasets} />
         </>
       )}
       {run.state === "failed" && (
         <div className="mt-4 flex flex-col gap-2">
           <Problem>{run.error ?? "It stopped without saying why."}</Problem>
-          {run.result !== null && <Figures result={run.result} plan={plan} datasets={datasets} />}
+          {run.result !== null && (
+            <Figures result={run.result} plan={run.plan} datasets={datasets} />
+          )}
         </div>
       )}
     </section>
   );
 }
 
-/** The counts of an estimate or a run: the file's size, each match, and each row rule. */
+/**
+ * The counts of an estimate or a run: the file's size, each match, and each
+ * row rule, named from the plan the run was made from.
+ */
 function Figures({
   result,
   plan,

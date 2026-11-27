@@ -23,6 +23,7 @@ describe("isGoing", () => {
       step: "",
       result: null,
       error: null,
+      plan: emptyPlan(),
       createdAt: "",
       updatedAt: "",
     });
@@ -43,6 +44,7 @@ describe("withLatest", () => {
     step: "",
     result: null,
     error: null,
+    plan: emptyPlan(),
     createdAt,
     updatedAt: createdAt,
   });

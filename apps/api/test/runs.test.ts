@@ -182,9 +182,10 @@ describe("reports", () => {
     const { browser, projectId, send, sessionId, commands, datasets } = await connected();
     const canvas = new EventReader(await browser.fetch(`/api/projects/${projectId}/events`));
     await canvas.until("ready");
+    const plan = completePlan(datasets[0]?.id ?? "");
     const started = await browser.json(`/api/projects/${projectId}/runs`, "POST", {
       kind: "run",
-      plan: completePlan(datasets[0]?.id ?? ""),
+      plan,
     });
     const { run } = (await started.json()) as { run: RunRecord };
     await canvas.until("runs");
@@ -202,10 +203,12 @@ describe("reports", () => {
     expect((await report(send, sessionId, "nonsense")).status).toBe(400);
     expect((await report(send, sessionId, body)).status).toBe(200);
     await canvas.until("runs");
+    // The plan the run was made from comes with it, so its figures are named from that plan.
     expect(await latest(browser, projectId)).toMatchObject({
       id: run.id,
       state: "succeeded",
       result,
+      plan,
     });
     await canvas.cancel();
     await commands.cancel();

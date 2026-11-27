@@ -279,4 +279,36 @@ test.describe("running the plan", () => {
     await expect(button(page, "Run")).toHaveCount(0);
     await other.close();
   });
+
+  test("the figures of a run name the parts of the plan that ran", async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const folder = await connectedFolder(page);
+    running = folder.running;
+    await savePlan(page, folder.projectId, panelPlan(folder.cases, folder.firms));
+    await button(page, "Run").click();
+    await button(page, "Write the file").click();
+    await expect(
+      outputArea(page).getByRole("heading", { name: "The file is written" }),
+    ).toBeVisible();
+
+    // The plan changes after the run: the match is numbered again and the rule rewritten.
+    const changed = panelPlan(folder.cases, folder.firms);
+    changed.matches[0] = { ...(changed.matches[0] as Match), number: 7, color: 6 };
+    changed.output.rows[0] = {
+      id: "r1",
+      status: "confirmed",
+      createdBy: "user",
+      kind: "where",
+      expression: "[cases.csv].[filed_year] >= 2021",
+    };
+    await savePlan(page, folder.projectId, changed);
+    await expect(page.getByRole("button", { name: /^Match 7/ })).toBeVisible();
+
+    // The figures still sit under the match and the rule that made them.
+    await expect(figure(page, "Match 1", "Matched")).toHaveText("3 rows");
+    await expect(outputArea(page).getByLabel("Match 7", { exact: true })).toHaveCount(0);
+    await expect(
+      outputArea(page).getByRole("list", { name: "Rows kept by each rule" }),
+    ).toContainText("Keep rows where [cases.csv].[filed_year] >= 2020");
+  });
 });

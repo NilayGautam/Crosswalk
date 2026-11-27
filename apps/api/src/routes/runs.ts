@@ -37,6 +37,7 @@ function toRecord(row: typeof run.$inferSelect, now = Date.now()): RunRecord {
     error: stale
       ? "The folder's command stopped answering. Start crosswalk in the folder and try again."
       : (row.error ?? null),
+    plan: row.plan,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
   };

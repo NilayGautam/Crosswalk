@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { type ColumnProfile, datasetCardSchema, MAX_DATASETS_PER_REQUEST } from "./index";
-import { planSchema } from "./plan";
+import { type Plan, planSchema } from "./plan";
 
 /**
  * The link between a running `crosswalk` command and the server.
@@ -189,6 +189,8 @@ export interface RunRecord {
   step: string;
   result: RunResult | null;
   error: string | null;
+  /** The plan as it was when the run was asked for, which its result describes. */
+  plan: Plan;
   createdAt: string;
   updatedAt: string;
 }
