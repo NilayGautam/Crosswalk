@@ -5,6 +5,7 @@ import {
   type ChatDone,
   type ChatTurn,
 } from "@crosswalk/contract/ai";
+import { reroute } from "./plan-edit";
 
 /** One message of the conversation as the chat panel shows it. */
 export interface ChatEntry {
@@ -75,8 +76,9 @@ const SETTINGS = ["mainDatasetId", "rowUnit"] as const;
  * chat started. The file's name and format never come from the chat: only
  * its proposal does, and only while the person has not accepted or rejected
  * the one there was when the chat started. A new match whose number was
- * taken in the meantime gets the next free one. Answers `current` itself
- * when nothing changes.
+ * taken in the meantime gets the next free one. Every column brought from a
+ * dataset is then pointed at the match it now comes through. Answers
+ * `current` itself when nothing changes.
  */
 export function mergeChatPlan(current: Plan, base: Plan, proposed: Plan): Plan {
   const matches = mergeParts(current.matches, base.matches, proposed.matches);
@@ -120,7 +122,8 @@ export function mergeChatPlan(current: Plan, base: Plan, proposed: Plan): Plan {
     !sameItems(numbered, current.matches) ||
     !sameItems(columns, current.output.columns) ||
     !sameItems(rows, current.output.rows);
-  return changed ? { ...current, matches: numbered, output } : current;
+  // Matches added or withdrawn change the route a column is brought across, as on the canvas.
+  return changed ? reroute({ ...current, matches: numbered, output }) : current;
 }
 
 /** Whether two lists hold the very same items in the same order. */

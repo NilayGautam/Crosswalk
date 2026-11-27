@@ -58,7 +58,7 @@ export function routeTo(plan: Plan, datasetId: string): string | null {
 }
 
 /** Points every column brought from a dataset at the match it now comes through. */
-function reroute(plan: Plan): Plan {
+export function reroute(plan: Plan): Plan {
   let changed = false;
   const columns = plan.output.columns.map((column) => {
     if (column.source.kind !== "column") {

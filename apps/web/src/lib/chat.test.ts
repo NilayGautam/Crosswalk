@@ -173,6 +173,40 @@ describe("mergeChatPlan", () => {
     expect(merged.output.rows.map((item) => item.id)).toEqual(["ry"]);
   });
 
+  it("points a column at the match that is left when the AI withdraws the one it came through", () => {
+    const brought = (viaMatch: string | null): OutputColumn => ({
+      id: "c1",
+      status: "confirmed",
+      createdBy: "user",
+      name: "firm name",
+      source: { kind: "column", from: { datasetId: "firms-old", column: "name" }, viaMatch },
+    });
+    const replacement = { ...match("new", 2), right: { datasetId: "firms-old", column: "id" } };
+    const base = plan((p) => {
+      p.output.mainDatasetId = "cases";
+      p.matches.push(match("old", 1));
+      p.output.columns.push(brought("old"));
+    });
+    // The AI withdrew its first match and proposed another way to the same dataset.
+    const proposed = plan((p) => {
+      p.output.mainDatasetId = "cases";
+      p.matches.push(replacement);
+      p.output.columns.push(brought("old"));
+    });
+    const merged = mergeChatPlan(structuredClone(base), base, proposed);
+    expect(merged.matches.map((item) => item.id)).toEqual(["new"]);
+    expect(merged.output.columns[0]?.source).toMatchObject({ viaMatch: "new" });
+
+    // With no way left to the dataset, the column comes through no match, and planProblems says so.
+    const alone = plan((p) => {
+      p.output.mainDatasetId = "cases";
+      p.output.columns.push(brought("old"));
+    });
+    const dropped = mergeChatPlan(structuredClone(base), base, alone);
+    expect(dropped.matches).toEqual([]);
+    expect(dropped.output.columns[0]?.source).toMatchObject({ viaMatch: null });
+  });
+
   it("answers the plan itself when the chat changed nothing", () => {
     const current = plan((p) => {
       p.output.columns.push(column("c1", "case_id", "confirmed"));
