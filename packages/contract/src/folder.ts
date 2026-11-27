@@ -17,7 +17,10 @@ import { planSchema } from "./plan";
  *    page, or the canvas when nothing needs approving.
  * 4. It holds `GET /api/folder-sessions/:id/commands` open as a server-sent
  *    event stream for as long as it runs. While it is open, the canvas of the
- *    folder's project shows the folder as connected.
+ *    folder's project shows the folder as connected. The stream starts with a
+ *    `ready` event, sends a `ping` event when it has been quiet for a while,
+ *    and carries each command as a `command` event whose data is the command
+ *    as JSON.
  * 5. The server sends commands on that stream. The command answers each one
  *    with `POST /api/folder-sessions/:id/reports`.
  *
@@ -26,7 +29,20 @@ import { planSchema } from "./plan";
  * keeps its project.
  */
 
-export const NOT_READ_REASONS = ["format", "link", "unreadable", "header", "limits"] as const;
+/**
+ * Why something in the folder was not read: a file type Crosswalk does not
+ * read, a file or folder that is a link, a hidden or tool folder, a file that
+ * could not be opened, a table whose first row looks like data, or a table
+ * outside what the server accepts.
+ */
+export const NOT_READ_REASONS = [
+  "format",
+  "link",
+  "folder",
+  "unreadable",
+  "header",
+  "limits",
+] as const;
 
 export const notReadSchema = z.object({
   /** Path relative to the folder, with " / sheet" for a single workbook sheet. */
@@ -48,7 +64,7 @@ export type OpenSessionBody = z.infer<typeof openSessionBodySchema>;
 
 export interface OpenSessionResponse {
   sessionId: string;
-  /** Where the browser should open: the approval page, or the canvas. */
+  /** The full address the browser should open: the approval page, or the canvas. */
   url: string;
   /** True when every dataset is already on the folder's project, unchanged. */
   upToDate: boolean;
@@ -74,6 +90,13 @@ export const approveSessionBodySchema = z.object({
   /** Dataset keys to mark confidential. Their cards are added like any other. */
   confidentialKeys: z.array(z.string().max(1000)).max(MAX_DATASETS_PER_REQUEST),
 });
+
+/** Whether a project's folder has its command running, for the canvas. */
+export interface ProjectFolder {
+  connected: boolean;
+  /** The connected folder, or else the folder last linked to the project. */
+  folderName: string | null;
+}
 
 /** Where a dataset's file is, so the command can find it for a run. */
 export interface RunDataset {

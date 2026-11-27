@@ -21,7 +21,7 @@ function invalidReason(error: unknown): string {
   if (error instanceof ApiError && error.status === 0) {
     return error.message;
   }
-  return "That code is not waiting to be confirmed. It may be mistyped, already used, or more than ten minutes old. Run crosswalk login again to get a new one.";
+  return "That code is not waiting to be confirmed. It may be mistyped, already used, or more than ten minutes old. Run crosswalk again to get a new one.";
 }
 
 function DeviceFlow() {
@@ -95,8 +95,8 @@ function DeviceFlow() {
         {step.name === "enter" && (
           <form onSubmit={submitCode} className="flex flex-col gap-4">
             <p className="text-mute">
-              Run <code className="font-mono text-ink">crosswalk login</code> in a terminal. It
-              shows a code. Type that code here.
+              Run <code className="font-mono text-ink">crosswalk</code> in a terminal. When the
+              computer is not linked yet, it shows a code. Type that code here.
             </p>
             <Field
               id="user-code"
@@ -132,9 +132,8 @@ function DeviceFlow() {
               {formatUserCode(step.code)}
             </p>
             <p className="text-mute">
-              Link it only if you just ran{" "}
-              <code className="font-mono text-ink">crosswalk login</code> yourself and the code
-              matches. A linked computer can add datasets to your projects
+              Link it only if you just ran <code className="font-mono text-ink">crosswalk</code>{" "}
+              yourself and the code matches. A linked computer can add datasets to your projects
               {account !== null && (
                 <>
                   {" "}
@@ -172,8 +171,8 @@ function DeviceFlow() {
           <div className="flex flex-col gap-4" role="status">
             <p className="text-lg font-semibold">The computer is linked.</p>
             <p className="text-mute">
-              Go back to the terminal. Then open the folder that holds your datasets and run{" "}
-              <code className="font-mono text-ink">crosswalk</code>.
+              The terminal carries on by itself and opens the next page in a moment. You can close
+              this one.
             </p>
             <p>
               <Link href="/" className="link font-medium">

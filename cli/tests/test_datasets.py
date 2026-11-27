@@ -6,7 +6,7 @@ import xlwt
 
 from conftest import HEADERS, ROWS, sample_frame
 from crosswalk_cli import datasets, store
-from crosswalk_cli.datasets import Unreadable, find_files, read_cards, scan
+from crosswalk_cli.datasets import NotRead, find_files, read_cards, scan
 
 
 def cards_in(folder: Path):
@@ -14,7 +14,7 @@ def cards_in(folder: Path):
     result = []
     for _, outcome in scan(folder, found.files):
         for card in outcome:
-            assert not isinstance(card, Unreadable), card
+            assert not isinstance(card, NotRead), card
             result.append(card)
     return result
 
@@ -113,12 +113,13 @@ def test_find_files_skips_what_is_not_a_dataset(tmp_path: Path):
         "keep.csv",
         "nested/inner.CSV",
     ]
-    # Every folder that was not entered is named, so nothing is left out quietly.
-    assert found.skipped_folders == [
-        ".git",
-        "crosswalk_out",
-        "nested/__pycache__",
-        "node_modules",
+    # Every folder and file that was not read is named, so nothing is left out quietly.
+    assert [(item.path, item.reason) for item in found.not_read] == [
+        (".git", "folder"),
+        ("crosswalk_out", "folder"),
+        ("nested/__pycache__", "folder"),
+        ("node_modules", "folder"),
+        ("notes.txt", "format"),
     ]
 
 
@@ -132,18 +133,18 @@ def test_folders_named_env_and_venv_are_read(tmp_path: Path):
         "env/rain.csv",
         "venv/rain.csv",
     ]
-    assert found.skipped_folders == []
+    assert found.not_read == []
 
 
-def test_the_folder_holding_the_project_link_is_not_reported(tmp_path: Path):
-    store.save_link(tmp_path, store.Link("http://crosswalk.test", "p1", "Cases"))
+def test_the_folder_holding_the_folder_key_is_not_reported(tmp_path: Path):
+    store.folder_key(tmp_path)
     (tmp_path / "keep.csv").write_text("a\n1\n", encoding="utf-8")
     found = find_files(tmp_path)
     assert [file.name for file in found.files] == ["keep.csv"]
-    assert found.skipped_folders == []
+    assert found.not_read == []
 
 
-def test_linked_folders_are_counted_and_only_entered_when_asked(tmp_path: Path):
+def test_linked_folders_are_named_and_only_entered_when_asked(tmp_path: Path):
     outside = tmp_path / "outside"
     outside.mkdir()
     (outside / "far.csv").write_text("a\n1\n", encoding="utf-8")
@@ -153,14 +154,14 @@ def test_linked_folders_are_counted_and_only_entered_when_asked(tmp_path: Path):
 
     found = find_files(inside)
     assert found.files == []
-    assert found.linked_folders == 1
+    assert [(item.path, item.reason) for item in found.not_read] == [("linked", "link")]
 
     followed = find_files(inside, follow_links=True)
     assert [file.name for file in followed.files] == ["far.csv"]
-    assert followed.linked_folders == 0
+    assert followed.not_read == []
 
 
-def test_linked_files_are_counted_and_only_read_when_asked(tmp_path: Path):
+def test_linked_files_are_named_and_only_read_when_asked(tmp_path: Path):
     outside = tmp_path / "outside"
     outside.mkdir()
     (outside / "far.csv").write_text("a\n1\n", encoding="utf-8")
@@ -173,11 +174,15 @@ def test_linked_files_are_counted_and_only_read_when_asked(tmp_path: Path):
 
     found = find_files(inside)
     assert [file.name for file in found.files] == ["near.csv"]
-    assert found.linked_files == 1
+    # A link to a file Crosswalk does not read is named for its type, not for being a link.
+    assert [(item.path, item.reason) for item in found.not_read] == [
+        ("linked.csv", "link"),
+        ("notes.txt", "format"),
+    ]
 
     followed = find_files(inside, follow_links=True)
     assert [file.name for file in followed.files] == ["linked.csv", "near.csv"]
-    assert followed.linked_files == 0
+    assert [item.path for item in followed.not_read] == ["notes.txt"]
 
 
 def test_an_unreadable_file_is_reported_and_the_rest_still_read(tmp_path: Path):
@@ -185,9 +190,13 @@ def test_an_unreadable_file_is_reported_and_the_rest_still_read(tmp_path: Path):
     (tmp_path / "broken.parquet").write_text("this is not parquet", encoding="utf-8")
     outcomes = dict(scan(tmp_path, find_files(tmp_path).files))
     [broken] = outcomes[tmp_path / "broken.parquet"]
-    assert isinstance(broken, Unreadable)
+    assert isinstance(broken, NotRead)
     assert broken.path == "broken.parquet"
-    assert broken.reason
+    assert broken.reason == "unreadable"
+    assert broken.detail == "It could not be opened as a Parquet file."
+    # What the reader said stays on this machine.
+    assert broken.local
+    assert "local" not in broken.to_json()
     assert len(outcomes[tmp_path / "good.csv"]) == 1
 
 

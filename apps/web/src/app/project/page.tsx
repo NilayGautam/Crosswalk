@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useState } from "react";
 import { Canvas } from "@/components/canvas";
+import { FolderStatus } from "@/components/folder-status";
 import { LinkSteps } from "@/components/link-steps";
 import { Page, TopBar } from "@/components/top-bar";
 import { Button, Problem } from "@/components/ui";
@@ -81,7 +82,12 @@ function ProjectCanvas() {
             </>
           )
         }
-        status={<LiveStatus live={live} />}
+        status={
+          <>
+            <FolderStatus projectId={projectId} />
+            <LiveStatus live={live} />
+          </>
+        }
       />
       <main className="relative min-h-0 flex-1">
         {state.status === "ready" && (

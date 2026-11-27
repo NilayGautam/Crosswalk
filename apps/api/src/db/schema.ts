@@ -1,4 +1,5 @@
-import type { ColumnProfile, DatasetFormat } from "@crosswalk/contract";
+import type { ColumnProfile, DatasetCard, DatasetFormat } from "@crosswalk/contract";
+import type { NotRead } from "@crosswalk/contract/folder";
 import {
   boolean,
   doublePrecision,
@@ -127,6 +128,8 @@ export const dataset = pgTable(
     y: doublePrecision("y").notNull(),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+    /** None of its values is ever sent to an AI provider. Chosen on the approval page. */
+    confidential: boolean("confidential").notNull().default(false),
   },
   (table) => [uniqueIndex("dataset_project_key_idx").on(table.projectId, table.key)],
 );
@@ -148,4 +151,41 @@ export const aiKey = pgTable(
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [primaryKey({ columns: [table.userId, table.provider] })],
+);
+
+/** A folder the `crosswalk` command has run in, known by the key it keeps inside the folder. */
+export const folder = pgTable(
+  "folder",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    folderKey: text("folder_key").notNull(),
+    name: text("name").notNull(),
+    /** The project its datasets were last sent to. */
+    projectId: text("project_id").references(() => project.id, { onDelete: "set null" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex("folder_user_key_idx").on(table.userId, table.folderKey),
+    index("folder_project_id_idx").on(table.projectId),
+  ],
+);
+
+/** One start of the command: the scan it sent, held until the user approves it. */
+export const folderSession = pgTable(
+  "folder_session",
+  {
+    id: text("id").primaryKey(),
+    folderId: text("folder_id")
+      .notNull()
+      .references(() => folder.id, { onDelete: "cascade" }),
+    datasets: jsonb("datasets").$type<DatasetCard[]>().notNull(),
+    notRead: jsonb("not_read").$type<NotRead[]>().notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    approvedAt: timestamp("approved_at", { withTimezone: true }),
+  },
+  (table) => [index("folder_session_folder_id_idx").on(table.folderId)],
 );

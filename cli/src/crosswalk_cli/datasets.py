@@ -4,14 +4,14 @@ from __future__ import annotations
 
 import os
 from collections.abc import Iterator
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 
 import polars as pl
 
 from crosswalk_cli.headers import HeaderLooksLikeData, check_header
 from crosswalk_cli.profile import ColumnProfile, profile_frame
-from crosswalk_cli.store import LINK_FOLDER
+from crosswalk_cli.store import STATE_FOLDER
 
 # Profiles are computed from at most this many rows, so huge files stay fast.
 # The row count is always the real one.
@@ -27,6 +27,23 @@ FORMATS = {
     ".parquet": "parquet",
     ".dta": "dta",
 }
+
+FORMAT_NAMES = {
+    "csv": "CSV",
+    "tsv": "TSV",
+    "xlsx": "Excel",
+    "xls": "Excel",
+    "parquet": "Parquet",
+    "dta": "Stata",
+}
+
+# Why something was not read, as packages/contract/src/folder.ts names it.
+FORMAT = "format"
+LINK = "link"
+FOLDER = "folder"
+UNREADABLE = "unreadable"
+HEADER = "header"
+LIMITS = "limits"
 
 # Tool folders, which never hold a researcher's datasets.
 SKIPPED_FOLDERS = {
@@ -48,6 +65,11 @@ class DatasetCard:
     profiled_rows: int
     columns: list[ColumnProfile]
 
+    @property
+    def label(self) -> str:
+        """The path, plus the sheet for a workbook."""
+        return self.path if self.sheet is None else f"{self.path} / {self.sheet}"
+
     def to_json(self) -> dict[str, object]:
         return {
             "key": self.key,
@@ -62,73 +84,94 @@ class DatasetCard:
 
 
 @dataclass(frozen=True)
-class Unreadable:
+class NotRead:
+    """Something in the folder that was not read, and why.
+
+    `detail` is sent to the server and shown on the approval page, so it is
+    written here and never quotes the file. `local` adds what only this
+    machine may see, such as the error a reader raised.
+    """
+
     path: str
     reason: str
+    detail: str
+    local: str | None = None
 
-
-@dataclass
-class ScanResult:
-    cards: list[DatasetCard] = field(default_factory=list)
-    unreadable: list[Unreadable] = field(default_factory=list)
-    skipped_folders: list[str] = field(default_factory=list)
-    linked_folders: int = 0
-    linked_files: int = 0
+    def to_json(self) -> dict[str, object]:
+        return {"path": self.path, "reason": self.reason, "detail": self.detail}
 
 
 @dataclass(frozen=True)
 class FoundFiles:
     files: list[Path]
-    # Hidden and tool folders that were not entered, relative to the root.
-    skipped_folders: list[str]
-    linked_folders: int
-    linked_files: int
+    # Folders, links, and other files that were left out, in a stable order.
+    not_read: list[NotRead]
 
 
 def find_files(root: Path, *, follow_links: bool = False) -> FoundFiles:
     """Every dataset file under the folder, in a stable order.
 
-    Hidden folders, tool folders, and Office lock files are left out. Folders
-    and files that are links are only read when asked. Everything left out
-    for being a folder or a link is reported, except the folder that holds
-    this folder's own link to a project.
+    Hidden files and Office lock files are passed over. Hidden folders, tool
+    folders, files of other types, and, unless asked, folders and files that
+    are links are left out and reported, except the folder that holds this
+    folder's own key.
     """
     files: list[Path] = []
-    skipped: list[str] = []
-    linked_folders = 0
-    linked_files = 0
+    not_read: list[NotRead] = []
     for current, folders, names in os.walk(root, followlinks=follow_links):
         here = Path(current)
         kept = []
         for folder in sorted(folders):
-            if here == root and folder == LINK_FOLDER:
+            if here == root and folder == STATE_FOLDER:
                 continue
+            relative = (here / folder).relative_to(root).as_posix()
             if folder.startswith(".") or folder in SKIPPED_FOLDERS:
-                skipped.append((here / folder).relative_to(root).as_posix())
+                detail = "Hidden folders and tool folders are never read."
+                not_read.append(NotRead(relative, FOLDER, detail))
                 continue
             if not follow_links and (here / folder).is_symlink():
-                linked_folders += 1
+                not_read.append(NotRead(relative, LINK, _link_detail("folder")))
                 continue
             kept.append(folder)
         folders[:] = kept
         for name in sorted(names):
-            if name.startswith((".", "~$")) or Path(name).suffix.lower() not in FORMATS:
+            if name.startswith((".", "~$")):
+                continue
+            relative = (here / name).relative_to(root).as_posix()
+            suffix = Path(name).suffix.lower()
+            if suffix not in FORMATS:
+                not_read.append(NotRead(relative, FORMAT, _format_detail(suffix)))
                 continue
             if not follow_links and (here / name).is_symlink():
-                linked_files += 1
+                not_read.append(NotRead(relative, LINK, _link_detail("file")))
                 continue
             files.append(here / name)
-    return FoundFiles(sorted(files), sorted(skipped), linked_folders, linked_files)
+    return FoundFiles(sorted(files), sorted(not_read, key=lambda item: item.path))
 
 
-def scan(root: Path, files: list[Path]) -> Iterator[tuple[Path, list[DatasetCard | Unreadable]]]:
+def _link_detail(kind: str) -> str:
+    return (
+        f"It is a link to a {kind}, and links are read only when crosswalk "
+        "is started with --follow-links."
+    )
+
+
+def _format_detail(suffix: str) -> str:
+    if not suffix:
+        return "Crosswalk does not read files without an extension."
+    return f"Crosswalk does not read {suffix} files."
+
+
+def scan(root: Path, files: list[Path]) -> Iterator[tuple[Path, list[DatasetCard | NotRead]]]:
     """Read each file in turn. A file that cannot be read is reported, not fatal."""
     for file in files:
         relative = file.relative_to(root).as_posix()
         try:
             yield file, read_cards(file, relative)
         except Exception as error:
-            yield file, [Unreadable(relative, _reason(error))]
+            kind = FORMAT_NAMES[FORMATS[file.suffix.lower()]]
+            detail = f"It could not be opened as a {kind} file."
+            yield file, [NotRead(relative, UNREADABLE, detail, _reason(error))]
 
 
 def _reason(error: Exception) -> str:
@@ -139,7 +182,12 @@ def _reason(error: Exception) -> str:
     return text if len(text) <= 160 else f"{text[:157]}..."
 
 
-def read_cards(file: Path, relative: str) -> list[DatasetCard | Unreadable]:
+def _held(path: str, held: HeaderLooksLikeData) -> NotRead:
+    shown = ", ".join(held.suspects[:3]) + (", ..." if len(held.suspects) > 3 else "")
+    return NotRead(path, HEADER, str(held), f"These names look like values: {shown}.")
+
+
+def read_cards(file: Path, relative: str) -> list[DatasetCard | NotRead]:
     """One card per table: one for a flat file, one per sheet for a workbook.
 
     A table whose first row looks like data is held back in its card's place.
@@ -152,7 +200,7 @@ def read_cards(file: Path, relative: str) -> list[DatasetCard | Unreadable]:
         try:
             check_header(frame)
         except HeaderLooksLikeData as held:
-            return [Unreadable(relative, str(held))]
+            return [_held(relative, held)]
     elif kind == "parquet":
         frame, rows = _read_parquet(file)
     else:
@@ -217,7 +265,7 @@ def _read_stata(file: Path) -> tuple[pl.DataFrame, int]:
     return pl.from_pandas(frame), int(rows)
 
 
-def _read_workbook(file: Path, relative: str, kind: str) -> list[DatasetCard | Unreadable]:
+def _read_workbook(file: Path, relative: str, kind: str) -> list[DatasetCard | NotRead]:
     import fastexcel
 
     reader = fastexcel.read_excel(file)
@@ -230,13 +278,12 @@ def _read_workbook(file: Path, relative: str, kind: str) -> list[DatasetCard | U
     file_name = Path(relative).name
     # A workbook with one table is known by its file name alone.
     single = len(tables) == 1
-    outcomes: list[DatasetCard | Unreadable] = []
+    outcomes: list[DatasetCard | NotRead] = []
     for sheet_name, frame, rows in tables:
         try:
-            check_header(frame, None if single else sheet_name)
+            check_header(frame)
         except HeaderLooksLikeData as held:
-            label = relative if single else f"{relative} / {sheet_name}"
-            outcomes.append(Unreadable(label, str(held)))
+            outcomes.append(_held(relative if single else f"{relative} / {sheet_name}", held))
             continue
         outcomes.append(
             _card(

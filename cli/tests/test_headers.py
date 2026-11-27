@@ -1,11 +1,12 @@
 """A first row of data must never be sent as column names."""
 
+import json
 from pathlib import Path
 
 import polars as pl
 import pytest
 
-from crosswalk_cli.datasets import Unreadable, find_files, scan
+from crosswalk_cli.datasets import NotRead, find_files, scan
 from crosswalk_cli.headers import HeaderLooksLikeData, check_header
 
 
@@ -26,9 +27,12 @@ def test_a_csv_with_no_header_row_is_held_back(tmp_path: Path):
         encoding="utf-8",
     )
     held = outcome(tmp_path, "firms.csv")
-    assert isinstance(held, Unreadable)
-    assert "looks like data rather than column names" in held.reason
-    assert "001001" in held.reason
+    assert isinstance(held, NotRead)
+    assert held.reason == "header"
+    assert "looks like data rather than column names" in held.detail
+    # The detail is sent to the server, so it never quotes the row. Only this machine sees it.
+    assert "001001" not in json.dumps(held.to_json())
+    assert held.local == "These names look like values: 001001, 2019."
 
 
 def test_a_real_header_is_not_held_back(tmp_path: Path):
@@ -37,27 +41,28 @@ def test_a_real_header_is_not_held_back(tmp_path: Path):
         encoding="utf-8",
     )
     cards = outcome(tmp_path, "firms.csv")
-    assert not isinstance(cards, Unreadable)
+    assert not isinstance(cards, NotRead)
 
 
 def test_years_as_column_names_in_a_wide_panel_are_kept(tmp_path: Path):
     (tmp_path / "panel.csv").write_text(
         "firm_id,2010,2011,2012\nA1,3,12,0\nB2,7,1,4\nC3,0,0,25\n", encoding="utf-8"
     )
-    assert not isinstance(outcome(tmp_path, "panel.csv"), Unreadable)
+    assert not isinstance(outcome(tmp_path, "panel.csv"), NotRead)
 
 
 def test_dates_over_dates_are_held_back(tmp_path: Path):
     (tmp_path / "events.csv").write_text(
         "2020-01-05,filed\n2020-02-09,closed\n2021-03-01,filed\n", encoding="utf-8"
     )
-    assert isinstance(outcome(tmp_path, "events.csv"), Unreadable)
+    assert isinstance(outcome(tmp_path, "events.csv"), NotRead)
 
 
 def test_a_decimal_name_is_never_a_header():
     frame = pl.DataFrame({"12.5": ["a", "b"], "name": ["x", "y"]})
-    with pytest.raises(HeaderLooksLikeData, match=r"12\.5"):
+    with pytest.raises(HeaderLooksLikeData) as held:
         check_header(frame)
+    assert held.value.suspects == ["12.5"]
 
 
 def test_a_workbook_sheet_with_no_header_row_is_held_back(tmp_path: Path):
@@ -66,8 +71,8 @@ def test_a_workbook_sheet_with_no_header_row_is_held_back(tmp_path: Path):
     # Written without a header, so the first data row becomes the names.
     frame.write_excel(path, include_header=False)
     held = outcome(tmp_path, "book.xlsx")
-    assert isinstance(held, Unreadable)
-    assert "first row" in held.reason
+    assert isinstance(held, NotRead)
+    assert held.reason == "header"
 
 
 def test_only_the_headerless_sheet_of_a_workbook_is_held_back(tmp_path: Path):
@@ -84,16 +89,16 @@ def test_only_the_headerless_sheet_of_a_workbook_is_held_back(tmp_path: Path):
         for index, row in enumerate([["001001", "2019"], ["001002", "2020"], ["020003", "2021"]]):
             codes.write_row(index, 0, row)
     card, held = outcomes(tmp_path, "book.xlsx")
-    assert not isinstance(card, Unreadable)
+    assert not isinstance(card, NotRead)
     assert card.sheet == "Data"
     assert [column.name for column in card.columns] == ["firm_id", "firm_name"]
-    assert isinstance(held, Unreadable)
+    assert isinstance(held, NotRead)
     assert held.path == "book.xlsx / Codes"
-    assert "sheet Codes" in held.reason
+    assert held.reason == "header"
 
 
 def test_the_other_files_are_still_read(tmp_path: Path):
     (tmp_path / "bad.csv").write_text("1,2\n3,4\n5,6\n", encoding="utf-8")
     (tmp_path / "good.csv").write_text("a,b\n1,2\n", encoding="utf-8")
-    assert isinstance(outcome(tmp_path, "bad.csv"), Unreadable)
-    assert not isinstance(outcome(tmp_path, "good.csv"), Unreadable)
+    assert isinstance(outcome(tmp_path, "bad.csv"), NotRead)
+    assert not isinstance(outcome(tmp_path, "good.csv"), NotRead)
