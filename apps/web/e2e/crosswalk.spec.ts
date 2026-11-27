@@ -385,6 +385,45 @@ test.describe("the command line tool and the canvas", () => {
     await running.stop();
   });
 
+  test("a send tried again after the new project was made keeps what was confidential", async ({
+    page,
+  }) => {
+    await signUp(page);
+    const terminal = new Terminal(SERVER_URL);
+    terminal.write("firms.csv", FIRMS);
+    terminal.write("cases.tsv", CASES);
+    const running = await startAndLink(page, terminal);
+    await openApproval(page, running);
+    await page.getByLabel("Name of the new project").fill("Supplier panel");
+    await page.getByRole("checkbox", { name: "Confidential: cases.tsv" }).check();
+
+    // The project is made, and then the connection drops before the datasets are sent.
+    let refused = 0;
+    await page.route("**/api/folder-sessions/*/approve", async (route) => {
+      if (refused === 0) {
+        refused += 1;
+        await route.abort("connectionreset");
+        return;
+      }
+      await route.continue();
+    });
+    await page.getByRole("button", { name: "Send" }).click();
+    await expect(problem(page)).toBeVisible();
+    await expect(page.getByRole("radio", { name: /^Supplier panel/ })).toBeChecked();
+    await expect(page.getByRole("checkbox", { name: "Confidential: cases.tsv" })).toBeChecked();
+    await expect(page.getByRole("checkbox", { name: "Confidential: firms.csv" })).not.toBeChecked();
+
+    await page.getByRole("button", { name: "Send" }).click();
+    await expect(page.getByRole("heading", { name: "Supplier panel", level: 1 })).toBeVisible();
+    const projectId = new URL(page.url()).searchParams.get("id") ?? "";
+    const stored = await storedDatasets(page, projectId);
+    expect(stored.map((dataset) => [dataset.key, dataset.confidential])).toEqual([
+      ["cases.tsv", true],
+      ["firms.csv", false],
+    ]);
+    await running.stop();
+  });
+
   test("a folder with nothing readable says so and lists what it left out", async ({ page }) => {
     await signUp(page);
     const terminal = new Terminal(SERVER_URL);

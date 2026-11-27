@@ -11,6 +11,7 @@ import {
   useCallback,
   useEffect,
   useId,
+  useRef,
   useState,
 } from "react";
 import { Page } from "@/components/top-bar";
@@ -186,6 +187,8 @@ function SendForm({ session }: { session: FolderSession }) {
   const [confidential, setConfidential] = useState<Set<string>>(new Set());
   const [sending, setSending] = useState(false);
   const [sendProblem, setSendProblem] = useState<string | null>(null);
+  /** The project this form just made, whose datasets are the ones being sent. */
+  const made = useRef<string | null>(null);
 
   const loadProjects = useCallback(async () => {
     try {
@@ -210,8 +213,14 @@ function SendForm({ session }: { session: FolderSession }) {
   }, [loadProjects, session.projectId]);
 
   // What the chosen project already holds decides which datasets are new and
-  // which are confidential to begin with.
+  // which are confidential to begin with. The project this form just made
+  // holds nothing yet, so what the person marked stands.
   useEffect(() => {
+    if (choice !== null && choice === made.current) {
+      made.current = null;
+      setExisting(new Map());
+      return;
+    }
     if (choice === null || choice === NEW_PROJECT) {
       setExisting(new Map());
       setConfidential(new Set());
@@ -287,6 +296,7 @@ function SendForm({ session }: { session: FolderSession }) {
         const created = await api.createProject(newName);
         projectId = created.id;
         // A send that fails after this point is tried again on the same project.
+        made.current = created.id;
         setChoice(created.id);
         void loadProjects();
       }
