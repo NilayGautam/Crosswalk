@@ -1,5 +1,5 @@
 {
-  "description": "Shared cases for the formula parsers in packages/contract (TypeScript) and runtime (Python). Written from PLAN.md, not from either parser. 'canonical' is the expected parse; 'error' means the formula must be refused, and the message must name the problem in plain words. 'eval' cases give rows of source text and the expected value; null means blank.",
+  "description": "Shared cases for the formula parsers in packages/contract (TypeScript) and runtime (Python). Written from PLAN.md, not from either parser. 'canonical' is the expected parse; 'error' means the formula must be refused, and the message must name the problem in plain words. 'check' cases are checked as an output column, against the output columns and datasets given there; 'error' says whether the check finds a problem. 'eval' cases give rows of source text and the expected value; null means blank.",
   "parse": [
     { "formula": "1", "canonical": "(num 1)" },
     { "formula": "1.50", "canonical": "(num 1.5)" },
@@ -59,8 +59,35 @@
     {
       "formula": "[a] * 10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000.5",
       "error": true
-    }
+    },
+    { "formula": "1\t+\n2\r", "canonical": "(+ (num 1) (num 2))" },
+    { "formula": "1\u0085+2", "error": true },
+    { "formula": "\ufeff1", "error": true },
+    { "formula": "1\u00a0+ 2", "error": true },
+    { "formula": "1\u000b+2", "error": true },
+    { "formula": "1\u2028+2", "error": true }
   ],
+  "check": {
+    "outputColumns": ["case_id", "Year"],
+    "datasets": [
+      { "name": "cases.csv", "columns": ["case_id", "filed"] },
+      { "name": "twin.csv", "columns": ["a"] },
+      { "name": "twin.csv", "columns": ["a", "b"] }
+    ],
+    "cases": [
+      { "formula": "[year] + 1 & [cases.csv].[filed]", "error": false },
+      { "formula": "[cases.csv].[nope]", "error": true },
+      { "formula": "[elsewhere.csv].[filed]", "error": true },
+      { "formula": "[twin.csv].[a]", "error": true },
+      { "formula": "date([cases.csv].[filed], \"MM/DD/YYYY\")", "error": false },
+      { "formula": "date([cases.csv].[filed], \"YYYY-MM\")", "error": true },
+      { "formula": "date([cases.csv].[filed], \"YYYY-MM-DD-DD\")", "error": true },
+      { "formula": "date([cases.csv].[filed], \"DDMMYYYYx\")", "error": true },
+      { "formula": "date([cases.csv].[filed], \"yyyy-mm-dd\")", "error": true },
+      { "formula": "date([cases.csv].[filed], \"YYYY.MM.DD\")", "error": false },
+      { "formula": "date([cases.csv].[filed], [cases.csv].[case_id])", "error": false }
+    ]
+  },
   "eval": [
     { "formula": "[a] + [b]", "row": { "a": "2", "b": "3" }, "value": 5 },
     { "formula": "[a] + [b]", "row": { "a": "2", "b": null }, "value": null },

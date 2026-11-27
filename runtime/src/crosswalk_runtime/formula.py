@@ -82,6 +82,8 @@ COMPARISONS = ("=", "<>", "<", "<=", ">", ">=")
 _OPERATOR_WORDS = ("and", "or", "not")
 _NUMBER = re.compile(r"[0-9]+(?:\.[0-9]+)?|\.[0-9]+")
 _WORD = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+# The whitespace PLAN.md allows between tokens, the same in both parsers.
+_WHITESPACE = frozenset(" \t\n\r")
 _SYMBOLS = ("<>", "!=", "<=", ">=", "=", "<", ">", "&", "+", "-", "*", "/", "(", ")", ",", ".")
 
 
@@ -103,7 +105,7 @@ def _tokens(text: str) -> list[_Token]:
         character = text[at]
         number = _NUMBER.match(text, at)
         word = _WORD.match(text, at)
-        if character.isspace():
+        if character in _WHITESPACE:
             at += 1
         elif number is not None:
             tokens.append(_Token("number", number.group(), at))

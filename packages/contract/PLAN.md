@@ -114,9 +114,12 @@ call        := function "(" ( formula ( "," formula )* )? ")"
 - Keywords and function names are case-insensitive.
 - A number too large to hold, past about 1.8e308, is an error.
 - Whitespace between tokens is ignored.
+  Whitespace is a space, a tab, a line feed, or a carriage return; any other character outside text and names, such as a non-breaking space, is an error.
 - A comparison does not chain: `a < b < c` is an error.
 - `!=` means the same as `<>`.
 - In `[dataset].[column]`, the dataset is named as the canvas shows it, for example `[cases_2010.xls / Sheet1].[Filed On]`.
+  When two datasets have that name, the reference is an error, because it could mean either.
+  The dataset must be joined to the main one through confirmed matches.
 
 ### Values
 

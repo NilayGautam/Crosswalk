@@ -263,6 +263,12 @@ export function planProblems(plan: Plan, datasets: PlanDataset[]): string[] {
     if (match.confirmWith !== null) {
       checkRef(match.confirmWith.left, `${label}'s confirming columns`);
       checkRef(match.confirmWith.right, `${label}'s confirming columns`);
+      if (
+        match.confirmWith.left.datasetId !== match.left.datasetId ||
+        match.confirmWith.right.datasetId !== match.right.datasetId
+      ) {
+        problems.push(`${label} confirms with columns that are not on the two datasets it joins.`);
+      }
     }
   }
 

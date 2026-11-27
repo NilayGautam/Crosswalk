@@ -1,4 +1,4 @@
-import type { Plan } from "./plan";
+import { type Plan, reachableDatasets } from "./plan";
 
 /**
  * The formula language of PLAN.md, parsed in TypeScript so the canvas can
@@ -105,12 +105,15 @@ function isWordStart(char: string): boolean {
   return /[A-Za-z_]/.test(char);
 }
 
+/** The whitespace PLAN.md allows between tokens: space, tab, line feed, and carriage return. */
+const WHITESPACE = new Set([" ", "\t", "\n", "\r"]);
+
 function tokenize(source: string): Token[] {
   const tokens: Token[] = [];
   let at = 0;
   while (at < source.length) {
     const char = source.charAt(at);
-    if (/\s/.test(char)) {
+    if (WHITESPACE.has(char)) {
       at += 1;
       continue;
     }
@@ -480,26 +483,54 @@ export interface FormulaContext {
   datasets: { name: string; columns: string[] }[];
 }
 
-function references(formula: Formula): (Formula & { kind: "column" | "source" })[] {
+/** Every part of the formula, the formula first. */
+function parts(formula: Formula): Formula[] {
   switch (formula.kind) {
-    case "column":
-    case "source":
-      return [formula];
     case "binary":
-      return [...references(formula.left), ...references(formula.right)];
+      return [formula, ...parts(formula.left), ...parts(formula.right)];
     case "negate":
     case "not":
-      return references(formula.operand);
+      return [formula, ...parts(formula.operand)];
     case "call":
-      return formula.args.flatMap(references);
+      return [formula, ...formula.args.flatMap(parts)];
     default:
-      return [];
+      return [formula];
   }
+}
+
+const DATE_PARTS = ["YYYY", "MM", "DD"];
+
+/**
+ * Whether a `date` pattern can work, as PLAN.md defines it: YYYY, MM, and DD
+ * once each, and every other character a separator, not a letter.
+ */
+export function isDatePattern(pattern: string): boolean {
+  const seen = new Set<string>();
+  let at = 0;
+  while (at < pattern.length) {
+    const part = DATE_PARTS.find((candidate) => pattern.startsWith(candidate, at));
+    if (part !== undefined) {
+      if (seen.has(part)) {
+        return false;
+      }
+      seen.add(part);
+      at += part.length;
+      continue;
+    }
+    const char = String.fromCodePoint(pattern.codePointAt(at) ?? 0);
+    if (/\p{L}/u.test(char)) {
+      return false;
+    }
+    at += char.length;
+  }
+  return seen.size === DATE_PARTS.length;
 }
 
 /**
  * Everything wrong with a formula where it is used, in plain words: the
- * syntax, unknown functions, the wrong number of values, and unknown columns.
+ * syntax, unknown functions, the wrong number of values, unknown or
+ * ambiguous columns, and a date pattern written in the formula that cannot
+ * work.
  * An empty list means the formula can be used.
  */
 export function checkFormula(source: string, context: FormulaContext): string[] {
@@ -519,32 +550,55 @@ export function checkFormula(source: string, context: FormulaContext): string[] 
       problems.push(problem);
     }
   };
-  for (const ref of references(formula)) {
-    if (ref.kind === "column") {
-      if (context.use === "output column" && outputs.has(ref.name.trim().toLowerCase())) {
+  for (const part of parts(formula)) {
+    if (part.kind === "call") {
+      const problem = callProblem(part);
+      if (problem !== null) {
+        say(problem);
+      }
+      continue;
+    }
+    if (part.kind === "column") {
+      if (context.use === "output column" && outputs.has(part.name.trim().toLowerCase())) {
         continue;
       }
-      const holders = context.datasets.filter((dataset) => dataset.columns.includes(ref.name));
-      const holder = holders[0];
+      const holder = context.datasets.find((dataset) => dataset.columns.includes(part.name));
       const problem =
         context.use === "row rule"
           ? "A row rule can only use dataset columns, because rows are kept before output columns are made."
-          : `There is no output column called [${ref.name}] before this one.`;
+          : `There is no output column called [${part.name}] before this one.`;
       say(
         holder === undefined
           ? problem
-          : `${problem} For the column of ${holder.name}, write [${holder.name}].[${ref.name}].`,
+          : `${problem} For the column of ${holder.name}, write [${holder.name}].[${part.name}].`,
       );
       continue;
     }
-    const dataset = context.datasets.find((item) => item.name === ref.dataset);
+    if (part.kind !== "source") {
+      continue;
+    }
+    const named = context.datasets.filter((item) => item.name === part.dataset);
+    const dataset = named[0];
     if (dataset === undefined) {
-      say(`There is no dataset called [${ref.dataset}] on the canvas.`);
-    } else if (!dataset.columns.includes(ref.column)) {
-      say(`${ref.dataset} has no column called [${ref.column}].`);
+      say(`There is no dataset called [${part.dataset}] on the canvas.`);
+    } else if (named.length > 1) {
+      say(
+        `More than one dataset is called ${part.dataset}, so [${part.dataset}].[${part.column}] could mean either. Rename one of the files.`,
+      );
+    } else if (!dataset.columns.includes(part.column)) {
+      say(`${part.dataset} has no column called [${part.column}].`);
     }
   }
   return problems;
+}
+
+/** What is wrong with a call that can be told from the formula alone, or null. */
+function callProblem(call: Formula & { kind: "call" }): string | null {
+  const [, second] = call.args;
+  if (call.name === "date" && second?.kind === "text" && !isDatePattern(second.value)) {
+    return `The date pattern ${JSON.stringify(second.value)} must use YYYY, MM, and DD once each, with only separators between them.`;
+  }
+  return null;
 }
 
 /** A dataset as a formula sees it: the name the canvas shows and its columns. */
@@ -554,13 +608,48 @@ export interface FormulaDataset {
   columns: string[];
 }
 
+/** The names of the datasets a formula uses, or none when it does not parse. */
+function datasetsUsed(source: string): string[] {
+  let formula: Formula;
+  try {
+    formula = parseFormula(source);
+  } catch (error) {
+    if (error instanceof FormulaError) {
+      return [];
+    }
+    throw error;
+  }
+  const names = parts(formula).flatMap((part) => (part.kind === "source" ? [part.dataset] : []));
+  return [...new Set(names)];
+}
+
 /**
  * The problems of every formula in a plan, in plain words. A row rule sees
  * only source columns, because rows are kept before output columns are made.
- * A formula column sees the output columns before it.
+ * A formula column sees the output columns before it. A dataset a formula
+ * uses must be joined to the main one through confirmed matches.
  */
 export function planFormulaProblems(plan: Plan, datasets: FormulaDataset[]): string[] {
   const problems: string[] = [];
+  const main = plan.output.mainDatasetId;
+  const reached = reachableDatasets(
+    main,
+    plan.matches.filter((match) => match.status === "confirmed"),
+  );
+  const checkJoined = (expression: string, where: string) => {
+    if (main === null) {
+      return;
+    }
+    for (const name of datasetsUsed(expression)) {
+      const named = datasets.filter((dataset) => dataset.name === name);
+      const dataset = named[0];
+      if (named.length === 1 && dataset !== undefined && !reached.has(dataset.id)) {
+        problems.push(
+          `${where} uses ${name}, which needs a confirmed match that connects it to the main dataset.`,
+        );
+      }
+    }
+  };
   plan.output.rows.forEach((rule, index) => {
     if (rule.kind === "where") {
       for (const problem of checkFormula(rule.expression, {
@@ -570,6 +659,7 @@ export function planFormulaProblems(plan: Plan, datasets: FormulaDataset[]): str
       })) {
         problems.push(`Row rule ${index + 1}: ${problem}`);
       }
+      checkJoined(rule.expression, `Row rule ${index + 1}`);
     }
   });
   plan.output.columns.forEach((column, index) => {
@@ -582,6 +672,7 @@ export function planFormulaProblems(plan: Plan, datasets: FormulaDataset[]): str
       })) {
         problems.push(`Output column "${column.name}": ${problem}`);
       }
+      checkJoined(column.source.expression, `Output column "${column.name}"`);
     }
   });
   return problems;

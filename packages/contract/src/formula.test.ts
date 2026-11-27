@@ -15,7 +15,13 @@ interface ParseCase {
   error?: boolean;
 }
 
-const fixtures = shared as { parse: ParseCase[] };
+interface CheckCases {
+  outputColumns: string[];
+  datasets: { name: string; columns: string[] }[];
+  cases: { formula: string; error: boolean }[];
+}
+
+const fixtures = shared as { parse: ParseCase[]; check: CheckCases };
 
 describe("parseFormula, against the shared fixtures", () => {
   for (const item of fixtures.parse) {
@@ -37,6 +43,23 @@ describe("parseFormula, against the shared fixtures", () => {
         expect(canonical(parseFormula(item.formula))).toBe(item.canonical);
       });
     }
+  }
+});
+
+describe("checkFormula, against the shared fixtures", () => {
+  const { outputColumns, datasets, cases } = fixtures.check;
+  for (const item of cases) {
+    it(`${item.error ? "finds a problem in" : "accepts"} ${item.formula}`, () => {
+      const problems = checkFormula(item.formula, {
+        use: "output column",
+        outputColumns,
+        datasets,
+      });
+      expect(problems.length > 0).toBe(item.error);
+      for (const problem of problems) {
+        expect(problem).toMatch(/[.]$/);
+      }
+    });
   }
 });
 
@@ -127,6 +150,59 @@ describe("planFormulaProblems", () => {
     expect(problems).toEqual([
       "Row rule 1: A row rule can only use dataset columns, because rows are kept before output columns are made.",
       'Output column "later": There is no output column called [first] before this one.',
+    ]);
+  });
+});
+
+describe("planFormulaProblems, on datasets that are not joined", () => {
+  const datasets = [
+    { id: "cases", name: "cases.csv", columns: ["case_id", "gvkey"] },
+    { id: "firms", name: "firms.csv", columns: ["gvkey", "name"] },
+  ];
+
+  function planUsingFirms(status: "confirmed" | "proposed") {
+    const plan = emptyPlan();
+    plan.output.mainDatasetId = "cases";
+    plan.matches.push({
+      id: "m1",
+      status,
+      createdBy: "user",
+      number: 1,
+      color: 0,
+      left: { datasetId: "cases", column: "gvkey" },
+      right: { datasetId: "firms", column: "gvkey" },
+      kind: "exact",
+      normalize: null,
+      confirmWith: null,
+      note: "",
+      unmatched: "keep",
+      multiple: "all",
+    });
+    plan.output.columns.push({
+      id: "f1",
+      status: "confirmed",
+      createdBy: "user",
+      name: "firm",
+      source: { kind: "formula", expression: "upper([firms.csv].[name])" },
+    });
+    plan.output.rows.push({
+      id: "r1",
+      status: "confirmed",
+      createdBy: "user",
+      kind: "where",
+      expression: '[firms.csv].[name] <> "" and [cases.csv].[case_id] <> ""',
+    });
+    return plan;
+  }
+
+  it("accepts a dataset joined by a confirmed match", () => {
+    expect(planFormulaProblems(planUsingFirms("confirmed"), datasets)).toEqual([]);
+  });
+
+  it("names a dataset that only a proposed match would join, as the runtime does", () => {
+    expect(planFormulaProblems(planUsingFirms("proposed"), datasets)).toEqual([
+      "Row rule 1 uses firms.csv, which needs a confirmed match that connects it to the main dataset.",
+      'Output column "firm" uses firms.csv, which needs a confirmed match that connects it to the main dataset.',
     ]);
   });
 });

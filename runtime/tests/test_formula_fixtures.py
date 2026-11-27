@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from crosswalk_runtime import PlanError, canonical, parse_formula
+from crosswalk_runtime import PlanError, canonical, check_formula, parse_formula
 from crosswalk_runtime.evaluate import compile_formula
 from crosswalk_runtime.formula import Col, Src
 from crosswalk_runtime.values import Value
@@ -45,6 +45,14 @@ def test_parse_refuses(case: dict) -> None:
     message = str(refused.value)
     assert message.endswith(".")
     assert message[0].isupper()
+
+
+@pytest.mark.parametrize("case", CASES["check"]["cases"], ids=lambda case: case["formula"])
+def test_check(case: dict) -> None:
+    shared = CASES["check"]
+    problems = check_formula(case["formula"], shared["outputColumns"], shared["datasets"])
+    assert bool(problems) is case["error"], problems
+    assert all(problem.endswith(".") for problem in problems)
 
 
 def evaluate(text: str, row: dict[str, str | None]) -> Value:

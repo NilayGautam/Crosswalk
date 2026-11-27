@@ -126,6 +126,41 @@ describe("planProblems", () => {
   });
 });
 
+describe("planProblems, on confirming columns", () => {
+  const normalized = (confirmWith: Match["confirmWith"]): Match => ({
+    ...match("m1", 1, "cases", "firms"),
+    kind: "normalized_id",
+    normalize: { trim: true, stripPunctuation: true, case: "upper", padZerosTo: null },
+    confirmWith,
+  });
+
+  it("accepts confirming columns on the two datasets the match joins", () => {
+    const plan = planWith((p) => {
+      p.matches.push(
+        normalized({
+          left: { datasetId: "cases", column: "filed" },
+          right: { datasetId: "firms", column: "year" },
+        }),
+      );
+    });
+    expect(planProblems(plan, datasets)).toEqual([]);
+  });
+
+  it("refuses a confirming column on a third dataset, as the runtime does", () => {
+    const plan = planWith((p) => {
+      p.matches.push(
+        normalized({
+          left: { datasetId: "cases", column: "filed" },
+          right: { datasetId: "sp500", column: "ticker" },
+        }),
+      );
+    });
+    expect(planProblems(plan, datasets)).toEqual([
+      "Match 1 confirms with columns that are not on the two datasets it joins.",
+    ]);
+  });
+});
+
 describe("reachableDatasets", () => {
   it("walks matches in either direction and through chains", () => {
     const matches = [match("m1", 1, "firms", "cases"), match("m2", 2, "sp500", "firms")];
