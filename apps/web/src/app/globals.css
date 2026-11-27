@@ -177,6 +177,22 @@
   background: var(--color-wash);
 }
 
+/* On a phone the canvas is short, so the controls lie in a row and cover less of it. */
+@media (max-width: 767px) {
+  .react-flow__controls {
+    flex-direction: row;
+  }
+
+  .react-flow__controls-button {
+    border-bottom: 0;
+    border-right: 1px solid var(--color-hair);
+  }
+
+  .react-flow__controls-button:last-child {
+    border-right: 0;
+  }
+}
+
 .react-flow__controls-button svg {
   width: 0.8125rem;
   height: 0.8125rem;

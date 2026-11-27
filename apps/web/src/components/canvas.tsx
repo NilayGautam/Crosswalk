@@ -345,7 +345,7 @@ function CardsCanvas({
       </ReactFlow>
 
       {nodes.length > 0 && (
-        <p className="pointer-events-none absolute right-4 bottom-4 left-18 max-w-md text-xs text-mute">
+        <p className="pointer-events-none absolute right-4 bottom-4 left-18 max-w-md text-xs text-mute max-md:hidden">
           These cards hold file names, column names, and column profiles. No cell values left your
           computer.
         </p>
