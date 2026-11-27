@@ -15,8 +15,10 @@ A Plan with any problem from `planProblems` cannot be run.
 - Every dataset is read with every cell as text, exactly as the CLI reads it for profiling, so identifiers keep their leading zeros.
 - Text is trimmed.
   A cell that is empty after trimming is blank (null).
+- A cell a file stores as a number, a date, or true or false is read as the text `text()` would write: `2019`, `12.5`, `2019-03-01`, `true`.
+  A date with a time keeps it as `2019-03-01 13:05:00`.
 - A dataset's rows keep their file order.
-  "First" always means first in file order.
+  "First" always means first in file order, and row 1 is the first row under the header.
 
 ## Joining
 
@@ -26,7 +28,7 @@ Other datasets are joined to it one match at a time.
 1. Order the confirmed matches by their number.
 2. Repeat until no match can be applied: take the lowest-numbered unapplied match that has exactly one side in the datasets already joined, and apply it.
    The side already joined is the **near** side and the other is the **far** side.
-3. A confirmed match whose two sides are both already joined is a **check**: rows where the two columns do not agree are dropped.
+3. When no match can be applied, every confirmed match whose two sides are both joined is a **check**, applied in number order: rows where the two columns do not agree, by the match's own rules, are dropped.
    This is how a cycle of matches is read.
 4. A confirmed match whose sides are both unreachable is ignored; `planProblems` reports any column that needs it.
 
@@ -36,8 +38,10 @@ Applying a match:
   Blank never agrees with anything, including blank.
 - **normalized_id**: both keys are cleaned with `normalize`, in this order: trim, strip punctuation, change case, pad with zeros to the given width.
   Padding never shortens a key.
+  A key with nothing left after stripping is blank, and padding does not turn it into zeros.
   They agree when the cleaned keys are equal and not blank.
-  When `confirmWith` is set, the two confirming cells must also be equal after the same cleaning; a pair whose keys agree but whose confirming cells differ is not a partner.
+  When `confirmWith` is set, the two confirming cells must also be equal after the same cleaning, and not blank; a pair whose keys agree but whose confirming cells differ is not a partner.
+  The confirming columns are on the two datasets the match joins: `confirmWith.left` on the left key's dataset and `confirmWith.right` on the right key's.
 - `unmatched: keep` keeps a near row that has no partner, with blanks for the far dataset's columns.
   `unmatched: drop` removes it.
 - `multiple: all` keeps one output row per partner, in the far dataset's file order.
@@ -46,6 +50,7 @@ Applying a match:
   The key itself is a cell value, so it is written only to the run's log in the output folder, never sent to the server.
 - A dataset is joined at most once.
   Its columns, brought across that join, are what every reference to that dataset means.
+- A run reports the counts of every match it applied, joins and then checks, in the order they were applied.
 
 ## Row rules
 
@@ -53,6 +58,7 @@ Row rules apply after all joins, in list order, each to the rows the previous on
 
 - `where` keeps a row when its formula is true.
   False and blank both drop the row.
+  Output columns are made after the row rules, so a `where` formula uses only source columns, `[dataset].[column]`.
 - `in_dataset` keeps a row when the row's `column` value, as text, appears among the values of `listedIn`.
   `negate` keeps the rows that do not appear instead.
   A blank value never appears.
@@ -64,12 +70,17 @@ After the row rules, output columns are made in list order.
 - A `column` source copies the joined column's text.
 - A `formula` source evaluates its formula on each row.
   It may use source columns and output columns that come earlier in the list.
+  An output column is found by its name trimmed and ignoring case, as output column names are unique that way.
+  A source column is named exactly.
 
 Then, when `removeDuplicates` is true, rows that are equal in every output column are reduced to the first.
 Then the rows are sorted by `order`, a stable sort, with blanks last in both directions.
 A column made only of text that all reads as numbers sorts as numbers.
 
 The file is written with the output column names as its header, in the chosen format.
+Every cell is written as text, so identifiers keep their leading zeros in every format.
+A formula's value is written as `text()` writes it, true and false as `true` and `false`, and blank as an empty cell.
+For `.dta` only, column names are changed to names Stata accepts, and the run record lists every change.
 
 ## Formulas
 
@@ -111,10 +122,13 @@ There are five kinds of value: number, text, true or false, date, and blank.
 
 - Every source cell is text.
   Arithmetic and `<`, `>` read text as a number when it is one, and give blank otherwise.
+  Text is a number when it is written in plain decimal form, such as `12`, `-3.5`, `+2`, or `007`: no spaces, thousands separators, or exponent, so an identifier like `12E4` stays text.
+- Two dates compare by `<`, `>`, `<=`, and `>=` as dates.
 - `=` and `<>` compare two numbers as numbers, and anything else as text.
 - Blank in arithmetic or a comparison gives blank.
   `&` treats blank as empty text.
 - `and`, `or`, and `not` follow three-valued logic: `false and blank` is false, `true or blank` is true, and the rest with a blank give blank.
+  In logic, and as the test of `if`, a value that is not true or false counts as blank.
 - Dividing by zero gives blank.
 
 ### Functions
@@ -137,6 +151,16 @@ There are five kinds of value: number, text, true or false, date, and blank.
 | `min(x, y, ...)`, `max(x, y, ...)`                              | The smallest or largest, skipping blanks. At least two arguments.               |
 | `date(t, pattern)`                                              | A date read with a pattern made of `YYYY`, `MM`, `DD` and separators, or blank. |
 | `year(d)`, `month(d)`, `day(d)`                                 | Numbers from a date. A date given as text is read as `YYYY-MM-DD` first.        |
+
+- A function other than `if`, `isblank`, `coalesce`, `min`, and `max` gives blank when an argument it needs is blank.
+- Counts and positions (`n`, `start`, `places`) are cut to whole numbers.
+  A negative count, or a start before 1, gives blank.
+- `min` and `max` skip values that are not numbers, as they skip blanks.
+- `round` rounds halves away from zero: `round(2.5, 0)` is 3 and `round(-2.5, 0)` is -3.
+- `replace` with an empty `find` gives `t` as it is.
+  `padleft` repeats a `fill` of several characters and cuts it to fit, and an empty `fill` gives `t` as it is.
+- In a `date` pattern, `YYYY` is four digits and `MM` and `DD` are one or two, each used once; every other character must be a separator, not a letter.
+  A pattern that breaks this is an error when it is written as text in the formula, and gives blank otherwise.
 
 A date is written to the output as `YYYY-MM-DD`.
 Unknown functions, the wrong number of arguments, and unknown columns are errors found when the formula is checked, not when it runs.
