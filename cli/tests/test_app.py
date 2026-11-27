@@ -383,25 +383,136 @@ def test_a_scan_the_server_dropped_is_sent_again(
     assert sleeps == [1]
 
 
-def test_an_estimate_is_answered_with_a_report(folder: Path, monkeypatch, opened: list[str]):
+CASES_CSV = "case_id,gvkey\nA-1,001004\nA-2,001004\nA-3,\n"
+CASES = {
+    "datasetId": "d1",
+    "key": "cases.csv",
+    "path": "cases.csv",
+    "sheet": None,
+    "format": "csv",
+    "name": "cases.csv",
+    "columns": [
+        {
+            "name": "case_id",
+            "type": "text",
+            "nullRate": 0,
+            "distinctCount": 3,
+            "uniqueRate": 1,
+            "shape": "text, 3 characters, pattern A-9",
+        },
+        {
+            "name": "gvkey",
+            "type": "text",
+            "nullRate": 0.33,
+            "distinctCount": 1,
+            "uniqueRate": 0.5,
+            "shape": "6 digits, some with leading zeros",
+        },
+    ],
+}
+
+
+def plan_keeping(rule: str | None = None) -> dict:
+    rows = (
+        []
+        if rule is None
+        else [
+            {
+                "id": "r1",
+                "status": "confirmed",
+                "createdBy": "user",
+                "kind": "where",
+                "expression": rule,
+            }
+        ]
+    )
+    return {
+        "version": 1,
+        "matches": [],
+        "output": {
+            "mainDatasetId": "d1",
+            "rowUnit": "one case",
+            "columns": [
+                {
+                    "id": "c1",
+                    "status": "confirmed",
+                    "createdBy": "user",
+                    "name": "case",
+                    "source": {
+                        "kind": "column",
+                        "from": {"datasetId": "d1", "column": "case_id"},
+                        "viaMatch": None,
+                    },
+                }
+            ],
+            "rows": rows,
+            "removeDuplicates": False,
+            "order": [],
+            "fileName": "cases_out",
+            "format": "csv",
+        },
+    }
+
+
+def test_an_estimate_reads_the_files_and_reports_counts(
+    folder: Path, monkeypatch, opened: list[str]
+):
     link()
-    estimate = {"type": "estimate", "runId": "run-7", "plan": {}, "datasets": []}
-    server = Server([stream(READY, ("command", json.dumps(estimate)), STOP)])
+    (folder / "cases.csv").write_text(CASES_CSV, encoding="utf-8")
+    command = {
+        "type": "estimate",
+        "runId": "run-7",
+        "plan": plan_keeping("not isblank([cases.csv].[gvkey])"),
+        "datasets": [CASES],
+    }
+    server = Server([stream(READY, ("command", json.dumps(command)), STOP)])
     result = run(monkeypatch, server)
     assert result.exit_code == 0, result.output
-    assert "The canvas asked for an estimate." in result.output
-    assert server.reports == [
-        (
-            "s1",
-            {
-                "runId": "run-7",
-                "state": "failed",
-                "step": "",
-                "result": None,
-                "error": "This version of crosswalk cannot run plans yet.",
-            },
-        )
-    ]
+    states = [body["state"] for _, body in server.reports]
+    assert states[-1] == "estimated", server.reports
+    final = server.reports[-1][1]
+    assert final["result"]["rows"] == 2
+    assert final["result"]["rowsAfterRules"] == [2]
+    assert final["result"]["outputPath"] is None
+    assert not (folder / "crosswalk_out").exists()
+
+
+def test_a_run_writes_the_output_folder(folder: Path, monkeypatch, opened: list[str]):
+    link()
+    (folder / "cases.csv").write_text(CASES_CSV, encoding="utf-8")
+    command = {"type": "run", "runId": "run-8", "plan": plan_keeping(), "datasets": [CASES]}
+    server = Server([stream(READY, ("command", json.dumps(command)), STOP)])
+    result = run(monkeypatch, server)
+    assert result.exit_code == 0, result.output
+    final = server.reports[-1][1]
+    assert final["state"] == "succeeded", server.reports
+    output = folder / final["result"]["outputPath"]
+    assert output.read_text(encoding="utf-8").splitlines() == ["case", "A-1", "A-2", "A-3"]
+    assert {path.name for path in output.parent.iterdir()} == {
+        "cases_out.csv",
+        "script.py",
+        "run.json",
+        "log.txt",
+    }
+    assert (folder / "cases.csv").read_text(encoding="utf-8") == CASES_CSV
+
+
+def test_a_failed_run_reports_plain_words_and_never_a_cell(
+    folder: Path, monkeypatch, opened: list[str]
+):
+    link()
+    (folder / "cases.csv").write_text(CASES_CSV, encoding="utf-8")
+    plan = plan_keeping()
+    plan["output"]["columns"][0]["source"]["from"]["column"] = "missing"
+    command = {"type": "run", "runId": "run-9", "plan": plan, "datasets": [CASES]}
+    server = Server([stream(READY, ("command", json.dumps(command)), STOP)])
+    result = run(monkeypatch, server)
+    assert result.exit_code == 0, result.output
+    final = server.reports[-1][1]
+    assert final["state"] == "failed"
+    assert final["error"]
+    for value in ("A-1", "001004"):
+        assert all(value not in json.dumps(body) for _, body in server.reports)
 
 
 def test_a_command_it_does_not_know_is_named_and_passed_over(

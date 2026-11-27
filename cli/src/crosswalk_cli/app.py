@@ -31,7 +31,7 @@ from crosswalk_cli.api import (
     parse_command,
 )
 from crosswalk_cli.datasets import DatasetCard, NotRead, find_files, scan
-from crosswalk_cli.runs import handle_plan_command
+from crosswalk_cli.runs import PlanWorker
 
 app = typer.Typer(
     help="Put the datasets in this folder on a Crosswalk canvas, and keep the folder connected.",
@@ -140,6 +140,7 @@ class Connection:
     def __init__(self, server: str, folder: Path, body: dict[str, Any], *, browser: bool) -> None:
         self.server = server
         self.folder = folder
+        self.worker = PlanWorker(folder, say=_say)
         self.body = body
         self.browser = browser
         self.backoff = Backoff()
@@ -232,10 +233,11 @@ class Connection:
             _say(f"Sent. The datasets are on the canvas: {command['url']}")
         elif kind in ("estimate", "run"):
             _say(f"The canvas asked for {'an estimate' if kind == 'estimate' else 'a run'}.")
-            handle_plan_command(
-                command, self.folder, lambda report: client.report(session.id, report)
-            )
+            self.worker.submit(command, lambda report: client.report(session.id, report))
         elif kind == "stop":
+            if self.worker.busy:
+                _say("Finishing the run that is going first.")
+                self.worker.join()
             _say(f"Stopped. {command['reason']}")
             return True
         else:

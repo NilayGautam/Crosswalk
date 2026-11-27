@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { datasetCardSchema, MAX_DATASETS_PER_REQUEST } from "./index";
+import { type ColumnProfile, datasetCardSchema, MAX_DATASETS_PER_REQUEST } from "./index";
 import { planSchema } from "./plan";
 
 /**
@@ -107,6 +107,8 @@ export interface RunDataset {
   format: string;
   /** The name the canvas shows, used by formulas as `[name].[column]`. */
   name: string;
+  /** The profiled columns, so the command can try the plan on made-up rows first. */
+  columns: ColumnProfile[];
 }
 
 /** Commands the server sends to the running command. */
@@ -169,3 +171,24 @@ export const reportBodySchema = z.object({
   error: z.string().max(2000).nullable(),
 });
 export type ReportBody = z.infer<typeof reportBodySchema>;
+
+export const RUN_KINDS = ["estimate", "run"] as const;
+export type RunKind = (typeof RUN_KINDS)[number];
+
+/** Ask the folder's command to estimate or carry out the plan. */
+export const startRunBodySchema = z.object({
+  kind: z.enum(RUN_KINDS),
+  plan: planSchema,
+});
+
+/** An estimate or run as the canvas shows it. */
+export interface RunRecord {
+  id: string;
+  kind: RunKind;
+  state: RunState;
+  step: string;
+  result: RunResult | null;
+  error: string | null;
+  createdAt: string;
+  updatedAt: string;
+}

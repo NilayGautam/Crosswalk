@@ -18,7 +18,8 @@ import { dataset, project, session as sessionTable } from "./db/schema";
 import type { ProjectEvents } from "./events";
 import type { FolderHub } from "./folder-hub";
 import { type AppEnv, CLI_USER_AGENT_PREFIX, firstIssue, readJson } from "./http";
-import { folderRoutes, type ReportHandler } from "./routes/folders";
+import { folderRoutes } from "./routes/folders";
+import { recordReport, runRoutes } from "./routes/runs";
 import { holdStream } from "./stream";
 
 const MAX_BODY_BYTES = 16 * 1024 * 1024;
@@ -28,8 +29,6 @@ export interface AppDeps {
   auth: Auth;
   events: ProjectEvents;
   hub: FolderHub;
-  /** Receives run reports from the command in a folder. */
-  onReport?: ReportHandler;
   trustedOrigins: string[];
   googleSignIn: boolean;
   publicUrl: string;
@@ -244,9 +243,11 @@ export function createApp(deps: AppDeps) {
       events,
       hub: deps.hub,
       publicUrl: deps.publicUrl,
-      onReport: deps.onReport ?? (() => undefined),
+      onReport: (projectId, report) => recordReport({ db, events }, projectId, report),
     }),
   );
+
+  api.route("/", runRoutes({ db, events, hub: deps.hub }));
 
   // A linked device is a session that was opened by the CLI.
   api.get("/devices", async (c) => {

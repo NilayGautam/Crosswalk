@@ -1,5 +1,5 @@
-import type { ColumnProfile, DatasetCard, DatasetFormat } from "@crosswalk/contract";
-import type { NotRead } from "@crosswalk/contract/folder";
+import type { ColumnProfile, DatasetCard, DatasetFormat, Plan } from "@crosswalk/contract";
+import type { NotRead, RunResult, RunState } from "@crosswalk/contract/folder";
 import {
   boolean,
   doublePrecision,
@@ -188,4 +188,26 @@ export const folderSession = pgTable(
     approvedAt: timestamp("approved_at", { withTimezone: true }),
   },
   (table) => [index("folder_session_folder_id_idx").on(table.folderId)],
+);
+
+/** One estimate or run the canvas asked a folder's command for, and what it reported. */
+export const run = pgTable(
+  "run",
+  {
+    id: text("id").primaryKey(),
+    projectId: text("project_id")
+      .notNull()
+      .references(() => project.id, { onDelete: "cascade" }),
+    kind: text("kind").$type<"estimate" | "run">().notNull(),
+    state: text("state").$type<RunState>().notNull(),
+    step: text("step").notNull().default(""),
+    /** Counts only, as runResultSchema defines them. Never a cell value. */
+    result: jsonb("result").$type<RunResult>(),
+    error: text("error"),
+    /** The plan as it was when the run was asked for. */
+    plan: jsonb("plan").$type<Plan>().notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [index("run_project_id_idx").on(table.projectId, table.createdAt)],
 );

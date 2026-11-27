@@ -1,5 +1,5 @@
 import { CLI_CLIENT_ID, type DatasetCard } from "@crosswalk/contract";
-import type { NotRead, OpenSessionResponse, ReportBody } from "@crosswalk/contract/folder";
+import type { NotRead, OpenSessionResponse } from "@crosswalk/contract/folder";
 import { createApp } from "../src/app";
 import { createAuth } from "../src/auth";
 import { type Database, openDatabase } from "../src/db/client";
@@ -14,7 +14,6 @@ export interface TestServer {
   hub: FolderHub;
   db: Database;
   /** Every run report the app handed on, in order. */
-  reports: { projectId: string; report: ReportBody }[];
   close: () => Promise<void>;
 }
 
@@ -29,15 +28,11 @@ export async function startTestServer(): Promise<TestServer> {
   const auth = createAuth(database.db, settings);
   const events = new ProjectEvents();
   const hub = new FolderHub(events);
-  const reports: TestServer["reports"] = [];
   const app = createApp({
     db: database.db,
     auth,
     events,
     hub,
-    onReport: (projectId, report) => {
-      reports.push({ projectId, report });
-    },
     trustedOrigins: settings.trustedOrigins,
     googleSignIn: false,
     publicUrl: settings.publicUrl,
@@ -48,7 +43,6 @@ export async function startTestServer(): Promise<TestServer> {
     events,
     hub,
     db: database.db,
-    reports,
     close: database.close,
   };
 }
