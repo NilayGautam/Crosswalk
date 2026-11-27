@@ -287,7 +287,8 @@ Every reader treats the first row of a file as its column names, and column name
 A file whose first row is really data would leak cell values that way.
 
 - The command checks each file's first row before offering it.
-  Names that look like values, such as numbers, dates, or names with the same shape as the rows beneath them, mark the file as suspect.
+  Names that look like values mark the file as suspect: a decimal number, a whole number or a date with the very shape of the values beneath it, an email address over email addresses, a name holding a digit with the same outline as the values beneath it (a code such as `A-001`), or a name that appears again among its own column's values.
+  A year over counts, as in a wide panel, and names made only of words are kept as names.
 - A suspect file is held back and shown on the approval page with the reason.
   What is sent about it never quotes the row; the names that looked like values are printed in the terminal only.
   The user can say which row holds the headers, or that the file has none, in which case its columns are named by position.

@@ -4,6 +4,17 @@ Every reader takes the first row of a file as its column names, and column
 names are sent. A file with no header row would send its first row of cell
 values that way, so such a file is held back instead.
 
+A name is taken for a value when:
+- it is a decimal number, which nobody names a column;
+- it is a whole number or a date, and the values beneath it have its very
+  shape, while a year over counts, as in a wide panel, is a name;
+- it is an email address over email addresses;
+- it holds a digit, and the values beneath it have its shape once each run
+  of letters, digits, or one sign is counted as one, as codes such as A-001
+  do, while names made only of words, such as "first name", are never
+  compared by shape; or
+- it appears again, exactly, among the values beneath it.
+
 Parquet and Stata files carry their column names in the file's schema, so only
 CSV, TSV, and Excel files are checked.
 """
@@ -11,6 +22,7 @@ CSV, TSV, and Excel files are checked.
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 
 import polars as pl
 
@@ -24,6 +36,8 @@ SAME_SHAPE_SHARE = 0.5
 
 _DECIMAL = re.compile(r"^[+-]?\d*\.\d+$")
 _DIGITS = re.compile(r"^[+-]?\d+$")
+_RUNS = re.compile(r"(.)\1+")
+_EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 _DATE = re.compile(r"^(\d{4}[-/.]\d{1,2}[-/.]\d{1,2}|\d{1,2}[-/.]\d{1,2}[-/.]\d{2,4})$")
 
 
@@ -52,18 +66,36 @@ def check_header(frame: pl.DataFrame) -> None:
 def _looks_like_value(name: str, values: pl.Series) -> bool:
     name = name.strip()
     if _DECIMAL.match(name):
-        # Nobody names a column 12.5.
         return True
-    if not (_DIGITS.match(name) or _DATE.match(name)):
-        return False
-    # A number or a date can be a real name, such as a year in a wide panel.
-    # It is a value when the values beneath it have the very same shape.
     texts = _texts(values)
     if not texts:
         return False
-    shape = mask(name)
-    same = sum(1 for text in texts if mask(text) == shape)
+    if _DIGITS.match(name) or _DATE.match(name):
+        # A number or a date can be a real name, such as a year in a wide panel.
+        return _share_shaped(name, texts, mask)
+    if name in texts:
+        return True
+    if _EMAIL.match(name):
+        return _share_shaped(name, texts, _email_or_not)
+    if any(character.isdigit() for character in name):
+        return _share_shaped(name, texts, _outline)
+    return False
+
+
+def _share_shaped(name: str, texts: list[str], shape: Callable[[str], str]) -> bool:
+    """Whether enough of the values have the name's shape."""
+    wanted = shape(name)
+    same = sum(1 for text in texts if shape(text) == wanted)
     return same / len(texts) >= SAME_SHAPE_SHARE
+
+
+def _outline(text: str) -> str:
+    """The mask with each run of one kind written once: A-001 is A-9."""
+    return _RUNS.sub(r"\1", mask(text))
+
+
+def _email_or_not(text: str) -> str:
+    return "email" if _EMAIL.match(text) else ""
 
 
 def _texts(values: pl.Series) -> list[str]:

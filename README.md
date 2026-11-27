@@ -67,7 +67,7 @@ Everything it does not read is listed on the approval page with the reason:
 - a folder that could not be opened,
 - a hidden folder, or one of the tool folders `node_modules`, `__pycache__`, `site-packages`, and `crosswalk_out`,
 - a file that could not be opened,
-- a file, or a single workbook sheet, whose first row looks like data rather than column names, because column names are sent,
+- a file, or a single workbook sheet, whose first row looks like data rather than column names, because column names are sent: for example a name that appears again in its own column, an email address over email addresses, or a code such as `A-001` over codes of the same shape,
 - a table the server would refuse, for example one with more than 5,000 columns.
 
 The other sheets of a workbook are still read.

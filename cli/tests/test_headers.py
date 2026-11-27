@@ -58,6 +58,51 @@ def test_dates_over_dates_are_held_back(tmp_path: Path):
     assert isinstance(outcome(tmp_path, "events.csv"), NotRead)
 
 
+def held_names(folder: Path, name: str, text: str) -> str | None:
+    """What a CSV with this text gives: None when it is read, else the names it held back for."""
+    (folder / name).write_text(text, encoding="utf-8")
+    result = outcome(folder, name)
+    if not isinstance(result, NotRead):
+        return None
+    assert result.reason == "header"
+    assert "001" not in json.dumps(result.to_json())
+    assert "@" not in json.dumps(result.to_json())
+    return result.local
+
+
+def test_a_text_first_row_whose_names_come_again_below_is_held_back(tmp_path: Path):
+    rows = "Northwind Traders,Seattle,WA\nContoso Ltd,Portland,OR\nFabrikam Inc,Seattle,WA\n"
+    assert held_names(tmp_path, "firms.csv", rows) == "These names look like values: Seattle, WA."
+
+
+def test_a_first_row_of_emails_is_held_back(tmp_path: Path):
+    rows = "ada@example.com,Ada\nbob.jones@example.org,Bob\ncarol@mail.example.net,Carol\n"
+    assert held_names(tmp_path, "people.csv", rows) == (
+        "These names look like values: ada@example.com."
+    )
+
+
+def test_a_first_row_of_codes_is_held_back(tmp_path: Path):
+    rows = "A-001,Northwind\nA-002,Contoso\nB-117,Fabrikam\n"
+    assert held_names(tmp_path, "codes.csv", rows) == "These names look like values: A-001."
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "firm_name,city,state\nNorthwind,Seattle,WA\nContoso,Seattle,WA\nFabrikam,Portland,OR\n",
+        "first name,last name\nAda,Lovelace\nGrace,Hopper\nAlan,Turing\n",
+        "email,code\nada@example.com,A-001\nbob@example.org,A-002\n",
+        "q1,q2,wave 2\n3,4,1\n5,1,2\n2,2,3\n",
+        "Status,firm_id\nstatus unknown,A1\nopen,B2\n",
+        "id_2019,name\nA1,Northwind\nB2,Contoso\n",
+    ],
+    ids=["text names", "names with spaces", "emails and codes", "numbered names", "case", "id"],
+)
+def test_ordinary_headers_are_read(tmp_path: Path, text: str):
+    assert held_names(tmp_path, "table.csv", text) is None
+
+
 def test_a_decimal_name_is_never_a_header():
     frame = pl.DataFrame({"12.5": ["a", "b"], "name": ["x", "y"]})
     with pytest.raises(HeaderLooksLikeData) as held:
