@@ -4,6 +4,8 @@ import {
   canonical,
   checkFormula,
   FormulaError,
+  formulaParts,
+  MOST_NESTED,
   parseFormula,
   planFormulaProblems,
 } from "./formula";
@@ -23,10 +25,17 @@ interface CheckCases {
 
 const fixtures = shared as { parse: ParseCase[]; check: CheckCases };
 
+/** A test name short enough to read, for the long formulas that test nesting. */
+function shown(formula: string): string {
+  return formula.length <= 60
+    ? JSON.stringify(formula)
+    : `${JSON.stringify(formula.slice(0, 40))}... (${formula.length} characters)`;
+}
+
 describe("parseFormula, against the shared fixtures", () => {
   for (const item of fixtures.parse) {
     if (item.error === true) {
-      it(`refuses ${JSON.stringify(item.formula)} in plain words`, () => {
+      it(`refuses ${shown(item.formula)} in plain words`, () => {
         let thrown: unknown;
         try {
           parseFormula(item.formula);
@@ -39,7 +48,7 @@ describe("parseFormula, against the shared fixtures", () => {
         expect(message).toMatch(/[.]$/);
       });
     } else {
-      it(`reads ${JSON.stringify(item.formula)}`, () => {
+      it(`reads ${shown(item.formula)}`, () => {
         expect(canonical(parseFormula(item.formula))).toBe(item.canonical);
       });
     }
@@ -71,6 +80,46 @@ const context = {
     { name: "firms.csv", columns: ["gvkey", "name"] },
   ],
 };
+
+describe("formulaParts", () => {
+  it("lists every part of a formula, the formula first, inside calls and operators", () => {
+    const parts = formulaParts(parseFormula('not year([a].[d]) = -left([b], 2) & "x"'));
+    expect(parts.map(canonical)).toEqual([
+      '(not (= (call year (src "a" "d")) (& (neg (call left (col "b") (num 2))) (str "x"))))',
+      '(= (call year (src "a" "d")) (& (neg (call left (col "b") (num 2))) (str "x")))',
+      '(call year (src "a" "d"))',
+      '(src "a" "d")',
+      '(& (neg (call left (col "b") (num 2))) (str "x"))',
+      '(neg (call left (col "b") (num 2)))',
+      '(call left (col "b") (num 2))',
+      '(col "b")',
+      "(num 2)",
+      '(str "x")',
+    ]);
+  });
+});
+
+describe("how deep a formula may nest", () => {
+  it("says the limit in plain words and points at where it is passed", () => {
+    let thrown: unknown;
+    try {
+      parseFormula(`${"(".repeat(MOST_NESTED)}1${")".repeat(MOST_NESTED)}`);
+    } catch (error) {
+      thrown = error;
+    }
+    expect(thrown).toBeInstanceOf(FormulaError);
+    expect((thrown as FormulaError).message).toBe(
+      "The formula nests too deeply. A formula can hold at most 50 levels of brackets, functions, and operators inside one another.",
+    );
+    expect((thrown as FormulaError).position).toBe(MOST_NESTED - 1);
+  });
+
+  it("is a problem checkFormula reports, not a crash", () => {
+    expect(checkFormula(`${"[case_id] & ".repeat(60)}1`, context)).toEqual([
+      "The formula nests too deeply. A formula can hold at most 50 levels of brackets, functions, and operators inside one another.",
+    ]);
+  });
+});
 
 describe("checkFormula", () => {
   it("accepts known output and source columns, ignoring the case of output names", () => {

@@ -107,7 +107,7 @@ def _replace(value: Value, find: Value, replacement: Value) -> Value:
 
 
 def _padleft(value: Value, n: Value, fill: Value) -> Value:
-    texts, width = _texts(value, fill), _whole(n)
+    texts, width = _texts(value, fill), _count(n)
     if texts is None or width is None or width > MOST_PADDED:
         return None
     text, padding = texts

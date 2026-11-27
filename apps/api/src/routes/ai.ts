@@ -1,5 +1,11 @@
 import Anthropic from "@anthropic-ai/sdk";
-import { checkFormula, type Formula, FormulaError, parseFormula } from "@crosswalk/contract";
+import {
+  checkFormula,
+  type Formula,
+  FormulaError,
+  formulaParts,
+  parseFormula,
+} from "@crosswalk/contract";
 import {
   type AiProvider,
   type ChatRefusalCode,
@@ -87,21 +93,6 @@ function chatErrorMessage(error: unknown): string {
     console.error(error);
   }
   return "The reply stopped because of a problem reaching Anthropic. Send your message again.";
-}
-
-/** Every part of a formula, the formula first. */
-function formulaParts(formula: Formula): Formula[] {
-  switch (formula.kind) {
-    case "binary":
-      return [formula, ...formulaParts(formula.left), ...formulaParts(formula.right)];
-    case "negate":
-    case "not":
-      return [formula, ...formulaParts(formula.operand)];
-    case "call":
-      return [formula, ...formula.args.flatMap(formulaParts)];
-    default:
-      return [formula];
-  }
 }
 
 const DATE_SHAPE = /^dates like (.+)$/;

@@ -77,6 +77,7 @@ After the row rules, output columns are made in list order.
 - A `formula` source evaluates its formula on each row.
   It may use source columns and output columns that come earlier in the list.
   An output column is found by its name trimmed and ignoring case, as output column names are unique that way.
+  Trimmed means without the whitespace JavaScript's `trim()` removes at either end, in both the canvas and the runtime.
   A source column is named exactly.
 
 Then, when `removeDuplicates` is true, rows that are equal in every output column are reduced to the first.
@@ -121,6 +122,9 @@ call        := function "(" ( formula ( "," formula )* )? ")"
 - Whitespace between tokens is ignored.
   Whitespace is a space, a tab, a line feed, or a carriage return; any other character outside text and names, such as a non-breaking space, is an error.
 - A comparison does not chain: `a < b < c` is an error.
+- A formula nests at most 50 levels deep, and a deeper one is an error.
+  A value or a column is one level, and an operator, `not`, `-`, a function call, or a pair of brackets is one level more than the deepest part it holds.
+  So `1 + 2 * 3` is three levels, `(((1)))` is four, and `[a] & [b] & [c]` is three.
 - `!=` means the same as `<>`.
 - In `[dataset].[column]`, the dataset is named as the canvas shows it, for example `[cases_2010.xls / Sheet1].[Filed On]`.
   When two datasets have that name, the reference is an error, because it could mean either.
@@ -164,7 +168,8 @@ There are five kinds of value: number, text, true or false, date, and blank.
 
 - A function other than `if`, `isblank`, `coalesce`, `min`, and `max` gives blank when an argument it needs is blank.
 - Counts and positions (`n`, `start`, `places`) are cut to whole numbers.
-  A negative count, or a start before 1, gives blank.
+  A negative count `n`, in `left`, `right`, `mid`, or `padleft`, or a start before 1, gives blank.
+  `places` may be negative: `round(1234, -2)` is 1200.
 - `min` and `max` skip values that are not numbers, as they skip blanks.
 - `round` rounds halves away from zero: `round(2.5, 0)` is 3 and `round(-2.5, 0)` is -3.
 - `replace` with an empty `find` gives `t` as it is.

@@ -9,7 +9,7 @@ from __future__ import annotations
 import json
 import math
 import re
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -85,6 +85,14 @@ _WORD = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 # The whitespace PLAN.md allows between tokens, the same in both parsers.
 _WHITESPACE = frozenset(" \t\n\r")
 _SYMBOLS = ("<>", "!=", "<=", ">=", "=", "<", ">", "&", "+", "-", "*", "/", "(", ")", ",", ".")
+# How many levels deep a formula may nest, as PLAN.md sets it: a value or a
+# column is one level, and an operator, not, -, a call, or a pair of brackets
+# is one more than the deepest part it holds.
+MOST_NESTED = 50
+_TOO_DEEP = (
+    f"The formula nests too deeply. A formula can hold at most {MOST_NESTED} levels of "
+    "brackets, functions, and operators inside one another."
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -148,9 +156,18 @@ def _quoted(text: str, at: int, close: str, what: str) -> tuple[str, int]:
 
 
 class _Parser:
+    """A recursive descent parser that keeps the formula within MOST_NESTED levels.
+
+    `height` is the number of levels of the part parsed last. `open` counts
+    the brackets, calls, not, and - the parser is inside, so a formula that
+    nests too deeply is refused before the parser itself goes too deep.
+    """
+
     def __init__(self, text: str) -> None:
         self.tokens = _tokens(text)
         self.at = 0
+        self.height = 0
+        self.open = 0
 
     @property
     def token(self) -> _Token:
@@ -189,6 +206,23 @@ class _Parser:
         if self.accept("symbol", value) is None:
             raise self.unexpected(expected)
 
+    def enter(self) -> None:
+        """Go one level into a bracket, a call, not, or -. Whatever it holds is at least a level."""
+        self.open += 1
+        if self.open >= MOST_NESTED:
+            raise PlanError(_TOO_DEEP)
+
+    def leave(self, height: int) -> None:
+        """Come back out of a level, whose deepest part was `height` levels."""
+        self.open -= 1
+        self.rise(height)
+
+    def rise(self, height: int) -> None:
+        """The part just made is one level above its deepest part, `height` levels."""
+        self.height = height + 1
+        if self.height > MOST_NESTED:
+            raise PlanError(_TOO_DEEP)
+
     def formula(self) -> Formula:
         if self.token.kind == "end":
             raise PlanError("The formula is empty.")
@@ -197,21 +231,31 @@ class _Parser:
             raise self.unexpected("an operator or the end of the formula")
         return tree
 
+    def binary(self, op: str, left: Formula, right: Callable[[], Formula]) -> Formula:
+        """The operator `op` between `left`, parsed last, and the part `right` parses."""
+        height = self.height
+        tree = Binary(op, left, right())
+        self.rise(max(height, self.height))
+        return tree
+
     def disjunction(self) -> Formula:
         tree = self.conjunction()
         while self.accept("word", "or"):
-            tree = Binary("or", tree, self.conjunction())
+            tree = self.binary("or", tree, self.conjunction)
         return tree
 
     def conjunction(self) -> Formula:
         tree = self.negation()
         while self.accept("word", "and"):
-            tree = Binary("and", tree, self.negation())
+            tree = self.binary("and", tree, self.negation)
         return tree
 
     def negation(self) -> Formula:
         if self.accept("word", "not"):
-            return Not(self.negation())
+            self.enter()
+            tree = Not(self.negation())
+            self.leave(self.height)
+            return tree
         return self.comparison()
 
     def comparison(self) -> Formula:
@@ -219,7 +263,7 @@ class _Parser:
         operator = self.accept("symbol", *COMPARISONS)
         if operator is None:
             return tree
-        tree = Binary(operator.value, tree, self.concatenation())
+        tree = self.binary(operator.value, tree, self.concatenation)
         if self.token.kind == "symbol" and self.token.value in COMPARISONS:
             raise PlanError(
                 f"The formula chains comparisons {_where(self.token.at)}. "
@@ -230,27 +274,31 @@ class _Parser:
     def concatenation(self) -> Formula:
         tree = self.sum()
         while self.accept("symbol", "&"):
-            tree = Binary("&", tree, self.sum())
+            tree = self.binary("&", tree, self.sum)
         return tree
 
     def sum(self) -> Formula:
         tree = self.product()
         while operator := self.accept("symbol", "+", "-"):
-            tree = Binary(operator.value, tree, self.product())
+            tree = self.binary(operator.value, tree, self.product)
         return tree
 
     def product(self) -> Formula:
         tree = self.unary()
         while operator := self.accept("symbol", "*", "/"):
-            tree = Binary(operator.value, tree, self.unary())
+            tree = self.binary(operator.value, tree, self.unary)
         return tree
 
     def unary(self) -> Formula:
         if self.accept("symbol", "-"):
-            return Neg(self.unary())
+            self.enter()
+            tree = Neg(self.unary())
+            self.leave(self.height)
+            return tree
         return self.primary()
 
     def primary(self) -> Formula:
+        self.height = 1
         token = self.token
         if token.kind == "number":
             self.take()
@@ -272,8 +320,10 @@ class _Parser:
                 raise self.unexpected('a column name in brackets after "."')
             return Src(token.value, column.value)
         if self.accept("symbol", "("):
+            self.enter()
             tree = self.disjunction()
             self.expect(")", 'a closing ")"')
+            self.leave(self.height)
             return tree
         if token.kind == "word" and token.value not in _OPERATOR_WORDS:
             self.take()
@@ -290,12 +340,17 @@ class _Parser:
                 f"The formula has the word {json.dumps(name.value)} {_where(name.at)}. "
                 f"Write a column in brackets, like [{name.value}], and text in quotes."
             )
+        self.enter()
         args: list[Formula] = []
+        height = 0
         if not self.accept("symbol", ")"):
             args.append(self.disjunction())
+            height = self.height
             while self.accept("symbol", ","):
                 args.append(self.disjunction())
+                height = max(height, self.height)
             self.expect(")", 'a "," or a closing ")"')
+        self.leave(height)
         function = FUNCTIONS.get(name.value)
         if function is None:
             raise PlanError(f"There is no function called {name.value}.")
@@ -353,9 +408,18 @@ def _json(text: str) -> str:
     return json.dumps(text, ensure_ascii=False)
 
 
+# The characters JavaScript's trim() removes, so a name is trimmed here exactly as the
+# canvas trims it. Python's own strip() also removes U+001C to U+001F and U+0085,
+# and keeps U+FEFF.
+_TRIMMED = (
+    "\t\n\v\f\r \u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007"
+    "\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff"
+)
+
+
 def column_key(name: str) -> str:
     """How an output column is found by name: trimmed and ignoring case, as names are unique so."""
-    return name.strip().lower()
+    return name.strip(_TRIMMED).lower()
 
 
 def walk(formula: Formula) -> Iterator[Formula]:

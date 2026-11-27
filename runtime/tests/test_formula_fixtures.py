@@ -19,6 +19,13 @@ SHARED = REPO / "packages" / "contract" / "fixtures" / "formulas.json"
 CASES = json.loads(SHARED.read_text(encoding="utf-8"))
 
 
+def shown(formula: str) -> str:
+    """A test id short enough to read, for the long formulas that test nesting."""
+    if len(formula) <= 60:
+        return formula or "(empty)"
+    return f"{formula[:40]}... ({len(formula)} characters)"
+
+
 def test_the_shared_cases_are_the_contract_file() -> None:
     assert SHARED.relative_to(REPO).as_posix() == "packages/contract/fixtures/formulas.json"
     assert CASES["parse"]
@@ -28,7 +35,7 @@ def test_the_shared_cases_are_the_contract_file() -> None:
 @pytest.mark.parametrize(
     "case",
     [case for case in CASES["parse"] if "canonical" in case],
-    ids=lambda case: case["formula"],
+    ids=lambda case: shown(case["formula"]),
 )
 def test_parse_gives_the_canonical_form(case: dict) -> None:
     assert canonical(parse_formula(case["formula"])) == case["canonical"]
@@ -37,7 +44,7 @@ def test_parse_gives_the_canonical_form(case: dict) -> None:
 @pytest.mark.parametrize(
     "case",
     [case for case in CASES["parse"] if case.get("error")],
-    ids=lambda case: case["formula"] or "(empty)",
+    ids=lambda case: shown(case["formula"]),
 )
 def test_parse_refuses(case: dict) -> None:
     with pytest.raises(PlanError) as refused:

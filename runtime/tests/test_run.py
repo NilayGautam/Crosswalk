@@ -155,6 +155,26 @@ def test_compile_refuses_a_formula_that_does_not_parse() -> None:
     )
 
 
+def test_compile_refuses_a_formula_nested_too_deeply_in_plain_words() -> None:
+    raw = full_plan()
+    raw["output"]["columns"][2]["source"]["expression"] = "(" * 1000 + "1" + ")" * 1000
+    with pytest.raises(PlanError) as refused:
+        compile_plan(raw, DATASETS)
+    assert str(refused.value) == (
+        'Output column "year": The formula nests too deeply. A formula can hold at most 50 '
+        "levels of brackets, functions, and operators inside one another."
+    )
+
+
+def test_synthetic_check_reports_a_formula_nested_too_deeply() -> None:
+    raw = full_plan()
+    raw["output"]["rows"][1]["expression"] = "not " * 300 + "true"
+    assert synthetic_check(raw, CARDS) == [
+        "Row rule 2: The formula nests too deeply. A formula can hold at most 50 levels of "
+        "brackets, functions, and operators inside one another."
+    ]
+
+
 def test_estimate_counts_everything_and_writes_nothing(tmp_path: Path) -> None:
     folder = make_folder(tmp_path)
     before = sorted(path.relative_to(folder) for path in folder.rglob("*"))
