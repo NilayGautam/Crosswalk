@@ -7,6 +7,7 @@ the tree is walked by `crosswalk_runtime.evaluate`.
 from __future__ import annotations
 
 import json
+import math
 import re
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
@@ -251,7 +252,12 @@ class _Parser:
         token = self.token
         if token.kind == "number":
             self.take()
-            return Num(float(token.value))
+            value = float(token.value)
+            if not math.isfinite(value):
+                raise PlanError(
+                    f"The number {_where(token.at)} is too large for a formula to work with."
+                )
+            return Num(value)
         if token.kind == "string":
             self.take()
             return Str(token.value)

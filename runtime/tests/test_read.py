@@ -95,6 +95,15 @@ def test_parquet_booleans_datetimes_and_large_numbers(tmp_path: Path) -> None:
     ]
 
 
+def test_numbers_that_are_not_finite_are_blank(tmp_path: Path) -> None:
+    # Text has no way to write infinity, so it is read as blank, the way NaN is.
+    pl.DataFrame(
+        {"id": ["a", "b", "c", "d"], "x": [float("inf"), -float("inf"), float("nan"), 2.5]}
+    ).write_parquet(tmp_path / "t.parquet")
+    frame = read_dataset(tmp_path, ds("t.parquet", "parquet"))
+    assert rows(frame) == [("a", None), ("b", None), ("c", None), ("d", "2.5")]
+
+
 def test_xlsx_reads_the_named_sheet_as_text(tmp_path: Path) -> None:
     import xlsxwriter
 

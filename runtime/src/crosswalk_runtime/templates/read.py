@@ -45,7 +45,7 @@ def read_dataset(folder: Path, dataset: Dataset) -> pl.DataFrame:
     if dataset.format not in FORMATS:
         raise PlanError(f"{dataset.name} is a {dataset.format} file, which Crosswalk cannot read.")
     try:
-        frame = _read(file, dataset)
+        return clean(_read(file, dataset), dataset.name)
     except PlanError:
         raise
     except Exception as error:
@@ -53,7 +53,6 @@ def read_dataset(folder: Path, dataset: Dataset) -> pl.DataFrame:
             f"{dataset.name} could not be read ({type(error).__name__}). "
             "Check that the file is complete and not open in another program."
         ) from None
-    return clean(frame, dataset.name)
 
 
 def _read(file: Path, dataset: Dataset) -> pl.DataFrame:
@@ -102,9 +101,9 @@ def _as_text(column: pl.Expr, dtype: pl.DataType, label: str, name: str) -> pl.E
     if dtype == pl.Boolean:
         return pl.when(column).then(pl.lit("true")).when(column.not_()).then(pl.lit("false"))
     if dtype.is_float():
-        return column.fill_nan(None).map_elements(
-            number_text, return_dtype=pl.String, skip_nulls=True
-        )
+        # Text has no way to write infinity, so a number that is not finite is blank, as NaN is.
+        finite = pl.when(column.is_finite()).then(column)
+        return finite.map_elements(number_text, return_dtype=pl.String, skip_nulls=True)
     if dtype == pl.Date:
         return column.dt.to_string("%Y-%m-%d")
     if dtype == pl.Datetime:

@@ -125,7 +125,11 @@ function tokenize(source: string): Token[] {
           at += 1;
         }
       }
-      tokens.push({ type: "number", value: Number(source.slice(start, at)), at: start });
+      const value = Number(source.slice(start, at));
+      if (!Number.isFinite(value)) {
+        throw new FormulaError("This number is too large for a formula to work with.", start);
+      }
+      tokens.push({ type: "number", value, at: start });
       continue;
     }
     if (char === '"' || char === "[") {

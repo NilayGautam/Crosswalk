@@ -17,6 +17,7 @@ A Plan with any problem from `planProblems` cannot be run.
   A cell that is empty after trimming is blank (null).
 - A cell a file stores as a number, a date, or true or false is read as the text `text()` would write: `2019`, `12.5`, `2019-03-01`, `true`.
   A date with a time keeps it as `2019-03-01 13:05:00`.
+- A number a file stores that is not finite, infinity or not a number, is blank, because text has no way to write it.
 - A dataset's rows keep their file order.
   "First" always means first in file order, and row 1 is the first row under the header.
 
@@ -111,6 +112,7 @@ call        := function "(" ( formula ( "," formula )* )? ")"
 ```
 
 - Keywords and function names are case-insensitive.
+- A number too large to hold, past about 1.8e308, is an error.
 - Whitespace between tokens is ignored.
 - A comparison does not chain: `a < b < c` is an error.
 - `!=` means the same as `<>`.
