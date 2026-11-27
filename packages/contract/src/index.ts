@@ -68,11 +68,6 @@ export const datasetCardSchema = z.object({
 });
 export type DatasetCard = z.infer<typeof datasetCardSchema>;
 
-export const putDatasetsBodySchema = z.object({
-  datasets: z.array(datasetCardSchema).max(MAX_DATASETS_PER_REQUEST),
-});
-export type PutDatasetsBody = z.infer<typeof putDatasetsBodySchema>;
-
 export const positionSchema = z.object({
   x: z.number().finite().min(-1_000_000).max(1_000_000),
   y: z.number().finite().min(-1_000_000).max(1_000_000),
@@ -101,6 +96,8 @@ export interface Dataset extends DatasetCard {
   projectId: string;
   x: number;
   y: number;
+  /** Marked confidential when it was approved: none of its values is ever sent to an AI provider. */
+  confidential: boolean;
   createdAt: string;
   updatedAt: string;
 }
@@ -115,7 +112,7 @@ export interface Project {
 
 export interface PublicConfig {
   googleSignIn: boolean;
-  /** The address of the web app, which the CLI prints after sending datasets. */
+  /** The address of the web app. */
   publicUrl: string;
 }
 

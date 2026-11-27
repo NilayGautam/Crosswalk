@@ -1,14 +1,20 @@
 import { CLI_CLIENT_ID, type DatasetCard } from "@crosswalk/contract";
+import type { NotRead, OpenSessionResponse, ReportBody } from "@crosswalk/contract/folder";
 import { createApp } from "../src/app";
 import { createAuth } from "../src/auth";
-import { openDatabase } from "../src/db/client";
+import { type Database, openDatabase } from "../src/db/client";
 import { ProjectEvents } from "../src/events";
+import { FolderHub } from "../src/folder-hub";
 
 export const ORIGIN = "http://localhost:8787";
 
 export interface TestServer {
   request: (path: string, init?: RequestInit) => Promise<Response>;
   events: ProjectEvents;
+  hub: FolderHub;
+  db: Database;
+  /** Every run report the app handed on, in order. */
+  reports: { projectId: string; report: ReportBody }[];
   close: () => Promise<void>;
 }
 
@@ -22,10 +28,16 @@ export async function startTestServer(): Promise<TestServer> {
   };
   const auth = createAuth(database.db, settings);
   const events = new ProjectEvents();
+  const hub = new FolderHub(events);
+  const reports: TestServer["reports"] = [];
   const app = createApp({
     db: database.db,
     auth,
     events,
+    hub,
+    onReport: (projectId, report) => {
+      reports.push({ projectId, report });
+    },
     trustedOrigins: settings.trustedOrigins,
     googleSignIn: false,
     publicUrl: settings.publicUrl,
@@ -34,6 +46,9 @@ export async function startTestServer(): Promise<TestServer> {
   return {
     request: async (path, init) => app.fetch(new Request(`${ORIGIN}${path}`, init)),
     events,
+    hub,
+    db: database.db,
+    reports,
     close: database.close,
   };
 }
@@ -162,4 +177,114 @@ export function card(key: string, columnNames: string[] = ["id", "name"]): Datas
       shape: "text, 3 to 8 characters",
     })),
   };
+}
+
+export type CliFetch = (path: string, method: string, body?: unknown) => Promise<Response>;
+
+/** Requests as the linked CLI sends them: a bearer token and no Origin header. */
+export function cliFetch(server: TestServer, token: string): CliFetch {
+  return (path, method, body) =>
+    server.request(path, {
+      method,
+      headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+}
+
+/** Opens a folder session the way `crosswalk` does. */
+export async function openSession(
+  send: CliFetch,
+  datasets: DatasetCard[],
+  folderKey = "6f1c9a3e-2b7d-4c1e-9a8f-0d2e4b6c8a10",
+  notRead: NotRead[] = [],
+  folderName = "survey data",
+): Promise<OpenSessionResponse> {
+  const response = await send("/api/folder-sessions", "POST", {
+    folderKey,
+    folderName,
+    datasets,
+    notRead,
+  });
+  if (response.status !== 201) {
+    throw new Error(`Opening a session failed: ${response.status} ${await response.text()}`);
+  }
+  return (await response.json()) as OpenSessionResponse;
+}
+
+/** Puts cards on a project the way a person does: the CLI scans and the browser approves. */
+export async function addDatasets(
+  send: CliFetch,
+  browser: Browser,
+  projectId: string,
+  datasets: DatasetCard[],
+  folderKey?: string,
+): Promise<void> {
+  const opened = await openSession(send, datasets, folderKey);
+  if (opened.upToDate) {
+    return;
+  }
+  const approved = await browser.json(`/api/folder-sessions/${opened.sessionId}/approve`, "POST", {
+    projectId,
+    confidentialKeys: [],
+  });
+  if (!approved.ok) {
+    throw new Error(`Approving failed: ${approved.status} ${await approved.text()}`);
+  }
+}
+
+/** Reads a server-sent event stream as it arrives. */
+export class EventReader {
+  private readonly reader: ReadableStreamDefaultReader<Uint8Array>;
+  private readonly decoder = new TextDecoder();
+  private buffer = "";
+
+  constructor(response: Response) {
+    if (response.body === null) {
+      throw new Error("The response has no body.");
+    }
+    this.reader = response.body.getReader();
+  }
+
+  /** The next event, or null when the stream has ended. */
+  async next(): Promise<{ event: string; data: string } | null> {
+    while (true) {
+      const end = this.buffer.indexOf("\n\n");
+      if (end >= 0) {
+        const block = this.buffer.slice(0, end);
+        this.buffer = this.buffer.slice(end + 2);
+        let event = "message";
+        const data: string[] = [];
+        for (const line of block.split("\n")) {
+          if (line.startsWith("event:")) {
+            event = line.slice(6).trim();
+          } else if (line.startsWith("data:")) {
+            data.push(line.slice(5).replace(/^ /, ""));
+          }
+        }
+        return { event, data: data.join("\n") };
+      }
+      const chunk = await this.reader.read();
+      if (chunk.done) {
+        return null;
+      }
+      this.buffer += this.decoder.decode(chunk.value, { stream: true });
+    }
+  }
+
+  /** Reads until an event with this name arrives, and returns it. */
+  async until(name: string): Promise<{ event: string; data: string }> {
+    while (true) {
+      const next = await this.next();
+      if (next === null) {
+        throw new Error(`The stream ended before "${name}" arrived.`);
+      }
+      if (next.event === name) {
+        return next;
+      }
+    }
+  }
+
+  cancel(): Promise<void> {
+    return this.reader.cancel();
+  }
 }

@@ -1,7 +1,18 @@
 import { CLI_CLIENT_ID, type Dataset } from "@crosswalk/contract";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { describeDevice } from "../src/app";
-import { Browser, card, linkCli, ORIGIN, startTestServer, type TestServer } from "./harness";
+import {
+  addDatasets,
+  Browser,
+  card,
+  cliFetch,
+  EventReader,
+  linkCli,
+  ORIGIN,
+  openSession,
+  startTestServer,
+  type TestServer,
+} from "./harness";
 
 let server: TestServer;
 
@@ -20,12 +31,7 @@ async function datasetsOf(browser: Browser, projectId: string): Promise<Dataset[
 }
 
 function cli(token: string) {
-  return (path: string, method: string, body?: unknown) =>
-    server.request(path, {
-      method,
-      headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
-      body: body === undefined ? undefined : JSON.stringify(body),
-    });
+  return cliFetch(server, token);
 }
 
 describe("accounts", () => {
@@ -131,10 +137,6 @@ describe("projects", () => {
     expect((await grace.json(`/api/projects/${id}`, "PATCH", { name: "Mine" })).status).toBe(404);
     expect((await grace.json(`/api/projects/${id}`, "DELETE")).status).toBe(404);
     expect((await grace.fetch(`/api/projects/${id}/events`)).status).toBe(404);
-    expect(
-      (await grace.json(`/api/projects/${id}/datasets`, "PUT", { datasets: [card("a.csv")] }))
-        .status,
-    ).toBe(404);
     expect((await ada.fetch(`/api/projects/${id}`)).status).toBe(200);
   });
 
@@ -249,13 +251,19 @@ describe("datasets", () => {
     return { browser, projectId, send: cli(token) };
   }
 
-  it("puts the CLI's datasets on the canvas without overlap", async () => {
+  it("puts approved datasets on the canvas without overlap", async () => {
     const { browser, projectId, send } = await linked();
-    const response = await send(`/api/projects/${projectId}/datasets`, "PUT", {
-      datasets: [card("a.csv"), card("b.csv"), card("c.csv")],
-    });
+    const opened = await openSession(send, [card("a.csv"), card("b.csv"), card("c.csv")]);
+    const response = await browser.json(
+      `/api/folder-sessions/${opened.sessionId}/approve`,
+      "POST",
+      {
+        projectId,
+        confidentialKeys: [],
+      },
+    );
     expect(response.status).toBe(200);
-    expect(await response.json()).toEqual({ added: 3, updated: 0 });
+    expect(await response.json()).toEqual({ projectId, added: 3, updated: 0 });
 
     const datasets = await datasetsOf(browser, projectId);
     expect(datasets.map((dataset) => dataset.key)).toEqual(["a.csv", "b.csv", "c.csv"]);
@@ -266,7 +274,7 @@ describe("datasets", () => {
 
   it("updates a dataset it already has and keeps where the user put it", async () => {
     const { browser, projectId, send } = await linked();
-    await send(`/api/projects/${projectId}/datasets`, "PUT", { datasets: [card("a.csv")] });
+    await addDatasets(send, browser, projectId, [card("a.csv")]);
     const [first] = await datasetsOf(browser, projectId);
     const moved = await browser.json(`/api/projects/${projectId}/datasets/${first?.id}`, "PATCH", {
       x: 512.5,
@@ -274,10 +282,12 @@ describe("datasets", () => {
     });
     expect(moved.status).toBe(200);
 
-    const again = await send(`/api/projects/${projectId}/datasets`, "PUT", {
-      datasets: [card("a.csv", ["id", "name", "year"]), card("b.csv")],
+    const again = await openSession(send, [card("a.csv", ["id", "name", "year"]), card("b.csv")]);
+    const approved = await browser.json(`/api/folder-sessions/${again.sessionId}/approve`, "POST", {
+      projectId,
+      confidentialKeys: [],
     });
-    expect(await again.json()).toEqual({ added: 1, updated: 1 });
+    expect(await approved.json()).toEqual({ projectId, added: 1, updated: 1 });
 
     const datasets = await datasetsOf(browser, projectId);
     expect(datasets).toHaveLength(2);
@@ -288,7 +298,7 @@ describe("datasets", () => {
 
   it("removes a card", async () => {
     const { browser, projectId, send } = await linked();
-    await send(`/api/projects/${projectId}/datasets`, "PUT", { datasets: [card("a.csv")] });
+    await addDatasets(send, browser, projectId, [card("a.csv")]);
     const [first] = await datasetsOf(browser, projectId);
     const removed = await browser.json(
       `/api/projects/${projectId}/datasets/${first?.id}`,
@@ -304,39 +314,38 @@ describe("datasets", () => {
   });
 
   it("refuses a NUL character with a message instead of a server error", async () => {
-    const { browser, projectId, send } = await linked();
+    const { send, browser } = await linked();
     const bad = card("a.csv", ["ok", "bro\u0000ken"]);
-    const response = await send(`/api/projects/${projectId}/datasets`, "PUT", { datasets: [bad] });
+    const response = await send("/api/folder-sessions", "POST", {
+      folderKey: "6f1c9a3e-2b7d-4c1e-9a8f-0d2e4b6c8a10",
+      folderName: "data",
+      datasets: [bad],
+      notRead: [],
+    });
     expect(response.status).toBe(400);
-    expect(await datasetsOf(browser, projectId)).toEqual([]);
+    expect(await response.json()).toMatchObject({ error: expect.stringContaining("NUL") });
     expect((await browser.json("/api/projects", "POST", { name: "a\u0000b" })).status).toBe(400);
   });
 
-  it("refuses a malformed upload and stores nothing", async () => {
-    const { browser, projectId, send } = await linked();
+  it("refuses a malformed scan", async () => {
+    const { send } = await linked();
+    const scan = (datasets: unknown[]) =>
+      send("/api/folder-sessions", "POST", {
+        folderKey: "6f1c9a3e-2b7d-4c1e-9a8f-0d2e4b6c8a10",
+        folderName: "data",
+        datasets,
+        notRead: [],
+      });
     // Row counts are stored as 32-bit integers, so a larger one is refused, not a crash.
-    const tooMany = { ...card("a.csv"), rowCount: 2_147_483_648 };
-    expect(
-      (await send(`/api/projects/${projectId}/datasets`, "PUT", { datasets: [tooMany] })).status,
-    ).toBe(400);
-    const bad = { ...card("a.csv"), rowCount: -1 };
-    expect(
-      (await send(`/api/projects/${projectId}/datasets`, "PUT", { datasets: [bad] })).status,
-    ).toBe(400);
-    expect(
-      (
-        await send(`/api/projects/${projectId}/datasets`, "PUT", {
-          datasets: [card("a.csv"), card("a.csv")],
-        })
-      ).status,
-    ).toBe(400);
-    expect((await send(`/api/projects/${projectId}/datasets`, "PUT", "nonsense")).status).toBe(400);
-    expect(await datasetsOf(browser, projectId)).toEqual([]);
+    expect((await scan([{ ...card("a.csv"), rowCount: 2_147_483_648 }])).status).toBe(400);
+    expect((await scan([{ ...card("a.csv"), rowCount: -1 }])).status).toBe(400);
+    expect((await scan([card("a.csv"), card("a.csv")])).status).toBe(400);
+    expect((await send("/api/folder-sessions", "POST", "nonsense")).status).toBe(400);
   });
 
   it("refuses a position that is not a number", async () => {
     const { browser, projectId, send } = await linked();
-    await send(`/api/projects/${projectId}/datasets`, "PUT", { datasets: [card("a.csv")] });
+    await addDatasets(send, browser, projectId, [card("a.csv")]);
     const [first] = await datasetsOf(browser, projectId);
     const response = await browser.json(
       `/api/projects/${projectId}/datasets/${first?.id}`,
@@ -348,36 +357,23 @@ describe("datasets", () => {
 
   it("counts datasets in the project list", async () => {
     const { browser, projectId, send } = await linked();
-    await send(`/api/projects/${projectId}/datasets`, "PUT", {
-      datasets: [card("a.csv"), card("b.csv")],
-    });
+    await addDatasets(send, browser, projectId, [card("a.csv"), card("b.csv")]);
     const list = (await (await browser.fetch("/api/projects")).json()) as {
       projects: { datasetCount: number }[];
     };
     expect(list.projects[0]?.datasetCount).toBe(2);
   });
 
-  it("tells an open canvas when the CLI sends datasets", async () => {
+  it("tells an open canvas when datasets are approved", async () => {
     const { browser, projectId, send } = await linked();
     const stream = await browser.fetch(`/api/projects/${projectId}/events`);
     expect(stream.headers.get("content-type")).toContain("text/event-stream");
-    const reader = (stream.body as ReadableStream<Uint8Array>).getReader();
-    const decoder = new TextDecoder();
-    let received = "";
-    const readUntil = async (marker: string) => {
-      while (!received.includes(marker)) {
-        const chunk = await reader.read();
-        if (chunk.done) {
-          throw new Error(`The stream ended before "${marker}" arrived.`);
-        }
-        received += decoder.decode(chunk.value, { stream: true });
-      }
-    };
-    await readUntil("event: ready");
+    const reader = new EventReader(stream);
+    await reader.until("ready");
     expect(server.events.listenerCount(projectId)).toBe(1);
 
-    await send(`/api/projects/${projectId}/datasets`, "PUT", { datasets: [card("a.csv")] });
-    await readUntil("event: datasets");
+    await addDatasets(send, browser, projectId, [card("a.csv")]);
+    await reader.until("datasets");
 
     await reader.cancel();
     await expect.poll(() => server.events.listenerCount(projectId)).toBe(0);

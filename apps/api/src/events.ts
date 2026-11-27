@@ -1,8 +1,14 @@
-type Listener = () => void;
+/**
+ * What changed in a project: its datasets, or whether its folder's command
+ * is connected. Each is sent to an open canvas as an event of the same name.
+ */
+export type ProjectEvent = "datasets" | "folder";
+
+type Listener = (event: ProjectEvent) => void;
 
 /**
- * Tells every open canvas of a project that its datasets changed. It lives in
- * memory, which is enough while one server process serves everyone.
+ * Tells every open canvas of a project what changed. It lives in memory,
+ * which is enough while one server process serves everyone.
  */
 export class ProjectEvents {
   private readonly listeners = new Map<string, Set<Listener>>();
@@ -26,9 +32,9 @@ export class ProjectEvents {
     };
   }
 
-  publish(projectId: string): void {
+  publish(projectId: string, event: ProjectEvent = "datasets"): void {
     for (const listener of this.listeners.get(projectId) ?? []) {
-      listener();
+      listener(event);
     }
   }
 

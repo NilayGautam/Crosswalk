@@ -4,6 +4,7 @@ import { createAuth } from "./auth";
 import { openDatabase } from "./db/client";
 import type { Config } from "./env";
 import { ProjectEvents } from "./events";
+import { FolderHub } from "./folder-hub";
 
 export interface RunningServer {
   url: string;
@@ -14,10 +15,12 @@ export interface RunningServer {
 export async function startServer(config: Config, dataDir?: string): Promise<RunningServer> {
   const database = await openDatabase(dataDir);
   const auth = createAuth(database.db, config);
+  const events = new ProjectEvents();
   const app = createApp({
     db: database.db,
     auth,
-    events: new ProjectEvents(),
+    events,
+    hub: new FolderHub(events),
     trustedOrigins: config.trustedOrigins,
     googleSignIn: config.google !== null,
     publicUrl: config.publicUrl,

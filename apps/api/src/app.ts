@@ -2,82 +2,43 @@ import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
-  CARD_WIDTH,
-  cardHeight,
-  type Dataset,
   type Project,
   type PublicConfig,
-  placeCards,
   positionSchema,
   projectBodySchema,
-  putDatasetsBodySchema,
 } from "@crosswalk/contract";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { and, asc, count, desc, eq, like } from "drizzle-orm";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
-import { streamSSE } from "hono/streaming";
-import type { z } from "zod";
 import type { Auth } from "./auth";
+import { ownedProject as findOwnedProject, toDataset } from "./datasets";
 import type { Database } from "./db/client";
 import { dataset, project, session as sessionTable } from "./db/schema";
 import type { ProjectEvents } from "./events";
+import type { FolderHub } from "./folder-hub";
+import { type AppEnv, CLI_USER_AGENT_PREFIX, firstIssue, readJson } from "./http";
+import { folderRoutes, type ReportHandler } from "./routes/folders";
+import { holdStream } from "./stream";
 
-/** Every CLI session announces itself with a user agent that starts like this. */
-export const CLI_USER_AGENT_PREFIX = "crosswalk-cli/";
-const HEARTBEAT_MS = 20_000;
 const MAX_BODY_BYTES = 16 * 1024 * 1024;
 
 export interface AppDeps {
   db: Database;
   auth: Auth;
   events: ProjectEvents;
+  hub: FolderHub;
+  /** Receives run reports from the command in a folder. */
+  onReport?: ReportHandler;
   trustedOrigins: string[];
   googleSignIn: boolean;
   publicUrl: string;
   webDist: string | null;
 }
 
-type Env = {
-  Variables: {
-    userId: string;
-    userName: string;
-    userEmail: string;
-    sessionId: string;
-  };
-};
-
-function toDataset(row: typeof dataset.$inferSelect): Dataset {
-  return {
-    id: row.id,
-    projectId: row.projectId,
-    key: row.key,
-    name: row.name,
-    path: row.path,
-    sheet: row.sheet,
-    format: row.format,
-    rowCount: row.rowCount,
-    profiledRows: row.profiledRows,
-    columns: row.columns,
-    x: row.x,
-    y: row.y,
-    createdAt: row.createdAt.toISOString(),
-    updatedAt: row.updatedAt.toISOString(),
-  };
-}
-
-function firstIssue(error: z.ZodError): string {
-  const issue = error.issues[0];
-  if (issue === undefined) {
-    return "The request is not valid.";
-  }
-  const where = issue.path.length > 0 ? `${issue.path.join(".")}: ` : "";
-  return `${where}${issue.message}`;
-}
-
 export function createApp(deps: AppDeps) {
   const { db, auth, events } = deps;
-  const app = new Hono<Env>();
+  const app = new Hono<AppEnv>();
 
   app.onError((error, c) => {
     console.error(error);
@@ -96,7 +57,7 @@ export function createApp(deps: AppDeps) {
 
   app.on(["GET", "POST"], "/api/auth/*", (c) => auth.handler(c.req.raw));
 
-  const api = new Hono<Env>();
+  const api = new Hono<AppEnv>();
 
   // A browser sends its session cookie on its own, so a state-changing request
   // must come from a page we serve. The CLI sends no Origin header at all.
@@ -125,22 +86,8 @@ export function createApp(deps: AppDeps) {
 
   api.use(bodyLimit({ maxSize: MAX_BODY_BYTES }));
 
-  async function ownedProject(userId: string, projectId: string) {
-    const rows = await db
-      .select()
-      .from(project)
-      .where(and(eq(project.id, projectId), eq(project.userId, userId)))
-      .limit(1);
-    return rows[0] ?? null;
-  }
-
-  async function readJson(c: { req: { json: () => Promise<unknown> } }): Promise<unknown> {
-    try {
-      return await c.req.json();
-    } catch {
-      return undefined;
-    }
-  }
+  const ownedProject = (userId: string, projectId: string) =>
+    findOwnedProject(db, userId, projectId);
 
   api.get("/me", (c) =>
     c.json({ id: c.get("userId"), name: c.get("userName"), email: c.get("userEmail") }),
@@ -242,79 +189,6 @@ export function createApp(deps: AppDeps) {
     return c.json({ datasets: rows.map(toDataset) });
   });
 
-  // The CLI sends every dataset it found in a folder. A dataset the project
-  // already has keeps its place on the canvas, and a new one gets a free spot.
-  api.put("/projects/:projectId/datasets", async (c) => {
-    const owned = await ownedProject(c.get("userId"), c.req.param("projectId"));
-    if (owned === null) {
-      return c.json({ error: "That project does not exist." }, 404);
-    }
-    const parsed = putDatasetsBodySchema.safeParse(await readJson(c));
-    if (!parsed.success) {
-      return c.json({ error: firstIssue(parsed.error) }, 400);
-    }
-    const incoming = parsed.data.datasets;
-    const keys = new Set(incoming.map((card) => card.key));
-    if (keys.size !== incoming.length) {
-      return c.json({ error: "Two datasets in the request have the same key." }, 400);
-    }
-
-    const result = await db.transaction(async (tx) => {
-      const existing = await tx.select().from(dataset).where(eq(dataset.projectId, owned.id));
-      const byKey = new Map(existing.map((row) => [row.key, row]));
-      const fresh = incoming.filter((card) => !byKey.has(card.key));
-      const spots = placeCards(
-        existing.map((row) => ({
-          x: row.x,
-          y: row.y,
-          width: CARD_WIDTH,
-          height: cardHeight(row.columns.length),
-        })),
-        fresh.map((card) => cardHeight(card.columns.length)),
-      );
-      const now = new Date();
-      let added = 0;
-      let updated = 0;
-      for (const card of incoming) {
-        const current = byKey.get(card.key);
-        const values = {
-          name: card.name,
-          path: card.path,
-          sheet: card.sheet,
-          format: card.format,
-          rowCount: card.rowCount,
-          profiledRows: card.profiledRows,
-          columns: card.columns,
-          updatedAt: now,
-        };
-        if (current !== undefined) {
-          await tx.update(dataset).set(values).where(eq(dataset.id, current.id));
-          updated += 1;
-          continue;
-        }
-        const spot = spots[added];
-        if (spot === undefined) {
-          throw new Error("A new dataset has no position.");
-        }
-        await tx.insert(dataset).values({
-          id: randomUUID(),
-          projectId: owned.id,
-          key: card.key,
-          x: spot.x,
-          y: spot.y,
-          createdAt: now,
-          ...values,
-        });
-        added += 1;
-      }
-      await tx.update(project).set({ updatedAt: now }).where(eq(project.id, owned.id));
-      return { added, updated };
-    });
-
-    events.publish(owned.id);
-    return c.json(result);
-  });
-
   api.patch("/projects/:projectId/datasets/:datasetId", async (c) => {
     const owned = await ownedProject(c.get("userId"), c.req.param("projectId"));
     if (owned === null) {
@@ -352,51 +226,27 @@ export function createApp(deps: AppDeps) {
   });
 
   // One long-lived response per open canvas. It carries no data, only the
-  // signal that the canvas should fetch its datasets again.
+  // signal that the canvas should fetch its datasets or its folder again.
   api.get("/projects/:projectId/events", async (c) => {
     const owned = await ownedProject(c.get("userId"), c.req.param("projectId"));
     if (owned === null) {
       return c.json({ error: "That project does not exist." }, 404);
     }
-    c.header("Cache-Control", "no-cache, no-transform");
-    c.header("X-Accel-Buffering", "no");
-    return streamSSE(c, async (stream) => {
-      let open = true;
-      let wake: (() => void) | undefined;
-      let pending = 0;
-      const unsubscribe = events.subscribe(owned.id, () => {
-        pending += 1;
-        wake?.();
-      });
-      stream.onAbort(() => {
-        open = false;
-        wake?.();
-      });
-      try {
-        await stream.writeSSE({ event: "ready", data: "" });
-        while (open) {
-          if (pending > 0) {
-            pending = 0;
-            await stream.writeSSE({ event: "datasets", data: "" });
-            continue;
-          }
-          const timedOut = await new Promise<boolean>((resolve) => {
-            const timer = setTimeout(() => resolve(true), HEARTBEAT_MS);
-            wake = () => {
-              clearTimeout(timer);
-              resolve(false);
-            };
-          });
-          wake = undefined;
-          if (timedOut && open) {
-            await stream.writeSSE({ event: "ping", data: "" });
-          }
-        }
-      } finally {
-        unsubscribe();
-      }
-    });
+    return holdStream(c, (sink) =>
+      events.subscribe(owned.id, (event) => sink.send({ event, data: "" })),
+    );
   });
+
+  api.route(
+    "/",
+    folderRoutes({
+      db,
+      events,
+      hub: deps.hub,
+      publicUrl: deps.publicUrl,
+      onReport: deps.onReport ?? (() => undefined),
+    }),
+  );
 
   // A linked device is a session that was opened by the CLI.
   api.get("/devices", async (c) => {
@@ -440,6 +290,7 @@ export function createApp(deps: AppDeps) {
     if (deleted.length === 0) {
       return c.json({ error: "That device is not linked." }, 404);
     }
+    deps.hub.unlinkDevice(c.req.param("deviceId"));
     return c.json({ ok: true });
   });
 

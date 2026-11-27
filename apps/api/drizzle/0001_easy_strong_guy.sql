@@ -1,0 +1,26 @@
+CREATE TABLE "folder" (
+	"id" text PRIMARY KEY NOT NULL,
+	"user_id" text NOT NULL,
+	"folder_key" text NOT NULL,
+	"name" text NOT NULL,
+	"project_id" text,
+	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
+	"updated_at" timestamp with time zone DEFAULT now() NOT NULL
+);
+--> statement-breakpoint
+CREATE TABLE "folder_session" (
+	"id" text PRIMARY KEY NOT NULL,
+	"folder_id" text NOT NULL,
+	"datasets" jsonb NOT NULL,
+	"not_read" jsonb NOT NULL,
+	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
+	"approved_at" timestamp with time zone
+);
+--> statement-breakpoint
+ALTER TABLE "dataset" ADD COLUMN "confidential" boolean DEFAULT false NOT NULL;--> statement-breakpoint
+ALTER TABLE "folder" ADD CONSTRAINT "folder_user_id_user_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "folder" ADD CONSTRAINT "folder_project_id_project_id_fk" FOREIGN KEY ("project_id") REFERENCES "public"."project"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "folder_session" ADD CONSTRAINT "folder_session_folder_id_folder_id_fk" FOREIGN KEY ("folder_id") REFERENCES "public"."folder"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+CREATE UNIQUE INDEX "folder_user_key_idx" ON "folder" USING btree ("user_id","folder_key");--> statement-breakpoint
+CREATE INDEX "folder_project_id_idx" ON "folder" USING btree ("project_id");--> statement-breakpoint
+CREATE INDEX "folder_session_folder_id_idx" ON "folder_session" USING btree ("folder_id");
