@@ -145,44 +145,101 @@ def test_the_folder_holding_the_folder_key_is_not_reported(tmp_path: Path):
 
 
 def test_linked_folders_are_named_and_only_entered_when_asked(tmp_path: Path):
-    outside = tmp_path / "outside"
-    outside.mkdir()
-    (outside / "far.csv").write_text("a\n1\n", encoding="utf-8")
     inside = tmp_path / "inside"
-    inside.mkdir()
-    (inside / "linked").symlink_to(outside, target_is_directory=True)
+    (inside / "real").mkdir(parents=True)
+    (inside / "real" / "far.csv").write_text("a\n1\n", encoding="utf-8")
+    (inside / "alias").symlink_to(inside / "real", target_is_directory=True)
 
     found = find_files(inside)
-    assert found.files == []
-    assert [(item.path, item.reason) for item in found.not_read] == [("linked", "link")]
+    assert [file.relative_to(inside).as_posix() for file in found.files] == ["real/far.csv"]
+    assert [(item.path, item.reason) for item in found.not_read] == [("alias", "link")]
 
+    # Followed, the link leads to a folder that is read already, so it is not read twice.
     followed = find_files(inside, follow_links=True)
-    assert [file.name for file in followed.files] == ["far.csv"]
-    assert followed.not_read == []
+    assert [file.relative_to(inside).as_posix() for file in followed.files] == ["real/far.csv"]
+    assert [(item.path, item.reason) for item in followed.not_read] == [("alias", "link")]
+    assert "already" in followed.not_read[0].detail
 
 
 def test_linked_files_are_named_and_only_read_when_asked(tmp_path: Path):
-    outside = tmp_path / "outside"
-    outside.mkdir()
-    (outside / "far.csv").write_text("a\n1\n", encoding="utf-8")
-    (outside / "notes.txt").write_text("hello", encoding="utf-8")
-    inside = tmp_path / "inside"
-    inside.mkdir()
-    (inside / "near.csv").write_text("a\n1\n", encoding="utf-8")
-    (inside / "linked.csv").symlink_to(outside / "far.csv")
-    (inside / "notes.txt").symlink_to(outside / "notes.txt")
+    (tmp_path / "data").mkdir()
+    (tmp_path / "data" / "far.csv").write_text("a\n1\n", encoding="utf-8")
+    (tmp_path / "data" / "notes.txt").write_text("hello", encoding="utf-8")
+    (tmp_path / "linked.csv").symlink_to(tmp_path / "data" / "far.csv")
+    (tmp_path / "notes.txt").symlink_to(tmp_path / "data" / "notes.txt")
 
-    found = find_files(inside)
-    assert [file.name for file in found.files] == ["near.csv"]
+    found = find_files(tmp_path)
+    assert [file.name for file in found.files] == ["far.csv"]
     # A link to a file Crosswalk does not read is named for its type, not for being a link.
     assert [(item.path, item.reason) for item in found.not_read] == [
+        ("data/notes.txt", "format"),
         ("linked.csv", "link"),
         ("notes.txt", "format"),
     ]
 
+    followed = find_files(tmp_path, follow_links=True)
+    assert [file.relative_to(tmp_path).as_posix() for file in followed.files] == [
+        "data/far.csv",
+        "linked.csv",
+    ]
+
+
+def test_a_followed_link_inside_the_folder_is_read(tmp_path: Path):
+    inside = tmp_path / "inside"
+    (inside / ".hidden").mkdir(parents=True)
+    (inside / ".hidden" / "far.csv").write_text("a\n1\n", encoding="utf-8")
+    (inside / "shown").symlink_to(inside / ".hidden", target_is_directory=True)
+    (inside / "near.csv").symlink_to(inside / ".hidden" / "far.csv")
+
     followed = find_files(inside, follow_links=True)
-    assert [file.name for file in followed.files] == ["linked.csv", "near.csv"]
-    assert [item.path for item in followed.not_read] == ["notes.txt"]
+    assert [file.relative_to(inside).as_posix() for file in followed.files] == [
+        "near.csv",
+        "shown/far.csv",
+    ]
+
+
+def test_links_that_lead_outside_the_folder_are_never_read(tmp_path: Path):
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "far.csv").write_text("a\n1\n", encoding="utf-8")
+    inside = tmp_path / "inside"
+    inside.mkdir()
+    (inside / "near.csv").write_text("a\n1\n", encoding="utf-8")
+    (inside / "linked.csv").symlink_to(outside / "far.csv")
+    (inside / "linked").symlink_to(outside, target_is_directory=True)
+
+    # A run reads only files inside the folder, so a card for one outside could never run.
+    followed = find_files(inside, follow_links=True)
+    assert [file.name for file in followed.files] == ["near.csv"]
+    assert [(item.path, item.reason) for item in followed.not_read] == [
+        ("linked", "link"),
+        ("linked.csv", "link"),
+    ]
+    assert all("outside this folder" in item.detail for item in followed.not_read)
+
+
+def test_a_link_back_up_the_folder_does_not_loop(tmp_path: Path):
+    (tmp_path / "sub").mkdir()
+    (tmp_path / "sub" / "a.csv").write_text("a\n1\n", encoding="utf-8")
+    (tmp_path / "sub" / "up").symlink_to("..", target_is_directory=True)
+
+    followed = find_files(tmp_path, follow_links=True)
+    assert [file.relative_to(tmp_path).as_posix() for file in followed.files] == ["sub/a.csv"]
+    assert [(item.path, item.reason) for item in followed.not_read] == [("sub/up", "link")]
+
+
+def test_a_folder_that_cannot_be_listed_is_reported(tmp_path: Path):
+    (tmp_path / "locked").mkdir()
+    (tmp_path / "locked" / "a.csv").write_text("a\n1\n", encoding="utf-8")
+    (tmp_path / "open.csv").write_text("a\n1\n", encoding="utf-8")
+    (tmp_path / "locked").chmod(0)
+    try:
+        found = find_files(tmp_path)
+    finally:
+        (tmp_path / "locked").chmod(0o755)
+    assert [file.name for file in found.files] == ["open.csv"]
+    assert [(item.path, item.reason) for item in found.not_read] == [("locked", "unreadable")]
+    assert found.not_read[0].detail == "This folder could not be opened, so nothing in it was read."
 
 
 def test_an_unreadable_file_is_reported_and_the_rest_still_read(tmp_path: Path):

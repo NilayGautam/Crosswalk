@@ -53,7 +53,7 @@ To unlink a computer, open Linked devices in the web app.
 | `crosswalk`                | Link if needed, scan this folder, open the browser, and stay connected. |
 | `crosswalk --show`         | Print exactly what would be sent, and send nothing.                     |
 | `crosswalk --no-browser`   | Print the pages to open instead of opening them.                        |
-| `crosswalk --follow-links` | Also read files and folders that are links.                             |
+| `crosswalk --follow-links` | Also read files and folders that are links to somewhere in this folder. |
 | `crosswalk --server <url>` | Talk to another Crosswalk server.                                       |
 
 The tool reads CSV, TSV, XLSX, XLS, Parquet, and Stata `.dta` files.
@@ -63,6 +63,8 @@ Everything it does not read is listed on the approval page with the reason:
 
 - a file of another type,
 - a file or folder that is a link, unless you pass `--follow-links`,
+- with `--follow-links`, a link that leads outside the folder, because a run reads only files inside it, or to a folder that is read already,
+- a folder that could not be opened,
 - a hidden folder, or one of the tool folders `node_modules`, `__pycache__`, `site-packages`, and `crosswalk_out`,
 - a file that could not be opened,
 - a file, or a single workbook sheet, whose first row looks like data rather than column names, because column names are sent,

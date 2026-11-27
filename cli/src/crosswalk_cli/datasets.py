@@ -114,39 +114,74 @@ def find_files(root: Path, *, follow_links: bool = False) -> FoundFiles:
     Hidden files and Office lock files are passed over. Hidden folders, tool
     folders, files of other types, and, unless asked, folders and files that
     are links are left out and reported, except the folder that holds this
-    folder's own key.
+    folder's own key. A followed link is read only when it leads somewhere
+    inside the folder, because a run reads only files inside it. A link to a
+    folder the walk reads anyway, or has entered already, is left out, so
+    nothing is read twice and a link back up the folder cannot loop. A
+    folder that cannot be listed is reported.
     """
     files: list[Path] = []
     not_read: list[NotRead] = []
-    for current, folders, names in os.walk(root, followlinks=follow_links):
+    inside = root.resolve()
+    entered = {inside}
+
+    def unlistable(error: OSError) -> None:
+        relative = Path(error.filename).relative_to(root).as_posix()
+        detail = "This folder could not be opened, so nothing in it was read."
+        not_read.append(NotRead(relative, UNREADABLE, detail, error.strerror))
+
+    def link_problem(path: Path, kind: str) -> str | None:
+        """Why a link is not read, or None when it is."""
+        if not follow_links:
+            return _link_detail(kind)
+        target = path.resolve()
+        if not target.is_relative_to(inside):
+            return (
+                f"It is a link to a {kind} outside this folder, and Crosswalk reads only inside it."
+            )
+        if kind == "folder" and (target in entered or _walked(target.relative_to(inside))):
+            return "It is a link to a folder that is read already, so it is not read again."
+        return None
+
+    for current, folders, names in os.walk(root, onerror=unlistable, followlinks=follow_links):
         here = Path(current)
         kept = []
         for folder in sorted(folders):
             if here == root and folder == STATE_FOLDER:
                 continue
-            relative = (here / folder).relative_to(root).as_posix()
+            path = here / folder
+            relative = path.relative_to(root).as_posix()
             if folder.startswith(".") or folder in SKIPPED_FOLDERS:
                 detail = "Hidden folders and tool folders are never read."
                 not_read.append(NotRead(relative, FOLDER, detail))
                 continue
-            if not follow_links and (here / folder).is_symlink():
-                not_read.append(NotRead(relative, LINK, _link_detail("folder")))
+            problem = link_problem(path, "folder") if path.is_symlink() else None
+            if problem is not None:
+                not_read.append(NotRead(relative, LINK, problem))
                 continue
+            entered.add(path.resolve())
             kept.append(folder)
         folders[:] = kept
         for name in sorted(names):
             if name.startswith((".", "~$")):
                 continue
-            relative = (here / name).relative_to(root).as_posix()
+            path = here / name
+            relative = path.relative_to(root).as_posix()
             suffix = Path(name).suffix.lower()
             if suffix not in FORMATS:
                 not_read.append(NotRead(relative, FORMAT, _format_detail(suffix)))
                 continue
-            if not follow_links and (here / name).is_symlink():
-                not_read.append(NotRead(relative, LINK, _link_detail("file")))
+            problem = link_problem(path, "file") if path.is_symlink() else None
+            if problem is not None:
+                not_read.append(NotRead(relative, LINK, problem))
                 continue
-            files.append(here / name)
+            files.append(path)
     return FoundFiles(sorted(files), sorted(not_read, key=lambda item: item.path))
+
+
+def _walked(relative: Path) -> bool:
+    """Whether the walk reaches this folder by its own path, without following a link."""
+    return not any(part.startswith(".") or part in SKIPPED_FOLDERS for part in relative.parts)
 
 
 def _link_detail(kind: str) -> str:

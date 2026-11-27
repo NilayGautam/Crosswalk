@@ -77,7 +77,10 @@ def crosswalk(
     ] = False,
     follow_links: Annotated[
         bool,
-        typer.Option("--follow-links", help="Also read files and folders that are links."),
+        typer.Option(
+            "--follow-links",
+            help="Also read files and folders that are links to somewhere inside this folder.",
+        ),
     ] = False,
     no_browser: Annotated[
         bool,

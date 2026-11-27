@@ -354,13 +354,20 @@ def test_everything_left_out_is_listed_with_its_reason(
 
 def test_links_are_read_when_asked(folder: Path, monkeypatch, opened: list[str]):
     link()
+    write_csv(folder / ".archive" / "old.csv")
+    (folder / "archive").symlink_to(folder / ".archive", target_is_directory=True)
     outside = folder.parent / "outside"
     write_csv(outside / "far.csv")
     (folder / "linked").symlink_to(outside, target_is_directory=True)
     server = Server([stream(READY, STOP)])
-    assert run(monkeypatch, server, ["--follow-links"]).exit_code == 0
-    assert [card["key"] for card in server.scans[0]["datasets"]] == ["linked/far.csv"]
-    assert server.scans[0]["notRead"] == []
+    result = run(monkeypatch, server, ["--follow-links"])
+    assert result.exit_code == 0, result.output
+    assert [card["key"] for card in server.scans[0]["datasets"]] == ["archive/old.csv"]
+    assert [(item["path"], item["reason"]) for item in server.scans[0]["notRead"]] == [
+        (".archive", "folder"),
+        ("linked", "link"),
+    ]
+    assert "Not read: linked. It is a link to a folder outside this folder" in result.output
 
 
 def test_show_prints_what_would_be_sent_and_contacts_nobody(folder: Path, monkeypatch, capsys):
