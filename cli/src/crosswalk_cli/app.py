@@ -52,11 +52,8 @@ def main() -> None:
     try:
         app()
     except ApiError as error:
-        errors.print(str(error), style="red")
+        errors.print(str(error), style="red", soft_wrap=True)
         raise SystemExit(1) from None
-    except KeyboardInterrupt:
-        errors.print("Stopped. The folder is no longer connected.")
-        raise SystemExit(130) from None
 
 
 def _version(value: bool) -> None:
@@ -105,7 +102,11 @@ def crosswalk(
         print(json.dumps(body, indent=2, ensure_ascii=False))
         return
     _print_summary(fitted)
-    Connection(store.server_url(server), folder, body, browser=not no_browser).run()
+    try:
+        Connection(store.server_url(server), folder, body, browser=not no_browser).run()
+    except KeyboardInterrupt:
+        errors.print("Stopped. The folder is no longer connected.")
+        raise typer.Exit(130) from None
 
 
 def _client(server: str, token: str | None = None) -> Client:
@@ -113,7 +114,8 @@ def _client(server: str, token: str | None = None) -> Client:
 
 
 def _say(*parts: str | tuple[str, str]) -> None:
-    console.print(Text.assemble(*parts))
+    # Lines are never broken, so an address stays whole and can be copied.
+    console.print(Text.assemble(*parts), soft_wrap=True)
 
 
 class Backoff:

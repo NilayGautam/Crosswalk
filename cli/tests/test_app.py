@@ -187,6 +187,13 @@ def test_no_browser_prints_the_pages_and_opens_none(folder: Path, monkeypatch, o
     assert f"{SERVER}/folder/?session=s1" in result.output
 
 
+def test_an_address_is_never_broken_across_lines(folder: Path, monkeypatch, opened: list[str]):
+    monkeypatch.setenv("COLUMNS", "30")
+    result = run(monkeypatch, Server([stream(READY, STOP)]))
+    assert result.exit_code == 0, result.output
+    assert any(line.endswith(f": {DEVICE_URL}") for line in result.output.splitlines())
+
+
 def test_a_folder_already_on_its_canvas_opens_the_canvas(
     folder: Path, monkeypatch, opened: list[str]
 ):
@@ -456,3 +463,12 @@ def test_an_explicit_server_wins_over_the_environment(folder: Path, monkeypatch,
     server.streams.append(stream(READY, STOP))
     assert CliRunner().invoke(cli.app, []).exit_code == 0
     assert set(asked) == {"http://env.test:8787"}
+
+
+def test_ctrl_c_says_the_folder_is_no_longer_connected(
+    folder: Path, monkeypatch, opened: list[str]
+):
+    link()
+    result = run(monkeypatch, Server([stream(READY, then=KeyboardInterrupt())]))
+    assert result.exit_code == 130
+    assert "Stopped. The folder is no longer connected." in result.output
