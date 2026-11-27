@@ -24,7 +24,7 @@ import {
 import { CloseIcon } from "./ui";
 
 /** The chip an output column wears, and what it says aloud. */
-export function columnChip(
+function columnChip(
   plan: Plan,
   column: OutputColumn,
   datasetIds: Set<string>,
@@ -219,7 +219,10 @@ function ColumnRow({
         <div className="mt-1.5 pl-8">
           <ProposedControls
             what={what}
-            onAccept={() => change((current) => acceptPart(current, "column", column.id))}
+            onAccept={() => {
+              change((current) => acceptPart(current, "column", column.id));
+              focusName(column.id);
+            }}
             onReject={() => change((current) => rejectPart(current, "column", column.id))}
           />
         </div>

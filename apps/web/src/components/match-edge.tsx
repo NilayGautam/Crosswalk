@@ -1,13 +1,8 @@
 "use client";
 
 import type { Match } from "@crosswalk/contract";
-import {
-  BaseEdge,
-  type Edge,
-  EdgeLabelRenderer,
-  type EdgeProps,
-  getBezierPath,
-} from "@xyflow/react";
+import { BaseEdge, type Edge, EdgeLabelRenderer, type EdgeProps, Position } from "@xyflow/react";
+import { type Box, routeLine } from "@/lib/lines";
 import { useCanvasUi } from "@/lib/workspace";
 import { matchColor } from "./plan-ui";
 
@@ -15,6 +10,8 @@ export type MatchEdgeData = {
   match: Match;
   /** How the line reads aloud, for its label. */
   description: string;
+  /** The other cards, which the line goes around. */
+  obstacles: Box[];
 };
 export type MatchEdge = Edge<MatchEdgeData, "match">;
 
@@ -33,18 +30,20 @@ export function MatchLine({
 }: EdgeProps<MatchEdge>) {
   const open = useCanvasUi((state) => state.openMatchId);
   const openMatch = useCanvasUi((state) => state.openMatch);
-  const [path, labelX, labelY] = getBezierPath({
-    sourceX,
-    sourceY,
-    sourcePosition,
-    targetX,
-    targetY,
-    targetPosition,
-  });
   if (data === undefined) {
     return null;
   }
-  const { match, description } = data;
+  const { match, description, obstacles } = data;
+  const {
+    path,
+    label: { x: labelX, y: labelY },
+  } = routeLine(
+    { x: sourceX, y: sourceY },
+    { x: targetX, y: targetY },
+    sourcePosition === Position.Left ? -1 : 1,
+    targetPosition === Position.Left ? -1 : 1,
+    obstacles,
+  );
   const color = matchColor(match.color);
   const proposed = match.status === "proposed";
   const isOpen = open === match.id;

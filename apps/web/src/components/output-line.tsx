@@ -2,6 +2,7 @@
 
 import { useNodes, useViewport } from "@xyflow/react";
 import { type RefObject, useLayoutEffect, useState } from "react";
+import { routeLine } from "@/lib/lines";
 import { columnName, useCanvasUi, usePlan, useShownColumnId, useWorkspace } from "@/lib/workspace";
 import { handleId } from "./dataset-card";
 import { matchColor } from "./plan-ui";
@@ -80,8 +81,18 @@ export function OutputLine({ root }: { root: RefObject<HTMLDivElement | null> })
         Math.min(target === null ? start.y : (target.top + target.bottom) / 2, panel.bottom - 24),
       );
       end = { x: panel.left, y, down: false };
-      const bend = Math.max(48, Math.abs(end.x - start.x) / 2);
-      path = `M ${start.x} ${start.y} C ${start.x + bend} ${start.y}, ${end.x - bend} ${end.y}, ${end.x} ${end.y}`;
+      const cards = [...frame.querySelectorAll(".react-flow__node")]
+        .filter((node) => node.getAttribute("data-id") !== source.from.datasetId)
+        .map((node) => {
+          const box = at(node.getBoundingClientRect());
+          return {
+            x: box.left,
+            y: box.top,
+            width: box.right - box.left,
+            height: box.bottom - box.top,
+          };
+        });
+      path = routeLine(start, end, 1, -1, cards).path;
     }
     const match = matches.find((item) => item.id === source.viaMatch);
     setLine({

@@ -1,6 +1,6 @@
 "use client";
 
-import type { Dataset } from "@crosswalk/contract";
+import { CARD_WIDTH, cardHeight, type Dataset } from "@crosswalk/contract";
 import {
   type Connection,
   ConnectionMode,
@@ -183,17 +183,25 @@ function CardsCanvas({
         return [];
       }
       const leftFirst = leftNode.position.x <= rightNode.position.x;
+      const obstacles = nodes
+        .filter((node) => node.id !== leftNode.id && node.id !== rightNode.id)
+        .map((node) => ({
+          ...node.position,
+          width: node.measured?.width ?? CARD_WIDTH,
+          height: node.measured?.height ?? cardHeight(node.data.dataset.columns.length),
+        }));
       return [
         {
           id: match.id,
           type: "match",
+          ariaLabel: `Line of match ${match.number}`,
           source: leftNode.id,
           sourceHandle: handleId(leftFirst ? "right" : "left", leftIndex),
           target: rightNode.id,
           targetHandle: handleId(leftFirst ? "left" : "right", rightIndex),
-          zIndex: 1,
           data: {
             match,
+            obstacles,
             description: `Match ${match.number}: ${columnName(match.left.column)} of ${leftData.name} and ${columnName(match.right.column)} of ${rightData.name}`,
           },
         },
@@ -314,6 +322,9 @@ function CardsCanvas({
         onEdgeClick={(_event, edge) => openMatch(edge.id)}
         connectionLineStyle={{ stroke: "var(--color-ink)", strokeWidth: 2 }}
         edgesFocusable={false}
+        // Lines and their labels stay under the cards. The card in use is
+        // raised by the stylesheet instead.
+        zIndexMode="manual"
         deleteKeyCode={null}
         minZoom={0.2}
         maxZoom={1.5}

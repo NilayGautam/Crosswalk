@@ -24,19 +24,34 @@ export function MatchPanel() {
   const openMatch = useCanvasUi((state) => state.openMatch);
   const match = usePlan((state) => state.plan.matches.find((item) => item.id === openId));
   const panel = useRef<HTMLElement>(null);
+  const { store } = useWorkspace();
+  const [side, setSide] = useState<"left" | "right">("left");
 
-  // Opening a match moves focus into its panel. Closing it gives focus back
-  // to the match's label on the line.
+  // Opening a match moves focus into its panel, which opens on the side of
+  // the canvas away from the match's cards. Closing it gives focus back to
+  // the match's label on the line.
   useEffect(() => {
     if (openId === null) {
       return;
     }
-    panel.current?.focus();
+    const element = panel.current;
+    const opened = store.getState().plan.matches.find((item) => item.id === openId);
+    const canvas = element?.parentElement?.getBoundingClientRect();
+    if (opened !== undefined && canvas !== undefined) {
+      const centers = [opened.left.datasetId, opened.right.datasetId].flatMap((id) => {
+        const node = document.querySelector(`.react-flow__node[data-id="${CSS.escape(id)}"]`);
+        const box = node?.getBoundingClientRect();
+        return box === undefined ? [] : [(box.left + box.right) / 2];
+      });
+      const middle = centers.reduce((sum, x) => sum + x, 0) / Math.max(1, centers.length);
+      setSide(middle < (canvas.left + canvas.right) / 2 ? "right" : "left");
+    }
+    element?.focus();
     return () => {
       const label = document.querySelector<HTMLElement>(`[data-match-id="${openId}"]`);
       label?.focus();
     };
-  }, [openId]);
+  }, [openId, store]);
 
   if (match === undefined) {
     return null;
@@ -46,7 +61,7 @@ export function MatchPanel() {
       ref={panel}
       tabIndex={-1}
       aria-labelledby="match-panel-title"
-      className="absolute top-3 left-3 z-20 flex max-h-[calc(100%-1.5rem)] w-[min(22rem,calc(100%-1.5rem))] flex-col border border-ink bg-leaf text-sm shadow-lifted outline-none"
+      className={`absolute top-3 ${side === "left" ? "left-3" : "right-3"} z-20 flex max-h-[calc(100%-4.5rem)] w-[min(22rem,calc(100%-1.5rem))] flex-col border border-ink bg-leaf text-sm shadow-lifted outline-none`}
       onKeyDown={(event) => {
         if (event.key === "Escape") {
           event.stopPropagation();
@@ -54,12 +69,26 @@ export function MatchPanel() {
         }
       }}
     >
-      <MatchSettingsForm key={match.id} match={match} onClose={() => openMatch(null)} />
+      <MatchSettingsForm
+        key={match.id}
+        match={match}
+        onClose={() => openMatch(null)}
+        onAccepted={() => panel.current?.focus()}
+      />
     </aside>
   );
 }
 
-function MatchSettingsForm({ match, onClose }: { match: Match; onClose: () => void }) {
+function MatchSettingsForm({
+  match,
+  onClose,
+  onAccepted,
+}: {
+  match: Match;
+  onClose: () => void;
+  /** Called once the match is accepted, when its Accept button goes away. */
+  onAccepted: () => void;
+}) {
   const { datasets } = useWorkspace();
   const change = usePlanChange();
   const [deleting, setDeleting] = useState(false);
@@ -89,7 +118,7 @@ function MatchSettingsForm({ match, onClose }: { match: Match; onClose: () => vo
           <h2 id="match-panel-title" className="text-base leading-5 font-bold">
             Match {match.number}
           </h2>
-          <p className="mt-0.5 truncate text-xs text-mute">
+          <p className="mt-0.5 text-xs break-words text-mute">
             <span className="font-mono text-ink">{columnName(match.left.column)}</span> of{" "}
             <span className="font-mono">{left?.name ?? "a removed dataset"}</span> and{" "}
             <span className="font-mono text-ink">{columnName(match.right.column)}</span> of{" "}
@@ -110,7 +139,10 @@ function MatchSettingsForm({ match, onClose }: { match: Match; onClose: () => vo
         {match.status === "proposed" && (
           <ProposedControls
             what={what}
-            onAccept={() => change((plan) => acceptPart(plan, "match", match.id))}
+            onAccept={() => {
+              change((plan) => acceptPart(plan, "match", match.id));
+              onAccepted();
+            }}
             onReject={() => {
               change((plan) => rejectPart(plan, "match", match.id));
               onClose();

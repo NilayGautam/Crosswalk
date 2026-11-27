@@ -104,14 +104,16 @@ export function DatasetCard({ id, data, dragging }: NodeProps<DatasetNode>) {
     return colors;
   }, [matches, dataset]);
 
+  // The column whose output line is drawn is active on its card too.
+  const shown =
+    shownSource === null ? -1 : dataset.columns.findIndex((item) => item.name === shownSource);
+
   // Handles exist for the rows in sight and for every matched row, so a card
   // with thousands of columns does not measure thousands of handles.
   const first = Math.floor(scrollTop / CARD_ROW_HEIGHT);
   const handleRows = useMemo(() => {
     const rows = new Set<number>(matched.keys());
     // The output line being drawn starts from a handle, even off screen.
-    const shown =
-      shownSource === null ? -1 : dataset.columns.findIndex((item) => item.name === shownSource);
     if (shown >= 0) {
       rows.add(shown);
     }
@@ -123,7 +125,7 @@ export function DatasetCard({ id, data, dragging }: NodeProps<DatasetNode>) {
       rows.add(index);
     }
     return [...rows].sort((a, b) => a - b);
-  }, [matched, first, visibleRows, dataset.columns, shownSource]);
+  }, [matched, first, visibleRows, dataset.columns.length, shown]);
   const handleKey = handleRows.join(",");
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: handles move when the list scrolls or the set of handles changes
@@ -291,7 +293,10 @@ export function DatasetCard({ id, data, dragging }: NodeProps<DatasetNode>) {
           }}
         >
           {dataset.columns.map((item, index) => {
-            const isActive = active?.index === index || menu?.index === index;
+            const isActive =
+              active?.index === index ||
+              menu?.index === index ||
+              (active === null && shown === index);
             const name = columnName(item.name);
             return (
               // Column names can repeat within a file, so the position is the identity.
@@ -439,9 +444,9 @@ function ColumnEntry({
         <p className="mt-2.5 text-xs text-mute">Based on the first {formatCount(sampled)} rows.</p>
       )}
       <p className="mt-2.5 border-t border-hair pt-2.5 text-xs text-mute">
-        Press <kbd className="font-semibold text-ink">A</kbd> to add it to the output, or{" "}
-        <kbd className="font-semibold text-ink">M</kbd> to match it with a column of another
-        dataset. Drag from a square on the card's edge to draw a match.
+        Press <kbd className="font-sans font-semibold text-ink">A</kbd> to add it to the output, or{" "}
+        <kbd className="font-sans font-semibold text-ink">M</kbd> to match it with a column of
+        another dataset. Drag from a square on the card's edge to draw a match.
       </p>
     </aside>
   );

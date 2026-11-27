@@ -53,9 +53,6 @@ const FUNCTIONS: Record<string, { min: number; max: number }> = {
   day: { min: 1, max: 1 },
 };
 
-/** The functions a formula may call, in lower case. */
-export const FORMULA_FUNCTIONS = Object.keys(FUNCTIONS);
-
 const KEYWORDS = new Set(["and", "or", "not", "true", "false", "blank"]);
 
 /** A formula that cannot be read, with where the trouble starts. */

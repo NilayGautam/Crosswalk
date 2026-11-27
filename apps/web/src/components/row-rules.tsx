@@ -233,6 +233,7 @@ function RuleRow({ rule, datasets }: { rule: RowRule; datasets: Dataset[] }) {
     );
   return (
     <li
+      data-rule={rule.id}
       className={`border-b border-hair py-1.5 pl-1 ${proposed ? "my-1 border border-dashed border-ink px-1.5" : ""}`}
     >
       <div className="flex items-start gap-2">
@@ -248,7 +249,14 @@ function RuleRow({ rule, datasets }: { rule: RowRule; datasets: Dataset[] }) {
         <div className="mt-1">
           <ProposedControls
             what="the row rule"
-            onAccept={() => change((plan) => acceptPart(plan, "row", rule.id))}
+            onAccept={() => {
+              change((plan) => acceptPart(plan, "row", rule.id));
+              requestAnimationFrame(() =>
+                document
+                  .querySelector<HTMLElement>(`[data-rule="${CSS.escape(rule.id)}"] button`)
+                  ?.focus(),
+              );
+            }}
             onReject={() => change((plan) => rejectPart(plan, "row", rule.id))}
           />
         </div>

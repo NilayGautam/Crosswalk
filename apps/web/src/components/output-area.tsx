@@ -26,7 +26,7 @@ const FORMAT_NAMES: Record<OutputFormat, string> = {
 const FIELD = "h-9 w-full min-w-0 border border-ink bg-leaf px-2.5 text-sm";
 
 /** Everything that stops a plan from running, in plain words. */
-export function useRunBlockers(): { problems: string[]; proposed: number; reason: string | null } {
+function useRunBlockers(): { problems: string[]; proposed: number; reason: string | null } {
   const { datasets } = useWorkspace();
   const plan = usePlan((state) => state.plan);
   return useMemo(() => {
@@ -50,7 +50,7 @@ export function useRunBlockers(): { problems: string[]; proposed: number; reason
     const proposed = proposedCount(plan);
     const reason =
       proposed > 0
-        ? `Accept or reject the ${plural(proposed, "dashed part")} first.`
+        ? `Accept or reject the ${proposed === 1 ? "dashed part" : `${proposed} dashed parts`} first.`
         : problems.length > 0
           ? `Fix the ${problems.length === 1 ? "problem" : `${problems.length} problems`} above first.`
           : null;
@@ -129,7 +129,7 @@ export function OutputArea({ onRun }: { onRun?: () => void }) {
         )}
       </div>
 
-      {status === "ready" && <RunFooter onRun={onRun} />}
+      {status === "ready" && <RunFooter onRun={onRun} bodyShown={open} />}
     </aside>
   );
 }
@@ -272,14 +272,18 @@ function brokenMatches(plan: Plan, datasetIds: Set<string>) {
   );
 }
 
-function RunFooter({ onRun }: { onRun?: () => void }) {
+function RunFooter({ onRun, bodyShown }: { onRun?: () => void; bodyShown: boolean }) {
   const { datasets } = useWorkspace();
   const plan = usePlan((state) => state.plan);
   const change = usePlanChange();
   const { problems, reason } = useRunBlockers();
   const broken = brokenMatches(plan, new Set(datasets.map((item) => item.id)));
   return (
-    <footer className="border-t-[3px] border-double border-ink px-4 pt-3 pb-3.5 sm:px-6">
+    <footer
+      className={`border-t-[3px] border-double border-ink px-4 pt-3 pb-3.5 sm:px-6 ${
+        bodyShown ? "" : "max-md:border-t-0"
+      }`}
+    >
       {problems.length > 0 && (
         <div className="mb-3">
           <h3 className="text-xs font-semibold">
@@ -320,7 +324,7 @@ function RunFooter({ onRun }: { onRun?: () => void }) {
           Run
         </Button>
         <p id="run-reason" className="text-xs text-mute">
-          {reason ?? "The plan is complete. Run builds the file on your computer."}
+          {reason ?? "The plan is complete and ready to run."}
         </p>
       </div>
     </footer>
