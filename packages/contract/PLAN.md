@@ -1,0 +1,160 @@
+# The Plan: meaning
+
+`src/plan.ts` defines the shape of a Plan.
+This file defines what a Plan means, so the web app, the server, and the runtime agree.
+The runtime is the only place a Plan is carried out, and it must follow this file exactly.
+
+## Which parts run
+
+Only parts with status `confirmed` run.
+A Plan with any `proposed` part cannot be run: the canvas asks the user to accept or reject the dashed parts first.
+A Plan with any problem from `planProblems` cannot be run.
+
+## Reading datasets
+
+- Every dataset is read with every cell as text, exactly as the CLI reads it for profiling, so identifiers keep their leading zeros.
+- Text is trimmed.
+  A cell that is empty after trimming is blank (null).
+- A dataset's rows keep their file order.
+  "First" always means first in file order.
+
+## Joining
+
+The output starts from the rows of the main dataset.
+Other datasets are joined to it one match at a time.
+
+1. Order the confirmed matches by their number.
+2. Repeat until no match can be applied: take the lowest-numbered unapplied match that has exactly one side in the datasets already joined, and apply it.
+   The side already joined is the **near** side and the other is the **far** side.
+3. A confirmed match whose two sides are both already joined is a **check**: rows where the two columns do not agree are dropped.
+   This is how a cycle of matches is read.
+4. A confirmed match whose sides are both unreachable is ignored; `planProblems` reports any column that needs it.
+
+Applying a match:
+
+- **exact**: a near row and a far row agree when their key cells are equal as text.
+  Blank never agrees with anything, including blank.
+- **normalized_id**: both keys are cleaned with `normalize`, in this order: trim, strip punctuation, change case, pad with zeros to the given width.
+  Padding never shortens a key.
+  They agree when the cleaned keys are equal and not blank.
+  When `confirmWith` is set, the two confirming cells must also be equal after the same cleaning; a pair whose keys agree but whose confirming cells differ is not a partner.
+- `unmatched: keep` keeps a near row that has no partner, with blanks for the far dataset's columns.
+  `unmatched: drop` removes it.
+- `multiple: all` keeps one output row per partner, in the far dataset's file order.
+  `multiple: first` keeps only the first partner.
+  `multiple: refuse` stops the run with an error that names the near dataset and the row number, in file order, of the first row with more than one partner.
+  The key itself is a cell value, so it is written only to the run's log in the output folder, never sent to the server.
+- A dataset is joined at most once.
+  Its columns, brought across that join, are what every reference to that dataset means.
+
+## Row rules
+
+Row rules apply after all joins, in list order, each to the rows the previous one kept.
+
+- `where` keeps a row when its formula is true.
+  False and blank both drop the row.
+- `in_dataset` keeps a row when the row's `column` value, as text, appears among the values of `listedIn`.
+  `negate` keeps the rows that do not appear instead.
+  A blank value never appears.
+
+## Output columns
+
+After the row rules, output columns are made in list order.
+
+- A `column` source copies the joined column's text.
+- A `formula` source evaluates its formula on each row.
+  It may use source columns and output columns that come earlier in the list.
+
+Then, when `removeDuplicates` is true, rows that are equal in every output column are reduced to the first.
+Then the rows are sorted by `order`, a stable sort, with blanks last in both directions.
+A column made only of text that all reads as numbers sorts as numbers.
+
+The file is written with the output column names as its header, in the chosen format.
+
+## Formulas
+
+Formulas are a small spreadsheet-like language.
+They are parsed and evaluated by Crosswalk.
+They are never run as code: a formula cannot open a file, reach the network, loop, or define anything.
+
+### Grammar
+
+```
+formula     := or
+or          := and ( "or" and )*
+and         := not ( "and" not )*
+not         := "not" not | compare
+compare     := concat ( ( "=" | "<>" | "!=" | "<" | "<=" | ">" | ">=" ) concat )?
+concat      := sum ( "&" sum )*
+sum         := product ( ( "+" | "-" ) product )*
+product     := unary ( ( "*" | "/" ) unary )*
+unary       := "-" unary | primary
+primary     := number | string | "true" | "false" | "blank"
+             | column | call | "(" formula ")"
+number      := digits ( "." digits )?  |  "." digits
+string      := '"' ( any character but '"', or '""' for one quote )* '"'
+column      := "[" name "]"                       an output column
+             | "[" name "]" "." "[" name "]"      a source column: [dataset].[column]
+name        := any characters, with "]]" for one "]"
+call        := function "(" ( formula ( "," formula )* )? ")"
+```
+
+- Keywords and function names are case-insensitive.
+- Whitespace between tokens is ignored.
+- A comparison does not chain: `a < b < c` is an error.
+- `!=` means the same as `<>`.
+- In `[dataset].[column]`, the dataset is named as the canvas shows it, for example `[cases_2010.xls / Sheet1].[Filed On]`.
+
+### Values
+
+There are five kinds of value: number, text, true or false, date, and blank.
+
+- Every source cell is text.
+  Arithmetic and `<`, `>` read text as a number when it is one, and give blank otherwise.
+- `=` and `<>` compare two numbers as numbers, and anything else as text.
+- Blank in arithmetic or a comparison gives blank.
+  `&` treats blank as empty text.
+- `and`, `or`, and `not` follow three-valued logic: `false and blank` is false, `true or blank` is true, and the rest with a blank give blank.
+- Dividing by zero gives blank.
+
+### Functions
+
+| Function                                                        | Gives                                                                           |
+| --------------------------------------------------------------- | ------------------------------------------------------------------------------- |
+| `if(test, then, else)`                                          | `then` when `test` is true, otherwise `else`.                                   |
+| `isblank(x)`                                                    | True when `x` is blank.                                                         |
+| `coalesce(x, y, ...)`                                           | The first value that is not blank. At least two arguments.                      |
+| `upper(t)`, `lower(t)`, `trim(t)`                               | The text changed.                                                               |
+| `len(t)`                                                        | The number of characters.                                                       |
+| `left(t, n)`, `right(t, n)`                                     | The first or last `n` characters.                                               |
+| `mid(t, start, n)`                                              | `n` characters from position `start`, counting from 1.                          |
+| `contains(t, part)`, `startswith(t, part)`, `endswith(t, part)` | True or false, comparing exact text.                                            |
+| `replace(t, find, with)`                                        | Every `find` replaced.                                                          |
+| `padleft(t, n, fill)`                                           | `t` padded on the left with `fill` to `n` characters. Never shortens.           |
+| `number(t)`                                                     | `t` as a number, or blank.                                                      |
+| `text(x)`                                                       | `x` as text. Whole numbers have no decimal point.                               |
+| `round(x, places)`, `abs(x)`                                    | Arithmetic.                                                                     |
+| `min(x, y, ...)`, `max(x, y, ...)`                              | The smallest or largest, skipping blanks. At least two arguments.               |
+| `date(t, pattern)`                                              | A date read with a pattern made of `YYYY`, `MM`, `DD` and separators, or blank. |
+| `year(d)`, `month(d)`, `day(d)`                                 | Numbers from a date. A date given as text is read as `YYYY-MM-DD` first.        |
+
+A date is written to the output as `YYYY-MM-DD`.
+Unknown functions, the wrong number of arguments, and unknown columns are errors found when the formula is checked, not when it runs.
+
+### Canonical form
+
+Both parsers write the same canonical form, which the shared tests in `fixtures/formulas.json` compare:
+
+| Formula part  | Canonical form                                                                        |
+| ------------- | ------------------------------------------------------------------------------------- |
+| number        | `(num 12)`, `(num 1.5)`: whole numbers without a point, others in their shortest form |
+| text          | `(str "a")`, with JSON string escaping                                                |
+| true, false   | `(bool true)`, `(bool false)`                                                         |
+| blank         | `(blank)`                                                                             |
+| output column | `(col "name")`                                                                        |
+| source column | `(src "dataset" "column")`                                                            |
+| operator      | `(+ a b)`, with `<>` for both `<>` and `!=`, and `and`, `or`                          |
+| negation      | `(neg a)` and `(not a)`                                                               |
+| call          | `(call upper a)`, the name in lower case                                              |
+
+Operators of the same level group from the left: `a - b - c` is `(- (- a b) c)`.

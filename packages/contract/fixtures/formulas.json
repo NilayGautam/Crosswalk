@@ -1,0 +1,77 @@
+{
+  "description": "Shared cases for the formula parsers in packages/contract (TypeScript) and runtime (Python). Written from PLAN.md, not from either parser. 'canonical' is the expected parse; 'error' means the formula must be refused, and the message must name the problem in plain words. 'eval' cases give rows of source text and the expected value; null means blank.",
+  "parse": [
+    { "formula": "1", "canonical": "(num 1)" },
+    { "formula": "1.50", "canonical": "(num 1.5)" },
+    { "formula": ".5", "canonical": "(num 0.5)" },
+    { "formula": "\"Acme \"\"Big\"\" Corp\"", "canonical": "(str \"Acme \\\"Big\\\" Corp\")" },
+    { "formula": "TRUE", "canonical": "(bool true)" },
+    { "formula": "blank", "canonical": "(blank)" },
+    { "formula": "[firm_id]", "canonical": "(col \"firm_id\")" },
+    { "formula": "[a]]b]", "canonical": "(col \"a]b\")" },
+    {
+      "formula": "[cases_2010.xls / Sheet1].[Filed On]",
+      "canonical": "(src \"cases_2010.xls / Sheet1\" \"Filed On\")"
+    },
+    { "formula": "1 + 2 * 3", "canonical": "(+ (num 1) (* (num 2) (num 3)))" },
+    { "formula": "(1 + 2) * 3", "canonical": "(* (+ (num 1) (num 2)) (num 3))" },
+    { "formula": "10 - 4 - 3", "canonical": "(- (- (num 10) (num 4)) (num 3))" },
+    { "formula": "-[x] * 2", "canonical": "(* (neg (col \"x\")) (num 2))" },
+    { "formula": "[a] & \"-\" & [b]", "canonical": "(& (& (col \"a\") (str \"-\")) (col \"b\"))" },
+    { "formula": "[a] + 1 & \"x\"", "canonical": "(& (+ (col \"a\") (num 1)) (str \"x\"))" },
+    {
+      "formula": "[year] >= 2010 and [year] <= 2015",
+      "canonical": "(and (>= (col \"year\") (num 2010)) (<= (col \"year\") (num 2015)))"
+    },
+    { "formula": "a_or_b", "error": true },
+    {
+      "formula": "not [x] = 1 or [y] != 2",
+      "canonical": "(or (not (= (col \"x\") (num 1))) (<> (col \"y\") (num 2)))"
+    },
+    {
+      "formula": "IF(isblank([t]), \"none\", Upper([t]))",
+      "canonical": "(call if (call isblank (col \"t\")) (str \"none\") (call upper (col \"t\")))"
+    },
+    { "formula": "year([filed])", "canonical": "(call year (col \"filed\"))" },
+    {
+      "formula": "  padleft( [gvkey] , 6 , \"0\" )  ",
+      "canonical": "(call padleft (col \"gvkey\") (num 6) (str \"0\"))"
+    },
+    { "formula": "1 < 2 < 3", "error": true },
+    { "formula": "upper()", "error": true },
+    { "formula": "if(1, 2)", "error": true },
+    { "formula": "coalesce([a])", "error": true },
+    { "formula": "launch([a])", "error": true },
+    { "formula": "[unclosed", "error": true },
+    { "formula": "\"unclosed", "error": true },
+    { "formula": "1 +", "error": true },
+    { "formula": "", "error": true },
+    { "formula": "(1", "error": true },
+    { "formula": "1 2", "error": true }
+  ],
+  "eval": [
+    { "formula": "[a] + [b]", "row": { "a": "2", "b": "3" }, "value": 5 },
+    { "formula": "[a] + [b]", "row": { "a": "2", "b": null }, "value": null },
+    { "formula": "[a] + [b]", "row": { "a": "2", "b": "x" }, "value": null },
+    { "formula": "[a] / 0", "row": { "a": "2" }, "value": null },
+    { "formula": "[a] & [b]", "row": { "a": "x", "b": null }, "value": "x" },
+    { "formula": "[a] = [b]", "row": { "a": "1.0", "b": "1" }, "value": true },
+    { "formula": "[a] = [b]", "row": { "a": "001", "b": "1" }, "value": true },
+    { "formula": "[a] = [b]", "row": { "a": "Acme", "b": "acme" }, "value": false },
+    { "formula": "[a] < 10", "row": { "a": "9" }, "value": true },
+    { "formula": "false and [a] = 1", "row": { "a": null }, "value": false },
+    { "formula": "true or [a] = 1", "row": { "a": null }, "value": true },
+    { "formula": "true and [a] = 1", "row": { "a": null }, "value": null },
+    { "formula": "if([a] > 1, \"big\", \"small\")", "row": { "a": null }, "value": "small" },
+    { "formula": "coalesce([a], [b], \"none\")", "row": { "a": null, "b": null }, "value": "none" },
+    { "formula": "padleft([a], 6, \"0\")", "row": { "a": "1234" }, "value": "001234" },
+    { "formula": "padleft([a], 2, \"0\")", "row": { "a": "1234" }, "value": "1234" },
+    { "formula": "mid([a], 2, 3)", "row": { "a": "abcdef" }, "value": "bcd" },
+    { "formula": "year([d])", "row": { "d": "2019-03-01" }, "value": 2019 },
+    { "formula": "year(date([d], \"MM-DD-YYYY\"))", "row": { "d": "03-01-2019" }, "value": 2019 },
+    { "formula": "date([d], \"MM/DD/YYYY\")", "row": { "d": "13/40/2019" }, "value": null },
+    { "formula": "text(round([a], 0))", "row": { "a": "2.6" }, "value": "3" },
+    { "formula": "max([a], [b], 4)", "row": { "a": null, "b": "7" }, "value": 7 },
+    { "formula": "contains(upper([n]), \"INC\")", "row": { "n": "Fabrikam Inc" }, "value": true }
+  ]
+}

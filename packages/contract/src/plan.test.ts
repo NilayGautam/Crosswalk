@@ -1,0 +1,144 @@
+import { describe, expect, it } from "vitest";
+import {
+  emptyPlan,
+  type Match,
+  nextMatchSlot,
+  type OutputColumn,
+  type Plan,
+  planProblems,
+  planSchema,
+  reachableDatasets,
+} from "./plan";
+
+const datasets = [
+  { id: "firms", columns: ["gvkey", "name", "year"] },
+  { id: "cases", columns: ["case_id", "gvkey", "filed"] },
+  { id: "sp500", columns: ["gvkey", "ticker"] },
+];
+
+function match(id: string, number: number, left: string, right: string, column = "gvkey"): Match {
+  return {
+    id,
+    status: "confirmed",
+    createdBy: "user",
+    number,
+    color: (number - 1) % 8,
+    left: { datasetId: left, column },
+    right: { datasetId: right, column },
+    kind: "exact",
+    normalize: null,
+    confirmWith: null,
+    note: "",
+    unmatched: "keep",
+    multiple: "all",
+  };
+}
+
+function column(
+  id: string,
+  name: string,
+  datasetId: string,
+  from: string,
+  viaMatch: string | null,
+): OutputColumn {
+  return {
+    id,
+    status: "confirmed",
+    createdBy: "user",
+    name,
+    source: { kind: "column", from: { datasetId, column: from }, viaMatch },
+  };
+}
+
+function planWith(change: (plan: Plan) => void): Plan {
+  const plan = emptyPlan();
+  plan.output.mainDatasetId = "cases";
+  plan.output.columns.push(column("c1", "case_id", "cases", "case_id", null));
+  change(plan);
+  return plan;
+}
+
+describe("planSchema", () => {
+  it("accepts an empty plan", () => {
+    expect(planSchema.safeParse(emptyPlan()).success).toBe(true);
+  });
+
+  it("refuses a file name that could leave the output folder", () => {
+    const plan = emptyPlan();
+    plan.output.fileName = "../escape";
+    expect(planSchema.safeParse(plan).success).toBe(false);
+  });
+});
+
+describe("planProblems", () => {
+  it("passes a complete plan", () => {
+    const plan = planWith((p) => {
+      p.matches.push(match("m1", 1, "cases", "firms"));
+      p.output.columns.push(column("c2", "firm", "firms", "name", "m1"));
+    });
+    expect(planProblems(plan, datasets)).toEqual([]);
+  });
+
+  it("asks for a main dataset and at least one column", () => {
+    expect(planProblems(emptyPlan(), datasets)).toEqual([
+      "Choose the main dataset: the one whose rows the output starts from.",
+      "Add at least one column to the output.",
+    ]);
+  });
+
+  it("needs a confirmed match to reach another dataset", () => {
+    const plan = planWith((p) => {
+      p.matches.push({ ...match("m1", 1, "cases", "firms"), status: "proposed" });
+      p.output.columns.push(column("c2", "firm", "firms", "name", "m1"));
+    });
+    expect(planProblems(plan, datasets)).toEqual([
+      'Output column "firm" needs a confirmed match that connects its dataset to the main one.',
+    ]);
+  });
+
+  it("finds missing columns, self joins, duplicate names, and bad sorts", () => {
+    const plan = planWith((p) => {
+      p.matches.push(match("m1", 1, "cases", "cases", "nope"));
+      p.output.columns.push(column("c2", "CASE_ID", "cases", "case_id", null));
+      p.output.order.push({ column: "missing", direction: "asc" });
+    });
+    const problems = planProblems(plan, datasets);
+    expect(problems).toContain('Match 1 uses the column "nope", which its dataset no longer has.');
+    expect(problems).toContain("Match 1 joins a dataset to itself.");
+    expect(problems).toContain('Two output columns are called "CASE_ID".');
+    expect(problems).toContain('The output is sorted by "missing", which is not an output column.');
+  });
+
+  it("keeps exact matches free of cleaning, and makes normalized ones say how", () => {
+    const plan = planWith((p) => {
+      p.matches.push({
+        ...match("m1", 1, "cases", "firms"),
+        normalize: { trim: true, stripPunctuation: false, case: "keep", padZerosTo: 6 },
+      });
+      p.matches.push({ ...match("m2", 2, "cases", "sp500"), kind: "normalized_id" });
+    });
+    const problems = planProblems(plan, datasets);
+    expect(problems).toContain(
+      "Match 1 is exact, so it cannot clean keys or confirm with other columns.",
+    );
+    expect(problems).toContain("Match 2 needs to say how its keys are cleaned.");
+  });
+});
+
+describe("reachableDatasets", () => {
+  it("walks matches in either direction and through chains", () => {
+    const matches = [match("m1", 1, "firms", "cases"), match("m2", 2, "sp500", "firms")];
+    expect([...reachableDatasets("cases", matches)].sort()).toEqual(["cases", "firms", "sp500"]);
+    expect([...reachableDatasets("cases", [])]).toEqual(["cases"]);
+    expect(reachableDatasets(null, matches).size).toBe(0);
+  });
+});
+
+describe("nextMatchSlot", () => {
+  it("numbers after the highest and cycles the colours", () => {
+    const plan = emptyPlan();
+    expect(nextMatchSlot(plan)).toEqual({ number: 1, color: 0 });
+    plan.matches.push(match("m", 9, "a", "b"));
+    expect(nextMatchSlot(plan)).toEqual({ number: 10, color: 1 });
+  });
+});
