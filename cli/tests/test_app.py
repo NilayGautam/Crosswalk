@@ -213,6 +213,44 @@ def test_a_first_start_links_the_computer_then_opens_the_approval_page(
     assert scan["notRead"] == []
 
 
+def test_a_damaged_token_file_is_read_as_no_token_and_the_computer_links_again(
+    folder: Path, monkeypatch, opened: list[str], tmp_path: Path
+):
+    tokens = tmp_path / "tokens.json"
+    # As a crash or a full disk leaves it: cut off part way through.
+    tokens.write_text('{"http://crosswalk.test": "good-to', encoding="utf-8")
+    write_csv(folder / "firms.csv")
+    result = run(monkeypatch, Server([stream(READY, STOP)]))
+    assert result.exit_code == 0, result.output
+    assert opened[0] == DEVICE_URL
+    assert json.loads(tokens.read_text(encoding="utf-8")) == {SERVER: "linked-token-1"}
+    assert [path.name for path in tmp_path.iterdir() if path.name.startswith("tokens")] == [
+        "tokens.json"
+    ]
+
+
+def test_a_computer_with_no_keychain_is_told_what_to_do(
+    folder: Path, monkeypatch, opened: list[str], capsys
+):
+    import keyring
+    import keyring.errors
+
+    def no_keychain(*_arguments: str) -> None:
+        raise keyring.errors.NoKeyringError("No recommended backend was available.")
+
+    monkeypatch.delenv("CROSSWALK_TOKEN_FILE")
+    monkeypatch.setattr(keyring, "get_password", no_keychain)
+    monkeypatch.setattr("sys.argv", ["crosswalk"])
+    write_csv(folder / "firms.csv")
+    with pytest.raises(SystemExit) as stopped:
+        cli.main()
+    assert stopped.value.code == 1
+    said = capsys.readouterr().err
+    assert "Traceback" not in said
+    assert "no keychain" in said
+    assert "CROSSWALK_TOKEN_FILE" in said
+
+
 def test_no_browser_prints_the_pages_and_opens_none(folder: Path, monkeypatch, opened: list[str]):
     write_csv(folder / "firms.csv")
     result = run(monkeypatch, Server([stream(READY, STOP)]), ["--no-browser"])
