@@ -22,6 +22,7 @@ import type { Auth } from "./auth";
 import type { Database } from "./db/client";
 import { dataset, project, session as sessionTable } from "./db/schema";
 import type { ProjectEvents } from "./events";
+import { planRoutes } from "./routes/plans";
 
 /** Every CLI session announces itself with a user agent that starts like this. */
 export const CLI_USER_AGENT_PREFIX = "crosswalk-cli/";
@@ -442,6 +443,8 @@ export function createApp(deps: AppDeps) {
     }
     return c.json({ ok: true });
   });
+
+  api.route("/", planRoutes({ db, events }));
 
   app.route("/api", api);
   app.all("/api/*", (c) => c.json({ error: "There is nothing at this address." }, 404));

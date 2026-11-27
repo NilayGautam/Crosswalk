@@ -1,4 +1,4 @@
-import type { ColumnProfile, DatasetFormat } from "@crosswalk/contract";
+import type { ColumnProfile, DatasetFormat, Plan } from "@crosswalk/contract";
 import {
   boolean,
   doublePrecision,
@@ -129,3 +129,14 @@ export const dataset = pgTable(
   },
   (table) => [uniqueIndex("dataset_project_key_idx").on(table.projectId, table.key)],
 );
+
+/** A project's one Plan. A project without a row has the empty plan at revision 0. */
+export const projectPlan = pgTable("project_plan", {
+  projectId: text("project_id")
+    .primaryKey()
+    .references(() => project.id, { onDelete: "cascade" }),
+  plan: jsonb("plan").$type<Plan>().notNull(),
+  /** Bumped on every save, so a change made on an older revision is refused. */
+  revision: integer("revision").notNull(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
