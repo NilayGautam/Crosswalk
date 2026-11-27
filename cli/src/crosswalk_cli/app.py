@@ -249,8 +249,7 @@ class Connection:
 
 
 def _folder_name(folder: Path) -> str:
-    name = folder.name or "Folder"
-    return name[:MAX_FOLDER_NAME_LENGTH]
+    return limits.shorten(folder.name or "Folder", MAX_FOLDER_NAME_LENGTH)
 
 
 def _scan_folder(folder: Path, follow_links: bool) -> limits.Fitted:

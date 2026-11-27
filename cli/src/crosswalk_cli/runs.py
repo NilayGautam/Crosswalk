@@ -21,6 +21,8 @@ from typing import Any
 
 from crosswalk_runtime import PlanError, estimate, run, synthetic_check
 
+from crosswalk_cli.limits import shorten
+
 Report = Callable[[dict[str, Any]], None]
 Say = Callable[[str], None]
 
@@ -32,19 +34,13 @@ MOST_STEP = 200
 MOST_ERROR = 2000
 
 
-def _shorten(text: str, most: int) -> str:
-    if len(text) <= most:
-        return text
-    return text[: most - 3].rstrip() + "..."
-
-
 def _body(run_id: str, state: str, step: str, result=None, error=None) -> dict[str, Any]:
     return {
         "runId": run_id,
         "state": state,
-        "step": _shorten(step, MOST_STEP),
+        "step": shorten(step, MOST_STEP),
         "result": result,
-        "error": None if error is None else _shorten(error, MOST_ERROR),
+        "error": None if error is None else shorten(error, MOST_ERROR),
     }
 
 

@@ -78,3 +78,18 @@ def test_the_not_read_list_is_cut_to_what_the_server_takes():
     assert len(first.detail) == SERVER_DETAIL
     assert first.detail.startswith("yyy")
     assert sent_bytes([item.to_json() for item in fitted.not_read]) <= SERVER_BODY_BYTES
+
+
+def utf16(text: str) -> int:
+    """How the server counts the length of text: in UTF-16 code units, as JavaScript does."""
+    return len(text.encode("utf-16-le")) // 2
+
+
+def test_text_is_cut_by_utf16_units_without_splitting_a_character():
+    # Each of these takes two UTF-16 units, so 400 of them are 800 units.
+    cut = limits.shorten("\U0001f600" * 400, SERVER_DETAIL)
+    assert utf16(cut) <= SERVER_DETAIL
+    assert cut == "\U0001f600" * 248 + "..."
+    odd = limits.shorten("a" + "\U0001f600" * 400, SERVER_DETAIL)
+    assert odd == "a" + "\U0001f600" * 248 + "..."
+    assert limits.shorten("\U0001f600" * 250, SERVER_DETAIL) == "\U0001f600" * 250

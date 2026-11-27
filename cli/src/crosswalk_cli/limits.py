@@ -29,18 +29,21 @@ MAX_COLUMN_NAME_LENGTH = 500
 MAX_ROW_COUNT = 2_147_483_647
 
 
-def _length(text: str) -> int:
+def length(text: str) -> int:
     """Length the way the server counts it, in UTF-16 code units."""
     return len(text.encode("utf-16-le")) // 2
 
 
-def _shorten(text: str, limit: int) -> str:
-    """Text cut to the server's limit, ending in an ellipsis when it was cut."""
-    if _length(text) <= limit:
+def shorten(text: str, limit: int) -> str:
+    """Text cut to the server's limit, ending in an ellipsis when it was cut.
+
+    The limit counts UTF-16 code units, as the server does. A character that
+    takes two units is never split: half of one is dropped whole.
+    """
+    if length(text) <= limit:
         return text
-    while _length(text) > limit - 3:
-        text = text[:-1]
-    return f"{text}..."
+    kept = text.encode("utf-16-le")[: (limit - 3) * 2].decode("utf-16-le", errors="ignore")
+    return f"{kept}..."
 
 
 def card_bytes(card: dict) -> int:
@@ -62,16 +65,16 @@ def problem(card: dict) -> str | None:
         return f"It has more than {MAX_ROW_COUNT:,} rows."
     if len(columns) > MAX_COLUMNS:
         return f"It has {len(columns):,} columns, and the most Crosswalk takes is {MAX_COLUMNS:,}."
-    if any(_length(column["name"]) > MAX_COLUMN_NAME_LENGTH for column in columns):
+    if any(length(column["name"]) > MAX_COLUMN_NAME_LENGTH for column in columns):
         return (
             f"A column name is longer than {MAX_COLUMN_NAME_LENGTH} characters, "
             "so its first line may not be a header."
         )
-    if _length(card["key"]) > MAX_KEY_LENGTH or _length(card["path"]) > MAX_PATH_LENGTH:
+    if length(card["key"]) > MAX_KEY_LENGTH or length(card["path"]) > MAX_PATH_LENGTH:
         return f"Its path is longer than {MAX_PATH_LENGTH:,} characters."
-    if _length(card["name"]) > MAX_NAME_LENGTH:
+    if length(card["name"]) > MAX_NAME_LENGTH:
         return f"Its name is longer than {MAX_NAME_LENGTH} characters."
-    if card["sheet"] is not None and _length(card["sheet"]) > MAX_SHEET_LENGTH:
+    if card["sheet"] is not None and length(card["sheet"]) > MAX_SHEET_LENGTH:
         return f"Its sheet name is longer than {MAX_SHEET_LENGTH} characters."
     if card_bytes(card) > MAX_CARD_BYTES:
         return "Its column names are too long to send together."
@@ -112,8 +115,8 @@ def fit(cards: list[DatasetCard], not_read: list[NotRead]) -> Fitted:
     for item in everything:
         entry = replace(
             item,
-            path=_shorten(item.path, MAX_NOT_READ_PATH_LENGTH),
-            detail=_shorten(item.detail, MAX_NOT_READ_DETAIL_LENGTH),
+            path=shorten(item.path, MAX_NOT_READ_PATH_LENGTH),
+            detail=shorten(item.detail, MAX_NOT_READ_DETAIL_LENGTH),
         )
         weight += len(json.dumps(entry.to_json()))
         if len(entries) == MAX_NOT_READ or weight > MAX_NOT_READ_BYTES:

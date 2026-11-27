@@ -41,16 +41,21 @@ def stream(*events: tuple[str, str], then: Exception | None = None) -> httpx.Res
 RUN_STATES = {"estimating", "estimated", "running", "succeeded", "failed"}
 
 
+def utf16(text: str) -> int:
+    """How the server counts the length of text: in UTF-16 code units, as JavaScript does."""
+    return len(text.encode("utf-16-le")) // 2
+
+
 def report_problem(body: object) -> str | None:
     """What the server's reportBodySchema (packages/contract/src/folder.ts) refuses, or None."""
     if not isinstance(body, dict) or set(body) != {"runId", "state", "step", "result", "error"}:
         return "A report has the wrong fields."
     if not isinstance(body["runId"], str) or body["state"] not in RUN_STATES:
         return "A report names no run or an unknown state."
-    if not isinstance(body["step"], str) or len(body["step"]) > 200:
+    if not isinstance(body["step"], str) or utf16(body["step"]) > 200:
         return "A report's step is over 200 characters."
     error = body["error"]
-    if error is not None and (not isinstance(error, str) or len(error) > 2000):
+    if error is not None and (not isinstance(error, str) or utf16(error) > 2000):
         return "A report's error is over 2000 characters."
     if body["result"] is not None and not isinstance(body["result"], dict):
         return "A report's result is not an object."
@@ -677,6 +682,44 @@ def test_a_plan_with_many_problems_is_reported_within_the_servers_limits(
     assert final["state"] == "failed"
     assert final["error"].startswith('Output column "a column whose source went away')
     assert len(final["error"]) <= 2000
+
+
+def test_a_long_error_is_cut_by_how_the_server_counts_characters(
+    folder: Path, monkeypatch, opened: list[str]
+):
+    link()
+    (folder / "cases.csv").write_text(CASES_CSV, encoding="utf-8")
+    plan = plan_keeping()
+    template = plan["output"]["columns"][0]
+    # Each face takes two UTF-16 units, which is how the server counts a report's error.
+    plan["output"]["columns"] = [
+        {
+            **template,
+            "id": f"c{number}",
+            "name": "\U0001f600" * 60 + str(number),
+            "source": {
+                **template["source"],
+                "from": {"datasetId": "d1", "column": f"gone{number}"},
+            },
+        }
+        for number in range(30)
+    ]
+    command = {"type": "run", "runId": "run-12", "plan": plan, "datasets": [CASES]}
+    server = Server([stream(READY, ("command", json.dumps(command)), STOP)])
+    result = run(monkeypatch, server)
+    assert result.exit_code == 0, result.output
+    assert server.refused == []
+    final = server.reports[-1][1]
+    assert final["state"] == "failed"
+    assert final["error"].startswith('Output column "\U0001f600')
+    assert final["error"].endswith("...")
+    assert utf16(final["error"]) <= 2000
+
+
+def test_a_long_folder_name_is_cut_by_how_the_server_counts_characters():
+    name = cli._folder_name(Path("/data") / ("\U0001f600" * 200))
+    assert utf16(name) <= 255
+    assert name == "\U0001f600" * 126 + "..."
 
 
 def test_a_report_that_fails_after_the_file_is_written_is_not_turned_into_a_failure(
