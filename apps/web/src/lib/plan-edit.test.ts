@@ -1,4 +1,10 @@
-import { emptyPlan, type Plan, planProblems, proposedCount } from "@crosswalk/contract";
+import {
+  emptyPlan,
+  type Plan,
+  planFormulaProblems,
+  planProblems,
+  proposedCount,
+} from "@crosswalk/contract";
 import { describe, expect, it } from "vitest";
 import {
   acceptFile,
@@ -25,6 +31,16 @@ const DATASETS = [
 ];
 
 const ref = (datasetId: string, column: string) => ({ datasetId, column });
+
+/** The datasets with the names the canvas shows, as a formula names them. */
+const NAMED = DATASETS.map((dataset) => ({ id: dataset.id, name: `${dataset.id}.csv` }));
+const FORMULA_DATASETS = DATASETS.map((dataset) => ({ ...dataset, name: `${dataset.id}.csv` }));
+
+function formulas(plan: Plan): string[] {
+  return plan.output.columns.flatMap((column) =>
+    column.source.kind === "formula" ? [column.source.expression] : [],
+  );
+}
 
 function started(): Plan {
   return setMainDataset(emptyPlan(), "cases");
@@ -165,9 +181,38 @@ describe("output columns", () => {
     plan = moveColumn(plan, second ?? "", -1);
     expect(plan.output.columns.map((column) => column.name)).toEqual(["filed_on", "case_id"]);
     expect(moveColumn(plan, second ?? "", -1)).toBe(plan);
-    plan = removeColumn(plan, second ?? "");
+    plan = removeColumn(plan, second ?? "", NAMED);
     expect(plan.output.columns.map((column) => column.id)).toEqual([first]);
     expect(plan.output.order).toEqual([]);
+  });
+
+  it("renames a column in the formulas that use it, and nowhere else", () => {
+    let plan = started();
+    const filed = addFormulaColumn(plan, "Filed", "trim([cases.csv].[filed])");
+    plan = addFormulaColumn(
+      filed.plan,
+      "label",
+      '[ filed ] & "-" & [cases.csv].[filed] & [FILED]+1 & "[filed]"',
+    ).plan;
+    plan = renameColumn(plan, filed.id, "filing ]day");
+    expect(formulas(plan)).toEqual([
+      "trim([cases.csv].[filed])",
+      '[filing ]]day] & "-" & [cases.csv].[filed] & [filing ]]day]+1 & "[filed]"',
+    ]);
+    expect(planFormulaProblems(plan, FORMULA_DATASETS)).toEqual([]);
+  });
+
+  it("gives the formulas that used a removed column what it held", () => {
+    let plan = started();
+    const filed = addSourceColumn(plan, ref("cases", "filed"), "cases.csv");
+    const year = addFormulaColumn(filed.plan, "year", "year([filed])");
+    plan = addFormulaColumn(year.plan, "next", "[year] + 1").plan;
+
+    plan = removeColumn(plan, filed.id, NAMED);
+    expect(formulas(plan)).toEqual(["year([cases.csv].[filed])", "[year] + 1"]);
+    plan = removeColumn(plan, year.id, NAMED);
+    expect(formulas(plan)).toEqual(["(year([cases.csv].[filed])) + 1"]);
+    expect(planFormulaProblems(plan, FORMULA_DATASETS)).toEqual([]);
   });
 
   it("flags columns whose match was removed when no other route is left", () => {

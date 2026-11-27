@@ -8,6 +8,7 @@ import {
   MOST_NESTED,
   parseFormula,
   planFormulaProblems,
+  replaceColumnReferences,
 } from "./formula";
 import { emptyPlan } from "./plan";
 
@@ -97,6 +98,22 @@ describe("reading, against the shared fixtures", () => {
     for (const [value, text] of numbers) {
       expect(String(value)).toBe(text);
     }
+  });
+});
+
+describe("replaceColumnReferences", () => {
+  it("rewrites only uses of the output column, keeping the rest as written", () => {
+    expect(
+      replaceColumnReferences(
+        '[Year]+1 & [ds].[year] & [year]]s] & "[year]" &  [ YEAR ]',
+        "year",
+        "[y]",
+      ),
+    ).toBe('[y]+1 & [ds].[year] & [year]]s] & "[year]" &  [y]');
+  });
+
+  it("gives back a formula it cannot read as it is", () => {
+    expect(replaceColumnReferences('[year] + "open', "year", "[y]")).toBe('[year] + "open');
   });
 });
 

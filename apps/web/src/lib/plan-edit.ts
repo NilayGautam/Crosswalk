@@ -1,5 +1,6 @@
 import {
   type Author,
+  bracketed,
   type ColumnRef,
   joinedVia,
   type Match,
@@ -10,6 +11,7 @@ import {
   type Plan,
   type PlanOutput,
   type RowRule,
+  replaceColumnReferences,
 } from "@crosswalk/contract";
 
 /**
@@ -214,15 +216,34 @@ export function addFormulaColumn(
   return { plan: withOutput(plan, { columns: [...plan.output.columns, column] }), id: column.id };
 }
 
-/** Renames an output column, and the sort that uses it. */
+/** Every other formula column with its uses of the output column `name` written as `replacement`. */
+function withReferences(
+  columns: OutputColumn[],
+  id: string,
+  name: string,
+  replacement: string,
+): OutputColumn[] {
+  return columns.map((item) => {
+    if (item.id === id || item.source.kind !== "formula") {
+      return item;
+    }
+    const expression = replaceColumnReferences(item.source.expression, name, replacement);
+    return expression === item.source.expression
+      ? item
+      : { ...item, source: { ...item.source, expression } };
+  });
+}
+
+/** Renames an output column, and the sort and formulas that use it. */
 export function renameColumn(plan: Plan, id: string, name: string): Plan {
   const column = plan.output.columns.find((item) => item.id === id);
   if (column === undefined || name.trim() === "") {
     return plan;
   }
   const old = column.name.trim().toLowerCase();
+  const columns = plan.output.columns.map((item) => (item.id === id ? { ...item, name } : item));
   return withOutput(plan, {
-    columns: plan.output.columns.map((item) => (item.id === id ? { ...item, name } : item)),
+    columns: withReferences(columns, id, column.name, bracketed(name)),
     order: plan.output.order.map((sort) =>
       sort.column.trim().toLowerCase() === old ? { ...sort, column: name } : sort,
     ),
@@ -243,15 +264,50 @@ export function moveColumn(plan: Plan, id: string, delta: -1 | 1): Plan {
   return withOutput(plan, { columns });
 }
 
-/** Removes an output column, and any sort by it. */
-export function removeColumn(plan: Plan, id: string): Plan {
+/**
+ * What a formula can write in place of an output column to mean the same
+ * value: its source column, or its formula in brackets. Null for a column of
+ * a dataset no longer on the canvas.
+ */
+function inlined(column: OutputColumn, datasets: { id: string; name: string }[]): string | null {
+  const { source } = column;
+  if (source.kind === "formula") {
+    return `(${source.expression})`;
+  }
+  const dataset = datasets.find((item) => item.id === source.from.datasetId);
+  return dataset === undefined
+    ? null
+    : `${bracketed(dataset.name)}.${bracketed(source.from.column)}`;
+}
+
+/**
+ * Removes an output column, and any sort by it. A formula that used it is
+ * given what the column held, its source column or its formula, so it still
+ * means what it did.
+ */
+export function removeColumn(
+  plan: Plan,
+  id: string,
+  datasets: { id: string; name: string }[],
+): Plan {
   const column = plan.output.columns.find((item) => item.id === id);
   if (column === undefined) {
     return plan;
   }
+  const dropped = dropColumn(plan, column);
+  const replacement = inlined(column, datasets);
+  return replacement === null
+    ? dropped
+    : withOutput(dropped, {
+        columns: withReferences(dropped.output.columns, id, column.name, replacement),
+      });
+}
+
+/** The plan without the column and any sort by it. */
+function dropColumn(plan: Plan, column: OutputColumn): Plan {
   const name = column.name.trim().toLowerCase();
   return withOutput(plan, {
-    columns: plan.output.columns.filter((item) => item.id !== id),
+    columns: plan.output.columns.filter((item) => item.id !== column.id),
     order: plan.output.order.filter((sort) => sort.column.trim().toLowerCase() !== name),
   });
 }
@@ -305,7 +361,9 @@ export function rejectPart(plan: Plan, kind: PartKind, id: string): Plan {
     return removeMatch(plan, id);
   }
   if (kind === "column") {
-    return removeColumn(plan, id);
+    // A rejected column was never wanted, so a formula that used it is left for planProblems to name.
+    const column = plan.output.columns.find((item) => item.id === id);
+    return column === undefined ? plan : dropColumn(plan, column);
   }
   return removeRowRule(plan, id);
 }

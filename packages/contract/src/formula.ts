@@ -73,7 +73,8 @@ export class FormulaError extends Error {
 type Token =
   | { type: "number"; value: number; at: number }
   | { type: "string"; value: string; at: number }
-  | { type: "name"; value: string; at: number }
+  /** A name in brackets, from `at` up to `end`, just past its closing bracket. */
+  | { type: "name"; value: string; at: number; end: number }
   | { type: "word"; value: string; at: number }
   | { type: "symbol"; value: string; at: number }
   | { type: "end"; at: number };
@@ -161,7 +162,11 @@ function tokenize(source: string): Token[] {
         value += next;
         at += 1;
       }
-      tokens.push({ type: char === '"' ? "string" : "name", value, at: start });
+      tokens.push(
+        char === '"'
+          ? { type: "string", value, at: start }
+          : { type: "name", value, at: start, end: at },
+      );
       continue;
     }
     if (isWordStart(char)) {
@@ -507,6 +512,45 @@ function arityWords({ min, max }: { min: number; max: number }): string {
 /** Reads a formula, or throws a FormulaError that says what is wrong in plain words. */
 export function parseFormula(source: string): Formula {
   return new Parser(tokenize(source)).parse();
+}
+
+/** A name written in brackets as a formula writes it, with "]]" for each "]". */
+export function bracketed(name: string): string {
+  return `[${name.replaceAll("]", "]]")}]`;
+}
+
+/**
+ * The formula with each use of the output column `name`, found as PLAN.md
+ * finds output columns, written as `replacement` instead. Everything else is
+ * kept exactly as it was written. A formula that cannot be read is given
+ * back as it is.
+ */
+export function replaceColumnReferences(source: string, name: string, replacement: string): string {
+  let tokens: Token[];
+  try {
+    tokens = tokenize(source);
+  } catch (error) {
+    if (error instanceof FormulaError) {
+      return source;
+    }
+    throw error;
+  }
+  const key = name.trim().toLowerCase();
+  const isDot = (token: Token | undefined) => token?.type === "symbol" && token.value === ".";
+  let written = "";
+  let from = 0;
+  tokens.forEach((token, index) => {
+    if (
+      token.type === "name" &&
+      token.value.trim().toLowerCase() === key &&
+      !isDot(tokens[index - 1]) &&
+      !isDot(tokens[index + 1])
+    ) {
+      written += source.slice(from, token.at) + replacement;
+      from = token.end;
+    }
+  });
+  return written + source.slice(from);
 }
 
 /** The canonical form both parsers write, as PLAN.md defines it. */

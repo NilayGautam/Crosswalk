@@ -133,7 +133,7 @@ function ColumnRow({
   }
 
   function remove() {
-    change((current) => removeColumn(current, column.id));
+    change((current) => removeColumn(current, column.id, datasets));
     pointColumn(null);
     if (selected) {
       selectColumn(null);
