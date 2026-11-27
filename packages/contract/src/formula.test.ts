@@ -23,7 +23,12 @@ interface CheckCases {
   cases: { formula: string; error: boolean }[];
 }
 
-const fixtures = shared as { parse: ParseCase[]; check: CheckCases };
+interface ReadCase {
+  cells: Record<string, string | number | boolean>[];
+  text: string[];
+}
+
+const fixtures = shared as { parse: ParseCase[]; check: CheckCases; read: ReadCase[] };
 
 /** A test name short enough to read, for the long formulas that test nesting. */
 function shown(formula: string): string {
@@ -80,6 +85,20 @@ const context = {
     { name: "firms.csv", columns: ["gvkey", "name"] },
   ],
 };
+
+describe("reading, against the shared fixtures", () => {
+  it("expects every number a file stores as the text JavaScript writes for it", () => {
+    const numbers = fixtures.read.flatMap((item) =>
+      item.cells.flatMap((cell, index) =>
+        typeof cell.number === "number" ? [[cell.number, item.text[index]]] : [],
+      ),
+    );
+    expect(numbers.length).toBeGreaterThan(5);
+    for (const [value, text] of numbers) {
+      expect(String(value)).toBe(text);
+    }
+  });
+});
 
 describe("formulaParts", () => {
   it("lists every part of a formula, the formula first, inside calls and operators", () => {

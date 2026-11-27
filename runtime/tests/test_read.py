@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import json
 from pathlib import Path
 
 import polars as pl
@@ -13,6 +14,11 @@ from conftest import write_csv
 from crosswalk_runtime import PlanError
 from crosswalk_runtime.plan import Dataset
 from crosswalk_runtime.templates.read import file_hash, read_dataset
+
+# The reading cases shared with the TypeScript side, read in place from the contract.
+REPO = Path(__file__).resolve().parents[2]
+SHARED = REPO / "packages" / "contract" / "fixtures" / "formulas.json"
+READ_CASES = json.loads(SHARED.read_text(encoding="utf-8"))["read"]
 
 HEADER = ["firm_id", "name", "year", "score", "filed"]
 # What every format must read back, whatever types the file stored.
@@ -89,10 +95,107 @@ def test_parquet_booleans_datetimes_and_large_numbers(tmp_path: Path) -> None:
     ).write_parquet(tmp_path / "t.parquet")
     frame = read_dataset(tmp_path, ds("t.parquet", "parquet"))
     assert rows(frame) == [
-        ("true", "2020-01-02", "1e+21"),
+        ("true", "2020-01-02 00:00:00", "1e+21"),
         ("false", "2020-01-02 13:05:00", "0.1"),
         (None, None, None),
     ]
+
+
+def cell_value(cell: dict) -> object:
+    """A shared case's cell as the Python value a file would store."""
+    (kind, value), *_ = cell.items()
+    if kind == "number":
+        return float(value)
+    if kind == "date":
+        return dt.date.fromisoformat(value)
+    if kind == "datetime":
+        return dt.datetime.fromisoformat(value)
+    return value
+
+
+def write_xlsx(path: Path, cells: list[dict]) -> None:
+    import xlsxwriter
+
+    with xlsxwriter.Workbook(path) as book:
+        sheet = book.add_worksheet("Sheet1")
+        sheet.write_string(0, 0, "value")
+        formats = {
+            "date": book.add_format({"num_format": "yyyy-mm-dd"}),
+            "datetime": book.add_format({"num_format": "yyyy-mm-dd hh:mm:ss"}),
+        }
+        for number, cell in enumerate(cells, start=1):
+            (kind, _), *_ = cell.items()
+            value = cell_value(cell)
+            if kind == "text":
+                sheet.write_string(number, 0, value)
+            elif kind == "boolean":
+                sheet.write_boolean(number, 0, value)
+            elif kind == "number":
+                sheet.write_number(number, 0, value)
+            else:
+                moment = value if kind == "datetime" else dt.datetime.combine(value, dt.time())
+                sheet.write_datetime(number, 0, moment, formats[kind])
+
+
+def write_xls(path: Path, cells: list[dict]) -> None:
+    book = xlwt.Workbook()
+    sheet = book.add_sheet("Sheet1")
+    sheet.write(0, 0, "value")
+    formats = {
+        "date": xlwt.easyxf(num_format_str="yyyy-mm-dd"),
+        "datetime": xlwt.easyxf(num_format_str="yyyy-mm-dd hh:mm:ss"),
+    }
+    for number, cell in enumerate(cells, start=1):
+        (kind, _), *_ = cell.items()
+        value = cell_value(cell)
+        if kind in formats:
+            moment = value if kind == "datetime" else dt.datetime.combine(value, dt.time())
+            sheet.write(number, 0, moment, formats[kind])
+        else:
+            sheet.write(number, 0, value)
+    book.save(str(path))
+
+
+def write_parquet(path: Path, cells: list[dict]) -> bool:
+    """The cells as one parquet column, or False when a parquet column cannot hold them."""
+    kinds = {kind for cell in cells for kind in cell}
+    values = [cell_value(cell) for cell in cells]
+    if kinds == {"date", "datetime"}:
+        values = [
+            value if isinstance(value, dt.datetime) else dt.datetime.combine(value, dt.time())
+            for value in values
+        ]
+    elif len(kinds) > 1:
+        return False
+    pl.DataFrame({"value": values}).write_parquet(path)
+    return True
+
+
+@pytest.mark.parametrize("case", READ_CASES, ids=lambda case: " ".join(case["text"]))
+def test_every_format_reads_the_shared_cells_the_same(tmp_path: Path, case: dict) -> None:
+    expected = [(text,) for text in case["text"]]
+    write_xlsx(tmp_path / "cells.xlsx", case["cells"])
+    assert rows(read_dataset(tmp_path, ds("cells.xlsx", "xlsx", "Sheet1"))) == expected
+    write_xls(tmp_path / "cells.xls", case["cells"])
+    assert rows(read_dataset(tmp_path, ds("cells.xls", "xls", "Sheet1"))) == expected
+    if write_parquet(tmp_path / "cells.parquet", case["cells"]):
+        assert rows(read_dataset(tmp_path, ds("cells.parquet", "parquet"))) == expected
+
+
+def test_a_workbook_column_keeps_its_blanks_and_trims_text(tmp_path: Path) -> None:
+    import xlsxwriter
+
+    with xlsxwriter.Workbook(tmp_path / "gaps.xlsx") as book:
+        sheet = book.add_worksheet("Sheet1")
+        sheet.write_row(0, 0, ["id", "score"])
+        sheet.write_string(1, 0, "  A-1 ")
+        sheet.write_number(1, 1, 3)
+        sheet.write_string(2, 0, "   ")
+        sheet.write_number(3, 0, 2)
+        sheet.write_string(3, 1, "n/a")
+    frame = read_dataset(tmp_path, ds("gaps.xlsx", "xlsx", "Sheet1"))
+    assert frame.columns == ["id", "score"]
+    assert rows(frame) == [("A-1", "3"), (None, None), ("2", "n/a")]
 
 
 def test_numbers_that_are_not_finite_are_blank(tmp_path: Path) -> None:

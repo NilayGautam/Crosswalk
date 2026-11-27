@@ -1,5 +1,5 @@
 {
-  "description": "Shared cases for the formula parsers in packages/contract (TypeScript) and runtime (Python). Written from PLAN.md, not from either parser. 'canonical' is the expected parse; 'error' means the formula must be refused, and the message must name the problem in plain words. 'check' cases are checked as an output column, against the output columns and datasets given there; 'error' says whether the check finds a problem. 'eval' cases give rows of source text and the expected value; null means blank.",
+  "description": "Shared cases for the formula parsers in packages/contract (TypeScript) and runtime (Python). Written from PLAN.md, not from either parser. 'canonical' is the expected parse; 'error' means the formula must be refused, and the message must name the problem in plain words. 'check' cases are checked as an output column, against the output columns and datasets given there; 'error' says whether the check finds a problem. 'eval' cases give rows of source text and the expected value; null means blank. 'read' cases are columns of cells a file stores with a type, a number, a date, a date with a time, true or false, or text, and the text every format must read them as; each case is one column, and a case that mixes kinds is a workbook column.",
   "parse": [
     { "formula": "1", "canonical": "(num 1)" },
     { "formula": "1.50", "canonical": "(num 1.5)" },
@@ -172,5 +172,56 @@
     { "formula": "padleft([a], [n], \"0\")", "row": { "a": "12", "n": "-3" }, "value": null },
     { "formula": "padleft([a], [n], \"0\")", "row": { "a": "12", "n": "-0.5" }, "value": "12" },
     { "formula": "round([a], -2)", "row": { "a": "1234" }, "value": 1200 }
+  ],
+  "read": [
+    {
+      "cells": [
+        { "number": 2019 },
+        { "number": 12.5 },
+        { "number": -0.25 },
+        { "number": 1234567.125 },
+        { "number": 1e21 },
+        { "number": 1.5e-7 },
+        { "number": 0 }
+      ],
+      "text": ["2019", "12.5", "-0.25", "1234567.125", "1e+21", "1.5e-7", "0"]
+    },
+    { "cells": [{ "boolean": true }, { "boolean": false }], "text": ["true", "false"] },
+    {
+      "cells": [{ "date": "2019-03-01" }, { "date": "2020-07-15" }],
+      "text": ["2019-03-01", "2020-07-15"]
+    },
+    {
+      "cells": [{ "datetime": "2019-03-01T00:00:00" }, { "datetime": "2019-03-02T13:05:00" }],
+      "text": ["2019-03-01 00:00:00", "2019-03-02 13:05:00"]
+    },
+    {
+      "cells": [{ "datetime": "2019-03-01T00:00:00" }, { "datetime": "2019-03-02T00:00:00" }],
+      "text": ["2019-03-01", "2019-03-02"]
+    },
+    {
+      "cells": [
+        { "text": "2019-03-01 00:00:00" },
+        { "text": "007" },
+        { "text": "1e5" },
+        { "text": "true" }
+      ],
+      "text": ["2019-03-01 00:00:00", "007", "1e5", "true"]
+    },
+    {
+      "cells": [
+        { "text": "A-1" },
+        { "number": 1e21 },
+        { "number": 7 },
+        { "boolean": true },
+        { "date": "2020-01-02" },
+        { "text": "2019-03-01 00:00:00" }
+      ],
+      "text": ["A-1", "1e+21", "7", "true", "2020-01-02", "2019-03-01 00:00:00"]
+    },
+    {
+      "cells": [{ "text": "A-1" }, { "datetime": "2020-01-02T08:30:00" }, { "date": "2020-01-03" }],
+      "text": ["A-1", "2020-01-02 08:30:00", "2020-01-03 00:00:00"]
+    }
   ]
 }

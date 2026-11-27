@@ -16,8 +16,7 @@ from crosswalk_runtime.plan import Dataset
 from crosswalk_runtime.values import number_text
 
 FORMATS = ("csv", "tsv", "xlsx", "xls", "parquet", "dta")
-# A workbook date is written by the reader with a time; a date alone has none.
-_MIDNIGHT = r"^(\d{4}-\d{2}-\d{2}) 00:00:00$"
+_WITH_TIME = "%Y-%m-%d %H:%M:%S"
 
 
 def locate(folder: Path, dataset: Dataset) -> Path:
@@ -76,14 +75,51 @@ def _read(file: Path, dataset: Dataset) -> pl.DataFrame:
 
 
 def _read_sheet(file: Path, dataset: Dataset) -> pl.DataFrame:
+    """Every cell of the sheet as text, each by what the cell holds, as parquet and dta are read.
+
+    A workbook column can hold numbers, dates, true or false, and text side by
+    side, so no one type fits it. The sheet is read four times, as text and as
+    true or false, numbers, and dates. A number or a true or false cell reads
+    as true or false, and a text cell never does, which tells them apart; a
+    date cell is the one left that reads as a date. A text cell is kept as it
+    is written, even when it looks like a number or a date.
+    """
     import fastexcel
 
     reader = fastexcel.read_excel(file)
     sheet = dataset.sheet if dataset.sheet is not None else reader.sheet_names[0]
     if sheet not in reader.sheet_names:
         raise PlanError(f"The workbook of {dataset.name} no longer has the sheet {sheet}.")
-    frame = reader.load_sheet(sheet, dtypes="string").to_polars()
-    return frame.with_columns(pl.col(pl.String).str.replace(_MIDNIGHT, "$1"))
+    texts, truths, numbers, dates = (
+        reader.load_sheet(sheet, dtypes=dtype).to_polars()
+        for dtype in ("string", "boolean", "float", "datetime")
+    )
+    columns = []
+    for name in texts.columns:
+        text, truth, number, date = texts[name], truths[name], numbers[name], dates[name]
+        cells = pl.DataFrame({"text": text, "truth": truth, "number": number, "date": date})
+        typed = pl.col("truth").is_not_null()
+        cell = (
+            pl.when(typed & pl.col("text").is_in(["true", "false"]))
+            .then(pl.col("text"))
+            .when(typed)
+            .then(_as_text(pl.col("number"), pl.Float64, name, dataset.name))
+            .when(pl.col("date").is_not_null())
+            .then(_datetimes(pl.when(typed.not_()).then(pl.col("date"))))
+            .otherwise(pl.col("text"))
+        )
+        columns.append(cells.select(cell.alias(name)).to_series())
+    return pl.DataFrame(columns)
+
+
+def _datetimes(column: pl.Expr) -> pl.Expr:
+    """A column's dates written alike: with their times, unless every one is at midnight."""
+    written = column.dt.to_string(_WITH_TIME)
+    return (
+        pl.when(written.str.ends_with(" 00:00:00").all())
+        .then(column.dt.to_string("%Y-%m-%d"))
+        .otherwise(written)
+    )
 
 
 def clean(frame: pl.DataFrame, name: str) -> pl.DataFrame:
@@ -107,8 +143,7 @@ def _as_text(column: pl.Expr, dtype: pl.DataType, label: str, name: str) -> pl.E
     if dtype == pl.Date:
         return column.dt.to_string("%Y-%m-%d")
     if dtype == pl.Datetime:
-        written = column.dt.to_string("%Y-%m-%d %H:%M:%S")
-        return written.str.replace(_MIDNIGHT, "$1")
+        return _datetimes(column)
     if dtype.is_integer() or dtype.is_decimal() or dtype in (pl.Categorical, pl.Enum, pl.Time):
         return column.cast(pl.String)
     if dtype == pl.Null:
