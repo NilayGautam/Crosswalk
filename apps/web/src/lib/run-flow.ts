@@ -31,6 +31,26 @@ export function isGoing(run: RunRecord | null): boolean {
   return run !== null && (run.state === "estimating" || run.state === "running");
 }
 
+/** The latest run this window knows of, and which run the output area shows. */
+export interface RunView {
+  latest: RunRecord | null;
+  shownId: string | null;
+}
+
+/**
+ * The view once the server answers with its latest run. An answer that left
+ * before a newer run started, or that found none yet, never replaces the run
+ * this window knows. A run that is going, started here or in another window,
+ * is shown as it goes.
+ */
+export function withLatest(view: RunView, run: RunRecord | null): RunView {
+  const known = view.latest;
+  if (run === null || (known !== null && known.id !== run.id && known.createdAt > run.createdAt)) {
+    return view;
+  }
+  return { latest: run, shownId: isGoing(run) ? run.id : view.shownId };
+}
+
 export interface RunFlow {
   /** The estimate or run the output area shows, or null while it shows the plan. */
   shown: RunRecord | null;
@@ -56,8 +76,7 @@ export interface RunFlow {
  * `signal` counts those messages; each one reads the latest run again.
  */
 export function useRunFlow(projectId: string, signal: number, store: PlanStore): RunFlow {
-  const [latest, setLatest] = useState<RunRecord | null>(null);
-  const [shownId, setShownId] = useState<string | null>(null);
+  const [view, setView] = useState<RunView>({ latest: null, shownId: null });
   // The estimate this window asked for, with the plan it was asked about.
   const [asked, setAsked] = useState<{ runId: string; plan: Plan } | null>(null);
   const [starting, setStarting] = useState<RunKind | null>(null);
@@ -69,18 +88,8 @@ export function useRunFlow(projectId: string, signal: number, store: PlanStore):
     api
       .latestRun(projectId)
       .then((run) => {
-        if (!current) {
-          return;
-        }
-        // An answer that left before a newer run started must not replace it.
-        setLatest((known) =>
-          known !== null && run !== null && known.id !== run.id && known.createdAt > run.createdAt
-            ? known
-            : run,
-        );
-        // A run that is going, from this window or another, is shown as it goes.
-        if (isGoing(run) && run !== null) {
-          setShownId((shown) => shown ?? run.id);
+        if (current) {
+          setView((known) => withLatest(known, run));
         }
       })
       .catch(() => {
@@ -100,8 +109,7 @@ export function useRunFlow(projectId: string, signal: number, store: PlanStore):
         if (kind === "estimate") {
           setAsked({ runId: run.id, plan });
         }
-        setLatest(run);
-        setShownId(run.id);
+        setView({ latest: run, shownId: run.id });
       } catch (error) {
         setProblem(error instanceof Error ? error.message : "Something went wrong. Try again.");
       } finally {
@@ -111,6 +119,7 @@ export function useRunFlow(projectId: string, signal: number, store: PlanStore):
     [projectId],
   );
 
+  const { latest, shownId } = view;
   const shown = latest !== null && latest.id === shownId ? latest : null;
   const estimated = shown !== null && asked?.runId === shown.id ? asked.plan : null;
   return {
@@ -126,7 +135,7 @@ export function useRunFlow(projectId: string, signal: number, store: PlanStore):
       }
     },
     close: () => {
-      setShownId(null);
+      setView((known) => ({ ...known, shownId: null }));
       setProblem(null);
     },
   };

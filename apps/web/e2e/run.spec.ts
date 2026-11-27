@@ -257,4 +257,26 @@ test.describe("running the plan", () => {
     await expect(outputArea(page).getByRole("heading", { name: "The estimate" })).toBeVisible();
     await expect(button(page, "Write the file")).toBeEnabled();
   });
+
+  test("a run started in another window is shown in this one too", async ({ page, context }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const folder = await connectedFolder(page);
+    running = folder.running;
+    await savePlan(page, folder.projectId, panelPlan(folder.cases, folder.firms));
+    await button(page, "Run").click();
+    await expect(button(page, "Write the file")).toBeEnabled();
+
+    // A second window on the same project starts its own estimate.
+    const other = await context.newPage();
+    await other.setViewportSize({ width: 1440, height: 900 });
+    await other.goto(`/project/?id=${folder.projectId}`);
+    await button(other, "Run").click();
+    await expect(outputArea(other).getByRole("heading", { name: "The estimate" })).toBeVisible();
+
+    // This window follows it, rather than falling back to the plan.
+    await expect(outputArea(page).getByRole("heading", { name: "The estimate" })).toBeVisible();
+    await expect(figure(page, "The file", "Rows")).toHaveText("3");
+    await expect(button(page, "Run")).toHaveCount(0);
+    await other.close();
+  });
 });
