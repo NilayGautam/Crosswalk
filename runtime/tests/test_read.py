@@ -1,0 +1,180 @@
+"""The read template: every format, every cell as text, trimmed, blanks as null, file order kept."""
+
+from __future__ import annotations
+
+import datetime as dt
+from pathlib import Path
+
+import polars as pl
+import pytest
+import xlwt
+
+from conftest import write_csv
+from crosswalk_runtime import PlanError
+from crosswalk_runtime.plan import Dataset
+from crosswalk_runtime.templates.read import file_hash, read_dataset
+
+HEADER = ["firm_id", "name", "year", "score", "filed"]
+# What every format must read back, whatever types the file stored.
+EXPECTED = [
+    ("001001", "Northwind", "2019", "12.5", "2019-03-01"),
+    ("001002", "Contoso", "2020", "8", "2020-07-15"),
+    ("020003", None, "2021", None, "2021-11-30"),
+]
+
+
+def typed_frame() -> pl.DataFrame:
+    return pl.DataFrame(
+        {
+            "firm_id": ["001001", "001002", "020003"],
+            "name": ["  Northwind ", "Contoso", "   "],
+            "year": [2019, 2020, 2021],
+            "score": [12.5, 8.0, None],
+            "filed": [dt.date(2019, 3, 1), dt.date(2020, 7, 15), dt.date(2021, 11, 30)],
+        }
+    )
+
+
+def ds(path: str, format: str, sheet: str | None = None) -> Dataset:
+    return Dataset(id="d", name=Path(path).name, path=path, sheet=sheet, format=format)
+
+
+def rows(frame: pl.DataFrame) -> list[tuple]:
+    assert all(dtype == pl.String for dtype in frame.dtypes)
+    return frame.rows()
+
+
+def test_csv_keeps_text_trims_and_blanks(tmp_path: Path) -> None:
+    write_csv(
+        tmp_path,
+        "firms.csv",
+        HEADER,
+        [
+            ["001001", "  Northwind ", "2019", "12.5", "2019-03-01"],
+            ["001002", "Contoso", "2020", "8", "2020-07-15"],
+            ["020003", "   ", "2021", "", "2021-11-30"],
+        ],
+    )
+    frame = read_dataset(tmp_path, ds("firms.csv", "csv"))
+    assert frame.columns == HEADER
+    assert rows(frame) == EXPECTED
+
+
+def test_tsv_and_ragged_lines(tmp_path: Path) -> None:
+    (tmp_path / "firms.tsv").write_text("a\tb\n 01 \tx\n02\n03\ty\tz\n", encoding="utf-8")
+    frame = read_dataset(tmp_path, ds("firms.tsv", "tsv"))
+    assert rows(frame) == [("01", "x"), ("02", None), ("03", "y")]
+
+
+def test_csv_with_bytes_that_are_not_utf8(tmp_path: Path) -> None:
+    (tmp_path / "odd.csv").write_bytes(b"name\ncaf\xe9\n")
+    frame = read_dataset(tmp_path, ds("odd.csv", "csv"))
+    assert rows(frame) == [("caf�",)]
+
+
+def test_parquet_writes_numbers_and_dates_as_text(tmp_path: Path) -> None:
+    typed_frame().write_parquet(tmp_path / "firms.parquet")
+    frame = read_dataset(tmp_path, ds("firms.parquet", "parquet"))
+    assert frame.columns == HEADER
+    assert rows(frame) == EXPECTED
+
+
+def test_parquet_booleans_datetimes_and_large_numbers(tmp_path: Path) -> None:
+    pl.DataFrame(
+        {
+            "flag": [True, False, None],
+            "at": [dt.datetime(2020, 1, 2), dt.datetime(2020, 1, 2, 13, 5), None],
+            "big": [1e21, 0.1, float("nan")],
+        }
+    ).write_parquet(tmp_path / "t.parquet")
+    frame = read_dataset(tmp_path, ds("t.parquet", "parquet"))
+    assert rows(frame) == [
+        ("true", "2020-01-02", "1e+21"),
+        ("false", "2020-01-02 13:05:00", "0.1"),
+        (None, None, None),
+    ]
+
+
+def test_xlsx_reads_the_named_sheet_as_text(tmp_path: Path) -> None:
+    import xlsxwriter
+
+    with xlsxwriter.Workbook(tmp_path / "firms.xlsx") as book:
+        book.add_worksheet("Other").write_row(0, 0, ["x"])
+        sheet = book.add_worksheet("Firms")
+        sheet.write_row(0, 0, HEADER)
+        dates = book.add_format({"num_format": "yyyy-mm-dd"})
+        for number, row in enumerate(typed_frame().rows(), start=1):
+            firm_id, name, year, score, filed = row
+            sheet.write_string(number, 0, firm_id)
+            sheet.write_string(number, 1, name)
+            sheet.write_number(number, 2, year)
+            if score is not None:
+                sheet.write_number(number, 3, score)
+            sheet.write_datetime(number, 4, dt.datetime.combine(filed, dt.time()), dates)
+    frame = read_dataset(tmp_path, ds("firms.xlsx", "xlsx", "Firms"))
+    assert frame.columns == HEADER
+    assert rows(frame) == EXPECTED
+
+
+def test_xls(tmp_path: Path) -> None:
+    book = xlwt.Workbook()
+    sheet = book.add_sheet("Firms")
+    for column, header in enumerate(HEADER):
+        sheet.write(0, column, header)
+    for number, row in enumerate(EXPECTED, start=1):
+        sheet.write(number, 0, row[0])
+        sheet.write(number, 1, row[1] or "")
+        sheet.write(number, 2, int(row[2]))
+        if row[3] is not None:
+            sheet.write(number, 3, float(row[3]))
+        sheet.write(number, 4, row[4])
+    book.save(str(tmp_path / "firms.xls"))
+    frame = read_dataset(tmp_path, ds("firms.xls", "xls", "Firms"))
+    assert rows(frame) == EXPECTED
+
+
+def test_a_missing_sheet_is_a_plain_error(tmp_path: Path) -> None:
+    typed_frame().write_excel(tmp_path / "firms.xlsx", worksheet="Firms")
+    with pytest.raises(PlanError) as refused:
+        read_dataset(tmp_path, ds("firms.xlsx", "xlsx", "Gone"))
+    assert str(refused.value) == "The workbook of firms.xlsx no longer has the sheet Gone."
+
+
+def test_dta(tmp_path: Path) -> None:
+    typed_frame().to_pandas().to_stata(
+        tmp_path / "firms.dta", write_index=False, convert_dates={"filed": "td"}
+    )
+    frame = read_dataset(tmp_path, ds("firms.dta", "dta"))
+    assert frame.columns == HEADER
+    assert rows(frame) == EXPECTED
+
+
+def test_a_file_outside_the_folder_is_refused(tmp_path: Path) -> None:
+    inside = tmp_path / "linked"
+    inside.mkdir()
+    write_csv(tmp_path, "secret.csv", ["a"], [["1"]])
+    with pytest.raises(PlanError) as refused:
+        read_dataset(inside, ds("../secret.csv", "csv"))
+    assert "not inside the linked folder" in str(refused.value)
+
+
+def test_a_missing_file_is_a_plain_error(tmp_path: Path) -> None:
+    with pytest.raises(PlanError) as refused:
+        read_dataset(tmp_path, ds("gone.csv", "csv"))
+    assert str(refused.value) == "gone.csv is no longer in the folder at gone.csv."
+
+
+def test_an_unreadable_file_names_no_cell(tmp_path: Path) -> None:
+    (tmp_path / "broken.parquet").write_bytes(b"secret-cell-value")
+    with pytest.raises(PlanError) as refused:
+        read_dataset(tmp_path, ds("broken.parquet", "parquet"))
+    assert "secret" not in str(refused.value)
+    assert str(refused.value).startswith("broken.parquet could not be read")
+
+
+def test_file_hash_is_sha256(tmp_path: Path) -> None:
+    (tmp_path / "a.csv").write_bytes(b"abc")
+    assert (
+        file_hash(tmp_path / "a.csv")
+        == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    )

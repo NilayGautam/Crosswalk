@@ -1,0 +1,120 @@
+"""Read a dataset with every cell as text, the way the CLI reads it for profiling.
+
+Text is trimmed, a cell that is empty after trimming is blank, and rows keep
+their file order. Files are only ever opened for reading.
+"""
+
+from __future__ import annotations
+
+import hashlib
+from pathlib import Path
+
+import polars as pl
+
+from crosswalk_runtime.errors import PlanError
+from crosswalk_runtime.plan import Dataset
+from crosswalk_runtime.values import number_text
+
+FORMATS = ("csv", "tsv", "xlsx", "xls", "parquet", "dta")
+# A workbook date is written by the reader with a time; a date alone has none.
+_MIDNIGHT = r"^(\d{4}-\d{2}-\d{2}) 00:00:00$"
+
+
+def locate(folder: Path, dataset: Dataset) -> Path:
+    """The dataset's file inside the folder. A path that leads outside it is refused."""
+    root = folder.resolve()
+    file = (root / dataset.path).resolve()
+    if not file.is_relative_to(root):
+        raise PlanError(f"{dataset.name} is not inside the linked folder.")
+    if not file.is_file():
+        raise PlanError(f"{dataset.name} is no longer in the folder at {dataset.path}.")
+    return file
+
+
+def file_hash(file: Path) -> str:
+    digest = hashlib.sha256()
+    with file.open("rb") as handle:
+        while chunk := handle.read(1 << 20):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def read_dataset(folder: Path, dataset: Dataset) -> pl.DataFrame:
+    """Every row of the dataset, every column as text."""
+    file = locate(folder, dataset)
+    if dataset.format not in FORMATS:
+        raise PlanError(f"{dataset.name} is a {dataset.format} file, which Crosswalk cannot read.")
+    try:
+        frame = _read(file, dataset)
+    except PlanError:
+        raise
+    except Exception as error:
+        raise PlanError(
+            f"{dataset.name} could not be read ({type(error).__name__}). "
+            "Check that the file is complete and not open in another program."
+        ) from None
+    return clean(frame, dataset.name)
+
+
+def _read(file: Path, dataset: Dataset) -> pl.DataFrame:
+    if dataset.format in ("csv", "tsv"):
+        return pl.read_csv(
+            file,
+            separator="\t" if dataset.format == "tsv" else ",",
+            infer_schema=False,
+            encoding="utf8-lossy",
+            truncate_ragged_lines=True,
+            glob=False,
+        )
+    if dataset.format in ("xlsx", "xls"):
+        return _read_sheet(file, dataset)
+    if dataset.format == "parquet":
+        return pl.read_parquet(file, glob=False)
+    import pyreadstat
+
+    frame, _ = pyreadstat.read_dta(str(file))
+    return pl.from_pandas(frame)
+
+
+def _read_sheet(file: Path, dataset: Dataset) -> pl.DataFrame:
+    import fastexcel
+
+    reader = fastexcel.read_excel(file)
+    sheet = dataset.sheet if dataset.sheet is not None else reader.sheet_names[0]
+    if sheet not in reader.sheet_names:
+        raise PlanError(f"The workbook of {dataset.name} no longer has the sheet {sheet}.")
+    frame = reader.load_sheet(sheet, dtypes="string").to_polars()
+    return frame.with_columns(pl.col(pl.String).str.replace(_MIDNIGHT, "$1"))
+
+
+def clean(frame: pl.DataFrame, name: str) -> pl.DataFrame:
+    """Every column as trimmed text, with empty cells blank."""
+    columns = []
+    for column, dtype in frame.schema.items():
+        text = _as_text(pl.col(column), dtype, column, name).str.strip_chars()
+        columns.append(pl.when(text != "").then(text).alias(column))
+    return frame.select(columns)
+
+
+def _as_text(column: pl.Expr, dtype: pl.DataType, label: str, name: str) -> pl.Expr:
+    if dtype == pl.String:
+        return column
+    if dtype == pl.Boolean:
+        return pl.when(column).then(pl.lit("true")).when(column.not_()).then(pl.lit("false"))
+    if dtype.is_float():
+        return column.fill_nan(None).map_elements(
+            number_text, return_dtype=pl.String, skip_nulls=True
+        )
+    if dtype == pl.Date:
+        return column.dt.to_string("%Y-%m-%d")
+    if dtype == pl.Datetime:
+        written = column.dt.to_string("%Y-%m-%d %H:%M:%S")
+        return written.str.replace(_MIDNIGHT, "$1")
+    if dtype.is_integer() or dtype.is_decimal() or dtype in (pl.Categorical, pl.Enum, pl.Time):
+        return column.cast(pl.String)
+    if dtype == pl.Null:
+        return column.cast(pl.String)
+    raise PlanError(
+        f'The column "{label}" of {name} holds values that are not plain cells, '
+        "so Crosswalk cannot read it as text."
+    )

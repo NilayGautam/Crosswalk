@@ -100,6 +100,7 @@ apps/api/           Hono server: accounts, projects, datasets, live events
 apps/web/           Next.js web app: the canvas and every other screen
 packages/contract/  Types and card geometry shared by the server and the web app
 cli/                The crosswalk command, in Python
+runtime/            The runtime that carries out a Plan, in Python, used by the command
 scripts/            The installer for the command line tool
 spec/               Mission, Tech, and Roadmap
 ```
