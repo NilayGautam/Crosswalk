@@ -60,7 +60,7 @@ function mergeParts<T extends Part>(current: T[], base: T[], proposed: T[]): T[]
   ];
 }
 
-const SETTINGS = ["mainDatasetId", "rowUnit", "fileName", "format"] as const;
+const SETTINGS = ["mainDatasetId", "rowUnit"] as const;
 
 /**
  * Applies what the chat proposed to the plan as it is now, which may have
@@ -68,11 +68,13 @@ const SETTINGS = ["mainDatasetId", "rowUnit", "fileName", "format"] as const;
  *
  * `base` is the plan the chat was sent and `proposed` the plan it answered
  * with. Parts with new ids are added, and a part the AI withdrew is removed
- * if it is still only proposed. The main dataset, what one row is, and the
- * file's name and format are taken from the chat only where the person has
- * not changed them since the chat started. A new match whose number was taken
- * in the meantime gets the next free one. Answers `current` itself when
- * nothing changes.
+ * if it is still only proposed. The main dataset and what one row is are
+ * taken from the chat only where the person has not changed them since the
+ * chat started. The file's name and format never come from the chat: only
+ * its proposal does, and only while the person has not accepted or rejected
+ * the one there was when the chat started. A new match whose number was
+ * taken in the meantime gets the next free one. Answers `current` itself
+ * when nothing changes.
  */
 export function mergeChatPlan(current: Plan, base: Plan, proposed: Plan): Plan {
   const matches = mergeParts(current.matches, base.matches, proposed.matches);
@@ -94,7 +96,8 @@ export function mergeChatPlan(current: Plan, base: Plan, proposed: Plan): Plan {
     return { ...match, number, color: (number - 1) % MATCH_COLOR_COUNT };
   });
 
-  const output: PlanOutput = { ...current.output, columns, rows };
+  const { proposedFile: _now, ...settled } = current.output;
+  const output: PlanOutput = { ...settled, columns, rows };
   let settingsChanged = false;
   for (const key of SETTINGS) {
     if (proposed.output[key] !== base.output[key] && current.output[key] === base.output[key]) {
@@ -102,9 +105,16 @@ export function mergeChatPlan(current: Plan, base: Plan, proposed: Plan): Plan {
       settingsChanged = true;
     }
   }
+  const file = (from: Plan) => JSON.stringify(from.output.proposedFile ?? null);
+  const fileProposed = file(proposed) !== file(base) && file(current) === file(base);
+  const proposal = fileProposed ? proposed.output.proposedFile : current.output.proposedFile;
+  if (proposal !== undefined) {
+    output.proposedFile = proposal;
+  }
 
   const changed =
     settingsChanged ||
+    fileProposed ||
     !sameItems(numbered, current.matches) ||
     !sameItems(columns, current.output.columns) ||
     !sameItems(rows, current.output.rows);

@@ -1,11 +1,11 @@
 import { randomUUID } from "node:crypto";
 import {
   type ColumnRef,
+  fileNameSchema,
   joinedVia,
   type Match,
   nextMatchSlot,
   type OutputColumn,
-  outputSchema,
   type Plan,
   type RowRule,
 } from "@crosswalk/contract";
@@ -100,15 +100,22 @@ export class PlanEditor {
     return `One row of the output is: ${this.plan.output.rowUnit}.`;
   }
 
+  /**
+   * Proposes a name and format for the file. The file keeps the ones the user
+   * chose until they accept the proposal; a later proposal replaces this one.
+   */
   setFile(fileName: string, format: Plan["output"]["format"]): string {
-    const checked = outputSchema.shape.fileName.safeParse(fileName);
+    const checked = fileNameSchema.safeParse(fileName);
     if (!checked.success) {
       throw new EditRefused(checked.error.issues[0]?.message ?? "That is not a valid file name.");
     }
-    this.plan.output.fileName = fileName;
-    this.plan.output.format = format;
+    const { output } = this.plan;
+    if (output.fileName === fileName && output.format === format) {
+      throw new EditRefused(`The output is already written as ${fileName}.${format}.`);
+    }
+    output.proposedFile = { status: "proposed", createdBy: "ai", fileName, format };
     this.edits += 1;
-    return `The output will be written as ${fileName}.${format}.`;
+    return `Proposed writing the output as ${fileName}.${format}. It stays ${output.fileName}.${output.format} until the researcher accepts.`;
   }
 
   addMatch(input: {

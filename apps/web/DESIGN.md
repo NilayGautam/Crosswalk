@@ -463,7 +463,8 @@ Each message is labelled "You" or "Crosswalk" in Mute Caption type, with "Declin
 
 ### Proposed parts
 
-A part someone else proposed is dashed until it is accepted: a 7 5 dash on its line, a dashed chip rule, and a dashed Ink border around its output row or row rule, with Accept and Reject beside the word "Proposed".
+A part someone else proposed is dashed until it is accepted: a 7 5 dash on its line, a dashed chip rule, and a dashed Ink border around its output row, row rule, or proposed file name, with Accept and Reject beside the word "Proposed".
+A proposed file name sits under the file name and format, which keep what the user chose until the proposal is accepted.
 
 ### Command
 

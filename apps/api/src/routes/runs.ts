@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { planProblems } from "@crosswalk/contract";
+import { planProblems, proposedCount } from "@crosswalk/contract";
 import {
   type ReportBody,
   type RunDataset,
@@ -92,11 +92,7 @@ export function runRoutes(deps: RunRouteDeps) {
       .from(dataset)
       .where(eq(dataset.projectId, owned.id))
       .orderBy(asc(dataset.createdAt));
-    const proposed =
-      plan.matches.some((part) => part.status === "proposed") ||
-      plan.output.columns.some((part) => part.status === "proposed") ||
-      plan.output.rows.some((part) => part.status === "proposed");
-    if (proposed) {
+    if (proposedCount(plan) > 0) {
       return c.json({ error: "Accept or reject the dashed suggestions before running." }, 409);
     }
     const problems = planProblems(

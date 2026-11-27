@@ -27,6 +27,20 @@ describe("readPlan", () => {
     ]);
   });
 
+  it("reads a proposed file name as proposed, after the name the file has", () => {
+    const plan = emptyPlan();
+    plan.output.proposedFile = {
+      status: "proposed",
+      createdBy: "ai",
+      fileName: "panel",
+      format: "xlsx",
+    };
+    expect(readPlan(plan, DATASETS).slice(-2)).toEqual([
+      "Write output.csv as a CSV file.",
+      "Writing panel.xlsx as an Excel workbook instead is proposed and not yet accepted.",
+    ]);
+  });
+
   it("reads a join, a rule, the columns, and the file in order", () => {
     let plan = setMainDataset(emptyPlan(), "cases");
     plan = setOutput(plan, { rowUnit: "one case", fileName: "panel", format: "dta" });

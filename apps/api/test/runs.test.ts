@@ -115,6 +115,21 @@ describe("starting a run", () => {
     expect(await refused.json()).toEqual({
       error: "Accept or reject the dashed suggestions before running.",
     });
+    const renamed = structuredClone(plan);
+    renamed.output.proposedFile = {
+      status: "proposed",
+      createdBy: "ai",
+      fileName: "panel",
+      format: "xlsx",
+    };
+    const pending = await browser.json(`/api/projects/${projectId}/runs`, "POST", {
+      kind: "estimate",
+      plan: renamed,
+    });
+    expect(pending.status).toBe(409);
+    expect(await pending.json()).toEqual({
+      error: "Accept or reject the dashed suggestions before running.",
+    });
 
     const broken = await browser.json(`/api/projects/${projectId}/runs`, "POST", {
       kind: "run",

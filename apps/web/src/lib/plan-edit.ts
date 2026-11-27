@@ -310,9 +310,25 @@ export function rejectPart(plan: Plan, kind: PartKind, id: string): Plan {
   return removeRowRule(plan, id);
 }
 
-/** How many parts are still waiting to be accepted or rejected. */
-export function proposedCount(plan: Plan): number {
-  return [...plan.matches, ...plan.output.columns, ...plan.output.rows].filter(
-    (part) => part.status === "proposed",
-  ).length;
+/** The output without its proposed file name, as it is once the proposal is settled. */
+function settled(output: PlanOutput): PlanOutput {
+  const { proposedFile: _settled, ...rest } = output;
+  return rest;
+}
+
+/** Accepts the proposed file name and format, which then name the file. */
+export function acceptFile(plan: Plan): Plan {
+  const proposal = plan.output.proposedFile;
+  if (proposal === undefined) {
+    return plan;
+  }
+  return {
+    ...plan,
+    output: { ...settled(plan.output), fileName: proposal.fileName, format: proposal.format },
+  };
+}
+
+/** Rejects the proposed file name and format, which leaves the file as it was. */
+export function rejectFile(plan: Plan): Plan {
+  return plan.output.proposedFile === undefined ? plan : { ...plan, output: settled(plan.output) };
 }

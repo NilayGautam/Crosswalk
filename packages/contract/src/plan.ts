@@ -147,6 +147,27 @@ export const sortSchema = z.object({
   direction: z.enum(["asc", "desc"]),
 });
 
+/** What the output file is called, without its extension. */
+export const fileNameSchema = z
+  .string()
+  .min(1)
+  .max(120)
+  .regex(/^[^/\\:*?"<>|]+$/, 'A file name cannot contain / \\ : * ? " < > |')
+  .refine((value) => !value.includes("\u0000"), "A file name cannot contain a NUL character.");
+
+/**
+ * A new name and format for the file that someone else, such as the chat,
+ * proposed. It changes nothing until the user accepts it, which writes it
+ * into `fileName` and `format` and removes the proposal.
+ */
+export const fileProposalSchema = z.object({
+  status: z.literal("proposed"),
+  createdBy: z.enum(AUTHORS),
+  fileName: fileNameSchema,
+  format: z.enum(OUTPUT_FORMATS),
+});
+export type FileProposal = z.infer<typeof fileProposalSchema>;
+
 export const outputSchema = z.object({
   /** The dataset whose rows the output starts from. Null until chosen. */
   mainDatasetId: id.nullable(),
@@ -157,13 +178,10 @@ export const outputSchema = z.object({
   /** Remove rows that are the same in every output column. */
   removeDuplicates: z.boolean(),
   order: z.array(sortSchema).max(20),
-  fileName: z
-    .string()
-    .min(1)
-    .max(120)
-    .regex(/^[^/\\:*?"<>|]+$/, 'A file name cannot contain / \\ : * ? " < > |')
-    .refine((value) => !value.includes("\u0000"), "A file name cannot contain a NUL character."),
+  fileName: fileNameSchema,
   format: z.enum(OUTPUT_FORMATS),
+  /** A proposed new name and format for the file, waiting to be accepted. Absent when none is. */
+  proposedFile: fileProposalSchema.optional(),
 });
 export type PlanOutput = z.infer<typeof outputSchema>;
 
@@ -203,6 +221,17 @@ export const putPlanBodySchema = z.object({
   /** The revision the change was made on. A stale revision is refused with 409. */
   revision: z.number().int().min(0),
 });
+
+/**
+ * How many parts are still waiting to be accepted or rejected: proposed
+ * matches, output columns, and row rules, and a proposed file name. A plan
+ * with any cannot run.
+ */
+export function proposedCount(plan: Plan): number {
+  const parts = [...plan.matches, ...plan.output.columns, ...plan.output.rows];
+  const file = plan.output.proposedFile === undefined ? 0 : 1;
+  return parts.filter((part) => part.status === "proposed").length + file;
+}
 
 /** What a plan's datasets look like, for checking references. */
 export interface PlanDataset {

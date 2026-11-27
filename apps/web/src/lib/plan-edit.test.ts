@@ -1,12 +1,13 @@
-import { emptyPlan, type Plan, planProblems } from "@crosswalk/contract";
+import { emptyPlan, type Plan, planProblems, proposedCount } from "@crosswalk/contract";
 import { describe, expect, it } from "vitest";
 import {
+  acceptFile,
   acceptPart,
   addFormulaColumn,
   addMatch,
   addSourceColumn,
   moveColumn,
-  proposedCount,
+  rejectFile,
   rejectPart,
   removeColumn,
   removeMatch,
@@ -195,5 +196,27 @@ describe("proposed parts", () => {
     plan = rejectPart(plan, "column", column.id);
     expect(plan.output.columns).toEqual([]);
     expect(proposedCount(plan)).toBe(0);
+  });
+
+  it("names the file with a proposed name and format only once it is accepted", () => {
+    const plan = started();
+    plan.output.fileName = "mine";
+    plan.output.proposedFile = {
+      status: "proposed",
+      createdBy: "ai",
+      fileName: "panel",
+      format: "dta",
+    };
+    expect(proposedCount(plan)).toBe(1);
+
+    const accepted = acceptFile(plan);
+    expect(accepted.output).toMatchObject({ fileName: "panel", format: "dta" });
+    expect("proposedFile" in accepted.output).toBe(false);
+    expect(proposedCount(accepted)).toBe(0);
+
+    const rejected = rejectFile(plan);
+    expect(rejected.output).toMatchObject({ fileName: "mine", format: "csv" });
+    expect("proposedFile" in rejected.output).toBe(false);
+    expect(plan.output.proposedFile?.fileName).toBe("panel");
   });
 });

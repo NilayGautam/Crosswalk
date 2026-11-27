@@ -8,6 +8,9 @@ The runtime is the only place a Plan is carried out, and it must follow this fil
 
 Only parts with status `confirmed` run.
 A Plan with any `proposed` part cannot be run: the canvas asks the user to accept or reject the dashed parts first.
+A file name and format someone else proposed, such as the chat, is held apart in `output.proposedFile`, and the file keeps its `fileName` and `format` until the user accepts it.
+Accepting it writes it into `fileName` and `format` and removes it; rejecting it removes it.
+While it is there it is a proposed part like the others, so the Plan cannot be run.
 A Plan with any problem from `planProblems` cannot be run.
 
 ## Reading datasets

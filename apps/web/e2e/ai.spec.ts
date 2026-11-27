@@ -241,3 +241,86 @@ test.describe("the chat", () => {
     await expectNoAccessibilityViolations(page);
   });
 });
+
+test.describe("a file name from the chat", () => {
+  test("is a dashed suggestion that changes nothing until it is accepted", async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await signUp(page);
+    const projectId = await createProject(page, "Named panel");
+    await seedDatasets(page, projectId);
+    expect((await page.request.put("/api/ai-keys/anthropic", { data: { key: KEY } })).ok()).toBe(
+      true,
+    );
+    await page.goto(`/project/?id=${projectId}`);
+    await expect(page.getByRole("article", { name: "Dataset cases.csv" })).toBeVisible();
+
+    // The person names the file first.
+    const name = outputArea(page).getByRole("textbox", { name: "File name" });
+    await name.fill("mine");
+    await name.blur();
+    await expect(outputArea(page).getByRole("combobox", { name: "Format" })).toHaveValue("csv");
+
+    const propose = (fileName: string, format: string) =>
+      fake.reply(
+        () => ({
+          content: [{ type: "tool_use", name: "set_output_file", input: { fileName, format } }],
+          stopReason: "tool_use",
+        }),
+        () => ({
+          content: [{ type: "text", text: `I proposed ${fileName}.${format}.` }],
+          stopReason: "end_turn",
+        }),
+      );
+    const send = async (text: string) => {
+      const message = chat(page).getByLabel("Message");
+      await message.fill(text);
+      await message.press("Enter");
+      await expect(chat(page).getByRole("list", { name: "Conversation" })).toContainText(
+        "I proposed",
+      );
+      await expect(message).toBeEnabled();
+    };
+    const suggestion = outputArea(page).locator("[data-file-proposal]");
+    const heading = outputArea(page).getByRole("heading", { name: "The output file" });
+
+    await page.getByRole("button", { name: "Open the chat" }).click();
+    propose("cases_panel", "xlsx");
+    await send("Call it cases_panel, as a workbook.");
+
+    // The name the person chose stays until they accept the dashed suggestion.
+    await expect(suggestion).toHaveClass(/border-dashed/);
+    await expect(suggestion).toHaveText(
+      /Write it as cases_panel\.xlsx, Excel workbook, instead\.\s*Proposed\s*Accept\s*Reject/,
+    );
+    await expect(heading.locator("xpath=following-sibling::p")).toContainText("mine.csv");
+    await expect(name).toHaveValue("mine");
+    await expect(outputArea(page)).toContainText("Accept or reject the dashed part first.");
+    await page.screenshot({ path: join(SCREENS, "chat-file-1440.png") });
+    await expectNoAccessibilityViolations(page);
+
+    await outputArea(page).getByRole("button", { name: "Reject the file name and format" }).click();
+    await expect(suggestion).toHaveCount(0);
+    await expect(heading.locator("xpath=following-sibling::p")).toContainText("mine.csv");
+
+    propose("firm_panel", "dta");
+    await send("A Stata file called firm_panel, then.");
+    await outputArea(page).getByRole("button", { name: "Accept the file name and format" }).click();
+    await expect(suggestion).toHaveCount(0);
+    await expect(heading.locator("xpath=following-sibling::p")).toContainText("firm_panel.dta");
+    await expect(name).toHaveValue("firm_panel");
+    await expect(outputArea(page).getByRole("combobox", { name: "Format" })).toHaveValue("dta");
+    await expect
+      .poll(async () => {
+        const stored = await page.request.get(`/api/projects/${projectId}/plan`);
+        const { plan } = (await stored.json()) as {
+          plan: { output: { fileName: string; format: string; proposedFile?: object } };
+        };
+        return plan.output;
+      })
+      .toMatchObject({ fileName: "firm_panel", format: "dta" });
+    const stored = await page.request.get(`/api/projects/${projectId}/plan`);
+    expect(((await stored.json()) as { plan: { output: object } }).plan.output).not.toHaveProperty(
+      "proposedFile",
+    );
+  });
+});

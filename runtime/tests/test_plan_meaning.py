@@ -486,6 +486,18 @@ def test_text_that_is_not_all_numbers_sorts_as_text() -> None:
             lambda raw: raw["output"]["rows"].append(where("true", status="proposed")),
             "Row rule 1 is still proposed. Accept or reject it on the canvas before running.",
         ),
+        (
+            lambda raw: raw["output"].update(
+                proposedFile={
+                    "status": "proposed",
+                    "createdBy": "ai",
+                    "fileName": "panel",
+                    "format": "xlsx",
+                }
+            ),
+            "The new file name and format are still proposed. Accept or reject them on the "
+            "canvas before running.",
+        ),
     ],
 )
 def test_a_proposed_part_is_refused(change, expected: str) -> None:

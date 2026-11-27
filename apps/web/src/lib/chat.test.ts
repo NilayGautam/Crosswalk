@@ -75,27 +75,54 @@ describe("mergeChatPlan", () => {
   });
 
   it("takes the AI's settings only where the person has not changed them since", () => {
-    const base = plan((p) => {
-      p.output.fileName = "output";
-    });
+    const base = emptyPlan();
     const proposed = plan((p) => {
       p.output.mainDatasetId = "cases";
       p.output.rowUnit = "one case";
-      p.output.fileName = "cases_panel";
-      p.output.format = "xlsx";
     });
     const current = plan((p) => {
       p.output.mainDatasetId = "firms";
-      p.output.fileName = "my_name";
     });
 
     const merged = mergeChatPlan(current, base, proposed);
-    expect(merged.output).toMatchObject({
-      mainDatasetId: "firms",
-      fileName: "my_name",
-      rowUnit: "one case",
-      format: "xlsx",
+    expect(merged.output).toMatchObject({ mainDatasetId: "firms", rowUnit: "one case" });
+  });
+
+  it("brings a file name and format from the chat only as a proposal", () => {
+    const base = plan((p) => {
+      p.output.fileName = "mine";
     });
+    const proposal = {
+      status: "proposed",
+      createdBy: "ai",
+      fileName: "cases_panel",
+      format: "xlsx",
+    } as const;
+    const proposed = plan((p) => {
+      // Even a reply that names the file outright cannot write over the person's choice.
+      p.output.fileName = "overwritten";
+      p.output.format = "dta";
+      p.output.proposedFile = proposal;
+    });
+
+    const merged = mergeChatPlan(structuredClone(base), base, proposed);
+    expect(merged.output).toMatchObject({ fileName: "mine", format: "csv" });
+    expect(merged.output.proposedFile).toEqual(proposal);
+  });
+
+  it("keeps how the person settled a file proposal while the reply was written", () => {
+    const pending = {
+      status: "proposed",
+      createdBy: "ai",
+      fileName: "first",
+      format: "csv",
+    } as const;
+    const base = plan((p) => {
+      p.output.proposedFile = pending;
+    });
+    // The reply leaves the proposal as it was sent, and the person rejected it meanwhile.
+    const merged = mergeChatPlan(emptyPlan(), base, structuredClone(base));
+    expect(merged.output.proposedFile).toBeUndefined();
   });
 
   it("gives a new match the next free number when the person took its number meanwhile", () => {

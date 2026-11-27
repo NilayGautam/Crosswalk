@@ -171,6 +171,30 @@ describe("PlanEditor", () => {
     );
   });
 
+  it("only proposes a file name and format, and never writes over the ones chosen", () => {
+    const edit = editor((plan) => {
+      plan.output.fileName = "my_panel";
+      plan.output.format = "dta";
+    });
+    expect(edit.setFile("cases_panel", "xlsx")).toBe(
+      "Proposed writing the output as cases_panel.xlsx. It stays my_panel.dta until the researcher accepts.",
+    );
+    expect(edit.plan.output).toMatchObject({
+      fileName: "my_panel",
+      format: "dta",
+      proposedFile: {
+        status: "proposed",
+        createdBy: "ai",
+        fileName: "cases_panel",
+        format: "xlsx",
+      },
+    });
+    edit.setFile("firms", "csv");
+    expect(edit.plan.output.proposedFile).toMatchObject({ fileName: "firms", format: "csv" });
+    expect(() => edit.setFile("my_panel", "dta")).toThrow(/already written as my_panel.dta/);
+    expect(() => edit.setFile("a/b", "csv")).toThrow(EditRefused);
+  });
+
   it("refuses an exact match that cleans keys, and a duplicate match", () => {
     const edit = editor();
     const match = {

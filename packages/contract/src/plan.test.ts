@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   emptyPlan,
+  type FileProposal,
   joinedVia,
   type Match,
   nextMatchSlot,
@@ -8,6 +9,7 @@ import {
   type Plan,
   planProblems,
   planSchema,
+  proposedCount,
   reachableDatasets,
 } from "./plan";
 
@@ -68,6 +70,39 @@ describe("planSchema", () => {
     const plan = emptyPlan();
     plan.output.fileName = "../escape";
     expect(planSchema.safeParse(plan).success).toBe(false);
+  });
+});
+
+describe("a proposed file name", () => {
+  const proposal: FileProposal = {
+    status: "proposed",
+    createdBy: "ai",
+    fileName: "panel",
+    format: "xlsx",
+  };
+
+  it("is stored with the plan, and only as a proposal with a file name that stays in the folder", () => {
+    const plan = { ...emptyPlan(), output: { ...emptyPlan().output, proposedFile: proposal } };
+    expect(planSchema.parse(plan).output.proposedFile).toEqual(proposal);
+    const confirmed = { ...proposal, status: "confirmed" };
+    expect(
+      planSchema.safeParse({ ...plan, output: { ...plan.output, proposedFile: confirmed } })
+        .success,
+    ).toBe(false);
+    const escaping = { ...proposal, fileName: "../panel" };
+    expect(
+      planSchema.safeParse({ ...plan, output: { ...plan.output, proposedFile: escaping } }).success,
+    ).toBe(false);
+  });
+
+  it("is counted with the other parts waiting to be accepted", () => {
+    const plan = planWith((p) => {
+      p.matches.push({ ...match("m1", 1, "cases", "firms"), status: "proposed" });
+    });
+    expect(proposedCount(plan)).toBe(1);
+    plan.output.proposedFile = proposal;
+    expect(proposedCount(plan)).toBe(2);
+    expect(proposedCount(planWith(() => {}))).toBe(0);
   });
 });
 

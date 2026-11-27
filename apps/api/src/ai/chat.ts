@@ -96,7 +96,8 @@ function tools(editor: PlanEditor, onPlan: (plan: Plan) => void) {
     }),
     betaZodTool({
       name: "set_output_file",
-      description: "Set the output file's name (without extension) and format.",
+      description:
+        "Propose a name (without extension) and format for the output file. The researcher accepts or rejects it; a later proposal replaces an earlier one.",
       inputSchema: z.object({ fileName: z.string(), format: z.enum(OUTPUT_FORMATS) }),
       run: ({ fileName, format }) => apply(() => editor.setFile(fileName, format)),
       eager_input_streaming: true,

@@ -106,6 +106,12 @@ export function readPlan(plan: Plan, datasets: NamedDataset[]): string[] {
   sentences.push(
     `Write ${plan.output.fileName}.${plan.output.format} as ${FORMATS[plan.output.format]}.`,
   );
+  const proposal = plan.output.proposedFile;
+  if (proposal !== undefined) {
+    sentences.push(
+      `Writing ${proposal.fileName}.${proposal.format} as ${FORMATS[proposal.format]} instead is proposed and not yet accepted.`,
+    );
+  }
   return sentences;
 }
 

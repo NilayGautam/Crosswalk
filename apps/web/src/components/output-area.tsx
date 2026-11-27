@@ -6,15 +6,16 @@ import {
   type Plan,
   planFormulaProblems,
   planProblems,
+  proposedCount,
 } from "@crosswalk/contract";
 import { useEffect, useMemo, useState } from "react";
 import { plural } from "@/lib/format";
-import { proposedCount, removeMatch, setMainDataset, setOutput } from "@/lib/plan-edit";
+import { acceptFile, rejectFile, removeMatch, setMainDataset, setOutput } from "@/lib/plan-edit";
 import { readPlan } from "@/lib/plan-reading";
 import type { RunFlow } from "@/lib/run-flow";
 import { useCanvasUi, usePlan, usePlanChange, useWorkspace } from "@/lib/workspace";
 import { OutputColumns } from "./output-columns";
-import { Section, SmallButton } from "./plan-ui";
+import { ProposedControls, Section, SmallButton } from "./plan-ui";
 import { RowRules, SortOrder } from "./row-rules";
 import { RunActions, RunView } from "./run-view";
 import { Button, Problem, Skeleton } from "./ui";
@@ -220,6 +221,7 @@ function FileSection() {
         {nameProblem !== null && (
           <p className="-mt-2 text-xs font-medium text-rubric-deep">{nameProblem}</p>
         )}
+        <FileProposal />
         <label className="flex flex-col gap-1">
           <span className="text-xs font-semibold">Rows start from</span>
           <select
@@ -257,6 +259,30 @@ function FileSection() {
         </label>
       </div>
     </Section>
+  );
+}
+
+/** A new name and format someone else proposed, dashed until it is accepted or rejected. */
+function FileProposal() {
+  const proposal = usePlan((state) => state.plan.output.proposedFile);
+  const change = usePlanChange();
+  if (proposal === undefined) {
+    return null;
+  }
+  return (
+    <div data-file-proposal className="-mt-1 border border-dashed border-ink px-2.5 py-2">
+      <p className="text-sm break-words">
+        Write it as <span className="font-mono">{`${proposal.fileName}.${proposal.format}`}</span>,{" "}
+        {FORMAT_NAMES[proposal.format]}, instead.
+      </p>
+      <div className="mt-1.5">
+        <ProposedControls
+          what="the file name and format"
+          onAccept={() => change(acceptFile)}
+          onReject={() => change(rejectFile)}
+        />
+      </div>
+    </div>
   );
 }
 

@@ -206,6 +206,12 @@ def _load(raw: Mapping[str, Any]) -> Plan:
         ),
     ]
     problems = [problem for problem in proposed if problem is not None]
+    if output.get("proposedFile") is not None:
+        # A file name the chat proposed changes nothing until it is accepted, so it cannot run.
+        problems.append(
+            "The new file name and format are still proposed. Accept or reject them on the "
+            "canvas before running."
+        )
     if problems:
         raise PlanError(*problems)
     if output["mainDatasetId"] is None:
