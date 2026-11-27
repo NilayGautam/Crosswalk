@@ -226,13 +226,16 @@ The planning models in the first two AI rows are paid for with the user's own An
   A message on a revision that is no longer the saved one is refused, so the model always works on the stored Plan.
 - The model sees the datasets as names, column names, types, and profiles, and the Plan as JSON.
   It never sees a cell value, because the server never has one.
+  A confidential dataset is shown to it the same way, since confidential governs cell values, not names or profiles.
 - It changes the Plan only through tools: `set_main_dataset`, `set_row_unit`, `set_output_file`, `add_match`, `add_output_column`, `add_row_rule`, and `withdraw` for its own proposals.
   Every part it adds is `proposed`, it cannot change or remove a part the user confirmed, and its formulas pass the same checks as the canvas's.
+  `set_output_file` only proposes a name and format, held in `output.proposedFile`; the file keeps the user's until they accept it.
   When a request is ambiguous it asks a question in its reply instead of guessing.
 - The reply streams to the browser as server-sent events: the text as it is written, the Plan after each change, and a final result or a plain sentence about what went wrong.
   Closing the reply, or pressing Stop, ends the model call.
 - The chat never saves.
-  The canvas merges the result into the Plan as it is now: parts with new ids are added, and the main dataset, what one row is, and the file's name and format are taken only where the user has not changed them since the message was sent.
+  The canvas merges the result into the Plan as it is now: parts with new ids are added, parts it withdrew are removed while still proposed, and the main dataset and what one row is are taken only where the user has not changed them since the message was sent.
+  A proposed file name is taken only while the user has not accepted or rejected the one there was when the message was sent.
 
 ### Model registry
 
@@ -311,7 +314,8 @@ No cell value is ever sent to the server.
 Cell values leave the machine only for an AI step, and only to the AI provider.
 
 - Before a run, the estimate screen lists each AI step with exactly the columns it would send, and the run cannot start until the user agrees to each.
-- A column marked `confidential` is refused by the CLI's outbound gate, whatever the Plan says.
+- `confidential` means a column's cell values never leave the machine: the CLI's outbound gate refuses them, whatever the Plan says.
+- A confidential dataset's name, path, column names, types, and profiles are not cell values, so they are shared like any dataset's, with the server and with the planning chat.
 - A dataset marked confidential when it is added has every column marked.
 - A column can be sent as tokens: a keyed hash of the cleaned value.
   The same value gets the same token everywhere in the project.

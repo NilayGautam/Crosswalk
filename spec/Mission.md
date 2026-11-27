@@ -166,8 +166,9 @@ The website only ever receives file names, column names, and a profile of each c
 Cell values go to exactly one place, and only when the user says so: an AI provider, during an AI step.
 Before any AI step runs, Crosswalk shows exactly which columns it would send and asks.
 
-- A column marked **confidential** is never sent.
-  An AI step that needs it cannot run until the user removes the mark.
+- **Confidential** is about cell values: a confidential column's values never leave the user's machine, for any AI step.
+  An AI step that needs them cannot run until the user removes the mark.
+- A confidential column's name and profile are not cell values, so they are shared like any other column's: on the canvas, and with the planning chat.
 - A dataset can be marked confidential when it is added, which marks every one of its columns.
 - A column can be sent **as tokens** instead of as values, when a step only needs to know which rows are the same.
   The key that turns tokens back into values stays on the user's machine.
