@@ -192,6 +192,14 @@ export const planSchema = z.object({
 });
 export type Plan = z.infer<typeof planSchema>;
 
+/**
+ * The Plan as JSON Schema, for tools that do not read Zod. The copy in
+ * plan.schema.json is written from this by `pnpm --filter @crosswalk/contract schema`.
+ */
+export function planJsonSchema(): Record<string, unknown> {
+  return z.toJSONSchema(planSchema.meta({ title: "Crosswalk Plan" }));
+}
+
 export function emptyPlan(): Plan {
   return {
     version: PLAN_VERSION,

@@ -1,5 +1,5 @@
 import Anthropic from "@anthropic-ai/sdk";
-import { checkFormula } from "@crosswalk/contract";
+import { checkFormula, type Formula, FormulaError, parseFormula } from "@crosswalk/contract";
 import {
   type AiProvider,
   type ChatRefusalCode,
@@ -89,22 +89,89 @@ function chatErrorMessage(error: unknown): string {
   return "The reply stopped because of a problem reaching Anthropic. Send your message again.";
 }
 
+/** Every part of a formula, the formula first. */
+function formulaParts(formula: Formula): Formula[] {
+  switch (formula.kind) {
+    case "binary":
+      return [formula, ...formulaParts(formula.left), ...formulaParts(formula.right)];
+    case "negate":
+    case "not":
+      return [formula, ...formulaParts(formula.operand)];
+    case "call":
+      return [formula, ...formula.args.flatMap(formulaParts)];
+    default:
+      return [formula];
+  }
+}
+
+const DATE_SHAPE = /^dates like (.+)$/;
+const DATE_PART_FUNCTIONS = new Set(["year", "month", "day"]);
+
+/**
+ * year, month, and day read text as YYYY-MM-DD, so one given a source column
+ * of text dates in another order would be blank on every row. The profile's
+ * shape says the order, so the chat is told to read the column with it.
+ */
+function textDateProblems(expression: string, datasets: ChatDataset[]): string[] {
+  let formula: Formula;
+  try {
+    formula = parseFormula(expression);
+  } catch (error) {
+    if (error instanceof FormulaError) {
+      return [];
+    }
+    throw error;
+  }
+  const problems: string[] = [];
+  for (const part of formulaParts(formula)) {
+    const [argument] = part.kind === "call" ? part.args : [];
+    if (
+      part.kind !== "call" ||
+      !DATE_PART_FUNCTIONS.has(part.name) ||
+      argument?.kind !== "source"
+    ) {
+      continue;
+    }
+    const named = datasets.filter((item) => item.name === argument.dataset);
+    const shape =
+      named.length === 1
+        ? named[0]?.columns.find((column) => column.name === argument.column)?.shape
+        : undefined;
+    const pattern = shape === undefined ? undefined : DATE_SHAPE.exec(shape)?.[1];
+    if (pattern === undefined || pattern === "YYYY-MM-DD") {
+      continue;
+    }
+    const source = `[${argument.dataset}].[${argument.column}]`;
+    const said = `${part.name}(${source}) is blank on every row: ${source} holds ${shape}, and ${part.name} reads text as YYYY-MM-DD.`;
+    const orders = pattern.split(" or ");
+    problems.push(
+      orders.length === 1
+        ? `${said} Read it with its pattern first: ${part.name}(date(${source}, ${JSON.stringify(pattern)})).`
+        : `${said} Its values do not say which order the day and month are in, so ask the researcher which of ${orders.join(" and ")} it is, then write ${part.name}(date(${source}, pattern)).`,
+    );
+  }
+  return problems;
+}
+
 /**
  * The checker the chat's edits go through: the same formula rules the canvas
- * uses, against the project's datasets by the names the canvas shows.
+ * uses, against the project's datasets by the names the canvas shows, and
+ * text dates read in the order their profile shows.
  */
 function formulaChecker(datasets: ChatDataset[]): FormulaChecker {
   const named = datasets.map((item) => ({
     name: item.name,
     columns: item.columns.map((column) => column.name),
   }));
-  return (expression, plan, use) =>
-    checkFormula(expression, {
+  return (expression, plan, use) => {
+    const problems = checkFormula(expression, {
       use,
       outputColumns:
         use === "output column" ? plan.output.columns.map((column) => column.name) : [],
       datasets: named,
     });
+    return problems.length > 0 ? problems : textDateProblems(expression, datasets);
+  };
 }
 
 /**

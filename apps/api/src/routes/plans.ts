@@ -1,27 +1,18 @@
 import { emptyPlan, putPlanBodySchema, type StoredPlan } from "@crosswalk/contract";
 import { and, eq } from "drizzle-orm";
 import { Hono } from "hono";
+import { ownedProject } from "../datasets";
 import type { Database } from "../db/client";
-import { project, projectPlan } from "../db/schema";
+import { projectPlan } from "../db/schema";
 import type { ProjectEvents } from "../events";
-
-type Env = { Variables: { userId: string } };
+import { type AppEnv, firstIssue, readJson } from "../http";
 
 /**
  * A project's Plan. Mounted inside the signed-in API, so every request here
  * already has a session and, when it changes something, a trusted origin.
  */
 export function planRoutes({ db, events }: { db: Database; events: ProjectEvents }) {
-  const routes = new Hono<Env>();
-
-  async function ownedProject(userId: string, projectId: string) {
-    const rows = await db
-      .select({ id: project.id, createdAt: project.createdAt })
-      .from(project)
-      .where(and(eq(project.id, projectId), eq(project.userId, userId)))
-      .limit(1);
-    return rows[0] ?? null;
-  }
+  const routes = new Hono<AppEnv>();
 
   async function storedPlan(owned: { id: string; createdAt: Date }): Promise<StoredPlan> {
     const [row] = await db
@@ -36,7 +27,7 @@ export function planRoutes({ db, events }: { db: Database; events: ProjectEvents
   }
 
   routes.get("/projects/:projectId/plan", async (c) => {
-    const owned = await ownedProject(c.get("userId"), c.req.param("projectId"));
+    const owned = await ownedProject(db, c.get("userId"), c.req.param("projectId"));
     if (owned === null) {
       return c.json({ error: "That project does not exist." }, 404);
     }
@@ -46,21 +37,13 @@ export function planRoutes({ db, events }: { db: Database; events: ProjectEvents
   // A save names the revision it was made on. Only a save on the current
   // revision is kept, so two open tabs cannot silently overwrite each other.
   routes.put("/projects/:projectId/plan", async (c) => {
-    const owned = await ownedProject(c.get("userId"), c.req.param("projectId"));
+    const owned = await ownedProject(db, c.get("userId"), c.req.param("projectId"));
     if (owned === null) {
       return c.json({ error: "That project does not exist." }, 404);
     }
-    let body: unknown;
-    try {
-      body = await c.req.json();
-    } catch {
-      body = undefined;
-    }
-    const parsed = putPlanBodySchema.safeParse(body);
+    const parsed = putPlanBodySchema.safeParse(await readJson(c));
     if (!parsed.success) {
-      const issue = parsed.error.issues[0];
-      const where = issue !== undefined && issue.path.length > 0 ? `${issue.path.join(".")}: ` : "";
-      return c.json({ error: `${where}${issue?.message ?? "The plan is not valid."}` }, 400);
+      return c.json({ error: firstIssue(parsed.error) }, 400);
     }
     const { plan, revision } = parsed.data;
     const now = new Date();

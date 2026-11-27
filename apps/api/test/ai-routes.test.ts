@@ -1,4 +1,10 @@
-import { type Dataset, emptyPlan, type Plan, type StoredPlan } from "@crosswalk/contract";
+import {
+  type Dataset,
+  type DatasetCard,
+  emptyPlan,
+  type Plan,
+  type StoredPlan,
+} from "@crosswalk/contract";
 import type { AiKeySummary, ChatDone, PutKeyResponse } from "@crosswalk/contract/ai";
 import { afterEach, describe, expect, it } from "vitest";
 import { sse } from "./anthropic";
@@ -237,13 +243,14 @@ describe("AI keys", () => {
 
 describe("the chat", () => {
   /** A person with a project holding two datasets, and their Anthropic key added. */
-  async function project(options: { key?: boolean } = {}) {
+  async function project(options: { key?: boolean; more?: DatasetCard[] } = {}) {
     const browser = await signedIn();
     const projectId = await browser.createProject("Cases");
     const send = cliFetch(server, await linkCli(server, browser));
     await addDatasets(send, browser, projectId, [
       card("cases.csv", ["case_id", "gvkey"]),
       card("firms.csv", ["gvkey", "firm_name"]),
+      ...(options.more ?? []),
     ]);
     if (options.key !== false) {
       const saved = await browser.json("/api/ai-keys/anthropic", "PUT", { key: KEY });
@@ -398,6 +405,81 @@ describe("the chat", () => {
     );
     expect(results).toContain(
       "Not done: The formula has problems: A row rule can only use dataset columns, because rows are kept before output columns are made. For the column of cases.csv, write [cases.csv].[gvkey].",
+    );
+  });
+
+  it("refuses year, month, or day on text dates in another order, and says how to read them", async () => {
+    const fake = scripted([
+      () =>
+        sse(
+          [
+            {
+              type: "tool_use",
+              id: "toolu_1",
+              name: "add_row_rule",
+              input: {
+                formula: "year([dockets.csv].[filed_on]) >= 2015",
+                column: null,
+                listedIn: null,
+                negate: false,
+              },
+            },
+            {
+              type: "tool_use",
+              id: "toolu_2",
+              name: "add_output_column",
+              input: { name: "month", from: null, formula: "month([dockets.csv].[heard_on])" },
+            },
+            {
+              type: "tool_use",
+              id: "toolu_3",
+              name: "add_output_column",
+              input: {
+                name: "filed_year",
+                from: null,
+                formula: 'year(date([dockets.csv].[filed_on], "MM-DD-YYYY"))',
+              },
+            },
+            {
+              type: "tool_use",
+              id: "toolu_4",
+              name: "add_output_column",
+              input: { name: "closed_day", from: null, formula: "day([dockets.csv].[closed_on])" },
+            },
+          ],
+          "tool_use",
+        ),
+      () => sse([{ type: "text", text: "Done." }], "end_turn"),
+    ]);
+    server = await startTestServer({ anthropicFetch: fake.fetch });
+    const dated = card("dockets.csv", ["filed_on", "heard_on", "closed_on"]);
+    const shapes = [
+      "dates like MM-DD-YYYY",
+      "dates like MM/DD/YYYY or DD/MM/YYYY",
+      "dates like YYYY-MM-DD",
+    ];
+    dated.columns = dated.columns.map((column, at) => ({
+      ...column,
+      type: "date",
+      shape: shapes[at] ?? "",
+    }));
+    const { browser, projectId } = await project({ more: [dated] });
+
+    const seen = await events(await chat(browser, projectId, {}));
+    const done = seen.at(-1)?.data as ChatDone;
+    expect(done.plan.output.rows).toEqual([]);
+    expect(done.plan.output.columns.map((column) => column.name)).toEqual([
+      "filed_year",
+      "closed_day",
+    ]);
+    const results = JSON.stringify(
+      (fake.calls.at(-1)?.body?.messages as { content: unknown }[] | undefined)?.at(-1)?.content,
+    );
+    expect(results).toContain(
+      'Not done: The formula has problems: year([dockets.csv].[filed_on]) is blank on every row: [dockets.csv].[filed_on] holds dates like MM-DD-YYYY, and year reads text as YYYY-MM-DD. Read it with its pattern first: year(date([dockets.csv].[filed_on], \\"MM-DD-YYYY\\")).',
+    );
+    expect(results).toContain(
+      "so ask the researcher which of MM/DD/YYYY and DD/MM/YYYY it is, then write month(date([dockets.csv].[heard_on], pattern)).",
     );
   });
 

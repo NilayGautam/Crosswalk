@@ -1,6 +1,8 @@
 # The Plan: meaning
 
 `src/plan.ts` defines the shape of a Plan.
+`plan.schema.json` is that shape as JSON Schema, written from it by `pnpm --filter @crosswalk/contract schema`.
+`examples/` holds three Plans written by hand, each with the dataset cards it uses: an exact match with a text date, a normalized ID match with a second pair of columns, and a subset kept by row rules alone.
 This file defines what a Plan means, so the web app, the server, and the runtime agree.
 The runtime is the only place a Plan is carried out, and it must follow this file exactly.
 

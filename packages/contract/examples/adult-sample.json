@@ -1,0 +1,142 @@
+{
+  "about": "The adults among the patients drawn into a study sample, with no match at all: a row rule that keeps patients listed in the sample file, and a rule on age.",
+  "datasets": [
+    {
+      "id": "patients",
+      "key": "patients.dta",
+      "name": "patients.dta",
+      "path": "patients.dta",
+      "sheet": null,
+      "format": "dta",
+      "rowCount": 9000,
+      "profiledRows": 9000,
+      "columns": [
+        {
+          "name": "patient_id",
+          "type": "text",
+          "nullRate": 0.0,
+          "distinctCount": 9000,
+          "uniqueRate": 1.0,
+          "shape": "5 digits, some with leading zeros"
+        },
+        {
+          "name": "age",
+          "type": "integer",
+          "nullRate": 0.0,
+          "distinctCount": 99,
+          "uniqueRate": 0.011,
+          "shape": "whole numbers, 1 to 3 digits"
+        },
+        {
+          "name": "county",
+          "type": "text",
+          "nullRate": 0.02,
+          "distinctCount": 60,
+          "uniqueRate": 0.007,
+          "shape": "text, 4 to 20 characters"
+        }
+      ]
+    },
+    {
+      "id": "sample",
+      "key": "sample.csv",
+      "name": "sample.csv",
+      "path": "sample.csv",
+      "sheet": null,
+      "format": "csv",
+      "rowCount": 400,
+      "profiledRows": 400,
+      "columns": [
+        {
+          "name": "patient_id",
+          "type": "text",
+          "nullRate": 0.0,
+          "distinctCount": 400,
+          "uniqueRate": 1.0,
+          "shape": "5 digits, some with leading zeros"
+        }
+      ]
+    }
+  ],
+  "plan": {
+    "version": 1,
+    "matches": [],
+    "output": {
+      "mainDatasetId": "patients",
+      "rowUnit": "one patient in the sample, 18 or older",
+      "columns": [
+        {
+          "status": "confirmed",
+          "createdBy": "user",
+          "id": "c1",
+          "name": "patient_id",
+          "source": {
+            "kind": "column",
+            "from": {
+              "datasetId": "patients",
+              "column": "patient_id"
+            },
+            "viaMatch": null
+          }
+        },
+        {
+          "status": "confirmed",
+          "createdBy": "user",
+          "id": "c2",
+          "name": "age",
+          "source": {
+            "kind": "column",
+            "from": {
+              "datasetId": "patients",
+              "column": "age"
+            },
+            "viaMatch": null
+          }
+        },
+        {
+          "status": "confirmed",
+          "createdBy": "user",
+          "id": "c3",
+          "name": "county",
+          "source": {
+            "kind": "formula",
+            "expression": "upper(trim([patients.dta].[county]))"
+          }
+        }
+      ],
+      "rows": [
+        {
+          "status": "confirmed",
+          "createdBy": "user",
+          "id": "r1",
+          "kind": "in_dataset",
+          "column": {
+            "datasetId": "patients",
+            "column": "patient_id"
+          },
+          "listedIn": {
+            "datasetId": "sample",
+            "column": "patient_id"
+          },
+          "negate": false
+        },
+        {
+          "status": "confirmed",
+          "createdBy": "user",
+          "id": "r2",
+          "kind": "where",
+          "expression": "number([patients.dta].[age]) >= 18"
+        }
+      ],
+      "removeDuplicates": false,
+      "order": [
+        {
+          "column": "patient_id",
+          "direction": "asc"
+        }
+      ],
+      "fileName": "adult_sample",
+      "format": "dta"
+    }
+  }
+}

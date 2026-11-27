@@ -64,7 +64,7 @@ v2 has no AI matching: every match is exact or a normalized ID.
 
 ### Phase 5: The Plan, lines, and the output area
 
-- [ ] The Plan schema in Zod, exported as JSON Schema, with three example Plans written by hand.
+- [x] The Plan schema in Zod, exported as JSON Schema, with three example Plans written by hand.
 - [x] The fixed output area: columns, what one row is, and which rows are kept.
 - [x] Match lines between cards: numbered, colour coded, with a match kind and a nuance note.
 - [x] Output columns added from a card, wearing their match's number and colour, with the line drawn on hover, focus, or selection.
@@ -94,7 +94,7 @@ v2 has no AI matching: every match is exact or a normalized ID.
 - [ ] Match suggestions and column role tags from the small model as lines are drawn.
 - [x] The chat writes formulas, shown to the user before they are accepted.
 - [ ] The chat asks a question when a request is ambiguous instead of guessing.
-- [ ] A whole task done by typing only, with nothing drawn.
+- [x] A whole task done by typing only, with nothing drawn.
 - [ ] **v2 gate:** my professor types a request the way they would email it to me, accepts the proposed lines, and gets the right file.
 
 ## v3: AI matching
