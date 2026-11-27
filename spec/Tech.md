@@ -126,6 +126,23 @@ It describes the output file, not a sequence of operations.
 - A `proposed` part is drawn dashed, with accept and reject.
 - The output area cannot be moved.
   It sits at the edge the canvas leads into and is always in view.
+  On a narrow window it sits along the bottom and opens on request.
+- A line that would pass behind another card goes over it, so it never seems to touch a card it does not join.
+- Every drawing action has a keyboard path: on a focused column row, `A` adds it to the output and `M` opens a list of columns to match it with.
+
+### How the Plan is stored
+
+- The server keeps one Plan per project with a revision number, at `GET` and `PUT /api/projects/:id/plan`.
+  A project with no saved Plan reads as the empty Plan at revision 0.
+- A save names the revision it was made on.
+  A save on an older revision is refused with 409 and the stored Plan, so two windows never silently overwrite each other.
+- Each save tells the project's open canvases to read the Plan again, over the same server-sent events that announce new datasets.
+- The canvas holds the Plan in a Zustand store, shows a change at once, and saves after a short pause, one save at a time.
+  When a save is refused, the canvas takes the stored Plan and tells the user that their last change conflicted.
+- The Plan refers to datasets by id.
+  Removing a card leaves the parts that used it in place, and `planProblems` names each of them.
+- Formulas are parsed in TypeScript by `packages/contract/src/formula.ts` as they are typed, and in Python by the runtime when they run.
+  Both parsers are tested against `packages/contract/fixtures/formulas.json`.
 
 Because the canvas is only a view of the Plan, no AI is needed to read it.
 Drawing a line writes a match or an output column.

@@ -58,6 +58,28 @@ Hidden folders and the tool folders `node_modules`, `__pycache__`, `site-package
 The summary names every folder it skipped and counts the links, so you can see when a folder holds more than datasets.
 A file the server would refuse, for example one with more than 5,000 columns, is skipped and named, and the rest is still sent.
 
+## Describe the output file
+
+The panel at the right edge of the canvas is the one file the project makes.
+Everything you draw is saved as the project's plan, and every open window of the project shows the same plan.
+
+- **Match two columns** by dragging from the square at the edge of a column's row to a column on another card.
+  Each match gets a number and a colour.
+  Click its line or its number to choose how the columns compare, write a note, and say what happens to rows with no match or with several.
+- **Add a column to the file** with the Output button on a card's row.
+  It wears the number and colour of the match it comes through.
+  Point at it in the output area to see its line back to the card.
+- **Add a formula column, keep only some rows, remove duplicates, and sort** in the output area.
+  Formulas are checked as you type.
+- **Read the plan in plain words** at the top of the output area.
+
+Everything works from the keyboard too.
+On a focused column row, press `A` to add it to the output and `M` to match it with a column of another dataset.
+In the output area, `Alt` with the up or down arrow moves the focused column, `F2` renames it, and `Delete` removes it.
+
+Anything an assistant proposes is dashed until you accept it.
+Run stays off, and says why, until the plan has no problems and nothing is left to accept.
+
 ## Develop
 
 ```sh
@@ -96,9 +118,9 @@ For Google sign-in, create an OAuth client in Google Cloud with the redirect add
 ## Layout
 
 ```
-apps/api/           Hono server: accounts, projects, datasets, live events
+apps/api/           Hono server: accounts, projects, datasets, plans, live events
 apps/web/           Next.js web app: the canvas and every other screen
-packages/contract/  Types and card geometry shared by the server and the web app
+packages/contract/  Types, card geometry, the Plan, and the formula parser, shared by the server and the web app
 cli/                The crosswalk command, in Python
 scripts/            The installer for the command line tool
 spec/               Mission, Tech, and Roadmap

@@ -14,6 +14,14 @@ ink-hover: "#3a3a3a"
 mute: "#5f646b"
 hair: "#d6d3c9"
 wash: "#efede6"
+match-0: "#0b4f9c"
+match-1: "#d55e00"
+match-2: "#b04fc0"
+match-3: "#00857a"
+match-4: "#c2185b"
+match-5: "#7a5c00"
+match-6: "#3d8bd6"
+match-7: "#5b3a1e"
 typography:
 headline:
 fontFamily: "Libre Franklin, ui-sans-serif, system-ui, sans-serif"
@@ -150,6 +158,17 @@ backgroundColor: "{colors.leaf}"
 textColor: "{colors.ink}"
 padding: "8px 24px"
 height: "56px"
+match-chip:
+backgroundColor: "{colors.leaf}"
+textColor: "{colors.ink}"
+typography: "{typography.caption}"
+rounded: "{rounded.none}"
+height: "20px"
+output-area:
+backgroundColor: "{colors.leaf}"
+textColor: "{colors.ink}"
+rounded: "{rounded.none}"
+width: "376px"
 ---
 
 # Design System: Crosswalk
@@ -202,7 +221,18 @@ Warm paper and near-black ink carry almost everything, and a single printer's re
 - **Hair** (#d6d3c9): light dividers between list rows and inside panels, loading placeholders, and the pressed state of the secondary button.
 - **Wash** (#efede6): the hover ground of secondary buttons, icon buttons, and canvas controls.
 
+### Match palette
+
+Eight colours tell matches apart, in turn by match number: Navy (#0b4f9c), Vermilion (#d55e00), Orchid (#b04fc0), Teal (#00857a), Raspberry (#c2185b), Ochre (#7a5c00), Sky (#3d8bd6), and Umber (#5b3a1e).
+Each is at least 3:1 against Leaf and Paper.
+Under simulated protanopia, deuteranopia, and tritanopia every pair stays at least 10 CIELAB units apart.
+They are data, not accents: they appear only on match lines, on the connection squares of matched columns, on the rules of match chips, and on output lines.
+They never fill a control, and text is never set in them.
+
 ### Named Rules
+
+**The Number Rule.** A match colour never stands alone.
+Every line, chip, and output column that wears a colour also wears the match's number.
 
 **The Rubric Rule.** Rubric means one of three things: the active column, an error, or a destructive action.
 It is never decoration, never a brand accent, and never the focus ring.
@@ -264,17 +294,17 @@ The account email in the top bar appears only from 1024px.
 
 The system is flat.
 Depth is stated by rules and by white on paper, not by shadow.
-Shadow is kept for the two things that physically sit above the paper: a card that can be picked up, and a column entry that has opened beside its card.
+Shadow is kept for the things that physically sit above the paper: a card that can be picked up, and what opens over the canvas beside it, which is the column entry, the match menu, and the match panel.
 
 ### Shadow Vocabulary
 
 - **Leaf** (`box-shadow: 0 1px 0 rgb(27 27 27 / 0.08), 0 14px 28px -18px rgb(27 27 27 / 0.45)`): a dataset card at rest on the canvas.
-- **Lifted** (`box-shadow: 0 1px 0 rgb(27 27 27 / 0.1), 0 22px 36px -18px rgb(27 27 27 / 0.55)`): a card while it is dragged, and the open column entry.
+- **Lifted** (`box-shadow: 0 1px 0 rgb(27 27 27 / 0.1), 0 22px 36px -18px rgb(27 27 27 / 0.55)`): a card while it is dragged, the open column entry, the match menu, and the match panel.
 
 ### Named Rules
 
-**The Loose Leaf Rule.** Shadow belongs only to draggable cards and the open column entry.
-Static panels, forms, lists, error boxes, and the top bar have none.
+**The Loose Leaf Rule.** Shadow belongs only to draggable cards and to what opens over the canvas: the column entry, the match menu, and the match panel.
+Static panels, the output area, forms, lists, error boxes, and the top bar have none.
 
 ## Shapes
 
@@ -370,6 +400,52 @@ The codebook entry for the active column, opened 12px to the right of its card a
 256px wide, Leaf ground, 1px Ink border, 3px Rubric top rule, Lifted shadow.
 It states the column's position in the file, its name in Verbatim Name type broken across lines rather than truncated, one sentence on what the values look like, and then, above a Hair rule, leader rows for the share of empty cells and the number of different values.
 It never shows a cell value.
+
+### Connection squares and match lines
+
+- Every column row has a 10px square on each edge of its card, drawn in Ink on Leaf.
+  The squares show on the card under the pointer or holding focus, on every card while a line is being drawn, and always on a matched column, where they fill with the match colour.
+- A match line is a 2px curve in its match colour between the facing sides of its two cards, always drawn, under the cards.
+  A line that would pass behind another card rises over it, 32px above the highest card in the way.
+- Its number sits in a match chip at the middle of the line, and the chip is a button that opens the match.
+  The open match's line thickens to 3.5px and its chip takes the focus outline.
+
+### Match chip
+
+A square tag: the match number in bold Caption type on Leaf, inside a 2px rule in the match colour, 20px high.
+A column from the main dataset wears an empty chip ruled in Hair, a formula column wears an equals sign, and a column whose dataset was removed or is not connected wears a question mark ruled in Rubric.
+
+### Match panel
+
+The open match, as a compact panel 352px wide at the top corner of the canvas away from the match's cards.
+Leaf, 1px Ink border, Lifted shadow, its heading on the double rule with the match chip and the two joined columns in Courier Prime.
+It holds the kind, the cleaning steps of a normalized ID, the confirming columns, the note, and the two choices for rows with no match or several, each in plain words.
+Escape closes it and returns focus to the chip on the line.
+Deleting a match is a two-step, like removing a card.
+
+### Match menu
+
+"Match with", the keyboard path to a match, opens beside the column row like its entry, 288px wide with the Lifted shadow.
+A search field narrows a list of the other datasets' columns, each a leader row from column name to dataset name.
+
+### Output area
+
+The one file the canvas leads into, fixed at the right edge from 768px (376px wide, 400px from 1024px) and along the bottom below that.
+It is Leaf, set off from the canvas by a 3px double Ink rule, with an 11px Ink arrowhead on that rule pointing into it.
+Below 768px the rule runs along its top, the arrowhead points down, and the body opens with a Show button.
+Its heading is "The output file" over the file name in Courier Prime.
+The body is a column of sections, each heading on the double rule: the plain-words reading, the file, the columns in order, the rows kept, and the order of rows.
+The foot, ruled off by the double rule, always holds the problems and the Run button, which is the view's one primary button and says why it is off.
+
+### Output line
+
+While an output column is pointed at, focused, or selected, one line is drawn over the canvas from its column's row to the output area's edge level with its row, ending in an arrowhead.
+It is 2px in the column's match colour, or Ink for the main dataset, on a 6px Paper halo so it reads over other lines.
+Its source row on the card takes the active column style, and its output row takes the Wash ground.
+
+### Proposed parts
+
+A part someone else proposed is dashed until it is accepted: a 7 5 dash on its line, a dashed chip rule, and a dashed Ink border around its output row or row rule, with Accept and Reject beside the word "Proposed".
 
 ### Command
 
