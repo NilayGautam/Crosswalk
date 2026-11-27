@@ -443,6 +443,24 @@ While an output column is pointed at, focused, or selected, one line is drawn ov
 It is 2px in the column's match colour, or Ink for the main dataset, on a 6px Paper halo so it reads over other lines.
 Its source row on the card takes the active column style, and its output row takes the Wash ground.
 
+### Estimate and run
+
+An estimate or run takes the place of the plan in the output area's body, under a heading on the double rule that says what is happening: "Estimating", "The estimate", "Writing the file", "The file is written", or what stopped.
+While the command works, its step is a Mute line over a pulsing Hair bar.
+The figures are leader rows: the file's rows, columns, and time, then each match under its chip with its matched and unmatched rows and its match rate, then each row rule with the rows left after it.
+The written file's path is quoted in Courier Prime, bold, in a 1px Ink box on Paper.
+A stale estimate or a failure is a problem box above the figures.
+The foot keeps one primary button, which says the next step: Write the file, Estimate again, Run again, or Try again, beside a Secondary Cancel or Back to the plan.
+
+### Chat panel
+
+The planning chat sits at the left edge of the canvas, 336px wide (360px from 1024px), Leaf with a 1px Ink rule on its right and no shadow, because it does not move.
+Its heading "Chat" sits on the double rule with a Hide button, and its foot, ruled off by the double rule, holds the message box and a Secondary Send that becomes Stop while a reply is written.
+Folded, it is a 44px Leaf strip holding one button with a drawn speech box and the words "Open the chat" set vertically.
+Below 768px it is a bar above the output area, and opens to at most 46% of the height.
+The person's messages hang from a 2px Ink rule on their left; replies are plain.
+Each message is labelled "You" or "Crosswalk" in Mute Caption type, with "Declined" or "Stopped" beside the label when that happened.
+
 ### Proposed parts
 
 A part someone else proposed is dashed until it is accepted: a 7 5 dash on its line, a dashed chip rule, and a dashed Ink border around its output row or row rule, with Accept and Reject beside the word "Proposed".
@@ -456,6 +474,7 @@ A 1px Ink box with the command in Courier Prime on the ground that contrasts wit
 
 Zoom in, zoom out, and fit, stacked at the bottom left in a 1px Ink box.
 Each is a 36px Leaf square divided by Hair rules, with Wash on hover.
+Below 768px they lie in a row, so they cover less of a short canvas, and the canvas footnote is left out.
 
 ### Loading placeholder
 
