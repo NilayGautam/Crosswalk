@@ -1,5 +1,6 @@
 import type { Dataset, Plan, Project, PublicConfig, StoredPlan } from "@crosswalk/contract";
-import type { FolderSession, ProjectFolder } from "@crosswalk/contract/folder";
+import type { AiKeySummary, AiProvider, PutKeyResponse } from "@crosswalk/contract/ai";
+import type { FolderSession, ProjectFolder, RunKind, RunRecord } from "@crosswalk/contract/folder";
 import type { SaveResult } from "./plan-store";
 
 /** An error whose message is written for the person using the app. */
@@ -31,37 +32,60 @@ export function errorMessage(body: unknown, status: number): string {
   return `Something went wrong (${status}).`;
 }
 
+function parse(text: string): unknown {
+  if (text === "") {
+    return null;
+  }
+  try {
+    return JSON.parse(text);
+  } catch {
+    return null;
+  }
+}
+
+/** Sends a request and answers with its response, or throws the ApiError its body describes. */
+async function call(
+  path: string,
+  method: string,
+  body: unknown,
+  options: { keepalive?: boolean; signal?: AbortSignal } = {},
+): Promise<Response> {
+  let response: Response;
+  try {
+    response = await fetch(path, {
+      method,
+      credentials: "same-origin",
+      keepalive: options.keepalive ?? false,
+      signal: options.signal,
+      headers: body === undefined ? undefined : { "content-type": "application/json" },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+  } catch (error) {
+    if (options.signal?.aborted) {
+      throw error;
+    }
+    throw new ApiError(OFFLINE_MESSAGE, 0);
+  }
+  if (!response.ok) {
+    const parsed = parse(await response.text());
+    throw new ApiError(errorMessage(parsed, response.status), response.status, parsed);
+  }
+  return response;
+}
+
 async function request<T>(
   path: string,
   method = "GET",
   body?: unknown,
   keepalive = false,
 ): Promise<T> {
-  let response: Response;
-  try {
-    response = await fetch(path, {
-      method,
-      credentials: "same-origin",
-      keepalive,
-      headers: body === undefined ? undefined : { "content-type": "application/json" },
-      body: body === undefined ? undefined : JSON.stringify(body),
-    });
-  } catch {
-    throw new ApiError(OFFLINE_MESSAGE, 0);
-  }
-  const text = await response.text();
-  let parsed: unknown = null;
-  if (text !== "") {
-    try {
-      parsed = JSON.parse(text);
-    } catch {
-      parsed = null;
-    }
-  }
-  if (!response.ok) {
-    throw new ApiError(errorMessage(parsed, response.status), response.status, parsed);
-  }
-  return parsed as T;
+  const response = await call(path, method, body, { keepalive });
+  return parse(await response.text()) as T;
+}
+
+/** Posts a request whose answer is a server-sent event stream, and answers with the response. */
+export function postStream(path: string, body: unknown, signal: AbortSignal): Promise<Response> {
+  return call(path, "POST", body, { signal });
 }
 
 export interface Account {
@@ -141,6 +165,17 @@ export const api = {
       throw error;
     }
   },
+
+  latestRun: async (projectId: string) =>
+    (await request<{ run: RunRecord | null }>(`/api/projects/${projectId}/runs/latest`)).run,
+  startRun: async (projectId: string, kind: RunKind, plan: Plan) =>
+    (await request<{ run: RunRecord }>(`/api/projects/${projectId}/runs`, "POST", { kind, plan }))
+      .run,
+
+  aiKeys: async () => (await request<{ keys: AiKeySummary[] }>("/api/ai-keys")).keys,
+  putAiKey: (provider: AiProvider, key: string) =>
+    request<PutKeyResponse>(`/api/ai-keys/${provider}`, "PUT", { key }),
+  removeAiKey: (provider: AiProvider) => request<unknown>(`/api/ai-keys/${provider}`, "DELETE"),
 
   devices: async () => (await request<{ devices: Device[] }>("/api/devices")).devices,
   unlinkDevice: (id: string) => request<unknown>(`/api/devices/${id}`, "DELETE"),

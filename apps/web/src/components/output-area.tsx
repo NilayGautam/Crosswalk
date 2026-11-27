@@ -7,15 +7,17 @@ import {
   planFormulaProblems,
   planProblems,
 } from "@crosswalk/contract";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { plural } from "@/lib/format";
 import { proposedCount, removeMatch, setMainDataset, setOutput } from "@/lib/plan-edit";
 import { readPlan } from "@/lib/plan-reading";
+import type { RunFlow } from "@/lib/run-flow";
 import { useCanvasUi, usePlan, usePlanChange, useWorkspace } from "@/lib/workspace";
 import { OutputColumns } from "./output-columns";
 import { Section, SmallButton } from "./plan-ui";
 import { RowRules, SortOrder } from "./row-rules";
-import { Button, Skeleton } from "./ui";
+import { RunActions, RunView } from "./run-view";
+import { Button, Problem, Skeleton } from "./ui";
 
 const FORMAT_NAMES: Record<OutputFormat, string> = {
   csv: "CSV",
@@ -61,14 +63,24 @@ function useRunBlockers(): { problems: string[]; proposed: number; reason: strin
 /**
  * The output area: the one file the canvas leads into, described as a file.
  * It is fixed at the right edge, or along the bottom on a narrow window.
+ * While an estimate or run is shown, it takes the place of the plan.
  */
-export function OutputArea({ onRun }: { onRun?: () => void }) {
+export function OutputArea({ run }: { run: RunFlow }) {
   const status = usePlan((state) => state.status);
   const fileName = usePlan((state) => state.plan.output.fileName);
   const format = usePlan((state) => state.plan.output.format);
   const columnCount = usePlan((state) => state.plan.output.columns.length);
   const relayout = useCanvasUi((state) => state.relayout);
   const [open, setOpen] = useState(false);
+  const shown = run.shown;
+  const shownId = shown?.id ?? null;
+
+  // On a narrow window the body is folded away; an estimate or run opens it.
+  useEffect(() => {
+    if (shownId !== null) {
+      setOpen(true);
+    }
+  }, [shownId]);
 
   return (
     <aside
@@ -118,6 +130,8 @@ export function OutputArea({ onRun }: { onRun?: () => void }) {
           <div className="px-6 pt-5">
             <PlanError />
           </div>
+        ) : shown !== null ? (
+          <RunView flow={run} run={shown} />
         ) : (
           <>
             <PlainReading />
@@ -129,7 +143,7 @@ export function OutputArea({ onRun }: { onRun?: () => void }) {
         )}
       </div>
 
-      {status === "ready" && <RunFooter onRun={onRun} bodyShown={open} />}
+      {status === "ready" && <RunFooter run={run} bodyShown={open} />}
     </aside>
   );
 }
@@ -272,18 +286,26 @@ function brokenMatches(plan: Plan, datasetIds: Set<string>) {
   );
 }
 
-function RunFooter({ onRun, bodyShown }: { onRun?: () => void; bodyShown: boolean }) {
+function RunFooter({ run, bodyShown }: { run: RunFlow; bodyShown: boolean }) {
   const { datasets } = useWorkspace();
   const plan = usePlan((state) => state.plan);
   const change = usePlanChange();
-  const { problems, reason } = useRunBlockers();
+  const { problems, reason: planReason } = useRunBlockers();
   const broken = brokenMatches(plan, new Set(datasets.map((item) => item.id)));
+  const reason =
+    planReason ?? (run.going ? "An estimate or run is going. Wait for it to finish." : null);
+  const className = `border-t-[3px] border-double border-ink px-4 pt-3 pb-3.5 sm:px-6 ${
+    bodyShown ? "" : "max-md:border-t-0"
+  }`;
+  if (run.shown !== null) {
+    return (
+      <footer className={className}>
+        <RunActions flow={run} run={run.shown} reason={planReason} />
+      </footer>
+    );
+  }
   return (
-    <footer
-      className={`border-t-[3px] border-double border-ink px-4 pt-3 pb-3.5 sm:px-6 ${
-        bodyShown ? "" : "max-md:border-t-0"
-      }`}
-    >
+    <footer className={className}>
       {problems.length > 0 && (
         <div className="mb-3">
           <h3 className="text-xs font-semibold">
@@ -313,13 +335,18 @@ function RunFooter({ onRun, bodyShown }: { onRun?: () => void; bodyShown: boolea
           )}
         </div>
       )}
+      {run.problem !== null && (
+        <div className="mb-3">
+          <Problem>{run.problem}</Problem>
+        </div>
+      )}
       <div className="flex items-center gap-3">
         <Button
           kind="primary"
           className="shrink-0 px-6"
           disabled={reason !== null}
           aria-describedby="run-reason"
-          onClick={() => onRun?.()}
+          onClick={run.estimate}
         >
           Run
         </Button>

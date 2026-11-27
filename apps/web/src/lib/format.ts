@@ -71,6 +71,22 @@ export function profileLines(column: ColumnProfile): string[] {
   return [sentence(column.shape), `${formatShare(column.nullRate)} empty.`, uniqueness];
 }
 
+/** How long something took, in words: "under a second", "2.4 seconds", "3 minutes 5 seconds". */
+export function formatDuration(seconds: number): string {
+  if (seconds < 1) {
+    return "under a second";
+  }
+  const tenths = Math.round(seconds * 10) / 10;
+  if (tenths < 60) {
+    return `${tenths} ${tenths === 1 ? "second" : "seconds"}`;
+  }
+  const whole = Math.round(seconds);
+  const minutes = Math.floor(whole / 60);
+  const rest = whole % 60;
+  const minutePart = plural(minutes, "minute");
+  return rest === 0 ? minutePart : `${minutePart} ${plural(rest, "second")}`;
+}
+
 /** "3 minutes ago" for a moment in the past, relative to now. */
 export function timeAgo(iso: string, now: Date = new Date()): string {
   const seconds = Math.max(0, Math.round((now.getTime() - new Date(iso).getTime()) / 1000));

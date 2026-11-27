@@ -216,21 +216,25 @@ export function RowRules() {
   );
 }
 
+/** A row rule in words, with its formula or columns set as they are written. */
+export function RuleText({ rule, datasets }: { rule: RowRule; datasets: Dataset[] }) {
+  return rule.kind === "where" ? (
+    <>
+      Keep rows where <span className="font-mono">{rule.expression}</span>
+    </>
+  ) : (
+    <>
+      Keep rows whose <span className="font-mono">{refLabel(rule.column, datasets)}</span> is{" "}
+      {rule.negate ? "not " : ""}listed in{" "}
+      <span className="font-mono">{refLabel(rule.listedIn, datasets)}</span>
+    </>
+  );
+}
+
 function RuleRow({ rule, datasets }: { rule: RowRule; datasets: Dataset[] }) {
   const change = usePlanChange();
   const proposed = rule.status === "proposed";
-  const text =
-    rule.kind === "where" ? (
-      <>
-        Keep rows where <span className="font-mono">{rule.expression}</span>
-      </>
-    ) : (
-      <>
-        Keep rows whose <span className="font-mono">{refLabel(rule.column, datasets)}</span> is{" "}
-        {rule.negate ? "not " : ""}listed in{" "}
-        <span className="font-mono">{refLabel(rule.listedIn, datasets)}</span>
-      </>
-    );
+  const text = <RuleText rule={rule} datasets={datasets} />;
   return (
     <li
       data-rule={rule.id}

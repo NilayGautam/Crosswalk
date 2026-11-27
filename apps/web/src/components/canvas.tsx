@@ -19,6 +19,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "@/lib/api";
 import { plural } from "@/lib/format";
 import { createPlanStore } from "@/lib/plan-store";
+import { type RunFlow, useRunFlow } from "@/lib/run-flow";
+import type { ProjectSignals } from "@/lib/use-datasets";
 import { columnName, useCanvasUi, usePlan, useWorkspace, WorkspaceProvider } from "@/lib/workspace";
 import { DatasetCard, type DatasetNode, handleId, handleIndex } from "./dataset-card";
 import { type MatchEdge, MatchLine } from "./match-edge";
@@ -38,13 +40,11 @@ interface CanvasProps {
   projectId: string;
   datasets: Dataset[];
   onRemoved: () => Promise<void>;
-  /** Bumped whenever the server says the project changed, so the plan is read again. */
-  changes: number;
-  /** Called by the output area's Run button once the plan is complete. */
-  onRun?: () => void;
+  /** What the server has said changed: the plan is read again on each dataset signal, the run on each run signal. */
+  signals: ProjectSignals;
 }
 
-export function Canvas({ projectId, datasets, onRemoved, changes, onRun }: CanvasProps) {
+export function Canvas({ projectId, datasets, onRemoved, signals }: CanvasProps) {
   const store = useMemo(
     () =>
       createPlanStore({
@@ -54,10 +54,12 @@ export function Canvas({ projectId, datasets, onRemoved, changes, onRun }: Canva
     [projectId],
   );
 
+  const changes = signals.datasets;
   // biome-ignore lint/correctness/useExhaustiveDependencies: every change the server announces is a reason to read the plan again
   useEffect(() => {
     void store.getState().load();
   }, [store, changes]);
+  const run = useRunFlow(projectId, signals.runs, store);
 
   // A change still waiting to be saved is sent when the page goes away.
   useEffect(() => {
@@ -82,13 +84,18 @@ export function Canvas({ projectId, datasets, onRemoved, changes, onRun }: Canva
   return (
     <WorkspaceProvider store={store} datasets={datasets}>
       <ReactFlowProvider>
-        <Workspace projectId={projectId} datasets={datasets} onRemoved={onRemoved} onRun={onRun} />
+        <Workspace projectId={projectId} datasets={datasets} onRemoved={onRemoved} run={run} />
       </ReactFlowProvider>
     </WorkspaceProvider>
   );
 }
 
-function Workspace({ projectId, datasets, onRemoved, onRun }: Omit<CanvasProps, "changes">) {
+function Workspace({
+  projectId,
+  datasets,
+  onRemoved,
+  run,
+}: Omit<CanvasProps, "signals"> & { run: RunFlow }) {
   const root = useRef<HTMLDivElement>(null);
   const announcement = useCanvasUi((state) => state.announcement);
   return (
@@ -97,7 +104,7 @@ function Workspace({ projectId, datasets, onRemoved, onRun }: Omit<CanvasProps, 
         <CardsCanvas projectId={projectId} datasets={datasets} onRemoved={onRemoved} />
         <MatchPanel />
       </div>
-      <OutputArea onRun={onRun} />
+      <OutputArea run={run} />
       <OutputLine root={root} />
       <p className="sr-only" aria-live="polite">
         {announcement}

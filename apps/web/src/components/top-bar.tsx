@@ -39,7 +39,7 @@ export function TopBar({ account, place, status }: TopBarProps) {
           Crosswalk
         </Link>
         {place !== undefined && (
-          <div className="flex min-w-0 flex-1 items-center gap-2 text-base text-mute">{place}</div>
+          <div className="flex min-w-32 flex-1 items-center gap-2 text-base text-mute">{place}</div>
         )}
         {place === undefined && <div className="flex-1" />}
         {status}

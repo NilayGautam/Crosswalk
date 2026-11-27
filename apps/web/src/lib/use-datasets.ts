@@ -10,23 +10,40 @@ export type DatasetsState =
   | { status: "missing" }
   | { status: "error"; message: string };
 
+/**
+ * How many times the server has said each part of the project changed. A
+ * reconnection counts for all of them, since anything may have changed while
+ * the stream was down.
+ */
+export interface ProjectSignals {
+  /** Its datasets or its plan. */
+  datasets: number;
+  /** Whether its folder's command is connected. */
+  folder: number;
+  /** Its latest estimate or run. */
+  runs: number;
+}
+
 export interface LiveDatasets {
   state: DatasetsState;
   /** True while the canvas is connected and will show new datasets on its own. */
   live: boolean;
   reload: () => Promise<void>;
-  /** Counts the server's signals that the project changed, including its plan. */
-  changes: number;
+  signals: ProjectSignals;
 }
 
+const NO_SIGNALS: ProjectSignals = { datasets: 0, folder: 0, runs: 0 };
+
 /**
- * The datasets of a project, kept current. The server tells an open canvas
- * when the command line tool has sent something, and the list is fetched again.
+ * The datasets of a project, kept current, over the canvas's one event
+ * stream. The server tells an open canvas when the command line tool has sent
+ * something, and the list is fetched again. The same stream's other signals
+ * are passed on for the parts of the canvas that read the folder and the runs.
  */
 export function useLiveDatasets(projectId: string | null): LiveDatasets {
   const [state, setState] = useState<DatasetsState>({ status: "loading" });
   const [live, setLive] = useState(false);
-  const [changes, setChanges] = useState(0);
+  const [signals, setSignals] = useState<ProjectSignals>(NO_SIGNALS);
   const latest = useRef(0);
 
   const reload = useCallback(async () => {
@@ -62,25 +79,32 @@ export function useLiveDatasets(projectId: string | null): LiveDatasets {
     }
     void reload();
     const source = new EventSource(`/api/projects/${projectId}/events`);
-    const onReady = () => {
+    const bump = (...names: (keyof ProjectSignals)[]) =>
+      setSignals((current) => {
+        const next = { ...current };
+        for (const name of names) {
+          next[name] += 1;
+        }
+        return next;
+      });
+    source.addEventListener("ready", () => {
       setLive(true);
-      setChanges((count) => count + 1);
       // Anything sent while the connection was down is picked up here.
+      bump("datasets", "folder", "runs");
       void reload();
-    };
-    const onDatasets = () => {
-      setChanges((count) => count + 1);
+    });
+    source.addEventListener("datasets", () => {
+      bump("datasets");
       void reload();
-    };
-    const onError = () => setLive(false);
-    source.addEventListener("ready", onReady);
-    source.addEventListener("datasets", onDatasets);
-    source.addEventListener("error", onError);
+    });
+    source.addEventListener("folder", () => bump("folder"));
+    source.addEventListener("runs", () => bump("runs"));
+    source.addEventListener("error", () => setLive(false));
     return () => {
       source.close();
       setLive(false);
     };
   }, [projectId, reload]);
 
-  return { state, live, reload, changes };
+  return { state, live, reload, signals };
 }

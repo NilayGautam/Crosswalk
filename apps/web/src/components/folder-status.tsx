@@ -1,43 +1,37 @@
 "use client";
 
 import type { ProjectFolder } from "@crosswalk/contract/folder";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { api } from "@/lib/api";
 
 /**
  * Whether the `crosswalk` command of the project's folder is running. The
- * server tells an open canvas when the folder connects or disconnects.
+ * server tells an open canvas when the folder connects or disconnects, and
+ * `signal` counts those messages on the canvas's event stream.
  */
-export function FolderStatus({ projectId }: { projectId: string }) {
+export function FolderStatus({ projectId, signal }: { projectId: string; signal: number }) {
   const [folder, setFolder] = useState<ProjectFolder | null>(null);
-  const latest = useRef(0);
 
   useEffect(() => {
+    if (signal === 0) {
+      return;
+    }
+    // A slower, older answer must not replace a newer one.
     let current = true;
-    const load = () => {
-      const request = latest.current + 1;
-      latest.current = request;
-      api
-        .projectFolder(projectId)
-        .then((answer) => {
-          // A slower, older answer must not replace a newer one.
-          if (current && latest.current === request) {
-            setFolder(answer);
-          }
-        })
-        .catch(() => {
-          // A project that is gone is reported by the canvas itself.
-        });
-    };
-    const source = new EventSource(`/api/projects/${projectId}/events`);
-    // A change missed while the connection was down is picked up on ready.
-    source.addEventListener("ready", load);
-    source.addEventListener("folder", load);
+    api
+      .projectFolder(projectId)
+      .then((answer) => {
+        if (current) {
+          setFolder(answer);
+        }
+      })
+      .catch(() => {
+        // A project that is gone is reported by the canvas itself.
+      });
     return () => {
       current = false;
-      source.close();
     };
-  }, [projectId]);
+  }, [projectId, signal]);
 
   if (folder === null) {
     return null;

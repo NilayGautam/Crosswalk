@@ -1,0 +1,260 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { emptyPlan, type Match, type Plan } from "@crosswalk/contract";
+import { expect, type Page, test } from "@playwright/test";
+import { SERVER_URL } from "../playwright.config";
+import { type Running, Terminal } from "./cli";
+import {
+  createProject,
+  expectNoAccessibilityViolations,
+  openApproval,
+  SCREENS,
+  signUp,
+  startAndLink,
+} from "./helpers";
+
+const CASES = [
+  "case_id,gvkey,filed_year",
+  "C-1,001001,2019",
+  "C-2,1002,2020",
+  "C-3,009999,2021",
+  "C-4,001001,2022",
+  "",
+].join("\n");
+
+const FIRMS = ["gvkey,firm_name", "001001,Northwind Traders", "001002,Contoso Ltd", ""].join("\n");
+
+/** The same firms, with one identifier listed twice. */
+const FIRMS_TWICE = [
+  "gvkey,firm_name",
+  "001001,Northwind Traders",
+  "001001,Northwind Holdings",
+  "001002,Contoso Ltd",
+  "",
+].join("\n");
+
+/**
+ * A person with a running `crosswalk` in a folder of made-up files, whose
+ * datasets are on the project's canvas. Returns the datasets' ids by name.
+ */
+async function connectedFolder(page: Page, firms = FIRMS) {
+  await signUp(page);
+  const projectId = await createProject(page, "Firm panel");
+  const terminal = new Terminal(SERVER_URL);
+  terminal.write("cases.csv", CASES);
+  terminal.write("firms.csv", firms);
+  const running = await startAndLink(page, terminal);
+  await openApproval(page, running);
+  await page.getByRole("radio", { name: /^Firm panel/ }).check();
+  await page.getByRole("button", { name: "Send" }).click();
+  await expect(page).toHaveURL(new RegExp(`/project/\\?id=${projectId}$`));
+  await expect(page.getByText("Folder connected:")).toBeVisible();
+  const listed = await page.request.get(`/api/projects/${projectId}/datasets`);
+  const { datasets } = (await listed.json()) as { datasets: { id: string; name: string }[] };
+  const ids = Object.fromEntries(datasets.map((item) => [item.name, item.id]));
+  return {
+    projectId,
+    terminal,
+    running,
+    cases: ids["cases.csv"] ?? "",
+    firms: ids["firms.csv"] ?? "",
+  };
+}
+
+/** Cases joined to firms on gvkey padded to six digits, keeping cases filed from 2020. */
+function panelPlan(cases: string, firms: string, multiple: Match["multiple"] = "first"): Plan {
+  const plan = emptyPlan();
+  plan.output.mainDatasetId = cases;
+  plan.output.rowUnit = "one case";
+  plan.output.fileName = "panel";
+  plan.matches.push({
+    id: "m1",
+    status: "confirmed",
+    createdBy: "user",
+    number: 1,
+    color: 0,
+    left: { datasetId: cases, column: "gvkey" },
+    right: { datasetId: firms, column: "gvkey" },
+    kind: "normalized_id",
+    normalize: { trim: true, stripPunctuation: false, case: "keep", padZerosTo: 6 },
+    confirmWith: null,
+    note: "",
+    unmatched: "keep",
+    multiple,
+  });
+  plan.output.columns.push(
+    {
+      id: "c1",
+      status: "confirmed",
+      createdBy: "user",
+      name: "case_id",
+      source: { kind: "column", from: { datasetId: cases, column: "case_id" }, viaMatch: null },
+    },
+    {
+      id: "c2",
+      status: "confirmed",
+      createdBy: "user",
+      name: "firm_name",
+      source: { kind: "column", from: { datasetId: firms, column: "firm_name" }, viaMatch: "m1" },
+    },
+  );
+  plan.output.rows.push({
+    id: "r1",
+    status: "confirmed",
+    createdBy: "user",
+    kind: "where",
+    expression: "[cases.csv].[filed_year] >= 2020",
+  });
+  return plan;
+}
+
+async function savePlan(page: Page, projectId: string, plan: Plan): Promise<void> {
+  const current = await page.request.get(`/api/projects/${projectId}/plan`);
+  const { revision } = (await current.json()) as { revision: number };
+  const saved = await page.request.put(`/api/projects/${projectId}/plan`, {
+    data: { plan, revision },
+  });
+  expect(saved.ok()).toBe(true);
+}
+
+const outputArea = (page: Page) => page.getByRole("complementary", { name: "The output file" });
+const button = (page: Page, name: string) =>
+  outputArea(page).getByRole("button", { name, exact: true });
+/** The value a dotted leader joins to its label, inside one labelled group of figures. */
+function figure(page: Page, group: string, label: string) {
+  return outputArea(page)
+    .getByLabel(group, { exact: true })
+    .locator("div")
+    .filter({ has: page.locator("dt", { hasText: new RegExp(`^${label}$`) }) })
+    .locator("dd");
+}
+
+test.describe("running the plan", () => {
+  let running: Running | null = null;
+
+  test.afterEach(async () => {
+    await running?.stop();
+    running = null;
+  });
+
+  test("estimate, then write the file with the folder's command", async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const folder = await connectedFolder(page);
+    running = folder.running;
+    await savePlan(page, folder.projectId, panelPlan(folder.cases, folder.firms));
+    await expect(button(page, "Run")).toBeEnabled();
+
+    // Run asks for an estimate first, and writes nothing.
+    await button(page, "Run").click();
+    await expect(outputArea(page).getByRole("heading", { name: "The estimate" })).toBeVisible();
+    await expect(figure(page, "The file", "Rows")).toHaveText("3");
+    await expect(figure(page, "The file", "Columns")).toHaveText("2");
+    await expect(figure(page, "Match 1", "Matched")).toHaveText("3 rows");
+    await expect(figure(page, "Match 1", "No match")).toHaveText("1 row");
+    await expect(figure(page, "Match 1", "Match rate")).toHaveText("75%");
+    await expect(
+      outputArea(page).getByRole("list", { name: "Rows kept by each rule" }),
+    ).toContainText("Keep rows where [cases.csv].[filed_year] >= 2020");
+    await expect(
+      outputArea(page)
+        .getByRole("list", { name: "Rows kept by each rule" })
+        .getByRole("definition"),
+    ).toHaveText("3");
+    await expect(outputArea(page)).toContainText(
+      "This run has no AI steps, so no data leaves your computer.",
+    );
+    await expect(button(page, "Run")).toHaveCount(0);
+    await expect(button(page, "Write the file")).toBeEnabled();
+    expect(() => readFileSync(join(folder.terminal.folder, "crosswalk_out"))).toThrow();
+    await page.screenshot({ path: join(SCREENS, "estimate-1440.png") });
+    await expectNoAccessibilityViolations(page);
+
+    // Write the file. The output appears in the folder, and its path is shown.
+    await button(page, "Write the file").click();
+    await expect(
+      outputArea(page).getByRole("heading", { name: "The file is written" }),
+    ).toBeVisible();
+    const path = outputArea(page).getByText(/^crosswalk_out\//);
+    await expect(path).toHaveText(/^crosswalk_out\/\d{4}-\d{2}-\d{2}-\d{6}\/panel\.csv$/);
+    const relative = (await path.textContent()) ?? "";
+    const written = readFileSync(join(folder.terminal.folder, relative), "utf8");
+    expect(written.split("\n")).toEqual([
+      "case_id,firm_name",
+      "C-2,Contoso Ltd",
+      "C-3,",
+      "C-4,Northwind Traders",
+      "",
+    ]);
+    await expect(figure(page, "The file", "Rows")).toHaveText("3");
+    await expect(figure(page, "Match 1", "Match rate")).toHaveText("75%");
+    await page.screenshot({ path: join(SCREENS, "result-1440.png") });
+    await expectNoAccessibilityViolations(page);
+
+    // On a phone the same screens sit in the output area along the bottom.
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.screenshot({ path: join(SCREENS, "result-390.png") });
+    await button(page, "Run again").click();
+    await expect(outputArea(page).getByRole("heading", { name: "The estimate" })).toBeVisible();
+    await page.screenshot({ path: join(SCREENS, "estimate-390.png") });
+    await expectNoAccessibilityViolations(page);
+    await button(page, "Cancel").click();
+    await expect(button(page, "Run")).toBeEnabled();
+  });
+
+  test("an estimate made before the plan changed must be made again", async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const folder = await connectedFolder(page);
+    running = folder.running;
+    await savePlan(page, folder.projectId, panelPlan(folder.cases, folder.firms));
+    await button(page, "Run").click();
+    await expect(button(page, "Write the file")).toBeEnabled();
+
+    // A column added on the canvas changes the plan under the estimate.
+    await page
+      .getByRole("article", { name: "Dataset cases.csv" })
+      .locator("button[data-row]")
+      .filter({ hasText: "filed_year" })
+      .focus();
+    await page.keyboard.press("a");
+    await expect(outputArea(page).getByRole("alert")).toHaveText(
+      "The plan changed after this estimate. Estimate again before writing the file.",
+    );
+    await expect(button(page, "Write the file")).toHaveCount(0);
+    await button(page, "Estimate again").click();
+    await expect(button(page, "Write the file")).toBeEnabled();
+    await expect(figure(page, "The file", "Columns")).toHaveText("3");
+    await expect(outputArea(page).getByRole("alert")).toHaveCount(0);
+
+    // With the command stopped, starting says what to do.
+    await button(page, "Cancel").click();
+    await folder.running.stop();
+    running = null;
+    await expect(page.getByText("No folder connected")).toBeVisible();
+    await button(page, "Run").click();
+    await expect(outputArea(page).getByRole("alert")).toHaveText(
+      "No folder is connected to this project. Open a terminal in the folder with your files and run crosswalk.",
+    );
+  });
+
+  test("an estimate that stops on the data says why and can be tried again", async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const folder = await connectedFolder(page, FIRMS_TWICE);
+    running = folder.running;
+    await savePlan(page, folder.projectId, panelPlan(folder.cases, folder.firms, "refuse"));
+    await button(page, "Run").click();
+    await expect(
+      outputArea(page).getByRole("heading", { name: "The estimate stopped" }),
+    ).toBeVisible();
+    await expect(outputArea(page).getByRole("alert")).toHaveText(
+      "Match 1 found more than one partner in firms.csv for row 1 of cases.csv, and it is set to refuse that.",
+    );
+    await expect(outputArea(page)).not.toContainText("Northwind");
+    await expectNoAccessibilityViolations(page);
+
+    // Fixed on the canvas, the same button tries again.
+    await savePlan(page, folder.projectId, panelPlan(folder.cases, folder.firms, "first"));
+    await button(page, "Try again").click();
+    await expect(outputArea(page).getByRole("heading", { name: "The estimate" })).toBeVisible();
+    await expect(button(page, "Write the file")).toBeEnabled();
+  });
+});

@@ -1,65 +1,17 @@
-import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
 import { SERVER_URL } from "../playwright.config";
-import { type Running, Terminal, waitForOutput } from "./cli";
-
-const PASSWORD = "a long enough password";
-let counter = 0;
-
-function newEmail(): string {
-  counter += 1;
-  return `researcher${Date.now()}${counter}@example.com`;
-}
-
-async function signUp(page: Page, email = newEmail()): Promise<string> {
-  await page.goto("/signup/");
-  await page.getByLabel("Name").fill("Ada Researcher");
-  await page.getByLabel("Email").fill(email);
-  await page.getByLabel("Password").fill(PASSWORD);
-  await page.getByRole("button", { name: "Create account" }).click();
-  await expect(page.getByRole("heading", { name: "Projects", level: 1 })).toBeVisible();
-  return email;
-}
-
-async function createProject(page: Page, name: string): Promise<string> {
-  await page.getByLabel("New project").fill(name);
-  await page.getByRole("button", { name: "Create project" }).click();
-  const link = page.getByRole("link", { name });
-  await expect(link).toBeVisible();
-  const href = await link.getAttribute("href");
-  const id = new URL(href ?? "", SERVER_URL).searchParams.get("id");
-  expect(id).toBeTruthy();
-  return id as string;
-}
-
-const LINK_LINE = /Confirm the code (\S+) in the browser to link it: (http\S+)/;
-const APPROVAL_LINE = /send the datasets in the browser: (http\S+)/;
-const CONNECTED_LINE = /Connected\. Keep this running/;
-
-/**
- * Starts `crosswalk` in the terminal's folder and confirms its code in the
- * browser, like a person would. The command opens no browser itself here, so
- * the test opens the pages it prints.
- */
-async function startAndLink(page: Page, terminal: Terminal): Promise<Running> {
-  const running = terminal.start(["--no-browser"]);
-  const [, shown, url] = await waitForOutput(running.output, LINK_LINE);
-  await page.goto(url as string);
-  await expect(page.getByText(shown as string, { exact: true })).toBeVisible();
-  await page.getByRole("button", { name: "Link this computer" }).click();
-  await expect(page.getByText("The computer is linked.")).toBeVisible();
-  await waitForOutput(running.output, /Linked to /);
-  return running;
-}
-
-/** Waits for the approval page the command printed, once it is connected, and opens it. */
-async function openApproval(page: Page, running: Running, from = 0): Promise<string> {
-  const [, url] = await waitForOutput(running.output, APPROVAL_LINE, from);
-  await waitForOutput(running.output, CONNECTED_LINE, from);
-  await page.goto(url as string);
-  await expect(page.getByRole("heading", { name: "Send datasets to a project" })).toBeVisible();
-  return url as string;
-}
+import { Terminal, waitForOutput } from "./cli";
+import {
+  APPROVAL_LINE,
+  CONNECTED_LINE,
+  createProject,
+  expectNoAccessibilityViolations,
+  LINK_LINE,
+  openApproval,
+  PASSWORD,
+  signUp,
+  startAndLink,
+} from "./helpers";
 
 async function storedDatasets(page: Page, projectId: string) {
   return page.evaluate(async (id) => {
@@ -74,13 +26,6 @@ async function storedDatasets(page: Page, projectId: string) {
 /** The page's own error message. Next.js keeps an empty alert of its own for route changes. */
 function problem(page: Page) {
   return page.getByRole("main").getByRole("alert");
-}
-
-async function expectNoAccessibilityViolations(page: Page): Promise<void> {
-  const results = await new AxeBuilder({ page })
-    .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"])
-    .analyze();
-  expect(results.violations.map((violation) => `${violation.id}: ${violation.help}`)).toEqual([]);
 }
 
 const FIRMS = [

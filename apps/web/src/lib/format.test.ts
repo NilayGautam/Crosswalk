@@ -1,6 +1,14 @@
 import { describe, expect, it } from "vitest";
 import { errorMessage } from "./api";
-import { formatShare, formatUserCode, plural, profileLines, safeNextPath, timeAgo } from "./format";
+import {
+  formatDuration,
+  formatShare,
+  formatUserCode,
+  plural,
+  profileLines,
+  safeNextPath,
+  timeAgo,
+} from "./format";
 
 describe("plural", () => {
   it("groups thousands and agrees with the count", () => {
@@ -17,6 +25,17 @@ describe("formatShare", () => {
     expect(formatShare(0.333)).toBe("33%");
     expect(formatShare(0.9996)).toBe("over 99%");
     expect(formatShare(1)).toBe("100%");
+  });
+});
+
+describe("formatDuration", () => {
+  it("says how long in words a person reads at a glance", () => {
+    expect(formatDuration(0.04)).toBe("under a second");
+    expect(formatDuration(1)).toBe("1 second");
+    expect(formatDuration(2.44)).toBe("2.4 seconds");
+    expect(formatDuration(59.96)).toBe("1 minute");
+    expect(formatDuration(60)).toBe("1 minute");
+    expect(formatDuration(185.2)).toBe("3 minutes 5 seconds");
   });
 });
 

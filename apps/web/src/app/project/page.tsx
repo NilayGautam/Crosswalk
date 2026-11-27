@@ -27,7 +27,7 @@ function LiveStatus({ live }: { live: boolean }) {
 function ProjectCanvas() {
   const account = useAccount();
   const projectId = useSearchParams().get("id");
-  const { state, live, reload, changes } = useLiveDatasets(account === null ? null : projectId);
+  const { state, live, reload, signals } = useLiveDatasets(account === null ? null : projectId);
   const [name, setName] = useState<string | null>(null);
 
   useEffect(() => {
@@ -84,7 +84,7 @@ function ProjectCanvas() {
         }
         status={
           <>
-            <FolderStatus projectId={projectId} />
+            <FolderStatus projectId={projectId} signal={signals.folder} />
             <LiveStatus live={live} />
           </>
         }
@@ -95,7 +95,7 @@ function ProjectCanvas() {
             projectId={projectId}
             datasets={state.datasets}
             onRemoved={reload}
-            changes={changes}
+            signals={signals}
           />
         )}
         {state.status === "ready" && state.datasets.length === 0 && (
