@@ -1,0 +1,189 @@
+import { emptyPlan, type Match, type OutputColumn, type Plan } from "@crosswalk/contract";
+import { describe, expect, it } from "vitest";
+import { type ChatEvent, historyFor, mergeChatPlan, readEvents } from "./chat";
+
+function match(id: string, number: number, status: Match["status"] = "proposed"): Match {
+  return {
+    id,
+    status,
+    createdBy: status === "proposed" ? "ai" : "user",
+    number,
+    color: (number - 1) % 8,
+    left: { datasetId: "cases", column: "gvkey" },
+    right: { datasetId: `firms-${id}`, column: "gvkey" },
+    kind: "exact",
+    normalize: null,
+    confirmWith: null,
+    note: "",
+    unmatched: "keep",
+    multiple: "all",
+  };
+}
+
+function column(
+  id: string,
+  name: string,
+  status: OutputColumn["status"] = "proposed",
+): OutputColumn {
+  return {
+    id,
+    status,
+    createdBy: status === "proposed" ? "ai" : "user",
+    name,
+    source: { kind: "formula", expression: "1" },
+  };
+}
+
+function plan(change: (plan: Plan) => void): Plan {
+  const made = emptyPlan();
+  change(made);
+  return made;
+}
+
+describe("mergeChatPlan", () => {
+  it("adds the parts the AI made and keeps what the person did meanwhile", () => {
+    const base = plan((p) => {
+      p.output.columns.push(column("c1", "case_id", "confirmed"));
+    });
+    const proposed = plan((p) => {
+      p.output.columns.push(column("c1", "case_id", "confirmed"), column("c2", "firm"));
+      p.matches.push(match("m1", 1));
+      p.output.rows.push({
+        id: "r1",
+        status: "proposed",
+        createdBy: "ai",
+        kind: "where",
+        expression: "1 = 1",
+      });
+    });
+    // While the reply was written, the person renamed a column and added one of their own.
+    const current = plan((p) => {
+      p.output.columns.push(
+        column("c1", "the case", "confirmed"),
+        column("u1", "mine", "confirmed"),
+      );
+    });
+
+    const merged = mergeChatPlan(current, base, proposed);
+    expect(merged.output.columns.map((item) => [item.id, item.name, item.status])).toEqual([
+      ["c1", "the case", "confirmed"],
+      ["u1", "mine", "confirmed"],
+      ["c2", "firm", "proposed"],
+    ]);
+    expect(merged.matches.map((item) => item.id)).toEqual(["m1"]);
+    expect(merged.output.rows.map((item) => item.id)).toEqual(["r1"]);
+  });
+
+  it("takes the AI's settings only where the person has not changed them since", () => {
+    const base = plan((p) => {
+      p.output.fileName = "output";
+    });
+    const proposed = plan((p) => {
+      p.output.mainDatasetId = "cases";
+      p.output.rowUnit = "one case";
+      p.output.fileName = "cases_panel";
+      p.output.format = "xlsx";
+    });
+    const current = plan((p) => {
+      p.output.mainDatasetId = "firms";
+      p.output.fileName = "my_name";
+    });
+
+    const merged = mergeChatPlan(current, base, proposed);
+    expect(merged.output).toMatchObject({
+      mainDatasetId: "firms",
+      fileName: "my_name",
+      rowUnit: "one case",
+      format: "xlsx",
+    });
+  });
+
+  it("gives a new match the next free number when the person took its number meanwhile", () => {
+    const base = emptyPlan();
+    const proposed = plan((p) => {
+      p.matches.push(match("ai", 1));
+    });
+    const current = plan((p) => {
+      p.matches.push(match("mine", 1, "confirmed"));
+    });
+    const merged = mergeChatPlan(current, base, proposed);
+    expect(merged.matches.map((item) => [item.id, item.number, item.color])).toEqual([
+      ["mine", 1, 0],
+      ["ai", 2, 1],
+    ]);
+  });
+
+  it("removes what the AI withdrew unless the person accepted it", () => {
+    const base = plan((p) => {
+      p.output.columns.push(column("a", "first"), column("b", "second"));
+    });
+    const proposed = emptyPlan();
+    const current = plan((p) => {
+      p.output.columns.push(column("a", "first"), column("b", "second", "confirmed"));
+    });
+    const merged = mergeChatPlan(current, base, proposed);
+    expect(merged.output.columns.map((item) => item.id)).toEqual(["b"]);
+  });
+
+  it("answers the plan itself when the chat changed nothing", () => {
+    const current = plan((p) => {
+      p.output.columns.push(column("c1", "case_id", "confirmed"));
+    });
+    expect(mergeChatPlan(current, current, structuredClone(current))).toBe(current);
+  });
+});
+
+describe("historyFor", () => {
+  it("sends whole exchanges that got a reply, and leaves out declined ones", () => {
+    expect(
+      historyFor([
+        { role: "user", text: "Start from cases." },
+        { role: "assistant", text: "Done." },
+        { role: "user", text: "Something it declines." },
+        { role: "assistant", text: "", refused: true },
+        { role: "user", text: "Add the firm." },
+        { role: "assistant", text: "Added, then stopped.", stopped: true },
+      ]),
+    ).toEqual([
+      { role: "user", text: "Start from cases." },
+      { role: "assistant", text: "Done." },
+      { role: "user", text: "Add the firm." },
+      { role: "assistant", text: "Added, then stopped." },
+    ]);
+  });
+
+  it("keeps the newest forty turns, starting with the person", () => {
+    const entries = Array.from({ length: 30 }, (_, index) => [
+      { role: "user" as const, text: `question ${index}` },
+      { role: "assistant" as const, text: `answer ${index}` },
+    ]).flat();
+    const history = historyFor(entries);
+    expect(history).toHaveLength(40);
+    expect(history[0]).toEqual({ role: "user", text: "question 10" });
+    expect(history.at(-1)).toEqual({ role: "assistant", text: "answer 29" });
+  });
+});
+
+describe("readEvents", () => {
+  it("hands on each event, however the stream is cut into pieces", async () => {
+    const text =
+      'event: ready\ndata: \n\nevent: text\ndata: {"delta":"Hel"}\n\nevent: text\ndata: {"delta":"lo"}\r\n\r\n' +
+      `event: done\ndata: ${JSON.stringify({ plan: emptyPlan(), changed: false, reply: "Hello", refused: false })}\n\n`;
+    const bytes = new TextEncoder().encode(text);
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        for (let at = 0; at < bytes.length; at += 7) {
+          controller.enqueue(bytes.slice(at, at + 7));
+        }
+        controller.close();
+      },
+    });
+    const seen: ChatEvent[] = [];
+    await readEvents(body, (event) => seen.push(event));
+    expect(seen.map((event) => event.event)).toEqual(["text", "text", "done"]);
+    expect(seen.slice(0, 2).map((event) => (event.data as { delta: string }).delta)).toEqual([
+      "Hel",
+      "lo",
+    ]);
+  });
+});

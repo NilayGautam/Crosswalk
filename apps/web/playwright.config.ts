@@ -4,6 +4,8 @@ import { defineConfig, devices } from "@playwright/test";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const PORT = 8899;
+/** Where the tests' stand-in for the Anthropic API listens while a test needs it. */
+export const FAKE_ANTHROPIC_PORT = 8898;
 const dataDir = join(here, "test-results", "server-data");
 
 export const SERVER_URL = `http://localhost:${PORT}`;
@@ -33,6 +35,7 @@ export default defineConfig({
       CROSSWALK_PORT: String(PORT),
       CROSSWALK_DATA_DIR: dataDir,
       CROSSWALK_WEB_DIST: join(here, "out"),
+      CROSSWALK_ANTHROPIC_BASE_URL: `http://localhost:${FAKE_ANTHROPIC_PORT}`,
     },
   },
 });

@@ -22,6 +22,7 @@ import { createPlanStore } from "@/lib/plan-store";
 import { type RunFlow, useRunFlow } from "@/lib/run-flow";
 import type { ProjectSignals } from "@/lib/use-datasets";
 import { columnName, useCanvasUi, usePlan, useWorkspace, WorkspaceProvider } from "@/lib/workspace";
+import { ChatPanel } from "./chat-panel";
 import { DatasetCard, type DatasetNode, handleId, handleIndex } from "./dataset-card";
 import { type MatchEdge, MatchLine } from "./match-edge";
 import { MatchPanel } from "./match-panel";
@@ -104,6 +105,7 @@ function Workspace({
         <CardsCanvas projectId={projectId} datasets={datasets} onRemoved={onRemoved} />
         <MatchPanel />
       </div>
+      <ChatPanel projectId={projectId} />
       <OutputArea run={run} />
       <OutputLine root={root} />
       <p className="sr-only" aria-live="polite">

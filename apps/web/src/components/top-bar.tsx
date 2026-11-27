@@ -51,6 +51,9 @@ export function TopBar({ account, place, status }: TopBarProps) {
             <Link href="/devices/" className={NAV_LINK}>
               Linked devices
             </Link>
+            <Link href="/account/" className={NAV_LINK}>
+              AI keys
+            </Link>
             <span className="hidden max-w-56 truncate text-sm text-mute lg:inline">
               {account.email}
             </span>
