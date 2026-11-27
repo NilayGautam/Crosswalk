@@ -164,6 +164,8 @@ There are five kinds of value: number, text, true or false, date, and blank.
 - `round` rounds halves away from zero: `round(2.5, 0)` is 3 and `round(-2.5, 0)` is -3.
 - `replace` with an empty `find` gives `t` as it is.
   `padleft` repeats a `fill` of several characters and cuts it to fit, and an empty `fill` gives `t` as it is.
+- `padleft` pads to at most 1000 characters, and a wider `n` gives blank.
+  A wider `n` written as a number in the formula is an error.
 - In a `date` pattern, `YYYY` is four digits and `MM` and `DD` are one or two, each used once; every other character must be a separator, not a letter.
   A pattern that breaks this is an error when it is written as text in the formula, and gives blank otherwise.
 

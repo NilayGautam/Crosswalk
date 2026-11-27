@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from crosswalk_runtime.errors import PlanError
-from crosswalk_runtime.functions import FUNCTIONS
+from crosswalk_runtime.functions import FUNCTIONS, MOST_PADDED
 from crosswalk_runtime.values import date_reader, number_text
 
 
@@ -390,7 +390,7 @@ def reference_problems(
     output_columns: Sequence[str],
     datasets: Mapping[str, Sequence[str] | None],
 ) -> list[str]:
-    """Columns the formula uses that are not there, and date patterns that cannot work.
+    """Columns the formula uses that are not there, and date patterns and widths that cannot work.
 
     `datasets` maps each dataset name to its columns, or to None when two
     datasets share that name.
@@ -415,6 +415,13 @@ def reference_problems(
                 f"The date pattern {_json(part.args[1].value)} must use YYYY, MM, and DD "
                 "once each, with only separators between them."
             )
+        elif (
+            isinstance(part, Call)
+            and part.name == "padleft"
+            and isinstance(part.args[1], Num)
+            and math.trunc(part.args[1].value) > MOST_PADDED
+        ):
+            problem = f"padleft pads to at most {MOST_PADDED} characters."
         if problem is not None and problem not in problems:
             problems.append(problem)
     return problems

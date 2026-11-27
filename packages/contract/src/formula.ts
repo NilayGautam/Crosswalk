@@ -498,6 +498,9 @@ function parts(formula: Formula): Formula[] {
   }
 }
 
+/** The most characters `padleft` pads to, as PLAN.md sets it. A wider width gives blank. */
+export const MOST_PADDED = 1000;
+
 const DATE_PARTS = ["YYYY", "MM", "DD"];
 
 /**
@@ -529,8 +532,8 @@ export function isDatePattern(pattern: string): boolean {
 /**
  * Everything wrong with a formula where it is used, in plain words: the
  * syntax, unknown functions, the wrong number of values, unknown or
- * ambiguous columns, and a date pattern written in the formula that cannot
- * work.
+ * ambiguous columns, and a date pattern or padleft width written in the
+ * formula that cannot work.
  * An empty list means the formula can be used.
  */
 export function checkFormula(source: string, context: FormulaContext): string[] {
@@ -597,6 +600,13 @@ function callProblem(call: Formula & { kind: "call" }): string | null {
   const [, second] = call.args;
   if (call.name === "date" && second?.kind === "text" && !isDatePattern(second.value)) {
     return `The date pattern ${JSON.stringify(second.value)} must use YYYY, MM, and DD once each, with only separators between them.`;
+  }
+  if (
+    call.name === "padleft" &&
+    second?.kind === "number" &&
+    Math.trunc(second.value) > MOST_PADDED
+  ) {
+    return `padleft pads to at most ${MOST_PADDED} characters.`;
   }
   return null;
 }

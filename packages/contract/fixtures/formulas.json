@@ -85,7 +85,12 @@
       { "formula": "date([cases.csv].[filed], \"DDMMYYYYx\")", "error": true },
       { "formula": "date([cases.csv].[filed], \"yyyy-mm-dd\")", "error": true },
       { "formula": "date([cases.csv].[filed], \"YYYY.MM.DD\")", "error": false },
-      { "formula": "date([cases.csv].[filed], [cases.csv].[case_id])", "error": false }
+      { "formula": "date([cases.csv].[filed], [cases.csv].[case_id])", "error": false },
+      { "formula": "padleft([case_id], 1000, \"0\")", "error": false },
+      { "formula": "padleft([case_id], 1000.9, \"0\")", "error": false },
+      { "formula": "padleft([case_id], 1001, \"0\")", "error": true },
+      { "formula": "padleft([case_id], 1000000000000, \"0\")", "error": true },
+      { "formula": "padleft([case_id], [year], \"0\")", "error": false }
     ]
   },
   "eval": [
@@ -111,6 +116,13 @@
     { "formula": "date([d], \"MM/DD/YYYY\")", "row": { "d": "13/40/2019" }, "value": null },
     { "formula": "text(round([a], 0))", "row": { "a": "2.6" }, "value": "3" },
     { "formula": "max([a], [b], 4)", "row": { "a": null, "b": "7" }, "value": 7 },
-    { "formula": "contains(upper([n]), \"INC\")", "row": { "n": "Fabrikam Inc" }, "value": true }
+    { "formula": "contains(upper([n]), \"INC\")", "row": { "n": "Fabrikam Inc" }, "value": true },
+    {
+      "formula": "padleft([a], [n], \"0\")",
+      "row": { "a": "1", "n": "1000000000000" },
+      "value": null
+    },
+    { "formula": "padleft([a], [n], \"0\")", "row": { "a": "1", "n": "1001" }, "value": null },
+    { "formula": "len(padleft([a], [n], \"0\"))", "row": { "a": "1", "n": "1000" }, "value": 1000 }
   ]
 }

@@ -23,6 +23,8 @@ from crosswalk_runtime.values import (
 # Enough digits to round any float to any number of places it can hold.
 _ROUNDING = Context(prec=1000)
 _MOST_PLACES = 400
+# The widest padleft pads to, as PLAN.md sets it. A wider width gives blank.
+MOST_PADDED = 1000
 
 
 @dataclass(frozen=True)
@@ -106,7 +108,7 @@ def _replace(value: Value, find: Value, replacement: Value) -> Value:
 
 def _padleft(value: Value, n: Value, fill: Value) -> Value:
     texts, width = _texts(value, fill), _whole(n)
-    if texts is None or width is None:
+    if texts is None or width is None or width > MOST_PADDED:
         return None
     text, padding = texts
     missing = width - len(text)
