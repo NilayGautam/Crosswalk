@@ -24,34 +24,37 @@ export type Formula =
   | { kind: "not"; operand: Formula }
   | { kind: "call"; name: string; args: Formula[] };
 
-/** How many arguments each function takes: exactly, or at least. */
-const FUNCTIONS: Record<string, { min: number; max: number }> = {
-  if: { min: 3, max: 3 },
-  isblank: { min: 1, max: 1 },
-  coalesce: { min: 2, max: Number.POSITIVE_INFINITY },
-  upper: { min: 1, max: 1 },
-  lower: { min: 1, max: 1 },
-  trim: { min: 1, max: 1 },
-  len: { min: 1, max: 1 },
-  left: { min: 2, max: 2 },
-  right: { min: 2, max: 2 },
-  mid: { min: 3, max: 3 },
-  contains: { min: 2, max: 2 },
-  startswith: { min: 2, max: 2 },
-  endswith: { min: 2, max: 2 },
-  replace: { min: 3, max: 3 },
-  padleft: { min: 3, max: 3 },
-  number: { min: 1, max: 1 },
-  text: { min: 1, max: 1 },
-  round: { min: 2, max: 2 },
-  abs: { min: 1, max: 1 },
-  min: { min: 2, max: Number.POSITIVE_INFINITY },
-  max: { min: 2, max: Number.POSITIVE_INFINITY },
-  date: { min: 2, max: 2 },
-  year: { min: 1, max: 1 },
-  month: { min: 1, max: 1 },
-  day: { min: 1, max: 1 },
-};
+/**
+ * How many arguments each function takes: exactly, or at least. A Map, so a
+ * name such as constructor that every object has is not taken for a function.
+ */
+const FUNCTIONS = new Map<string, { min: number; max: number }>([
+  ["if", { min: 3, max: 3 }],
+  ["isblank", { min: 1, max: 1 }],
+  ["coalesce", { min: 2, max: Number.POSITIVE_INFINITY }],
+  ["upper", { min: 1, max: 1 }],
+  ["lower", { min: 1, max: 1 }],
+  ["trim", { min: 1, max: 1 }],
+  ["len", { min: 1, max: 1 }],
+  ["left", { min: 2, max: 2 }],
+  ["right", { min: 2, max: 2 }],
+  ["mid", { min: 3, max: 3 }],
+  ["contains", { min: 2, max: 2 }],
+  ["startswith", { min: 2, max: 2 }],
+  ["endswith", { min: 2, max: 2 }],
+  ["replace", { min: 3, max: 3 }],
+  ["padleft", { min: 3, max: 3 }],
+  ["number", { min: 1, max: 1 }],
+  ["text", { min: 1, max: 1 }],
+  ["round", { min: 2, max: 2 }],
+  ["abs", { min: 1, max: 1 }],
+  ["min", { min: 2, max: Number.POSITIVE_INFINITY }],
+  ["max", { min: 2, max: Number.POSITIVE_INFINITY }],
+  ["date", { min: 2, max: 2 }],
+  ["year", { min: 1, max: 1 }],
+  ["month", { min: 1, max: 1 }],
+  ["day", { min: 1, max: 1 }],
+]);
 
 const KEYWORDS = new Set(["and", "or", "not", "true", "false", "blank"]);
 
@@ -389,7 +392,7 @@ class Parser {
         token.at,
       );
     }
-    const arity = FUNCTIONS[lower];
+    const arity = FUNCTIONS.get(lower);
     if (arity === undefined) {
       throw new FormulaError(`There is no function called ${token.value}.`, token.at);
     }
