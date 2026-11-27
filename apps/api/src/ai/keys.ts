@@ -1,15 +1,8 @@
 import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
+import type { AiKeySummary, AiProvider } from "@crosswalk/contract/ai";
 import { and, asc, eq } from "drizzle-orm";
 import type { Database } from "../db/client";
 import { aiKey } from "../db/schema";
-
-/** Providers a user can add a key for. Only Anthropic is used in v2, by the chat. */
-export const AI_PROVIDERS = ["anthropic", "openai", "typesafe"] as const;
-export type AiProvider = (typeof AI_PROVIDERS)[number];
-
-export function isProvider(value: string): value is AiProvider {
-  return (AI_PROVIDERS as readonly string[]).includes(value);
-}
 
 const ALGORITHM = "aes-256-gcm";
 const IV_BYTES = 12;
@@ -51,20 +44,13 @@ export class KeySealer {
   }
 }
 
-export interface StoredKeySummary {
-  provider: AiProvider;
-  /** The last four characters, so the user can tell keys apart. Never more. */
-  last4: string;
-  addedAt: string;
-}
-
 export class KeyStore {
   constructor(
     private readonly db: Database,
     private readonly sealer: KeySealer,
   ) {}
 
-  async list(userId: string): Promise<StoredKeySummary[]> {
+  async list(userId: string): Promise<AiKeySummary[]> {
     const rows = await this.db
       .select({ provider: aiKey.provider, last4: aiKey.last4, updatedAt: aiKey.updatedAt })
       .from(aiKey)
@@ -77,7 +63,7 @@ export class KeyStore {
     }));
   }
 
-  async put(userId: string, provider: AiProvider, key: string): Promise<StoredKeySummary> {
+  async put(userId: string, provider: AiProvider, key: string): Promise<AiKeySummary> {
     const now = new Date();
     const sealed = this.sealer.seal(key, userId, provider);
     const last4 = key.slice(-4);

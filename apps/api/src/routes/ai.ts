@@ -1,0 +1,272 @@
+import Anthropic from "@anthropic-ai/sdk";
+import { checkFormula } from "@crosswalk/contract";
+import {
+  type AiProvider,
+  type ChatRefusalCode,
+  chatBodySchema,
+  isProvider,
+  type PutKeyResponse,
+  putKeyBodySchema,
+} from "@crosswalk/contract/ai";
+import { asc, eq } from "drizzle-orm";
+import type { Context } from "hono";
+import { Hono } from "hono";
+import { streamSSE } from "hono/streaming";
+import { runChat } from "../ai/chat";
+import type { KeyStore } from "../ai/keys";
+import type { ChatDataset, FormulaChecker } from "../ai/plan-editor";
+import { ownedProject } from "../datasets";
+import type { Database } from "../db/client";
+import { dataset, projectPlan } from "../db/schema";
+import { type AppEnv, firstIssue, readJson } from "../http";
+import { fromCli } from "../sessions";
+
+/** Makes an Anthropic client that calls the API with the user's own key. */
+export type AnthropicFactory = (apiKey: string) => Anthropic;
+
+export interface AiRouteDeps {
+  db: Database;
+  keys: KeyStore;
+  anthropic: AnthropicFactory;
+}
+
+const PROVIDER_NAMES: Record<AiProvider, string> = {
+  anthropic: "Anthropic",
+  openai: "OpenAI",
+  typesafe: "TypeSafe",
+};
+
+const NO_KEY = "The chat uses your own Anthropic key. Add one on the AI keys page to start.";
+
+/**
+ * Whether the key works, checked with the cheapest call there is. Answers null
+ * when it does, or the status and sentence to refuse it with.
+ */
+async function checkAnthropicKey(
+  client: Anthropic,
+): Promise<{ status: 400 | 502; error: string } | null> {
+  try {
+    await client.models.list({ limit: 1 });
+    return null;
+  } catch (error) {
+    if (
+      error instanceof Anthropic.AuthenticationError ||
+      error instanceof Anthropic.PermissionDeniedError
+    ) {
+      return {
+        status: 400,
+        error:
+          "Anthropic did not accept this key. Check that you copied all of it and that it has not been turned off.",
+      };
+    }
+    if (error instanceof Anthropic.APIError) {
+      return {
+        status: 502,
+        error: "Anthropic could not check the key just now. Try again in a moment.",
+      };
+    }
+    throw error;
+  }
+}
+
+/** A plain sentence for what stopped a chat reply. */
+function chatErrorMessage(error: unknown): string {
+  if (
+    error instanceof Anthropic.AuthenticationError ||
+    error instanceof Anthropic.PermissionDeniedError
+  ) {
+    return "Anthropic did not accept your key. Replace it on the AI keys page, then send your message again.";
+  }
+  if (error instanceof Anthropic.RateLimitError) {
+    return "Your Anthropic key has reached its rate limit. Wait a minute, then send your message again.";
+  }
+  if (error instanceof Anthropic.OverloadedError) {
+    return "Anthropic is overloaded right now. Wait a moment, then send your message again.";
+  }
+  if (!(error instanceof Anthropic.APIError)) {
+    console.error(error);
+  }
+  return "The reply stopped because of a problem reaching Anthropic. Send your message again.";
+}
+
+/**
+ * The checker the chat's edits go through: the same formula rules the canvas
+ * uses, against the project's datasets by the names the canvas shows.
+ */
+function formulaChecker(datasets: ChatDataset[]): FormulaChecker {
+  const named = datasets.map((item) => ({
+    name: item.name,
+    columns: item.columns.map((column) => column.name),
+  }));
+  return (expression, plan, use) =>
+    checkFormula(expression, {
+      use,
+      outputColumns:
+        use === "output column" ? plan.output.columns.map((column) => column.name) : [],
+      datasets: named,
+    });
+}
+
+/**
+ * AI keys and the planning chat. Mounted inside the signed-in API. Both are
+ * for a person in a browser, so a linked CLI is refused.
+ */
+export function aiRoutes(deps: AiRouteDeps) {
+  const { db, keys } = deps;
+  const routes = new Hono<AppEnv>();
+
+  async function refuseCli(c: Context<AppEnv>, what: string): Promise<Response | null> {
+    return (await fromCli(db, c.get("sessionId")))
+      ? c.json({ error: `${what} in the browser, not by the command.` }, 403)
+      : null;
+  }
+
+  routes.get("/ai-keys", async (c) => {
+    const refused = await refuseCli(c, "AI keys are managed");
+    if (refused !== null) {
+      return refused;
+    }
+    return c.json({ keys: await keys.list(c.get("userId")) });
+  });
+
+  routes.put("/ai-keys/:provider", async (c) => {
+    const refused = await refuseCli(c, "AI keys are added");
+    if (refused !== null) {
+      return refused;
+    }
+    const provider = c.req.param("provider");
+    if (!isProvider(provider)) {
+      return c.json({ error: "Crosswalk does not take keys for that provider." }, 404);
+    }
+    const parsed = putKeyBodySchema.safeParse(await readJson(c));
+    if (!parsed.success) {
+      return c.json({ error: parsed.error.issues[0]?.message ?? "Paste the key." }, 400);
+    }
+    const key = parsed.data.key;
+    let note: string | null = null;
+    if (provider === "anthropic") {
+      const problem = await checkAnthropicKey(deps.anthropic(key));
+      if (problem !== null) {
+        return c.json({ error: problem.error }, problem.status);
+      }
+    } else {
+      note = `Saved. ${PROVIDER_NAMES[provider]} keys are checked the first time Crosswalk uses them.`;
+    }
+    const answer: PutKeyResponse = { key: await keys.put(c.get("userId"), provider, key), note };
+    return c.json(answer);
+  });
+
+  routes.delete("/ai-keys/:provider", async (c) => {
+    const refused = await refuseCli(c, "AI keys are removed");
+    if (refused !== null) {
+      return refused;
+    }
+    const provider = c.req.param("provider");
+    if (!isProvider(provider) || !(await keys.remove(c.get("userId"), provider))) {
+      return c.json({ error: "There is no key for that provider to remove." }, 404);
+    }
+    return c.json({ ok: true });
+  });
+
+  routes.post("/projects/:projectId/chat", async (c) => {
+    const refused = await refuseCli(c, "The chat is used");
+    if (refused !== null) {
+      return refused;
+    }
+    const userId = c.get("userId");
+    const owned = await ownedProject(db, userId, c.req.param("projectId"));
+    if (owned === null) {
+      return c.json({ error: "That project does not exist." }, 404);
+    }
+    const parsed = chatBodySchema.safeParse(await readJson(c));
+    if (!parsed.success) {
+      return c.json({ error: firstIssue(parsed.error) }, 400);
+    }
+    const body = parsed.data;
+    const refuse = (error: string, code: ChatRefusalCode) => c.json({ error, code }, 409);
+
+    const [stored] = await db
+      .select({ revision: projectPlan.revision })
+      .from(projectPlan)
+      .where(eq(projectPlan.projectId, owned.id))
+      .limit(1);
+    if (body.revision !== (stored?.revision ?? 0)) {
+      return refuse(
+        "The plan changed in another window. Wait a moment for it to arrive, then send your message again.",
+        "plan_moved",
+      );
+    }
+
+    let apiKey: string | null;
+    try {
+      apiKey = await keys.get(userId, "anthropic");
+    } catch {
+      return refuse(
+        "Your Anthropic key could not be read. Add it again on the AI keys page.",
+        "no_key",
+      );
+    }
+    if (apiKey === null) {
+      return refuse(NO_KEY, "no_key");
+    }
+
+    const rows = await db
+      .select()
+      .from(dataset)
+      .where(eq(dataset.projectId, owned.id))
+      .orderBy(asc(dataset.createdAt), asc(dataset.key));
+    // Names, types, and shapes only: no cell value ever reaches the server, so none can reach the model.
+    const datasets: ChatDataset[] = rows.map((row) => ({
+      id: row.id,
+      name: row.name,
+      path: row.path,
+      rowCount: row.rowCount,
+      confidential: row.confidential,
+      columns: row.columns.map((column) => ({
+        name: column.name,
+        type: column.type,
+        shape: column.shape,
+        nullRate: column.nullRate,
+        uniqueRate: column.uniqueRate,
+      })),
+    }));
+    const client = deps.anthropic(apiKey);
+
+    c.header("Cache-Control", "no-cache, no-transform");
+    c.header("X-Accel-Buffering", "no");
+    return streamSSE(c, async (stream) => {
+      const controller = new AbortController();
+      // When the browser leaves, the model call stops with it.
+      stream.onAbort(() => controller.abort());
+      let writing = Promise.resolve();
+      const send = (event: string, data: unknown) => {
+        writing = writing
+          .then(() => stream.writeSSE({ event, data: JSON.stringify(data) }))
+          .catch(() => {
+            // The browser is gone, so there is no one left to tell.
+          });
+      };
+      try {
+        const result = await runChat({
+          client,
+          plan: body.plan,
+          datasets,
+          history: body.history,
+          message: body.message,
+          checkFormula: formulaChecker(datasets),
+          onText: (delta) => send("text", { delta }),
+          onPlan: (plan) => send("plan", { plan }),
+          signal: controller.signal,
+        });
+        send("done", result);
+      } catch (error) {
+        if (!controller.signal.aborted) {
+          send("error", { message: chatErrorMessage(error) });
+        }
+      }
+      await writing;
+    });
+  });
+
+  return routes;
+}

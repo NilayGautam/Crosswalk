@@ -11,6 +11,7 @@ import { serveStatic } from "@hono/node-server/serve-static";
 import { and, asc, count, desc, eq, like } from "drizzle-orm";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
+import type { KeyStore } from "./ai/keys";
 import type { Auth } from "./auth";
 import { ownedProject as findOwnedProject, toDataset } from "./datasets";
 import type { Database } from "./db/client";
@@ -18,6 +19,7 @@ import { dataset, project, session as sessionTable } from "./db/schema";
 import type { ProjectEvents } from "./events";
 import type { FolderHub } from "./folder-hub";
 import { type AppEnv, CLI_USER_AGENT_PREFIX, firstIssue, readJson } from "./http";
+import { type AnthropicFactory, aiRoutes } from "./routes/ai";
 import { folderRoutes } from "./routes/folders";
 import { planRoutes } from "./routes/plans";
 import { recordReport, runRoutes } from "./routes/runs";
@@ -30,6 +32,10 @@ export interface AppDeps {
   auth: Auth;
   events: ProjectEvents;
   hub: FolderHub;
+  /** The users' sealed AI keys. */
+  keys: KeyStore;
+  /** Makes the client the chat and the key check call Anthropic with. */
+  anthropic: AnthropicFactory;
   trustedOrigins: string[];
   googleSignIn: boolean;
   publicUrl: string;
@@ -297,6 +303,7 @@ export function createApp(deps: AppDeps) {
   });
 
   api.route("/", planRoutes({ db, events }));
+  api.route("/", aiRoutes({ db, keys: deps.keys, anthropic: deps.anthropic }));
 
   app.route("/api", api);
   app.all("/api/*", (c) => c.json({ error: "There is nothing at this address." }, 404));

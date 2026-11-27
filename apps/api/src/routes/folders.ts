@@ -13,10 +13,11 @@ import { and, desc, eq, inArray, isNull, lt, notInArray } from "drizzle-orm";
 import { Hono } from "hono";
 import { ownedProject, sameCard, upsertDatasets } from "../datasets";
 import type { Database } from "../db/client";
-import { dataset, folder, folderSession, session as sessionTable } from "../db/schema";
+import { dataset, folder, folderSession } from "../db/schema";
 import type { ProjectEvents } from "../events";
 import type { FolderHub } from "../folder-hub";
-import { type AppEnv, CLI_USER_AGENT_PREFIX, firstIssue, readJson } from "../http";
+import { type AppEnv, firstIssue, readJson } from "../http";
+import { fromCli } from "../sessions";
 import { holdStream } from "../stream";
 
 /** A scan that was never approved is gone after this long. */
@@ -42,16 +43,6 @@ const NO_SESSION = "This scan is not waiting. It may be more than a day old. Run
 export function folderRoutes(deps: FolderRouteDeps) {
   const { db, events, hub, publicUrl } = deps;
   const routes = new Hono<AppEnv>();
-
-  /** True when the request comes from a linked CLI rather than a browser. */
-  async function fromCli(sessionId: string): Promise<boolean> {
-    const rows = await db
-      .select({ userAgent: sessionTable.userAgent })
-      .from(sessionTable)
-      .where(eq(sessionTable.id, sessionId))
-      .limit(1);
-    return rows[0]?.userAgent?.startsWith(CLI_USER_AGENT_PREFIX) ?? false;
-  }
 
   /** The session and its folder, when the user owns them. */
   async function ownedSession(userId: string, sessionId: string) {
@@ -94,7 +85,7 @@ export function folderRoutes(deps: FolderRouteDeps) {
   }
 
   routes.post("/folder-sessions", async (c) => {
-    if (!(await fromCli(c.get("sessionId")))) {
+    if (!(await fromCli(db, c.get("sessionId")))) {
       return c.json({ error: "Only the crosswalk command opens a folder session." }, 403);
     }
     const parsed = openSessionBodySchema.safeParse(await readJson(c));
@@ -181,7 +172,7 @@ export function folderRoutes(deps: FolderRouteDeps) {
   });
 
   routes.post("/folder-sessions/:sessionId/approve", async (c) => {
-    if (await fromCli(c.get("sessionId"))) {
+    if (await fromCli(db, c.get("sessionId"))) {
       return c.json({ error: "Datasets are approved in the browser, not by the command." }, 403);
     }
     const parsed = approveSessionBodySchema.safeParse(await readJson(c));
@@ -235,7 +226,7 @@ export function folderRoutes(deps: FolderRouteDeps) {
   });
 
   routes.get("/folder-sessions/:sessionId/commands", async (c) => {
-    if (!(await fromCli(c.get("sessionId")))) {
+    if (!(await fromCli(db, c.get("sessionId")))) {
       return c.json({ error: "Only the crosswalk command listens for commands." }, 403);
     }
     const found = await liveSession(c.get("userId"), c.req.param("sessionId"));
@@ -256,7 +247,7 @@ export function folderRoutes(deps: FolderRouteDeps) {
   });
 
   routes.post("/folder-sessions/:sessionId/reports", async (c) => {
-    if (!(await fromCli(c.get("sessionId")))) {
+    if (!(await fromCli(db, c.get("sessionId")))) {
       return c.json({ error: "Only the crosswalk command reports on runs." }, 403);
     }
     const parsed = reportBodySchema.safeParse(await readJson(c));

@@ -7,6 +7,7 @@ import { KeySealer, KeyStore } from "../src/ai/keys";
 import { type ChatDataset, EditRefused, PlanEditor } from "../src/ai/plan-editor";
 import { openDatabase } from "../src/db/client";
 import { user } from "../src/db/schema";
+import { sse } from "./anthropic";
 
 const SECRET = randomBytes(32).toString("base64url");
 
@@ -201,6 +202,17 @@ describe("PlanEditor", () => {
     );
   });
 
+  it("checks a row rule's formula as a row rule, and a new column's as an output column", () => {
+    const uses: string[] = [];
+    const edit = new PlanEditor(emptyPlan(), DATASETS, (_expression, _plan, use) => {
+      uses.push(use);
+      return [];
+    });
+    edit.addRowRule({ formula: "1 = 1", column: null, listedIn: null, negate: false });
+    edit.addOutputColumn({ name: "one", from: null, formula: "1" });
+    expect(uses).toEqual(["row rule", "output column"]);
+  });
+
   it("withdraws its own proposals", () => {
     const edit = editor();
     edit.addRowRule({ formula: '[gvkey] <> ""', column: null, listedIn: null, negate: false });
@@ -220,68 +232,6 @@ describe("PlanEditor", () => {
     });
   });
 });
-
-/** A server-sent event stream of one Messages API response, in the documented event order. */
-function sse(content: object[], stopReason: string): Response {
-  const events: [string, object][] = [
-    [
-      "message_start",
-      {
-        type: "message_start",
-        message: {
-          id: `msg_${Math.random()}`,
-          type: "message",
-          role: "assistant",
-          model: CHAT_MODEL,
-          content: [],
-          stop_reason: null,
-          stop_sequence: null,
-          usage: { input_tokens: 10, output_tokens: 0 },
-        },
-      },
-    ],
-  ];
-  content.forEach((block, index) => {
-    const typed = block as { type: string; text?: string; input?: object };
-    if (typed.type === "text") {
-      events.push([
-        "content_block_start",
-        { type: "content_block_start", index, content_block: { type: "text", text: "" } },
-      ]);
-      events.push([
-        "content_block_delta",
-        { type: "content_block_delta", index, delta: { type: "text_delta", text: typed.text } },
-      ]);
-    } else {
-      events.push([
-        "content_block_start",
-        { type: "content_block_start", index, content_block: { ...block, input: {} } },
-      ]);
-      events.push([
-        "content_block_delta",
-        {
-          type: "content_block_delta",
-          index,
-          delta: { type: "input_json_delta", partial_json: JSON.stringify(typed.input) },
-        },
-      ]);
-    }
-    events.push(["content_block_stop", { type: "content_block_stop", index }]);
-  });
-  events.push([
-    "message_delta",
-    {
-      type: "message_delta",
-      delta: { stop_reason: stopReason, stop_sequence: null },
-      usage: { output_tokens: 5 },
-    },
-  ]);
-  events.push(["message_stop", { type: "message_stop" }]);
-  const body = events
-    .map(([name, data]) => `event: ${name}\ndata: ${JSON.stringify(data)}\n\n`)
-    .join("");
-  return new Response(body, { status: 200, headers: { "content-type": "text/event-stream" } });
-}
 
 describe("runChat", () => {
   it("runs the model's tool calls on a copy of the plan and streams the reply", async () => {

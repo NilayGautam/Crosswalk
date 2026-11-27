@@ -17,6 +17,11 @@ export interface Config {
   /** Seals the AI keys users add. Kept out of the database on purpose. */
   aiKeySecret: string;
   google: { clientId: string; clientSecret: string } | null;
+  /**
+   * Where the Anthropic API is, when not at its usual address. Only the
+   * end-to-end tests set it, to point the server at a stand-in.
+   */
+  anthropicBaseUrl: string | null;
   /** The built web app to serve, or null when the web dev server runs separately. */
   webDist: string | null;
 }
@@ -53,6 +58,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     secret: loadOrCreateSecret(dataDir),
     aiKeySecret: loadOrCreateSecret(dataDir, "ai-key-secret"),
     google: clientId && clientSecret ? { clientId, clientSecret } : null,
+    anthropicBaseUrl: env.CROSSWALK_ANTHROPIC_BASE_URL?.trim() || null,
     webDist: webDist !== null && existsSync(webDist) ? webDist : null,
   };
 }

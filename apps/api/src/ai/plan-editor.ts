@@ -20,10 +20,15 @@ export interface ChatDataset {
   columns: { name: string; type: string; shape: string; nullRate: number; uniqueRate: number }[];
 }
 
+/**
+ * The problems of a formula the chat wants to add, in plain words. A row rule
+ * sees only dataset columns; a new output column is added last, so it sees
+ * every output column already in the plan.
+ */
 export type FormulaChecker = (
   expression: string,
   plan: Plan,
-  beforeColumnId: string | null,
+  use: "row rule" | "output column",
 ) => string[];
 
 /** Thrown for a request the editor refuses. The message goes back to the model as the tool result. */
@@ -190,7 +195,7 @@ export class PlanEditor {
         source: { kind: "column", from, viaMatch: this.viaMatch(from.datasetId) },
       };
     } else {
-      const problems = this.checkFormula(input.formula ?? "", this.plan, null);
+      const problems = this.checkFormula(input.formula ?? "", this.plan, "output column");
       if (problems.length > 0) {
         throw new EditRefused(`The formula has problems: ${problems.join(" ")}`);
       }
@@ -215,7 +220,7 @@ export class PlanEditor {
   }): string {
     let rule: RowRule;
     if (input.formula !== null) {
-      const problems = this.checkFormula(input.formula, this.plan, null);
+      const problems = this.checkFormula(input.formula, this.plan, "row rule");
       if (problems.length > 0) {
         throw new EditRefused(`The formula has problems: ${problems.join(" ")}`);
       }

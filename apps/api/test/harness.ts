@@ -1,5 +1,8 @@
+import { randomBytes } from "node:crypto";
+import Anthropic from "@anthropic-ai/sdk";
 import { CLI_CLIENT_ID, type DatasetCard } from "@crosswalk/contract";
 import type { NotRead, OpenSessionResponse } from "@crosswalk/contract/folder";
+import { KeySealer, KeyStore } from "../src/ai/keys";
 import { createApp } from "../src/app";
 import { createAuth } from "../src/auth";
 import { type Database, openDatabase } from "../src/db/client";
@@ -13,11 +16,21 @@ export interface TestServer {
   events: ProjectEvents;
   hub: FolderHub;
   db: Database;
-  /** Every run report the app handed on, in order. */
+  /** The keys of every Anthropic client the server made, in order. */
+  anthropicKeys: string[];
   close: () => Promise<void>;
 }
 
-export async function startTestServer(): Promise<TestServer> {
+/** Stands in for the network under every Anthropic client the server makes. Tests never call the real API. */
+export type AnthropicFetch = (url: string, init: RequestInit) => Promise<Response>;
+
+const noAnthropic: AnthropicFetch = async () => {
+  throw new Error("This test did not expect a call to Anthropic.");
+};
+
+export async function startTestServer(
+  options: { anthropicFetch?: AnthropicFetch } = {},
+): Promise<TestServer> {
   const database = await openDatabase();
   const settings = {
     publicUrl: ORIGIN,
@@ -28,11 +41,22 @@ export async function startTestServer(): Promise<TestServer> {
   const auth = createAuth(database.db, settings);
   const events = new ProjectEvents();
   const hub = new FolderHub(events);
+  const anthropicKeys: string[] = [];
+  const anthropicFetch = options.anthropicFetch ?? noAnthropic;
   const app = createApp({
     db: database.db,
     auth,
     events,
     hub,
+    keys: new KeyStore(database.db, new KeySealer(randomBytes(32).toString("base64url"))),
+    anthropic: (apiKey) => {
+      anthropicKeys.push(apiKey);
+      return new Anthropic({
+        apiKey,
+        maxRetries: 0,
+        fetch: (url, init) => anthropicFetch(String(url), init ?? {}),
+      });
+    },
     trustedOrigins: settings.trustedOrigins,
     googleSignIn: false,
     publicUrl: settings.publicUrl,
@@ -43,6 +67,7 @@ export async function startTestServer(): Promise<TestServer> {
     events,
     hub,
     db: database.db,
+    anthropicKeys,
     close: database.close,
   };
 }
@@ -53,14 +78,16 @@ export class Browser {
 
   constructor(private readonly server: TestServer) {}
 
+  /** The cookies this browser would send, for a request a test builds by hand. */
+  cookieHeader(): string {
+    return [...this.cookies].map(([name, value]) => `${name}=${value}`).join("; ");
+  }
+
   async fetch(path: string, init: RequestInit = {}): Promise<Response> {
     const headers = new Headers(init.headers);
     headers.set("origin", ORIGIN);
     if (this.cookies.size > 0) {
-      headers.set(
-        "cookie",
-        [...this.cookies].map(([name, value]) => `${name}=${value}`).join("; "),
-      );
+      headers.set("cookie", this.cookieHeader());
     }
     if (init.body !== undefined && !headers.has("content-type")) {
       headers.set("content-type", "application/json");

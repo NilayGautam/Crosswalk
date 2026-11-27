@@ -1,6 +1,7 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { betaZodTool } from "@anthropic-ai/sdk/helpers/beta/zod";
 import { OUTPUT_FORMATS, type Plan } from "@crosswalk/contract";
+import type { ChatDone, ChatTurn } from "@crosswalk/contract/ai";
 import { z } from "zod";
 import { type ChatDataset, EditRefused, type FormulaChecker, PlanEditor } from "./plan-editor";
 
@@ -9,11 +10,6 @@ export const CHAT_MODEL = "claude-opus-5-5";
 const MAX_TOKENS = 32_000;
 /** Consecutive failed attempts at one turn before giving up. */
 const MAX_RETRIES = 2;
-
-export interface ChatTurn {
-  role: "user" | "assistant";
-  text: string;
-}
 
 export interface ChatRequest {
   client: Anthropic;
@@ -29,13 +25,7 @@ export interface ChatRequest {
   signal?: AbortSignal;
 }
 
-export interface ChatResult {
-  plan: Plan;
-  changed: boolean;
-  reply: string;
-  /** True when the model declined to help with the request. */
-  refused: boolean;
-}
+export type ChatResult = ChatDone;
 
 /**
  * Stable on purpose: it is cached, so it must not change between requests.
