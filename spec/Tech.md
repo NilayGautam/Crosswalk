@@ -86,8 +86,13 @@ There are three parts.
 - A user adds one key per AI provider in their account settings.
   Providers supported first: Anthropic, OpenAI, and TypeSafe.
 - Keys are encrypted at rest with a key that is not stored in the database.
-- A key is never sent to a browser after it is saved.
-  The account page shows only the provider and the last four characters.
+  The sealing key lives in the server's data folder, and each sealed key is bound to its user and provider.
+- A key is never sent to a browser after it is saved, and never logged.
+  The AI keys page shows only the provider, the last four characters, and when it was added.
+- A key is trimmed and checked for its form before it is kept.
+  An Anthropic key is also checked with the cheapest call the API has, listing one model, and refused in a plain sentence if Anthropic rejects it.
+  Keys for the other providers are checked on first use.
+- Keys are managed only from a browser; the linked CLI is refused.
 - For a run, the server hands the needed key to the user's own linked CLI over its authenticated connection.
   The CLI holds it in memory for that run and never writes it to disk.
 - AI calls then go from the user's machine straight to the provider, so cell values never pass through Crosswalk's server.
@@ -129,6 +134,9 @@ It describes the output file, not a sequence of operations.
   On a narrow window it sits along the bottom and opens on request.
 - A line that would pass behind another card goes over it, so it never seems to touch a card it does not join.
 - Every drawing action has a keyboard path: on a focused column row, `A` adds it to the output and `M` opens a list of columns to match it with.
+- The chat is a panel at the left edge that folds away, or a bar above the output area on a narrow window.
+- An estimate or run is shown in the output area in place of the Plan, with its own buttons in the area's foot.
+- Each open canvas holds one server-sent event stream, which says when the datasets or the Plan, the folder's connection, or the latest run changed.
 
 ### How the Plan is stored
 
@@ -146,7 +154,7 @@ It describes the output file, not a sequence of operations.
 
 Because the canvas is only a view of the Plan, no AI is needed to read it.
 Drawing a line writes a match or an output column.
-The chat changes the Plan by calling tools such as `add_match`, `add_output_column`, `set_rows`, and `ask_user`, and its changes arrive as proposed parts.
+The chat changes the Plan by calling tools such as `add_match` and `add_output_column`, and its changes arrive as proposed parts.
 
 ## Templates
 
@@ -209,6 +217,22 @@ No AI takes part in compiling.
 
 Model names are configuration, not code.
 The planning models in the first two AI rows are paid for with the user's own Anthropic key until credits exist.
+
+### The planning chat
+
+- The chat runs on the server with the user's Anthropic key and the model `claude-opus-5-5`.
+  On a refusal, the API's server-side fallback retries the request on a model chosen for the refusal's category.
+- Each message is sent with the saved Plan, its revision, and up to 40 earlier turns.
+  A message on a revision that is no longer the saved one is refused, so the model always works on the stored Plan.
+- The model sees the datasets as names, column names, types, and profiles, and the Plan as JSON.
+  It never sees a cell value, because the server never has one.
+- It changes the Plan only through tools: `set_main_dataset`, `set_row_unit`, `set_output_file`, `add_match`, `add_output_column`, `add_row_rule`, and `withdraw` for its own proposals.
+  Every part it adds is `proposed`, it cannot change or remove a part the user confirmed, and its formulas pass the same checks as the canvas's.
+  When a request is ambiguous it asks a question in its reply instead of guessing.
+- The reply streams to the browser as server-sent events: the text as it is written, the Plan after each change, and a final result or a plain sentence about what went wrong.
+  Closing the reply, or pressing Stop, ends the model call.
+- The chat never saves.
+  The canvas merges the result into the Plan as it is now: parts with new ids are added, and the main dataset, what one row is, and the file's name and format are taken only where the user has not changed them since the message was sent.
 
 ### Model registry
 
@@ -305,6 +329,8 @@ This is the same idea as the pointer tokens in `src/lex_machina_vault`, made gen
 4. The command runs the script on synthetic data built from the profiles, to catch crashes before touching real data.
 5. The command does a dry run on the real data: it runs every deterministic step, counts the rows that still need AI, and reports the estimated time and cost for the run and for each audit option.
 6. The estimate screen shows that, the columns each AI step would send, and the audit choices.
+   In v2 it shows the rows and columns of the file, each match's matched and unmatched rows and match rate, the rows left after each row rule, and the time the estimate took, and says that no data leaves the computer, since v2 has no AI steps.
+   An estimate describes the Plan it was made from: once the Plan changes, the screen says so and only a new estimate can lead to a run.
    The user agrees.
 7. The command runs the script.
    Outputs go to a new `crosswalk_out/<run>/` folder, and inputs are opened read-only.

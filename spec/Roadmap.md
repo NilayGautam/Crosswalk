@@ -76,23 +76,23 @@ v2 has no AI matching: every match is exact or a normalized ID.
 
 ### Phase 6: Templates and the first output
 
-- [ ] The runtime library, with readers that keep identifiers as text.
-- [ ] Templates: read, clean, exact match, normalized ID match with a collision check, bring columns across, row rules, remove duplicates, write.
-- [ ] The formula language for computed columns: parser, evaluator, and tests.
-- [ ] The compiler, with a test that the same Plan always gives the same script.
-- [ ] Run from the canvas: the synthetic-data run, the dry run, and the estimate screen.
-- [ ] The output in a new folder with its script and run record, and inputs opened read-only.
-- [ ] Run status and the result shown in the output area: rows, columns, and the match rate of each match.
+- [x] The runtime library, with readers that keep identifiers as text.
+- [x] Templates: read, clean, exact match, normalized ID match with a collision check, bring columns across, row rules, remove duplicates, write.
+- [x] The formula language for computed columns: parser, evaluator, and tests.
+- [x] The compiler, with a test that the same Plan always gives the same script.
+- [x] Run from the canvas: the synthetic-data run, the dry run, and the estimate screen.
+- [x] The output in a new folder with its script and run record, and inputs opened read-only.
+- [x] Run status and the result shown in the output area: rows, columns, and the match rate of each match.
 - [ ] A clear message when no template fits, and a recorded template request.
 - [ ] **Replace-me check:** an identifier join and a filtered subset that I built by hand come out identical through Crosswalk.
 
 ### Phase 7: Keys and chat
 
-- [ ] AI keys in account settings, one per provider, encrypted at rest.
-- [ ] Chat that edits the Plan through tool calls, using the user's Anthropic key.
-- [ ] Proposed matches and output columns drawn dashed, with accept and reject.
+- [x] AI keys in account settings, one per provider, encrypted at rest.
+- [x] Chat that edits the Plan through tool calls, using the user's Anthropic key.
+- [x] Proposed matches and output columns drawn dashed, with accept and reject.
 - [ ] Match suggestions and column role tags from the small model as lines are drawn.
-- [ ] The chat writes formulas, shown to the user before they are accepted.
+- [x] The chat writes formulas, shown to the user before they are accepted.
 - [ ] The chat asks a question when a request is ambiguous instead of guessing.
 - [ ] A whole task done by typing only, with nothing drawn.
 - [ ] **v2 gate:** my professor types a request the way they would email it to me, accepts the proposed lines, and gets the right file.

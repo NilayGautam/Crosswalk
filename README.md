@@ -7,7 +7,7 @@ A command line tool reads the files on your machine and sends only column names 
 The constitution is in [`spec/`](spec/): [Mission](spec/Mission.md), [Tech](spec/Tech.md), and [Roadmap](spec/Roadmap.md).
 
 Version 1 is the walking skeleton: accounts, projects, linking the command line tool, schema cards, and a canvas with draggable cards.
-Version 2 starts with one terminal action: `crosswalk` links, scans, and stays connected, and the browser approves what is sent.
+Version 2 makes the first output file: `crosswalk` links, scans, and stays connected, the browser approves what is sent, you describe the file by drawing or by chatting, and the command writes it in your folder.
 
 ## Run it
 
@@ -95,6 +95,43 @@ In the output area, `Alt` with the up or down arrow moves the focused column, `F
 Anything an assistant proposes is dashed until you accept it.
 Run stays off, and says why, until the plan has no problems and nothing is left to accept.
 
+## Run the plan
+
+Leave `crosswalk` running in the folder, and press Run in the output area.
+
+1. Run asks the command for an estimate first, and nothing is written.
+   The output area shows how many rows and columns the file will have, how many rows each match matched and left unmatched with its match rate, how many rows are left after each row rule, and how long the estimate took.
+   Version 2 has no AI steps, so no data leaves your computer for a run.
+2. Press Write the file.
+   The output area shows the command's step as it works, and then the file's path inside the folder.
+3. Each run writes a new folder, `crosswalk_out/<date and time>/`, holding the file, the `script.py` that made it, `run.json` with the plan and the input files' hashes, and `log.txt`.
+   The input files are only read.
+
+If you change the plan after an estimate, the estimate no longer describes it: the output area says so, and you estimate again before writing.
+When something stops a run, the output area says why in a plain sentence and offers to try again.
+
+## Chat about the file
+
+The chat uses your own Anthropic key.
+
+1. Open AI keys in the top bar, press Add a key on the Anthropic row, paste the key, and save.
+   Crosswalk checks the key with Anthropic before it keeps it.
+   The key is stored sealed and is never shown again: the page shows only its last four characters, and you can replace or remove it there.
+2. On the canvas, open the chat at the left edge, or above the output area on a phone.
+3. Describe the file the way you would in an email, for example "one row per case, with the firm's name from firms.csv".
+   The reply streams in, and Stop ends it early.
+4. What the assistant proposes appears dashed on the canvas: matches, output columns, formulas, and row rules.
+   Accept or reject each one.
+
+The chat runs on the server, with the model `claude-opus-5-5`.
+When the model declines a request, the API's server-side fallback tries again on a model suited to it, and a reply that is still declined is shown as declined.
+The assistant sees dataset names, column names, and column profiles, never a cell value.
+It cannot change or remove anything you confirmed, and it takes the main dataset, what one row is, and the file's name and format only where you have not changed them while it was replying.
+The conversation is kept for each project while the browser tab is open.
+
+Keys for OpenAI and TypeSafe can be added too, for the AI steps of later versions.
+They are checked the first time Crosswalk uses them.
+
 ## Develop
 
 ```sh
@@ -119,21 +156,22 @@ After changing the database schema in `apps/api/src/db/schema.ts`, run `pnpm --f
 
 All settings are environment variables, and none are required.
 
-| Variable               | Default                  | Purpose                                                             |
-| ---------------------- | ------------------------ | ------------------------------------------------------------------- |
-| `CROSSWALK_PORT`       | `8787`                   | Port of the server.                                                 |
-| `CROSSWALK_DATA_DIR`   | `apps/api/.data`         | Where the database and the signing secret are kept.                 |
-| `CROSSWALK_PUBLIC_URL` | The server's own address | The address people open in a browser.                               |
-| `GOOGLE_CLIENT_ID`     | Not set                  | Turns on Google sign-in, with the secret below.                     |
-| `GOOGLE_CLIENT_SECRET` | Not set                  | The Google OAuth client secret.                                     |
-| `CROSSWALK_SERVER`     | `http://localhost:8787`  | The server the command line tool talks to. `--server` overrides it. |
+| Variable                       | Default                  | Purpose                                                                                                         |
+| ------------------------------ | ------------------------ | --------------------------------------------------------------------------------------------------------------- |
+| `CROSSWALK_PORT`               | `8787`                   | Port of the server.                                                                                             |
+| `CROSSWALK_DATA_DIR`           | `apps/api/.data`         | Where the database, the signing secret, and the secret that seals AI keys are kept.                             |
+| `CROSSWALK_PUBLIC_URL`         | The server's own address | The address people open in a browser.                                                                           |
+| `GOOGLE_CLIENT_ID`             | Not set                  | Turns on Google sign-in, with the secret below.                                                                 |
+| `GOOGLE_CLIENT_SECRET`         | Not set                  | The Google OAuth client secret.                                                                                 |
+| `CROSSWALK_SERVER`             | `http://localhost:8787`  | The server the command line tool talks to. `--server` overrides it.                                             |
+| `CROSSWALK_ANTHROPIC_BASE_URL` | Not set                  | For tests only: the address the server calls the Anthropic API at. The end-to-end tests point it at a stand-in. |
 
 For Google sign-in, create an OAuth client in Google Cloud with the redirect address `<public URL>/api/auth/callback/google`.
 
 ## Layout
 
 ```
-apps/api/           Hono server: accounts, projects, datasets, plans, folder sessions, runs, live events
+apps/api/           Hono server: accounts, projects, datasets, plans, folder sessions, runs, AI keys, the chat, live events
 apps/web/           Next.js web app: the canvas and every other screen
 packages/contract/  Types, card geometry, the Plan, and the formula parser, shared by the server and the web app
 cli/                The crosswalk command, in Python
