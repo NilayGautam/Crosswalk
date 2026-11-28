@@ -155,6 +155,8 @@ Growing it in place warns that later steps and outputs built on that card will n
 Each choice shows a small picture of the rows before and after, and counts the command measured on the user's machine: the card's rows now, the rows it would have, the rows with more than one partner, and the rows with none.
 Only counts are measured and sent, never a key or a cell.
 Crosswalk offers no recommendation for the pairing, because a guess here would too often be wrong.
+Counting partners leaves a row with no partner blank, never 0.
+A row missing from the other card is not the same as a row with nothing to count, and Crosswalk never turns one into the other.
 
 Classify is shown in the toolbar but switched off until AI steps arrive in v3, and says so.
 Once on, it goes through every rule for AI steps below: the columns it would send are shown, the user agrees, confidential columns are refused, the cost is estimated, and its accuracy is audited.
@@ -228,6 +230,8 @@ Using a name match, in Bring over or as a Link's kind, opens a settings panel th
 Each option shows counts the command measured on the user's machine, so the user can compare them before choosing: the pairs found, the rows with several partners, and the rows with none.
 In v2 the name match is rules only: rows are paired by the names cleaned as asked and the identifiers combined as chosen.
 Later, an AI matcher chooses among close candidates for the names left over, and uses the same identifiers.
+Later still, a name match can also take a list of reviewed pairs the user already trusts, such as an alias table, brought as a card.
+The listed pairs are taken first, a pair the list says is wrong is never made, and only the names the list does not settle go on to the rules and the AI.
 Clicking the line of a name match opens the same settings, to change them.
 
 ### Matches backed by evidence
@@ -300,6 +304,16 @@ The user chooses the audit each time, on the estimate screen, with its cost show
 - The result is called accuracy, and the report always says which audit produced it.
 - Audit results are never fed back into the run that was audited.
 
+### See examples
+
+A match that is not exact, and any step an AI decides, is a judgment, so the user should be able to look at some of them.
+After such a step has run, a "See examples" control asks how many examples to show, and which kind: matches, rows left unmatched, or both.
+It shows that many, drawn at random with a fixed seed, each with the row, what it was paired with, and why: the cleaning or identifier that made the pair, or the AI's answer and the candidates it chose from.
+Asking again draws new ones, and the same seed draws the same ones.
+Examples are shown on the user's machine, opened by the command from the run's folder, and never pass through the website.
+Seeing examples is for looking, not approving.
+Nothing the user sees changes the output, and there is still no review queue; an accuracy audit is what scores the step.
+
 ### Confidential data
 
 The files never leave the user's machine.
@@ -349,6 +363,9 @@ A non-technical user is never asked and never told, and gets the default.
   AI chooses from candidates it is shown and never invents an identifier.
 - **Measure, do not approve.**
   No human approval queues.
+  The user can always see examples of a judgment, but looking never changes the output.
+- **Missing is never zero.**
+  A value that was not found stays blank, so a row outside another file's coverage never reads as a count of 0.
 - **Raw inputs are never overwritten.**
   Every output goes to a new file in a new folder.
 - **No surprise spending.**

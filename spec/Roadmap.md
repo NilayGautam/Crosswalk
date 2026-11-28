@@ -190,6 +190,7 @@ The toolbar, one item per tool:
 - [x] Keeping every partner in Bring over asks each time whether to make a new card with one row per pair or grow the card in place, each with measured counts (rows now, rows after, rows with more than one partner, rows with none) and a small before-and-after picture, and growing in place warns that later steps and outputs will count one row per pair.
 - [x] Match measuring: the folder's command counts, for each pairing option, the pairs found and the rows with several partners or none, with no AI, and sends back counts only, never a key or a cell.
 - [x] Clicking the line of a name match opens the same settings, to change them.
+- [x] Counting partners in Bring over leaves a row with no partner blank, never 0, so a row missing from the other card never reads as a count of 0.
 - [x] Confidential (C): mark a column or a whole card.
 - [x] Output (O): click columns, or the wider strip above a card's column headers to pick them all, to put them in a file.
 - [x] Every tool also works from the keyboard, on a focused column row.
@@ -251,7 +252,17 @@ Design and checks:
 - [ ] The auditor: seeded sampling across AI matches, exact matches, and unmatched rows.
 - [ ] Audit choices on the estimate screen with their cost: deep, wide, custom, by hand, none.
 - [ ] Accuracy shown in the output pane and saved in the run record.
+- [ ] See examples: after a step that made a judgment, the user asks for a number of examples of matches, unmatched rows, or both, drawn seeded and shown on their machine with the reason for each, never changing the output.
+- [ ] Reviewed pairs: a name match can take a card of pairs the user already trusts (this name is that one, or this name is never that one), applied before any rule or AI.
 - [ ] **Replace-me check:** I run a name match on files of my own, read the accuracy, and then check it with a by-hand audit of the same run.
+
+### Phase 8b: Company families
+
+- [ ] Group names within one card: a name match of a card against itself puts names that are the same entity into one group, with a group label column, never merging two rows' raw values.
+- [ ] Subsidiary to parent: find the parent of a name from evidence in the user's own files, such as co-parties on the same row, shared family words, and a card of parent candidates, with the AI choosing only among those candidates.
+- [ ] Each rule that proposes a parent is audited on its own, and a rule whose audited accuracy is too low is withheld, with the reason recorded in the run record.
+- [ ] Evaluation across runs: a frozen holdout scored by every later run, a comparison of two runs, and ablations that switch one part off.
+- [ ] **Replace-me check:** a company-group crosswalk I built by hand comes out within its audited accuracy.
 
 ## v4: the rest of the job
 
@@ -263,6 +274,8 @@ Design and checks:
       Moved in part to Canvas tools: Count and Sample; counts by category spread across columns and top N stay here.
 - [ ] "What one row is" in the output area drives these.
       Replaced by Canvas tools: each tool states what it does to rows, and an output card says what one row is.
+- [ ] Change from the prior period: a value from the previous year (or other period) of the same group, as a Formula function or a Bring over that pairs on year minus one, blank where the previous period is missing.
+- [ ] Coverage kept apart from counts: a "found in" column beside anything brought from a file that covers only some rows, so a summary can tell "not covered" from "none".
 - [ ] **Replace-me check:** a firm-year panel I built by hand comes out identical.
 
 ### Phase 10: Analysis
@@ -271,6 +284,7 @@ Design and checks:
 - [ ] Regressions with pyfixest and statsmodels, with a results table.
 - [ ] Windows before and after a date.
 - [ ] Charts with matplotlib.
+- [ ] Enriched copies: write each input file again in its own layout, every original column and sheet kept, with the new columns added, beside the new output files.
 - [x] Export to `.dta` so work can continue in Stata.
       Built in v2: the output file can be written as `.dta`, with the renamed columns listed in the run record.
 - [ ] **Replace-me check, and the goal:** my professor completes a real request end to end without contacting me.
@@ -308,6 +322,8 @@ Design and checks:
 - A public library of plans for common datasets.
   It would be an opt-in publish, since plans are otherwise kept only on the user's machine.
 - Re-running a plan when a source file changes.
+- Outside research, such as looking up a company's subsidiaries in public filings.
+  Not planned, since it breaks "no scraping or crawling" and few users need it; see open decision 18.
 
 ## Open decisions
 
@@ -364,3 +380,14 @@ Each one is written into the spec as if decided, and should be confirmed or chan
     Confirmed by you.
     `A` used to add a focused column to the output and `M` to match it, and `A` is now Stack.
     With a column row focused, Enter applies the active tool, so `A` and `M` no longer act on a row.
+18. **No outside research.**
+    Under discussion with you.
+    Crosswalk only uses files the user brings, and no step fetches from the web.
+    Lists found elsewhere, such as subsidiaries from SEC filings, come in as a card like any other file.
+19. **No human in the loop, but examples to see.**
+    Decided by you.
+    There is still no review queue or approval column, and no cell is edited by hand.
+    The user can always ask to see a chosen number of examples of a judgment, which never changes the output.
+20. **Missing is never zero.**
+    Decided by you.
+    Counting partners leaves a row with no partner blank, so a row outside another file's coverage is never counted as 0.

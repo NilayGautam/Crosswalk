@@ -174,6 +174,7 @@ Each tool on the toolbar writes one kind of Plan part, and each kind of step is 
   Each way of combining shows measured counts of pairs found, rows with several partners, and rows with none.
 - When a Bring over keeps every partner, its dialog asks whether to make a new card or grow the card in place, with measured counts and a small before-and-after picture for each, and a warning on growing in place that later steps and outputs will count one row per pair.
   Clicking a name match's line opens the same settings.
+- A Bring over that counts partners writes a blank, never 0, for a row with no partner.
 - **Classify** is in the toolbar but switched off, saying it comes with AI steps in v3.
 - The **toolbar** switches the cursor between tools, each with a one-letter shortcut and a cursor that shows it.
   Move is the default, and Escape returns to it.
@@ -569,6 +570,21 @@ The user chooses on the estimate screen, where each option shows its sample size
   The auditor never changes the output it audited, and its sample is never used to tune a prompt or a template.
 - **By hand.**
   The verdict sheet is a file in the output folder that the user fills in, and the score appears once it is complete.
+
+### Examples to see
+
+- After a run, every step that made a judgment (a name match that is not exact, an AI match, a Classify) offers "See examples" on its card.
+- The browser asks how many and which kind (matches, rows left unmatched, or both), and sends only that request to the command.
+- The command draws the examples on the user's machine, seeded, from the run's decision columns: the row, its partner or label, and the reason (the cleaning or identifier that paired it, or the AI's answer with its candidates).
+- It writes them as a file in the run's folder and opens it on the user's machine; no example passes through the server.
+- The seed and count are added to the run record, and drawing examples never changes an output.
+
+### Evaluation across runs (later)
+
+- A frozen holdout: a seeded sample of rows saved once with the user's verdicts, kept in the canvas folder, and scored again by every later run of the same plan, so accuracy can be compared over time.
+- Comparing two runs: which rows changed answer between them, and the accuracy of each on the same holdout.
+- Ablations: running a plan with one part switched off, such as the reviewed pairs list, to measure what that part adds.
+- A holdout's verdicts are never used to tune a prompt, a cleaning, or a threshold, as with the auditor.
 
 ## Script languages
 
