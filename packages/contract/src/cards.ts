@@ -47,6 +47,25 @@ export interface CardColumn {
   formula: boolean;
   /** Its values never leave the user's machine. */
   confidential: boolean;
+  /**
+   * The name a Stack pairs it by, when that is not its name: the name it would
+   * have if no column had been restored, or null for a restored column, which
+   * a Stack keeps apart from the columns it pairs.
+   */
+  pairsAs?: string | null;
+}
+
+function pairName(column: CardColumn): string | null {
+  return column.pairsAs === undefined ? column.name : column.pairsAs;
+}
+
+function keptApart(state: CardState, columnId: string): CardState {
+  return {
+    ...state,
+    columns: state.columns.map((column) =>
+      column.id === columnId ? { ...column, pairsAs: null } : column,
+    ),
+  };
 }
 
 /** A card as it stands at one point of its steps. */
@@ -383,30 +402,22 @@ export class PlanReader {
         break;
       }
       case "stack": {
-        const names: string[] = [];
-        const confidential = new Map<string, boolean>();
-        for (const state of sources) {
-          for (const column of carried(state)) {
-            if (!names.includes(column.name)) {
-              names.push(column.name);
-            }
-            confidential.set(
-              column.name,
-              (confidential.get(column.name) ?? false) || column.confidential,
-            );
-          }
-        }
+        const paired = stackColumns(sources.map(carried));
+        const names = paired.map((column) => column.name);
         columns = [
-          ...names.map(
-            (name): CardColumn => ({
-              id: `${card.id}:name:${name}`,
-              name,
+          ...paired.map(
+            (column): CardColumn => ({
+              id: column.restored
+                ? `${card.id}:restored:${column.key}`
+                : `${card.id}:name:${column.key}`,
+              name: column.name,
               madeBy: null,
               replacedBy: null,
               replaces: null,
               wears: null,
               formula: false,
-              confidential: confidential.get(name) ?? false,
+              confidential: column.confidential,
+              pairsAs: column.restored ? null : undefined,
             }),
           ),
           {
@@ -464,7 +475,11 @@ export class PlanReader {
           return {
             columns: before.columns.map((column) =>
               column.id === target.id
-                ? { ...column, name: step.ops.rename ?? column.name }
+                ? {
+                    ...column,
+                    name: step.ops.rename ?? column.name,
+                    pairsAs: column.pairsAs === null ? null : undefined,
+                  }
                 : column,
             ),
             redirects: before.redirects,
@@ -485,8 +500,11 @@ export class PlanReader {
           wears: target.wears,
           formula: false,
           confidential: target.confidential || markedId(step.id),
+          pairsAs:
+            step.ops.rename !== null ? undefined : keepOld ? pairName(target) : target.pairsAs,
         };
-        return insertAfter(before, target.id, [made], keepOld ? [] : [[target.id, step.id]]);
+        const after = insertAfter(before, target.id, [made], keepOld ? [] : [[target.id, step.id]]);
+        return keepOld ? keptApart(after, target.id) : after;
       }
       case "formula": {
         const live = liveColumns(before);
@@ -654,13 +672,20 @@ export class PlanReader {
         current = { columns: [...current.columns, made], redirects: current.redirects };
       } else if (restored.includes(clash.id)) {
         const names = liveColumns(current).map((item) => item.name);
-        current = {
-          columns: [
-            ...current.columns,
-            { ...made, name: freeName(names, `${column.name} (brought over)`) },
-          ],
-          redirects: current.redirects,
-        };
+        current = keptApart(
+          {
+            columns: [
+              ...current.columns,
+              {
+                ...made,
+                name: freeName(names, `${column.name} (brought over)`),
+                pairsAs: pairName(clash),
+              },
+            ],
+            redirects: current.redirects,
+          },
+          clash.id,
+        );
       } else {
         current = insertAfter(
           current,
@@ -717,6 +742,43 @@ export class PlanReader {
     }
     return [...this.found];
   }
+}
+
+/**
+ * The columns of a Stack: one for each name its sources' columns pair by, then
+ * one for each name of a restored column, which pair only with each other.
+ */
+function stackColumns(
+  sources: CardColumn[][],
+): { key: string; name: string; restored: boolean; confidential: boolean }[] {
+  const found = new Map<string, { key: string; restored: boolean; confidential: boolean }>();
+  for (const columns of sources) {
+    for (const column of columns) {
+      const pair = pairName(column);
+      const restored = pair === null;
+      const key = pair ?? column.name;
+      const id = `${restored}:${key}`;
+      const known = found.get(id);
+      found.set(id, {
+        key,
+        restored,
+        confidential: (known?.confidential ?? false) || column.confidential,
+      });
+    }
+  }
+  const all = [...found.values()];
+  const paired = all.filter((column) => !column.restored);
+  const taken = paired.map((column) => column.key);
+  return [
+    ...paired.map((column) => ({ ...column, name: column.key })),
+    ...all
+      .filter((column) => column.restored)
+      .map((column) => {
+        const name = freeName(taken, `${column.key} (restored)`);
+        taken.push(name);
+        return { ...column, name };
+      }),
+  ];
 }
 
 function insertAfter(

@@ -35,7 +35,7 @@ A step sees a card's columns as they stand after the steps before it.
 
 - A dataset's column has its name in the file as its id.
 - A column a step makes has the step's id: a Clean's or a Formula's new column is the step's id, a Bring over's brought columns are `<step id>:0`, `<step id>:1`, and so on in the order brought, and its count of partners is `<step id>:count`.
-- A derived card keeps the ids of the columns it carries from its source, except Stack, whose columns are `<card id>:name:<column name>` for each name, in the order the names first appear, and `<card id>:source`.
+- A derived card keeps the ids of the columns it carries from its source, except Stack, whose columns are `<card id>:name:<name>` for each name its sources' columns pair by, then `<card id>:restored:<name>` for each name of a restored column, each in the order the names first appear, and `<card id>:source`.
 - A column a derived card makes has the card's id with a suffix: Spread over years makes `<card id>:year` and `<card id>:open`, a Bring over that makes a card numbers its brought columns as a step does, and a Count's summaries have their own ids.
 - Names on a card are compared trimmed and ignoring case, and two columns of one card with the same name are a problem, except for one going away beside its new column.
 - A derived card carries only its source's columns that are not going away, and none of the source's redirects, so a step on the derived card names a changed column by its new id.
@@ -207,6 +207,8 @@ These change what one row is, so each makes a new card.
   A row whose end is before its start, or whose start date is blank, gives no rows and is counted in the run record.
 - **Stack** puts the rows of two or more cards one after another, in the order the cards are listed.
   Columns are paired by name, exactly, in the order the names first appear; a column missing from one card is blank on its rows, and the run's log lists each such column.
+  A column pairs by the name it would have if no column had been restored, so restoring a column on one card never changes a Stack column's values or moves a part on it.
+  The restored column itself pairs only with restored columns of the same name, after the other columns, named `<name> (restored)` and blank on the rows of cards without it.
   A `source card` column holding the name of the card each row came from is added.
 
 ## Confidential

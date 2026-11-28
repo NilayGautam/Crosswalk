@@ -29,12 +29,15 @@ class State:
     The frame holds the columns that are not going away, in the card's order,
     each named by its column id, every cell text or blank. `names` gives each
     column's name, and `redirects` where each column that went away now
-    points, as `resolveColumn` in cards.ts follows them.
+    points, as `resolveColumn` in cards.ts follows them. `pairs` gives the
+    name a Stack pairs a column by when that is not its name, as `pairsAs`
+    in cards.ts does: None for a restored column, which a Stack keeps apart.
     """
 
     frame: pl.DataFrame
     names: dict[str, str]
     redirects: dict[str, str] = field(default_factory=dict)
+    pairs: dict[str, str | None] = field(default_factory=dict)
 
     @property
     def ids(self) -> list[str]:
@@ -58,20 +61,31 @@ class State:
             current = following
         return current if current in self.frame.columns else None
 
+    def pair(self, column_id: str) -> str | None:
+        """The name a Stack pairs the column by, or None when a Stack keeps it apart."""
+        return self.pairs[column_id] if column_id in self.pairs else self.names[column_id]
+
     def values(self, column_id: str) -> list[str | None]:
         return self.frame.get_column(column_id).to_list()
 
     def details(self) -> dict[str, Any]:
         """What a cached step keeps beside the rows, to make the same State again."""
-        return {"names": self.names, "redirects": self.redirects}
+        return {"names": self.names, "redirects": self.redirects, "pairs": self.pairs}
 
     @staticmethod
     def from_details(frame: pl.DataFrame, details: dict[str, Any]) -> State:
-        return State(frame, dict(details["names"]), dict(details["redirects"]))
+        return State(
+            frame, dict(details["names"]), dict(details["redirects"]), dict(details["pairs"])
+        )
 
     def carried(self) -> State:
         """The card's columns as a derived card starts with them: only those not going away."""
-        return State(self.frame, {column: self.names[column] for column in self.ids}, {})
+        return State(
+            self.frame,
+            {column: self.names[column] for column in self.ids},
+            {},
+            {column: self.pairs[column] for column in self.ids if column in self.pairs},
+        )
 
 
 def text_frame(columns: dict[str, list[str | None]], height: int) -> pl.DataFrame:

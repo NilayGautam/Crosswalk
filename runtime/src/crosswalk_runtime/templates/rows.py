@@ -38,14 +38,14 @@ def add_formula(
     """
     values = [to_text(value) or None for value in evaluate(state, formula, card_name, label)]
     frame = state.frame.with_columns(pl.Series(made, values, pl.String))
-    return State(frame, {**state.names, made: name}, state.redirects)
+    return State(frame, {**state.names, made: name}, state.redirects, state.pairs)
 
 
 def keep_where(state: State, formula: Formula, card_name: str, label: str) -> State:
     """The rows where the formula is true. False and blank both drop the row."""
     values = evaluate(state, formula, card_name, label)
     keep = pl.Series([value is True for value in values], dtype=pl.Boolean)
-    return State(state.frame.filter(keep), state.names, state.redirects)
+    return State(state.frame.filter(keep), state.names, state.redirects, state.pairs)
 
 
 def keep_in_card(state: State, column: str, listed: Sequence[str | None], *, negate: bool) -> State:
@@ -58,14 +58,17 @@ def keep_in_card(state: State, column: str, listed: Sequence[str | None], *, neg
     if negate:
         keep = [not found for found in keep]
     return State(
-        state.frame.filter(pl.Series(keep, dtype=pl.Boolean)), state.names, state.redirects
+        state.frame.filter(pl.Series(keep, dtype=pl.Boolean)),
+        state.names,
+        state.redirects,
+        state.pairs,
     )
 
 
 def dedupe(state: State, columns: Sequence[str]) -> State:
     """The first row for each value of the columns taken together. Two blanks are the same."""
     frame = state.frame.unique(subset=list(columns), keep="first", maintain_order=True)
-    return State(frame, state.names, state.redirects)
+    return State(frame, state.names, state.redirects, state.pairs)
 
 
 def sample_size(size: dict, rows: int) -> int:
@@ -81,4 +84,4 @@ def sample(state: State, size: dict, seed: int) -> State:
     count = sample_size(size, state.height)
     chosen = sorted(random.Random(seed).sample(range(state.height), count))
     frame = state.frame[chosen] if chosen else state.frame.clear()
-    return State(frame, state.names, state.redirects)
+    return State(frame, state.names, state.redirects, state.pairs)

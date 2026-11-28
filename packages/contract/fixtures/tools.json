@@ -3353,6 +3353,140 @@
       ]
     },
     {
+      "name": "stack keeps pairing a cleaned column after its old column is restored, and keeps the old one apart",
+      "datasets": [
+        {
+          "id": "cases",
+          "name": "cases.csv",
+          "columns": ["case_id", "gvkey"],
+          "rows": [["C1", " 7"], ["C2", "8 "]]
+        },
+        {
+          "id": "firms",
+          "name": "firms.csv",
+          "columns": ["gvkey", "name"],
+          "rows": [["9", "Acme"]]
+        }
+      ],
+      "plan": {
+        "version": 2,
+        "cards": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "cases",
+            "name": null,
+            "origin": {
+              "kind": "dataset",
+              "datasetId": "cases"
+            },
+            "steps": [
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "s1",
+                "tool": "clean",
+                "column": "gvkey",
+                "ops": {
+                  "trim": true,
+                  "case": null,
+                  "padZerosTo": null,
+                  "stripPunctuation": false,
+                  "stripLegalSuffixes": false,
+                  "standardizeNames": false,
+                  "parseDate": null,
+                  "takeYear": false,
+                  "rename": null
+                },
+                "restored": ["gvkey"]
+              }
+            ]
+          },
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "both",
+            "name": "both",
+            "origin": {
+              "kind": "stack",
+              "from": [
+                {
+                  "cardId": "cases",
+                  "afterStep": "s1"
+                },
+                {
+                  "cardId": "firms",
+                  "afterStep": null
+                }
+              ]
+            },
+            "steps": []
+          }
+        ],
+        "links": [],
+        "outputs": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "f",
+            "fileName": "f",
+            "format": "csv",
+            "cardId": "both",
+            "columns": [
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "f-0",
+                "columnId": "both:name:case_id",
+                "name": null
+              },
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "f-1",
+                "columnId": "both:name:gvkey",
+                "name": null
+              },
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "f-2",
+                "columnId": "both:restored:gvkey",
+                "name": null
+              },
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "f-3",
+                "columnId": "both:name:name",
+                "name": null
+              },
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "f-4",
+                "columnId": "both:source",
+                "name": null
+              }
+            ],
+            "order": []
+          }
+        ],
+        "marks": []
+      },
+      "outputs": [
+        {
+          "fileName": "f",
+          "columns": ["case_id", "gvkey", "gvkey (restored)", "name", "source card"],
+          "rows": [
+            ["C1", "7", " 7", null, "cases.csv"],
+            ["C2", "8", "8 ", null, "cases.csv"],
+            [null, "9", null, "Acme", "firms.csv"]
+          ]
+        }
+      ]
+    },
+    {
       "name": "count has one row per group in first-appearance order with its summaries",
       "datasets": [
         {

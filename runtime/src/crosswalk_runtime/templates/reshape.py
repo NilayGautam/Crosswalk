@@ -53,7 +53,7 @@ def split(
                 out[item].append(
                     split_cells[item][slot] if item in split_cells else cells[item][row]
                 )
-    return State(text_frame(out, len(out[column])), dict(state.names), {})
+    return State(text_frame(out, len(out[column])), dict(state.names), {}, dict(state.pairs))
 
 
 def _summary(kind: str, cells: list[str | None]) -> str | None:
@@ -101,7 +101,8 @@ def count(
             out[str(summary["id"])].append(_summary(str(summary["kind"]), picked))
     names = {item: state.names[item] for item in groups}
     names.update({str(summary["id"]): str(summary["name"]) for summary in summaries})
-    return State(text_frame(out, len(order)), names, {})
+    pairs = {item: state.pairs[item] for item in groups if item in state.pairs}
+    return State(text_frame(out, len(order)), names, {}, pairs)
 
 
 def spread(
@@ -149,32 +150,57 @@ def spread(
         year_id: year_name,
         open_id: open_name,
     }
-    return State(text_frame(out, len(out[year_id])), names, {})
+    return State(text_frame(out, len(out[year_id])), names, {}, dict(state.pairs))
+
+
+def _stack_key(state: State, column: str) -> tuple[bool, str]:
+    pair = state.pair(column)
+    return (True, state.names[column]) if pair is None else (False, pair)
 
 
 def stack(states: Sequence[tuple[str, State]], card_id: str, log: RunLog, card_name: str) -> State:
-    """The rows of each card one after another, columns paired by name, and the source card."""
-    names: list[str] = []
+    """The rows of each card one after another, and the source card.
+
+    Columns pair by the name each would have if no column had been restored,
+    as `stackColumns` in cards.ts pairs them; restored columns pair only with
+    each other, after the rest.
+    """
+    keys: list[tuple[bool, str]] = []
     for _, state in states:
-        for name in state.live_names:
-            if name not in names:
-                names.append(name)
-    ids = [f"{card_id}:name:{name}" for name in names]
+        for item in state.ids:
+            found = _stack_key(state, item)
+            if found not in keys:
+                keys.append(found)
+    keys = [key for key in keys if not key[0]] + [key for key in keys if key[0]]
+    ids: list[str] = []
+    names: list[str] = []
+    for restored, key in keys:
+        if restored:
+            ids.append(f"{card_id}:restored:{key}")
+            names.append(free_name(names, f"{key} (restored)"))
+        else:
+            ids.append(f"{card_id}:name:{key}")
+            names.append(key)
     source_id = f"{card_id}:source"
     out: dict[str, list[str | None]] = {item: [] for item in [*ids, source_id]}
     for source, state in states:
-        by_name = {state.names[item]: item for item in state.ids}
-        missing = [name for name in names if name not in by_name]
+        by_key = {_stack_key(state, item): item for item in state.ids}
+        missing = [
+            name for key, name in zip(keys, names, strict=True) if key not in by_key and not key[0]
+        ]
         if missing:
             log.write(
                 f"{card_name}: {source} has no column {', '.join(missing)}, so it is blank there."
             )
-        for name, item in zip(names, ids, strict=True):
-            column = by_name.get(name)
+        for key, item in zip(keys, ids, strict=True):
+            column = by_key.get(key)
             out[item].extend(state.values(column) if column is not None else [None] * state.height)
         out[source_id].extend([source] * state.height)
     column_names = {
         **dict(zip(ids, names, strict=True)),
         source_id: free_name(names, "source card"),
     }
-    return State(text_frame(out, len(out[source_id])), column_names, {})
+    pairs: dict[str, str | None] = {
+        item: None for item, key in zip(ids, keys, strict=True) if key[0]
+    }
+    return State(text_frame(out, len(out[source_id])), column_names, {}, pairs)

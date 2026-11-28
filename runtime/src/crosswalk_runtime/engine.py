@@ -653,7 +653,12 @@ class Engine:
         target = self._need(state, step["column"], missing)
         ops = step["ops"]
         if only_renames(ops):
-            return State(state.frame, {**state.names, target: str(ops["rename"])}, state.redirects)
+            pairs = {key: value for key, value in state.pairs.items() if key != target}
+            if target in state.pairs and state.pairs[target] is None:
+                pairs[target] = None
+            return State(
+                state.frame, {**state.names, target: str(ops["rename"])}, state.redirects, pairs
+            )
         if ops["parseDate"] is not None and date_reader(str(ops["parseDate"])) is None:
             raise PlanError(
                 f"{label} reads dates with a pattern that must use YYYY, MM, and DD once each."
@@ -679,10 +684,25 @@ class Engine:
         names = {column: state.names[column] for column in order if column != made}
         names[made] = name
         redirects = dict(state.redirects)
+        pairs = dict(state.pairs)
+        pairs.pop(made, None)
         if not keep_old:
             redirects[target] = made
+            if target in state.pairs:
+                pairs[made] = state.pairs[target]
+        if keep_old:
+            if ops["rename"] is None:
+                pairs[made] = state.pair(target)
+            pairs[target] = None
+        if ops["rename"] is not None:
+            pairs.pop(made, None)
         frame = text_frame({column: values[column] for column in order}, state.height)
-        return State(frame, {column: names[column] for column in order}, redirects)
+        return State(
+            frame,
+            {column: names[column] for column in order},
+            redirects,
+            {column: pairs[column] for column in order if column in pairs},
+        )
 
     def file(self, file: Raw) -> pl.DataFrame:
         """An output file's table: its card's rows, its columns in order, sorted."""

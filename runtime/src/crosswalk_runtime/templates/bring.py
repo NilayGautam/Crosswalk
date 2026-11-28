@@ -70,11 +70,12 @@ def bring(
         frame = base.with_columns(
             pl.Series(f"{made_by}:count", [str(len(rows)) for rows in found], pl.String)
         )
-        return State(frame, {**near.names, f"{made_by}:count": name}, near.redirects)
+        return State(frame, {**near.names, f"{made_by}:count": name}, near.redirects, near.pairs)
 
     order = list(base.columns)
     names = dict(near.names)
     redirects = dict(near.redirects)
+    pairs = dict(near.pairs)
     values: dict[str, list[str | None]] = {
         column: base.get_column(column).to_list() for column in order
     }
@@ -95,6 +96,8 @@ def bring(
             names[made] = name
         elif clash in restored:
             order.append(made)
+            pairs[made] = pairs[clash] if clash in pairs else names[clash]
+            pairs[clash] = None
             names[made] = free_name(
                 [names[item] for item in order if item != made], f"{name} (brought over)"
             )
@@ -106,7 +109,12 @@ def bring(
             redirects[clash] = made
     height = base.height
     frame = text_frame({column: values[column] for column in order}, height)
-    return State(frame, {column: names[column] for column in order}, redirects)
+    return State(
+        frame,
+        {column: names[column] for column in order},
+        redirects,
+        {column: pairs[column] for column in order if column in pairs},
+    )
 
 
 def _listed(cells: Sequence[str | None], rows: Sequence[int]) -> str | None:
