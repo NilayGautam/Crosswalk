@@ -72,13 +72,17 @@ export const NO_RUN: RunView = { latest: null, shownId: null, closedId: null };
 
 /**
  * The view once the server answers with its latest run. An answer that left
- * before a newer run started, or that found none yet, never replaces the run
- * this window knows. A run that is going, started here or in another window,
+ * before a newer run started, or before the run it names last changed, or
+ * that found none yet, never replaces the run this window knows. A run that is going, started here or in another window,
  * is shown as it goes, unless the person went back to the plan from it.
  */
 export function withLatest(view: RunView, run: RunRecord | null): RunView {
   const known = view.latest;
-  if (run === null || (known !== null && known.id !== run.id && known.createdAt > run.createdAt)) {
+  if (
+    run === null ||
+    (known !== null && known.id !== run.id && known.createdAt > run.createdAt) ||
+    (known !== null && known.id === run.id && known.updatedAt > run.updatedAt)
+  ) {
     return view;
   }
   const opens = isGoing(run) && run.id !== view.closedId;
@@ -161,7 +165,14 @@ export function useRunFlow(
         if (kind === "run") {
           setIncompleteRun(null);
         }
-        setView({ latest: run, shownId: run.id, closedId: null });
+        setView((known) => {
+          const next = withLatest(known, run);
+          return {
+            ...next,
+            shownId: next.latest?.id === run.id ? run.id : next.shownId,
+            closedId: null,
+          };
+        });
       } catch (error) {
         setProblem(error instanceof Error ? error.message : "Something went wrong. Try again.");
       } finally {

@@ -727,6 +727,18 @@ describe("the reconnect window", () => {
     expect((await viewOf(browser, sessionId)).canvas?.name).toBe("Cases");
     expect((await other.browser.fetch(`/api/sessions/${sessionId}`)).status).toBe(404);
   });
+  it("reopens the same session for its id written in capitals", async () => {
+    server = await startTestServer();
+    const { send, command, sessionId } = await openCanvas(server);
+    const again = await openSession(send, {
+      sessionId: sessionId.toUpperCase(),
+      canvas: command.canvas,
+      datasets: command.canvas?.datasets.map(
+        ({ id, x, y, confidential, updatedAt, ...rest }) => rest,
+      ),
+    });
+    expect(again.sessionId).toBe(sessionId);
+  });
 });
 
 describe("unlinking the computer", () => {

@@ -462,6 +462,64 @@ describe("PlanEditor", () => {
     ]);
   });
 
+  it("leaves which card a file the researcher made is from to them", () => {
+    const edit = editor((plan) => {
+      plan.outputs.push({
+        id: "empty",
+        status: "confirmed",
+        createdBy: "user",
+        fileName: "blank",
+        format: "csv",
+        cardId: null,
+        columns: [],
+        order: [],
+      });
+    });
+    expect(() =>
+      edit.addOutputColumn({ outputId: "empty", cardId: "cases", columnId: "case_id", name: null }),
+    ).toThrow(/theirs to choose/);
+    expect(edit.plan.outputs[0]).toMatchObject({ cardId: null, columns: [] });
+  });
+
+  it("does not withdraw a proposed card a confirmed file is made from", () => {
+    const edit = editor((plan) => {
+      plan.cards.push({
+        id: "both",
+        status: "proposed",
+        createdBy: "ai",
+        name: "both",
+        origin: {
+          kind: "stack",
+          from: [
+            { cardId: "cases", afterStep: null },
+            { cardId: "firms", afterStep: null },
+          ],
+        },
+        steps: [],
+      });
+      plan.outputs.push({
+        id: "f",
+        status: "confirmed",
+        createdBy: "user",
+        fileName: "stacked",
+        format: "csv",
+        cardId: "both",
+        columns: [
+          {
+            id: "c",
+            status: "confirmed",
+            createdBy: "user",
+            columnId: "both:name:gvkey",
+            name: null,
+          },
+        ],
+        order: [],
+      });
+    });
+    expect(() => edit.withdraw("both")).toThrow(/That would leave the plan with problems/);
+    expect(edit.plan.cards.map((card) => card.id)).toEqual(["both"]);
+  });
+
   it("withdraws its own proposals", () => {
     const edit = editor();
     edit.addStep("cases", { tool: "sample", size: { kind: "rows", rows: 10 }, seed: 7 });

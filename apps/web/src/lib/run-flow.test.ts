@@ -86,6 +86,12 @@ describe("withLatest", () => {
     expect(withLatest(view, first)).toBe(view);
   });
 
+  it("keeps the run's later state when an answer from before it changed comes last", () => {
+    const done = { ...second, state: "estimated" as const, updatedAt: "2026-11-27T10:06:00.000Z" };
+    const view = { ...NO_RUN, latest: done, shownId: "second" };
+    expect(withLatest(view, second)).toBe(view);
+  });
+
   it("leaves a run closed while it goes on, once the person went back to the plan", () => {
     const view = closed({ ...NO_RUN, latest: second, shownId: "second" });
     expect(view.shownId).toBeNull();

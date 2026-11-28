@@ -180,6 +180,39 @@ describe("restoring keeps what was made on the new column", () => {
   });
 });
 
+describe("restoring reaches the cards that bring the column over", () => {
+  it("rewrites a formula on a card that brought the cleaned name over", () => {
+    const cleaned = addStep(emptyPlan(), "firms", {
+      tool: "clean",
+      column: "name",
+      ops: TRIM,
+      restored: [],
+    });
+    const brought = addBringOver(
+      cleaned.plan,
+      {
+        near: "cases",
+        far: "firms",
+        columns: [cleaned.id],
+        pairing: { kind: "columns", left: "gvkey", right: "gvkey", rule: defaultRule("exact") },
+        multiple: "first",
+        allRows: "in_place",
+      },
+      "cases.csv",
+      "firms.csv",
+    );
+    const plan = addStep(brought.plan, "cases", {
+      tool: "formula",
+      name: "loud",
+      expression: "upper([name])",
+    }).plan;
+    const restored = toggleRestore(plan, datasets, "firms", cleaned.id, "name");
+    expect(names(restored, "cases")).toEqual(["case_id", "gvkey", "name (cleaned)", "loud"]);
+    const formula = restored.cards.find((card) => card.id === "cases")?.steps[1];
+    expect(formula?.tool === "formula" && formula.expression).toBe("upper([name (cleaned)])");
+  });
+});
+
 describe("removing what other parts are on", () => {
   it("takes off the links and marks on a step's columns when the step is undone or rejected", () => {
     const cleaned = addStep(emptyPlan(), "cases", {

@@ -553,6 +553,11 @@ export class PlanEditor {
         `The file ${file.fileName} is made from ${this.cardName(file.cardId)}, not ${cardName}. Bring the column over onto ${this.cardName(file.cardId)} first with add_step bring_over, then add the brought column.`,
       );
     }
+    if (file.cardId === null && file.status !== "proposed") {
+      throw new EditRefused(
+        `The researcher made the file ${file.fileName} and has not put a column on it yet, so which card it is made from is theirs to choose. Propose a new file with add_output_file instead, or tell them which column to put on it first.`,
+      );
+    }
     const columnId = this.column(input.cardId, input.columnId);
     if (file.columns.some((column) => column.columnId === columnId)) {
       throw new EditRefused(`The file ${file.fileName} already has that column.`);
@@ -624,9 +629,9 @@ export class PlanEditor {
           "That part is not a proposal of yours. Only the researcher can remove it; tell them how.",
         );
       }
-      list.splice(index, 1);
-      this.edits += 1;
-      return "Withdrawn.";
+      return this.commit(() => {
+        list.splice(index, 1);
+      }, "Withdrawn.");
     }
     throw new EditRefused("There is no part with that id.");
   }

@@ -88,6 +88,7 @@ export function useLiveSession(sessionId: string | null): LiveSession {
     }
     void reload();
     let timer: ReturnType<typeof setTimeout> | null = null;
+    let stopped = false;
     const source = new EventSource(at(sessionId, "/events"));
     const bump = (...names: (keyof SessionSignals)[]) =>
       setSignals((current) => {
@@ -121,8 +122,13 @@ export function useLiveSession(sessionId: string | null): LiveSession {
       const look = async () => {
         try {
           await api.session(sessionId);
-          setAttempt((count) => count + 1);
+          if (!stopped) {
+            setAttempt((count) => count + 1);
+          }
         } catch {
+          if (stopped) {
+            return;
+          }
           setState((current) => (current.status === "gone" ? current : { status: "gone" }));
           timer = setTimeout(() => void look(), LOOK_AGAIN_MS);
         }
@@ -130,6 +136,7 @@ export function useLiveSession(sessionId: string | null): LiveSession {
       void look();
     });
     return () => {
+      stopped = true;
       source.close();
       if (timer !== null) {
         clearTimeout(timer);

@@ -207,26 +207,34 @@ function keepFormulasOn(
   if (renames.size === 0) {
     return next;
   }
-  // The card's steps from `first` on, and every card made from it after that point, see the new names;
-  // a Stack does not, since it pairs columns by the names they had before the Restore.
+  // The card's steps from `first` on, every card made from it after that point, and every
+  // card that brings columns over from a card that sees them, see the new names; a Stack
+  // does not, since it pairs columns by the names they had before the Restore.
   const reach = new Map([[cardId, first]]);
   for (let grew = true; grew; ) {
     grew = false;
     for (const other of next.cards) {
-      if (reach.has(other.id) || other.origin.kind === "stack") {
+      if (other.origin.kind === "stack") {
         continue;
       }
-      const seen = startsOf(other.origin).some((start) => {
+      const starts = startsOf(other.origin).flatMap((start) => {
         const from = reach.get(start.cardId);
         const source = next.cards.find((item) => item.id === start.cardId);
         const at =
           start.afterStep === null
             ? 0
             : (source?.steps.findIndex((step) => step.id === start.afterStep) ?? -1) + 1;
-        return from !== undefined && at >= from;
+        return from !== undefined && at >= from ? [0] : [];
       });
-      if (seen) {
-        reach.set(other.id, 0);
+      const brings = [
+        ...(other.origin.kind === "bring_over" && reach.has(other.origin.far) ? [0] : []),
+        ...other.steps.flatMap((step, index) =>
+          step.tool === "bring_over" && reach.has(step.far) ? [index] : [],
+        ),
+      ];
+      const seen = Math.min(...starts, ...brings);
+      if (seen < (reach.get(other.id) ?? Number.POSITIVE_INFINITY)) {
+        reach.set(other.id, seen);
         grew = true;
       }
     }

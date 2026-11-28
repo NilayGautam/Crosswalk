@@ -472,7 +472,7 @@ export class SessionHub {
    * out, live or not.
    */
   open(userId: string, deviceId: string, body: OpenSessionBody): LiveSession {
-    const wanted = body.sessionId;
+    const wanted = body.sessionId?.toLowerCase() ?? null;
     const id = wanted !== null && isSessionIdOf(userId, wanted) ? wanted : sessionIdFor(userId);
     const before = this.sessions.get(id);
     if (before !== undefined) {
