@@ -32,29 +32,37 @@ pnpm install-cli
 
 1. Open <http://localhost:8787> and create an account.
 2. Open a terminal in a folder that holds datasets and run `crosswalk`.
-   This is the only thing you type in a terminal, and it never asks a question there.
-3. The first time, the browser opens a page to link this computer.
+   This is the only thing you type in a terminal.
+3. The terminal lists every file it found, and every file it can read starts ticked.
+   Move with the up and down arrows (Page Up, Page Down, Home, and End jump), press Space to untick or tick a file, and press Enter to send the ticked files.
+   Pressing Enter at once sends them all.
+   A file it cannot send is listed with the reason and cannot be ticked; hidden files are listed too, at the end.
+   A file named like `~$firms.xlsx` means that workbook is open in Excel: close it there and start `crosswalk` again.
+   With `--all`, or when nobody is at the terminal to press keys (its input is not a terminal, as in a script or CI), the list is skipped and every readable file is sent.
+4. The first time, the browser opens a page to link this computer.
    Check that it shows the code the terminal printed, and link it.
-4. The browser then opens the approval page.
-   It lists every dataset with its row count and every column name, and what was not read and why.
+5. The browser then opens the approval page.
+   It lists every dataset you ticked with its row count and every column name, and what was not read and why.
+   A file you unticked is not sent at all, so it is not listed.
    Pick a project or make a new one, mark any dataset confidential, and press Send.
    Nothing is added to a project until you do.
-5. The cards appear on the canvas, and the top bar says the folder is connected.
+6. The cards appear on the canvas, and the top bar says the folder is connected.
    Drag the cards where you want them.
-6. Leave `crosswalk` running.
+7. Leave `crosswalk` running.
    Press Ctrl+C to stop it, which disconnects the folder.
 
 The folder remembers its project, so the next `crosswalk` in it goes straight to the canvas.
 When files were added or changed, the approval page opens again and marks what is new or changed.
 To unlink a computer, open Linked devices in the web app.
 
-| Command                    | What it does                                                            |
-| -------------------------- | ----------------------------------------------------------------------- |
-| `crosswalk`                | Link if needed, scan this folder, open the browser, and stay connected. |
-| `crosswalk --show`         | Print exactly what would be sent, and send nothing.                     |
-| `crosswalk --no-browser`   | Print the pages to open instead of opening them.                        |
-| `crosswalk --follow-links` | Also read files and folders that are links to somewhere in this folder. |
-| `crosswalk --server <url>` | Talk to another Crosswalk server.                                       |
+| Command                    | What it does                                                                              |
+| -------------------------- | ----------------------------------------------------------------------------------------- |
+| `crosswalk`                | Link if needed, scan this folder, choose the files, open the browser, and stay connected. |
+| `crosswalk --all`          | Send every readable file without choosing them in the terminal.                           |
+| `crosswalk --show`         | Print exactly what would be sent, after choosing the files, and send nothing.             |
+| `crosswalk --no-browser`   | Print the pages to open instead of opening them.                                          |
+| `crosswalk --follow-links` | Also read files and folders that are links to somewhere in this folder.                   |
+| `crosswalk --server <url>` | Talk to another Crosswalk server.                                                         |
 
 The tool reads CSV, TSV, XLSX, XLS, Parquet, and Stata `.dta` files.
 It never sends a cell value.
@@ -67,6 +75,8 @@ Everything it does not read is listed on the approval page with the reason:
 - a folder that could not be opened,
 - a hidden folder, or one of the tool folders `node_modules`, `__pycache__`, `site-packages`, and `crosswalk_out`,
 - a file that could not be opened,
+- a hidden file, whose name starts with a dot,
+- an Office lock file, whose name starts with `~$`, which means a workbook or document is open,
 - a file, or a single workbook sheet, whose first row looks like data rather than column names, because column names are sent: for example a name that appears again in its own column, an email address over email addresses, or a code such as `A-001` over codes of the same shape,
 - a table the server would refuse, for example one with more than 5,000 columns.
 
@@ -105,9 +115,22 @@ Leave `crosswalk` running in the folder, and press Run in the output area.
    The output area shows how many rows and columns the file will have, how many rows each match matched and left unmatched with its match rate, how many rows are left after each row rule, and how long the estimate took.
    Version 2 has no AI steps, so no data leaves your computer for a run.
 2. Press Write the file.
-   The output area shows the command's step as it works, and then the file's path inside the folder.
+   The output area shows the file's path inside the folder once it is written.
 3. Each run writes a new folder, `crosswalk_out/<date and time>/`, holding the file, the `script.py` that made it, `run.json` with the plan and the input files' hashes, and `log.txt`.
    The input files are only read.
+
+While an estimate or run works, the terminal shows one line that keeps itself up to date: the step, a bar of the steps done, the rows so far, the time so far and the time left, and how much the run has written to disk.
+The output area shows the same step and figures, updated every few seconds.
+
+Every step's result is kept in `crosswalk_out/.cache/` on your computer, keyed by the input files' SHA-256, the part of the plan the step carries out, and the version of Crosswalk.
+A later estimate or run reuses every step whose key still matches, so changing one output column does not read and join the files again, and the run after an estimate only writes the file.
+The cache never changes a result, holds only what was read from your own files, and is never sent anywhere.
+Delete `crosswalk_out/.cache/` to clear it, and delete a run's folder to remove that run.
+
+Press Ctrl+C in the terminal to stop an estimate or run.
+The output area says at once that it was stopped in the terminal, the work stops before its next step, what it wrote stays in that run's folder, and the command exits.
+Press Ctrl+C a second time to exit without waiting for the step to finish.
+Start `crosswalk` again and press Run: it picks up from the cache instead of starting over.
 
 If you change the plan after an estimate, the estimate no longer describes it: the output area says so, and you estimate again before writing.
 When something stops a run, the output area says why in a plain sentence and offers to try again.

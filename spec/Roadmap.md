@@ -53,11 +53,11 @@ v2 has no AI matching: every match is exact or a normalized ID.
 ### Phase 4: One terminal action
 
 - [x] `crosswalk` becomes one long-running command.
-- [ ] The command lists every file found and the user picks which to send with the arrow keys, with every readable file ticked so Enter sends all.
-- [ ] Office lock files and hidden files are listed with their reason, never skipped silently.
-- [ ] Runs show live progress in the terminal and on the canvas: step, rows, time so far and left, output size.
-- [ ] Every step is cached by input hash, plan part, and runtime version, so a stopped run resumes and a changed plan redoes only what changed.
-- [ ] Ctrl+C stops a run cleanly and tells the canvas.
+- [x] The command lists every file found and the user picks which to send with the arrow keys, with every readable file ticked so Enter sends all.
+- [x] Office lock files and hidden files are listed with their reason, never skipped silently.
+- [x] Runs show live progress in the terminal and on the canvas: step, rows, time so far and left, output size.
+- [x] Every step is cached by input hash, plan part, and runtime version, so a stopped run resumes and a changed plan redoes only what changed.
+- [x] Ctrl+C stops a run cleanly and tells the canvas.
 - [x] It links the computer through the browser when needed, with no separate login command.
 - [x] The approval page: pick or create the project, see every dataset with every column name, and send.
 - [ ] The header check, with a way to say which row holds the headers.

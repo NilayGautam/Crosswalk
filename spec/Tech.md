@@ -268,7 +268,9 @@ Prices are updated from the providers' published pricing, never guessed.
   - An Office lock file (`~$name.xlsx`) means the workbook is open in Excel; the list says so and suggests closing it and starting again.
   - Hidden files are listed too, at the end, so nothing is skipped without the user seeing it.
   - This is the only choice made in the terminal; everything else happens in the browser.
-  - With `--all`, or when the terminal is not interactive, the choice is skipped and every readable file is sent.
+  - With `--all`, or when the terminal is not interactive (its input or output is not a terminal), the choice is skipped and every readable file is sent.
+  - The list is drawn one row per line, each cut to the terminal's width, and scrolls when it is longer than the terminal; the reasons cut short there are printed in full once the choice is made.
+  - The keys are read from the terminal with Python's standard library and the list is drawn with Rich, so the choice needs no further library.
 - If the computer is not linked yet, the command opens the browser on a page that links it.
   The token is stored in the operating system's keychain.
 - The command then opens the browser on the folder's approval page and stays running.
@@ -276,7 +278,7 @@ Prices are updated from the providers' published pricing, never guessed.
   The canvas shows whether a folder is connected.
 - If the server stops knowing the computer's token, the command clears it and links the computer through the browser again.
   Unlinking is done from the web app's Linked devices page, which also stops a command running on that computer.
-- `--show` prints exactly what would be sent and contacts nobody, and `--no-browser` prints the pages to open instead of opening them.
+- `--show` prints exactly what would be sent and contacts nobody, after the same choice of files, and `--no-browser` prints the pages to open instead of opening them.
 
 ### The folder session
 
@@ -298,7 +300,7 @@ The approval page lists every dataset the command found, with its row count and 
 - Only the files chosen in the terminal reach the page.
   Their names and profiles are held by the server as a pending scan, and nothing is added to a project before the user presses Send.
 - The page is where the user picks or creates the project, and marks a dataset confidential.
-- Anything in the folder that was not read is listed with the reason: a file type Crosswalk does not read, a file or folder that is a link, a followed link that leads outside the folder or to a folder read already, a file or folder that could not be opened.
+- Anything in the folder that was not read is listed with the reason: a file type Crosswalk does not read, a file or folder that is a link, a followed link that leads outside the folder or to a folder read already, a file or folder that could not be opened, a hidden file, an Office lock file.
 - The command looks inside subfolders.
 - The choice is remembered for the folder, so the next start goes straight to the canvas and only new or changed files need approving.
 
@@ -370,6 +372,9 @@ This is the same idea as the pointer tokens in `src/lex_machina_vault`, made gen
    Outputs go to a new `crosswalk_out/<run>/` folder, and inputs are opened read-only.
    While it runs, the terminal shows the step, rows done, time so far and time left, and the output's size on disk; once AI steps exist it also shows the cost so far.
    The canvas shows the same step and figures.
+   Each report carries them as counts and times only: steps done and in all, steps taken from the cache, rows so far, time so far and left, and bytes written.
+   They are reported as each step begins and every two seconds between, which also keeps a long step from looking like a command that died.
+   The time left is the input still to work through, by bytes, at the pace of the steps worked out so far.
 8. The chosen audit runs, and the result is shown in the output area and saved with the output.
 
 ### Caching and resuming
@@ -377,7 +382,11 @@ This is the same idea as the pointer tokens in `src/lex_machina_vault`, made gen
 - Every step's result is cached in `crosswalk_out/.cache/`, keyed by the SHA-256 of the input files it reads, the part of the plan it carries out, and the runtime's version.
 - A later estimate or run of the same or a changed plan reuses every cached step whose key still matches, so only what changed is done again.
 - Ctrl+C stops the run in progress: the command tells the canvas the run was stopped in the terminal, leaves what was written in that run's own folder, and exits.
+  The canvas is told at once, with the error "Stopped in the terminal.", and the work stops before its next step; `run.json` and `log.txt` say the same.
   A second Ctrl+C exits at once.
+- Reports go to the session the command holds at the time, so a run that started before the command reconnected still reaches the canvas.
+- Writing the output file is the one step that is not cached, since every run writes a new folder.
+  How keys are made, and why caching never changes a result, is written down in `packages/contract/PLAN.md`.
 - Starting the command again and pressing Run resumes from the cache; deleting a run's folder removes that run, and deleting `crosswalk_out/.cache/` removes the cache.
 - The cache only ever holds data that was already on the user's machine, and it never leaves it.
 
