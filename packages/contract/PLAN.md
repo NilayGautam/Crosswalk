@@ -93,6 +93,23 @@ Every cell is written as text, so identifiers keep their leading zeros in every 
 A formula's value is written as `text()` writes it, true and false as `true` and `false`, and blank as an empty cell.
 For `.dta` only, column names are changed to names Stata accepts, and the run record lists every change.
 
+## Caching
+
+Every step of an estimate or run is cached on the user's machine, in `crosswalk_out/.cache/`, and caching never changes a result.
+The same Plan and the same input files give byte-identical output with or without the cache, and with any entries in it.
+
+- The steps are: reading each dataset, each join or check, each row rule, and making the output columns, which also removes duplicates and sorts.
+  Writing the file is never cached, since every run writes a new folder.
+- A step's key is the SHA-256 of the runtime's version, the part of the Plan the step carries out, and its inputs, as canonical JSON (keys sorted, no spaces).
+- A read's inputs are the SHA-256 of the dataset's file, and its part is the file's path, sheet, and format.
+- Every later step's inputs are the keys of the steps it starts from, and of the reads of any dataset it brings in, so a key covers everything upstream of it.
+  A join's part is the match as it is applied, with which side is near; a row rule's part is its formula in canonical form or its `in_dataset` settings, with every dataset's name, which formulas use; the columns' part is every output column, the dataset names, `removeDuplicates`, and `order`.
+- A step whose key is in the cache is not carried out again, so changing one output column does not read or join the files again, and changing a file redoes only the steps that depend on it.
+- An entry is written in a folder of its own and then renamed into place, so it is either whole or absent.
+  An entry that does not read back exactly as it was written, by the SHA-256 of its table, is removed and the step is carried out again.
+- The cache holds only what was read from the user's own files, and it is never sent anywhere.
+  Deleting `crosswalk_out/.cache/` removes it, and the next run builds it again.
+
 ## Formulas
 
 Formulas are a small spreadsheet-like language.

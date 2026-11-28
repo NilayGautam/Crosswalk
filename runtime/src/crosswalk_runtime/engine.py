@@ -4,16 +4,18 @@ from __future__ import annotations
 
 import time
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
+from typing import Any
 
 import polars as pl
 
 from crosswalk_runtime.errors import PlanError
-from crosswalk_runtime.formula import column_key, reference_problems
+from crosswalk_runtime.formula import canonical, column_key, reference_problems
 from crosswalk_runtime.plan import (
     Dataset,
     InDatasetRule,
     JoinStep,
+    OutputColumn,
     Plan,
     Ref,
     WhereRule,
@@ -25,6 +27,7 @@ from crosswalk_runtime.templates.columns import make_columns
 from crosswalk_runtime.templates.join import check, join
 from crosswalk_runtime.templates.order import remove_duplicates, sort_rows
 from crosswalk_runtime.templates.rows import keep_in_dataset, keep_where
+from crosswalk_runtime.work import Done, Result, Work
 
 type Reader = Callable[[Dataset], pl.DataFrame]
 
@@ -118,16 +121,79 @@ def _column_problems(prepared: Prepared, frames: Mapping[str, pl.DataFrame]) -> 
     return problems
 
 
-def carry_out(prepared: Prepared, read: Reader, log: RunLog) -> Outcome:
-    """Every step of the plan, from reading to sorting. Nothing is written here."""
+def _table_details(table: Table) -> dict[str, Any]:
+    """What a cached step keeps beside a table's rows, to make the same Table again."""
+    return {
+        "columns": [
+            [dataset_id, column, internal]
+            for (dataset_id, column), internal in table.columns.items()
+        ],
+        "rowNumbers": table.row_numbers,
+    }
+
+
+def _table(done: Done) -> Table:
+    details = done.details
+    columns = {
+        (dataset_id, column): internal for dataset_id, column, internal in details["columns"]
+    }
+    return Table(done.frame, columns, dict(details["rowNumbers"]))
+
+
+def _column_part(column: OutputColumn) -> dict[str, Any]:
+    if isinstance(column.source, Ref):
+        return {"name": column.name, "column": asdict(column.source)}
+    return {"name": column.name, "formula": canonical(column.source)}
+
+
+def _rule_part(rule: WhereRule | InDatasetRule) -> dict[str, Any]:
+    if isinstance(rule, WhereRule):
+        return {"where": canonical(rule.formula)}
+    return {"inDataset": asdict(rule)}
+
+
+def carry_out(prepared: Prepared, read: Reader, log: RunLog, work: Work | None = None) -> Outcome:
+    """Every step of the plan, from reading to sorting. Nothing is written here but the cache.
+
+    `work` watches the steps and keeps their results; without it every step
+    is worked out and nobody is told.
+    """
+    work = Work() if work is None else work
     plan, datasets = prepared.plan, prepared.datasets
     outcome = Outcome(pl.DataFrame(), [], [])
     clock = _Clock(outcome.timings)
     names = {dataset_id: dataset.name for dataset_id, dataset in datasets.items()}
+    dataset_ids = {dataset.name: dataset_id for dataset_id, dataset in datasets.items()}
+    sizes = {dataset_id: max(work.size(datasets[dataset_id]), 1) for dataset_id in prepared.needed}
+    joined = sum(sizes[dataset_id] for dataset_id in prepared.joined)
+    listed = [
+        rule.listed_in.dataset_id if isinstance(rule, InDatasetRule) else None for rule in plan.rows
+    ]
+    work.expect(
+        [
+            *sizes.values(),
+            *(
+                sum(sizes[dataset_id] for dataset_id in prepared.joined[: index + 2])
+                for index in range(len(prepared.steps))
+            ),
+            *(joined + (0 if other is None else sizes[other]) for other in listed),
+            joined,
+        ]
+    )
 
     frames: dict[str, pl.DataFrame] = {}
+    read_keys: dict[str, str | None] = {}
     for dataset_id in prepared.needed:
-        frames[dataset_id] = frame = read(datasets[dataset_id])
+        dataset = datasets[dataset_id]
+        done = work.read(
+            log,
+            dataset,
+            f"Reading {names[dataset_id]}",
+            sizes[dataset_id],
+            lambda d=dataset: read(d),
+        )
+        frames[dataset_id] = frame = done.frame
+        read_keys[dataset_id] = done.key
         seconds = clock.lap("read")
         log.write(
             f"Read {names[dataset_id]}: {frame.height} rows, {frame.width} columns "
@@ -138,46 +204,86 @@ def carry_out(prepared: Prepared, read: Reader, log: RunLog) -> Outcome:
         raise PlanError(*problems)
 
     table = Table.start(plan.main, frames[plan.main])
+    after = read_keys[plan.main]
     log.write(f"Started from the {table.frame.height} rows of {names[plan.main]}.")
-    for step in prepared.steps:
+    for number, step in enumerate(prepared.steps):
+        weight = sum(sizes[dataset_id] for dataset_id in prepared.joined[: number + 2])
+        part = {"main": plan.main, "step": asdict(step)}
         if step.check:
-            table, report = check(table, step)
+            label = f"{step.match.label}: checking {names[step.far.dataset_id]}"
+
+            def checked(table: Table = table, step: JoinStep = step) -> Result:
+                checked, report = check(table, step)
+                return checked.frame, {**_table_details(checked), "report": report}
+
+            done = work.step(log, label, weight, "check", part, [after], checked)
+            table, report = _table(done), done.details["report"]
             log.write(
                 f"{step.match.label} checked {names[step.near.dataset_id]} against "
                 f"{names[step.far.dataset_id]}: {report['matchedRows']} rows agree, "
                 f"{report['unmatchedRows']} dropped."
             )
         else:
-            table, report = join(table, step, frames[step.far.dataset_id], log, names)
+            label = f"{step.match.label}: joining {names[step.far.dataset_id]}"
+
+            def joined_to(table: Table = table, step: JoinStep = step) -> Result:
+                far = frames[step.far.dataset_id]
+                made, report = join(table, step, far, log, names)
+                return made.frame, {**_table_details(made), "report": report}
+
+            far_key = read_keys[step.far.dataset_id]
+            done = work.step(log, label, weight, "join", part, [after, far_key], joined_to)
+            table, report = _table(done), done.details["report"]
             log.write(
                 f"{step.match.label} joined {names[step.far.dataset_id]} to "
                 f"{names[step.near.dataset_id]}: {report['matchedRows']} of {report['nearRows']} "
                 f"rows found a partner, {report['multipleRows']} found more than one; "
                 f"{table.frame.height} rows now."
             )
+        after = done.key
         outcome.matches.append(report)
     clock.lap("join")
 
-    dataset_ids = {dataset.name: dataset_id for dataset_id, dataset in datasets.items()}
     for number, rule in enumerate(plan.rows, start=1):
-        if isinstance(rule, WhereRule):
-            table = keep_where(table, rule.formula, dataset_ids)
-        else:
-            listed = frames[rule.listed_in.dataset_id].get_column(rule.listed_in.column)
-            table = keep_in_dataset(table, rule.column, listed, negate=rule.negate)
+        other = listed[number - 1]
+
+        def kept(table: Table = table, rule: WhereRule | InDatasetRule = rule) -> Result:
+            if isinstance(rule, WhereRule):
+                made = keep_where(table, rule.formula, dataset_ids)
+            else:
+                values = frames[rule.listed_in.dataset_id].get_column(rule.listed_in.column)
+                made = keep_in_dataset(table, rule.column, values, negate=rule.negate)
+            return made.frame, _table_details(made)
+
+        part = {"rule": _rule_part(rule), "datasets": dataset_ids}
+        inputs = [after] if other is None else [after, read_keys[other]]
+        weight = joined + (0 if other is None else sizes[other])
+        done = work.step(log, f"Row rule {number}", weight, "rule", part, inputs, kept)
+        table, after = _table(done), done.key
         outcome.rows_after_rules.append(table.frame.height)
         log.write(f"Row rule {number} kept {table.frame.height} rows.")
     clock.lap("rows")
 
-    frame = make_columns(table, plan.columns, dataset_ids)
+    def made(table: Table = table) -> Result:
+        frame = make_columns(table, plan.columns, dataset_ids)
+        if plan.remove_duplicates:
+            frame = remove_duplicates(frame)
+        by_name = {column_key(name): name for name in frame.columns}
+        order = [(by_name[column_key(sort.column)], sort.descending) for sort in plan.order]
+        return sort_rows(frame, order), {}
+
+    part = {
+        "columns": [_column_part(column) for column in plan.columns],
+        "datasets": dataset_ids,
+        "removeDuplicates": plan.remove_duplicates,
+        "order": [asdict(sort) for sort in plan.order],
+    }
+    frame = work.step(
+        log, "Making the output columns", joined, "columns", part, [after], made
+    ).frame
     log.write(f"Made {frame.width} output columns.")
     if plan.remove_duplicates:
-        frame = remove_duplicates(frame)
         log.write(f"Removing duplicates left {frame.height} rows.")
-    by_name = {column_key(name): name for name in frame.columns}
-    frame = sort_rows(
-        frame, [(by_name[column_key(sort.column)], sort.descending) for sort in plan.order]
-    )
     if plan.order:
         log.write(f"Sorted by {', '.join(sort.column for sort in plan.order)}.")
     clock.lap("columns")

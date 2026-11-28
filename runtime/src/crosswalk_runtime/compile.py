@@ -4,14 +4,13 @@ from __future__ import annotations
 
 import math
 from collections.abc import Mapping, Sequence
-from importlib.metadata import version
 from typing import Any
 
 from crosswalk_runtime.engine import Prepared, prepare
 from crosswalk_runtime.errors import PlanError
 from crosswalk_runtime.plan import load_datasets, load_plan
+from crosswalk_runtime.version import VERSION
 
-VERSION = version("crosswalk-runtime")
 _INDENT = "    "
 
 

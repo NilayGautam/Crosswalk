@@ -6,6 +6,7 @@ import ast
 import datetime as dt
 import hashlib
 import json
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -175,10 +176,12 @@ def test_synthetic_check_reports_a_formula_nested_too_deeply() -> None:
     ]
 
 
-def test_estimate_counts_everything_and_writes_nothing(tmp_path: Path) -> None:
+def test_estimate_counts_everything_and_writes_nothing_but_the_cache(tmp_path: Path) -> None:
     folder = make_folder(tmp_path)
     before = sorted(path.relative_to(folder) for path in folder.rglob("*"))
     result = estimate(full_plan(), DATASETS, folder)
+    assert [path.name for path in (folder / "crosswalk_out").iterdir()] == [".cache"]
+    shutil.rmtree(folder / "crosswalk_out")
     assert {key: value for key, value in result.items() if key != "seconds"} == {
         **EXPECTED_RESULT,
         "outputPath": None,
