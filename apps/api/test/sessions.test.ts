@@ -13,7 +13,9 @@ import {
   openCanvas,
   openSession,
   placed,
+  planWithFile,
   savedCanvas,
+  savedCanvasV1,
   startTestServer,
   type TestServer,
 } from "./harness";
@@ -281,8 +283,7 @@ describe("the plan", () => {
   it("is confirmed only once the command has saved it, with the revision it answered", async () => {
     server = await startTestServer();
     const { browser, command, sessionId, ids } = await openCanvas(server);
-    const plan = emptyPlan();
-    plan.output.mainDatasetId = ids["cases.csv"] ?? null;
+    const plan = planWithFile("cases", { id: ids["cases.csv"] ?? "", column: "case_id" });
     command.hold = true;
     const saving = browser.json(`/api/sessions/${sessionId}/plan`, "PUT", { plan, revision: 0 });
     await command.until(() => command.held.length === 1);
@@ -307,8 +308,7 @@ describe("the plan", () => {
   it("refuses a save on an older revision with the current plan, before or at the command", async () => {
     server = await startTestServer();
     const { browser, command, sessionId } = await openCanvas(server);
-    const first = emptyPlan();
-    first.output.rowUnit = "one case";
+    const first = planWithFile("one case");
     expect(
       (await browser.json(`/api/sessions/${sessionId}/plan`, "PUT", { plan: first, revision: 0 }))
         .status,
@@ -320,7 +320,7 @@ describe("the plan", () => {
     expect(stale.status).toBe(409);
     const body = (await stale.json()) as { current: StoredPlan };
     expect(body.current.revision).toBe(1);
-    expect(body.current.plan.output.rowUnit).toBe("one case");
+    expect(body.current.plan.outputs[0]?.fileName).toBe("one case");
     expect(command.changes.filter((change) => change.kind === "plan")).toHaveLength(1);
 
     // The command refuses a plan its own file has moved past, and the browser is told the same.
@@ -345,8 +345,7 @@ describe("the plan", () => {
     const { browser, sessionId } = await openCanvas(server);
     const [one, two] = await Promise.all(
       ["a", "b"].map((unit) => {
-        const plan = emptyPlan();
-        plan.output.rowUnit = unit;
+        const plan = planWithFile(unit);
         return browser.json(`/api/sessions/${sessionId}/plan`, "PUT", { plan, revision: 0 });
       }),
     );
@@ -372,8 +371,7 @@ describe("the plan", () => {
     server = await startTestServer({ hub: { changeTimeoutMs: 50 } });
     const { browser, command, sessionId } = await openCanvas(server);
     command.hold = true;
-    const plan = emptyPlan();
-    plan.output.rowUnit = "late";
+    const plan = planWithFile("late");
     const saving = await browser.json(`/api/sessions/${sessionId}/plan`, "PUT", {
       plan,
       revision: 0,
@@ -388,7 +386,7 @@ describe("the plan", () => {
     const stored = (await (
       await browser.fetch(`/api/sessions/${sessionId}/plan`)
     ).json()) as StoredPlan;
-    expect([stored.revision, stored.plan.output.rowUnit]).toEqual([1, "late"]);
+    expect([stored.revision, stored.plan.outputs[0]?.fileName]).toEqual([1, "late"]);
   });
 
   it("tells the session's open tabs that it changed", async () => {
@@ -418,7 +416,7 @@ describe("the plan", () => {
     });
     expect(foreign.status).toBe(403);
     const bad = await browser.json(`/api/sessions/${sessionId}/plan`, "PUT", {
-      plan: { version: 2 },
+      plan: { version: 1 },
       revision: 0,
     });
     expect(bad.status).toBe(400);
@@ -433,17 +431,19 @@ describe("cards", () => {
       card("firms.csv"),
     ]);
     const cases = ids["cases.csv"] ?? "";
-    const moved = await browser.json(`/api/sessions/${sessionId}/datasets/${cases}`, "PATCH", {
+    const moved = await browser.json(`/api/sessions/${sessionId}/cards/${cases}`, "PATCH", {
       x: 512,
       y: -40,
     });
     expect(moved.status).toBe(200);
+    expect(await moved.json()).toEqual({ card: { cardId: cases, x: 512, y: -40 } });
+    expect(command.changes.at(-1)).toEqual({ kind: "move", cardId: cases, x: 512, y: -40 });
     expect(command.canvas?.datasets.find((dataset) => dataset.id === cases)).toMatchObject({
       x: 512,
       y: -40,
     });
     expect(
-      (await browser.json(`/api/sessions/${sessionId}/datasets/${cases}`, "PATCH", { x: "far" }))
+      (await browser.json(`/api/sessions/${sessionId}/cards/${cases}`, "PATCH", { x: "far" }))
         .status,
     ).toBe(400);
 
@@ -461,6 +461,201 @@ describe("cards", () => {
       (await browser.fetch(`/api/sessions/${sessionId}/datasets/${cases}`, { method: "DELETE" }))
         .status,
     ).toBe(404);
+  });
+
+  it("puts a derived card where it was moved, and refuses a card the canvas does not have", async () => {
+    server = await startTestServer();
+    const { browser, command, sessionId, ids } = await openCanvas(server);
+    const cases = ids["cases.csv"] ?? "";
+    const plan = emptyPlan();
+    plan.cards.push({
+      id: "by-firm",
+      status: "confirmed",
+      createdBy: "user",
+      name: "cases by firm",
+      origin: {
+        kind: "count",
+        from: { cardId: cases, afterStep: null },
+        groupBy: ["gvkey"],
+        summaries: [{ id: "n", kind: "rows", column: null, name: "cases" }],
+      },
+      steps: [],
+    });
+    expect(
+      (await browser.json(`/api/sessions/${sessionId}/plan`, "PUT", { plan, revision: 0 })).status,
+    ).toBe(200);
+    const moved = await browser.json(`/api/sessions/${sessionId}/cards/by-firm`, "PATCH", {
+      x: 40,
+      y: 80,
+    });
+    expect(moved.status).toBe(200);
+    expect(command.canvas?.cardPositions).toEqual({ "by-firm": { x: 40, y: 80 } });
+    expect((await viewOf(browser, sessionId)).canvas?.cardPositions).toEqual({
+      "by-firm": { x: 40, y: 80 },
+    });
+    const unknown = await browser.json(`/api/sessions/${sessionId}/cards/nowhere`, "PATCH", {
+      x: 0,
+      y: 0,
+    });
+    expect(unknown.status).toBe(404);
+  });
+});
+
+describe("a canvas saved before Canvas tools", () => {
+  it("is converted once by the server, which answers with it for the command to save", async () => {
+    server = await startTestServer();
+    const { browser, send } = await person();
+    const dataset = placed("cases.csv", ["case_id", "gvkey"]);
+    const old = savedCanvasV1({ datasets: [dataset], revision: 3 });
+    old.plan.output.mainDatasetId = dataset.id;
+    old.plan.output.columns.push({
+      id: "c1",
+      status: "confirmed",
+      createdBy: "user",
+      name: "case_id",
+      source: {
+        kind: "column",
+        from: { datasetId: dataset.id, column: "case_id" },
+        viaMatch: null,
+      },
+    });
+    const { key, name, path, sheet, format, rowCount, profiledRows, columns } = dataset;
+    const { command, opened } = await FakeCommand.start(send, {
+      canvas: old,
+      datasets: [{ key, name, path, sheet, format, rowCount, profiledRows, columns }],
+    });
+    expect(opened.needsApproval).toBe(false);
+    expect(opened.upgraded?.schemaVersion).toBe(2);
+    expect(opened.upgraded?.revision).toBe(4);
+    expect(opened.upgraded?.plan.outputs.map((file) => file.cardId)).toEqual([dataset.id]);
+    const stored = (await (
+      await browser.fetch(`/api/sessions/${opened.sessionId}/plan`)
+    ).json()) as StoredPlan;
+    expect(stored.revision).toBe(4);
+    expect(stored.plan).toEqual(opened.upgraded?.plan);
+    // A save is made on the converted revision.
+    const saved = await browser.json(`/api/sessions/${opened.sessionId}/plan`, "PUT", {
+      plan: stored.plan,
+      revision: 4,
+    });
+    expect(saved.status).toBe(200);
+    expect(command.canvas?.revision).toBe(5);
+  });
+
+  it("is not converted when it is already in the shape saved now", async () => {
+    server = await startTestServer();
+    const { send } = await person();
+    const opened = await openSession(send, { canvas: savedCanvas() });
+    expect(opened.upgraded).toBeNull();
+  });
+});
+
+describe("measuring", () => {
+  const request = {
+    near: "cases",
+    far: "firms",
+    options: [
+      {
+        kind: "columns",
+        left: "gvkey",
+        right: "gvkey",
+        rule: { kind: "exact", normalize: null, confirmWith: null, nameMatch: null, window: null },
+      },
+    ],
+  };
+  const counts = {
+    nearRows: 10,
+    farRows: 4,
+    pairs: 9,
+    matchedRows: 8,
+    multipleRows: 1,
+    unmatchedRows: 2,
+    rowsWithAll: 11,
+    error: null,
+  };
+
+  it("asks the command, with the canvas's datasets, and answers the browser its counts", async () => {
+    server = await startTestServer();
+    const { browser, command, sessionId, ids } = await openCanvas(server);
+    const asking = browser.json(`/api/sessions/${sessionId}/measure`, "POST", {
+      ...request,
+      plan: emptyPlan(),
+    });
+    const sent = await command.nextCommand(0);
+    if (sent.type !== "measure") {
+      throw new Error(`Expected a measure, got ${sent.type}.`);
+    }
+    expect(sent.request).toEqual(request);
+    expect(sent.plan).toEqual(emptyPlan());
+    expect(sent.datasets.map((dataset) => dataset.datasetId)).toEqual([ids["cases.csv"]]);
+    const answered = await command.answerMeasure(sent.measureId, { ok: true, counts: [counts] });
+    expect(answered.status).toBe(200);
+    const response = await asking;
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ answer: { ok: true, counts: [counts] } });
+    // A measure is answered once, and then forgotten.
+    expect(
+      (await command.answerMeasure(sent.measureId, { ok: true, counts: [counts] })).status,
+    ).toBe(404);
+  });
+
+  it("passes on the command's plain sentence when it could not measure", async () => {
+    server = await startTestServer();
+    const { browser, command, sessionId } = await openCanvas(server);
+    const asking = browser.json(`/api/sessions/${sessionId}/measure`, "POST", {
+      ...request,
+      plan: emptyPlan(),
+    });
+    const sent = await command.nextCommand(0);
+    if (sent.type !== "measure") {
+      throw new Error("Expected a measure.");
+    }
+    await command.answerMeasure(sent.measureId, { ok: false, error: "cases.csv is gone." });
+    expect(await (await asking).json()).toEqual({
+      answer: { ok: false, error: "cases.csv is gone." },
+    });
+  });
+
+  it("is refused while the command is away, and given up on when it does not answer", async () => {
+    server = await startTestServer({ hub: { measureTimeoutMs: 50 } });
+    const { browser, command, sessionId } = await openCanvas(server);
+    const late = await browser.json(`/api/sessions/${sessionId}/measure`, "POST", {
+      ...request,
+      plan: emptyPlan(),
+    });
+    expect(late.status).toBe(504);
+    await command.disconnect();
+    await command.until(() => command.commands.length === 1);
+    const away = await browser.json(`/api/sessions/${sessionId}/measure`, "POST", {
+      ...request,
+      plan: emptyPlan(),
+    });
+    expect(away.status).toBe(409);
+    expect(((await away.json()) as { code: string }).code).toBe("disconnected");
+  });
+
+  it("is asked for only by the browser, and answered only by the command", async () => {
+    server = await startTestServer();
+    const { browser, send, sessionId } = await openCanvas(server);
+    expect(
+      (await send(`/api/sessions/${sessionId}/measure`, "POST", { ...request, plan: emptyPlan() }))
+        .status,
+    ).toBe(403);
+    expect(
+      (
+        await browser.json(`/api/sessions/${sessionId}/measures/x`, "POST", {
+          ok: true,
+          counts: [],
+        })
+      ).status,
+    ).toBe(403);
+    expect(
+      (await send(`/api/sessions/${sessionId}/measures/unknown`, "POST", { ok: true, counts: [] }))
+        .status,
+    ).toBe(404);
+    expect(
+      (await browser.json(`/api/sessions/${sessionId}/measure`, "POST", { near: "cases" })).status,
+    ).toBe(400);
   });
 });
 

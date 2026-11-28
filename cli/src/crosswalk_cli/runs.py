@@ -19,6 +19,10 @@ again. A command that opens its session again sends the work it carries out,
 or carried out last, as it last reported it, so a server that restarted
 shows it too, and a file that was written is never shown as lost.
 
+Measuring how two cards' rows pair, for the Bring over dialog and the name
+match settings, runs on a thread of its own, so a long run does not hold up
+the counts, and its answer is counts only, or a plain sentence.
+
 Every report goes to the server, so nothing in one may quote a cell value:
 the runtime's `PlanError` messages are written for that, and progress is
 counts and times only. Any other failure is described by what was being
@@ -40,6 +44,7 @@ from crosswalk_runtime import (
     Snapshot,
     Stopped,
     estimate,
+    measure,
     run,
     synthetic_check,
 )
@@ -56,6 +61,8 @@ HEARTBEAT_SECONDS = 2.0
 # The longest step and error the server takes in a report (reportBodySchema in folder.ts).
 MOST_STEP = 200
 MOST_ERROR = 2000
+# The longest error a measure's answer may carry (measureAnswerSchema in folder.ts).
+MOST_MEASURE_ERROR = 1000
 
 
 class Watch(Protocol):
@@ -220,7 +227,8 @@ class Job:
                 progress=self.progress,
                 resume=self.command.get("resume"),
             )
-            self.say(f"Wrote {result['outputPath']}")
+            for written in result["files"]:
+                self.say(f"Wrote {written['path']}")
             return _body(run_id, "succeeded", "", result=result)
         except Stopped as stopped:
             where = (
@@ -337,3 +345,56 @@ class PlanWorker:
         thread = self._thread
         if thread is not None:
             thread.join(timeout)
+
+
+Answer = Callable[[dict[str, Any]], None]
+
+
+class MeasureWorker:
+    """Measures how two cards' rows pair, each on a thread of its own, and answers with counts."""
+
+    def __init__(self, folder: Path, work: Callable[[], Path | None], say: Say = print) -> None:
+        self.folder = folder
+        self.work = work
+        self.say = say
+        self._threads: list[threading.Thread] = []
+
+    def submit(self, command: dict[str, Any], answer: Answer) -> None:
+        thread = threading.Thread(
+            target=self._measure, args=(command, answer), name="crosswalk-measure", daemon=True
+        )
+        self._threads = [*(item for item in self._threads if item.is_alive()), thread]
+        thread.start()
+
+    def join(self, timeout: float | None = None) -> None:
+        for thread in list(self._threads):
+            thread.join(timeout)
+
+    def _measure(self, command: dict[str, Any], answer: Answer) -> None:
+        body = self._counts(command)
+        try:
+            answer(body)
+        except Exception as error:
+            self.say(f"Crosswalk could not be told the counts: {error}")
+
+    def _counts(self, command: dict[str, Any]) -> dict[str, Any]:
+        """The counts for each option, or why there are none (measureAnswerSchema in folder.ts)."""
+        work = self.work()
+        if work is None:
+            return {"ok": False, "error": "Send the datasets onto the canvas first."}
+        try:
+            counts = measure(
+                command["plan"], command["datasets"], self.folder, work, command["request"]
+            )
+        except PlanError as error:
+            message = " ".join(error.problems) or str(error)
+            return {"ok": False, "error": shorten(message, MOST_MEASURE_ERROR)}
+        except Exception:
+            # The details may quote a cell, so they stay in this terminal.
+            self.say(traceback.format_exc())
+            return {
+                "ok": False,
+                "error": "The rows could not be counted because of a problem reading the files. "
+                "The terminal where crosswalk is running shows the details.",
+            }
+        return {"ok": True, "counts": counts["counts"]}

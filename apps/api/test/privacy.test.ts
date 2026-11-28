@@ -20,6 +20,8 @@ const MARKS = [
   "axolotl request",
   "quokka reply",
   "pangolin_rows",
+  "capybara_card",
+  "wombat measure error",
 ];
 
 describe("what the server keeps of a canvas", () => {
@@ -47,26 +49,79 @@ describe("what the server keeps of a canvas", () => {
     expect(command.canvas?.name).toBe("Narwhal canvas");
 
     const plan = emptyPlan();
-    plan.output.mainDatasetId = datasetId;
-    plan.output.rowUnit = "one pangolin_rows row";
-    plan.output.columns.push({
-      id: "c1",
+    plan.cards.push({
+      id: "capybara_card",
       status: "confirmed",
       createdBy: "user",
-      name: "pangolin_rows",
-      source: { kind: "column", from: { datasetId, column: "okapi_column" }, viaMatch: null },
+      name: "capybara_card",
+      origin: {
+        kind: "count",
+        from: { cardId: datasetId, afterStep: null },
+        groupBy: ["okapi_column"],
+        summaries: [{ id: "n", kind: "rows", column: null, name: "rows" }],
+      },
+      steps: [],
+    });
+    plan.outputs.push({
+      id: "f1",
+      status: "confirmed",
+      createdBy: "user",
+      fileName: "pangolin_rows",
+      format: "csv",
+      cardId: datasetId,
+      columns: [
+        { id: "c1", status: "confirmed", createdBy: "user", columnId: "okapi_column", name: null },
+      ],
+      order: [],
     });
     expect(
       (await browser.json(`/api/sessions/${sessionId}/plan`, "PUT", { plan, revision: 0 })).status,
     ).toBe(200);
     expect(
       (
-        await browser.json(`/api/sessions/${sessionId}/datasets/${datasetId}`, "PATCH", {
+        await browser.json(`/api/sessions/${sessionId}/cards/${datasetId}`, "PATCH", {
           x: 10,
           y: 10,
         })
       ).status,
     ).toBe(200);
+    expect(
+      (
+        await browser.json(`/api/sessions/${sessionId}/cards/capybara_card`, "PATCH", {
+          x: 400,
+          y: 10,
+        })
+      ).status,
+    ).toBe(200);
+    // A measure carries the plan to the command and only counts back, and leaves nothing.
+    const measuring = browser.json(`/api/sessions/${sessionId}/measure`, "POST", {
+      plan,
+      near: datasetId,
+      far: "capybara_card",
+      options: [
+        {
+          kind: "columns",
+          left: "okapi_column",
+          right: "okapi_column",
+          rule: {
+            kind: "exact",
+            normalize: null,
+            confirmWith: null,
+            nameMatch: null,
+            window: null,
+          },
+        },
+      ],
+    });
+    const measure = await command.nextCommand(0);
+    if (measure.type !== "measure") {
+      throw new Error("Expected a measure.");
+    }
+    await command.answerMeasure(measure.measureId, {
+      ok: false,
+      error: "wombat measure error",
+    });
+    expect((await measuring).status).toBe(200);
     expect(
       (
         await browser.json("/api/ai-keys/anthropic", "PUT", {

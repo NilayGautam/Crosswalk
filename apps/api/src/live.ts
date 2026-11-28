@@ -9,11 +9,19 @@ import {
   sameCanvasName,
   suggestCanvasName,
 } from "@crosswalk/contract";
-import type { CanvasChange, CanvasFile, ChangeAnswer } from "@crosswalk/contract/canvas";
+import {
+  CANVAS_SCHEMA_VERSION,
+  type CanvasChange,
+  type CanvasFile,
+  type ChangeAnswer,
+  upgradeCanvas,
+} from "@crosswalk/contract/canvas";
 import type {
   Command,
+  MeasureAnswer,
   NotRead,
   OpenSessionBody,
+  RunDataset,
   RunRecord,
   SessionSummary,
   SessionView,
@@ -34,7 +42,7 @@ export type SessionEvent = "session" | "plan" | "chat" | "folder" | "runs";
 
 /** How the server reaches a connected command: its commands stream. */
 export interface CommandLink {
-  /** The linked computer's sign-in session, which is what the Linked devices page unlinks. */
+  /** The linked computer's sign-in session, which is what the Your computers page unlinks. */
   deviceId: string;
   send: (command: Command) => void;
   /** Ends the stream once what was sent has been written. */
@@ -64,6 +72,12 @@ interface Pending {
   commit: (answer: Answered) => unknown;
   settle: (outcome: ChangeOutcome<unknown>) => void;
 }
+
+/** How a measure ended, as the route that asked for it answers the browser. */
+export type MeasureOutcome =
+  | { status: "answered"; answer: MeasureAnswer }
+  | { status: "disconnected" }
+  | { status: "timeout" };
 
 /** An estimate or run as the server keeps it for the session. */
 export interface StoredRun extends Omit<RunRecord, "updatedAt"> {
@@ -106,6 +120,11 @@ export class LiveSession {
     missingKeys: string[];
   };
   canvas: CanvasFile | null;
+  /**
+   * The canvas the command sent, converted from the shape saved before
+   * Canvas tools, for the command to save; null when nothing was converted.
+   */
+  readonly upgraded: CanvasFile | null;
   stage: "approve" | "canvas";
   incompleteRun: string | null;
   run: StoredRun | null;
@@ -114,6 +133,7 @@ export class LiveSession {
   gone = false;
   private readonly listeners = new Map<(event: SessionEvent) => void, () => void>();
   private readonly pending = new Map<string, Pending>();
+  private readonly measures = new Map<string, (outcome: MeasureOutcome) => void>();
   private queue: Promise<unknown> = Promise.resolve();
 
   constructor(
@@ -122,6 +142,7 @@ export class LiveSession {
     public deviceId: string,
     body: OpenSessionBody,
     private readonly changeTimeoutMs: number,
+    private readonly measureTimeoutMs: number = changeTimeoutMs,
   ) {
     this.folderName = body.folderName;
     this.takenNames = body.takenNames;
@@ -132,7 +153,11 @@ export class LiveSession {
       changedKeys: body.changedKeys.filter((key) => known.has(key)),
       missingKeys: body.missingKeys.filter((key) => known.has(key)),
     };
-    this.canvas = body.canvas;
+    this.canvas = body.canvas === null ? null : upgradeCanvas(body.canvas);
+    this.upgraded =
+      body.canvas !== null && body.canvas.schemaVersion !== CANVAS_SCHEMA_VERSION
+        ? this.canvas
+        : null;
     this.incompleteRun = body.incompleteRun;
     this.run =
       body.run === null
@@ -174,6 +199,7 @@ export class LiveSession {
               createdAt: canvas.createdAt,
               updatedAt: canvas.updatedAt,
               datasets: canvas.datasets,
+              cardPositions: canvas.cardPositions,
             },
       scan: { ...this.scan, newKeys: this.newKeys() },
       suggestedName: suggestCanvasName(this.folderName, this.takenNames),
@@ -276,6 +302,42 @@ export class LiveSession {
     for (const pending of this.pending.values()) {
       pending.settle({ status: "disconnected" });
     }
+    for (const settle of [...this.measures.values()]) {
+      settle({ status: "disconnected" });
+    }
+  }
+
+  /**
+   * Asks the command to measure how two cards' rows pair, and settles with
+   * its counts. Nothing about it is kept once it settles.
+   */
+  measure(build: (measureId: string) => Command): Promise<MeasureOutcome> {
+    const link = this.link;
+    if (this.gone || link === null) {
+      return Promise.resolve({ status: "disconnected" });
+    }
+    const measureId = randomUUID();
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => settle({ status: "timeout" }), this.measureTimeoutMs);
+      const settle = (outcome: MeasureOutcome) => {
+        if (this.measures.delete(measureId)) {
+          clearTimeout(timer);
+          resolve(outcome);
+        }
+      };
+      this.measures.set(measureId, settle);
+      link.send(build(measureId));
+    });
+  }
+
+  /** The command's answer to a measure. False when no measure with that id is waiting. */
+  answerMeasure(measureId: string, answer: MeasureAnswer): boolean {
+    const settle = this.measures.get(measureId);
+    if (settle === undefined) {
+      return false;
+    }
+    settle({ status: "answered", answer });
+    return true;
   }
 
   drop(): void {
@@ -352,11 +414,14 @@ export interface HubOptions {
   reconnectWindowMs: number;
   /** How long a change waits for the command to answer. */
   changeTimeoutMs: number;
+  /** How long a measure waits for the command's counts, which read the files in full. */
+  measureTimeoutMs: number;
 }
 
 export const DEFAULT_HUB_OPTIONS: HubOptions = {
   reconnectWindowMs: 5 * 60 * 1000,
   changeTimeoutMs: 30 * 1000,
+  measureTimeoutMs: 120 * 1000,
 };
 
 const UNLINKED = "This computer was unlinked from Crosswalk.";
@@ -382,7 +447,14 @@ export class SessionHub {
       before.link?.close();
       this.forget(before);
     }
-    const session = new LiveSession(id, userId, deviceId, body, this.options.changeTimeoutMs);
+    const session = new LiveSession(
+      id,
+      userId,
+      deviceId,
+      body,
+      this.options.changeTimeoutMs,
+      this.options.measureTimeoutMs,
+    );
     this.sessions.set(id, session);
     this.expireLater(session);
     return session;
@@ -463,4 +535,17 @@ export class SessionHub {
     }
     session.drop();
   }
+}
+
+/** Where each of a canvas's datasets is, as the command reads them for a run or a measure. */
+export function runDatasets(canvas: CanvasFile): RunDataset[] {
+  return canvas.datasets.map((dataset) => ({
+    datasetId: dataset.id,
+    key: dataset.key,
+    path: dataset.path,
+    sheet: dataset.sheet,
+    format: dataset.format,
+    name: dataset.name,
+    columns: dataset.columns,
+  }));
 }

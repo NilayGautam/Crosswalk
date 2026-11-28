@@ -1,11 +1,18 @@
 import { randomUUID } from "node:crypto";
-import { planFormulaProblems, planProblems, proposedCount } from "@crosswalk/contract";
-import { type RunDataset, reportBodySchema, startRunBodySchema } from "@crosswalk/contract/folder";
+import { planProblems, proposedCount } from "@crosswalk/contract";
+import { reportBodySchema, startRunBodySchema } from "@crosswalk/contract/folder";
 import type { Context } from "hono";
 import { Hono } from "hono";
 import type { Database } from "../db/client";
 import { type AppEnv, firstIssue, readJson } from "../http";
-import { type LiveSession, runFinished, runIsStale, type SessionHub, toRecord } from "../live";
+import {
+  type LiveSession,
+  runDatasets,
+  runFinished,
+  runIsStale,
+  type SessionHub,
+  toRecord,
+} from "../live";
 import { fromCli } from "../sessions";
 import { DISCONNECTED, NO_SESSION } from "./sessions";
 
@@ -71,25 +78,17 @@ export function runRoutes(deps: RunRouteDeps) {
     if (proposedCount(plan) > 0) {
       return c.json({ error: "Accept or reject the dashed suggestions before running." }, 409);
     }
-    // The formulas are checked as the canvas checks them, so a column the folder no longer
+    // The plan is checked as the canvas checks it, so a column the folder no longer
     // sends is refused here rather than failing in the folder.
-    const problems = [
-      ...planProblems(
-        plan,
-        canvas.datasets.map((dataset) => ({
-          id: dataset.id,
-          columns: dataset.columns.map((column) => column.name),
-        })),
-      ),
-      ...planFormulaProblems(
-        plan,
-        canvas.datasets.map((dataset) => ({
-          id: dataset.id,
-          name: dataset.name,
-          columns: dataset.columns.map((column) => column.name),
-        })),
-      ),
-    ];
+    const problems = planProblems(
+      plan,
+      canvas.datasets.map((dataset) => ({
+        id: dataset.id,
+        name: dataset.name,
+        columns: dataset.columns.map((column) => column.name),
+        confidential: dataset.confidential,
+      })),
+    );
     if (problems.length > 0) {
       return c.json({ error: problems.join(" ") }, 409);
     }
@@ -112,15 +111,7 @@ export function runRoutes(deps: RunRouteDeps) {
       session.incompleteRun = null;
       session.publish("folder");
     }
-    const datasets: RunDataset[] = canvas.datasets.map((dataset) => ({
-      datasetId: dataset.id,
-      key: dataset.key,
-      path: dataset.path,
-      sheet: dataset.sheet,
-      format: dataset.format,
-      name: dataset.name,
-      columns: dataset.columns,
-    }));
+    const datasets = runDatasets(canvas);
     link.send(
       kind === "run"
         ? { type: "run", runId: run.id, plan, datasets, resume }

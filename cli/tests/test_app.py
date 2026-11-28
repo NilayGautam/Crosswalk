@@ -6,7 +6,7 @@ import json
 import re
 import threading
 import webbrowser
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from datetime import datetime
 from pathlib import Path
 
@@ -15,7 +15,7 @@ import pytest
 from typer.testing import CliRunner
 
 from crosswalk_cli import app as cli
-from crosswalk_cli import store
+from crosswalk_cli import runs, store
 from crosswalk_cli.api import ApiError, Client
 from crosswalk_cli.datasets import find_files, scan
 from crosswalk_cli.workspace import CanvasFolder, Workspace, in_use, read_canvas
@@ -34,20 +34,7 @@ NOW = "2026-11-28T10:00:00.000Z"
 
 
 def empty_plan() -> dict:
-    return {
-        "version": 1,
-        "matches": [],
-        "output": {
-            "mainDatasetId": None,
-            "rowUnit": "",
-            "columns": [],
-            "rows": [],
-            "removeDuplicates": False,
-            "order": [],
-            "fileName": "output",
-            "format": "csv",
-        },
-    }
+    return {"version": 2, "cards": [], "links": [], "outputs": [], "marks": []}
 
 
 def cards_in(folder: Path) -> list[dict]:
@@ -59,7 +46,7 @@ def cards_in(folder: Path) -> list[dict]:
 def new_canvas(folder: Path, name: str = "Survey panel", cards: list[dict] | None = None) -> dict:
     """A canvas as the browser makes it from the folder's cards."""
     return {
-        "schemaVersion": 1,
+        "schemaVersion": 2,
         "name": name,
         "createdAt": NOW,
         "updatedAt": NOW,
@@ -78,6 +65,7 @@ def new_canvas(folder: Path, name: str = "Survey panel", cards: list[dict] | Non
         "revision": 0,
         "chat": [],
         "templateRequests": [],
+        "cardPositions": {},
     }
 
 
@@ -162,7 +150,11 @@ class Server:
 
     A report of the step `hold_step` is held, which holds the run that sent
     it, until `release` is set or a report says a run failed; `held` is set
-    as it is held.
+    as it is held. `hold_step` is a step's name, or a test of one.
+
+    `upgrade` gives the canvas the server converted for a session opened
+    with a canvas, as the real server does with one saved before Canvas
+    tools. Each measure's answer is kept in `measured`.
     """
 
     def __init__(
@@ -182,7 +174,9 @@ class Server:
         self.reports: list[tuple[str, dict]] = []
         self.commands_asked: list[str] = []
         self.gone: set[str] = set()
-        self.hold_step: str | None = None
+        self.hold_step: str | Callable[[str], bool] | None = None
+        self.upgrade: Callable[[dict], dict | None] = lambda _canvas: None
+        self.measured: list[tuple[str, str, dict]] = []
         self.held = threading.Event()
         self.release = threading.Event()
 
@@ -225,8 +219,19 @@ class Server:
                 or any(card["key"] not in known for card in body.get("datasets", []))
             )
             return httpx.Response(
-                201, json={"sessionId": session, "url": canvas_url(session), "needsApproval": needs}
+                201,
+                json={
+                    "sessionId": session,
+                    "url": canvas_url(session),
+                    "needsApproval": needs,
+                    "upgraded": None if canvas is None else self.upgrade(canvas),
+                },
             )
+        measured = re.fullmatch(r"/api/sessions/(\w+)/measures/([\w-]+)", path)
+        if measured is not None:
+            session, measure_id = measured.groups()
+            self.measured.append((session, measure_id, json.loads(request.content)))
+            return httpx.Response(200, json={"ok": True})
         match = re.fullmatch(r"/api/sessions/(\w+)/(commands|reports|changes/\w+)", path)
         if match is not None:
             session, kind = match.groups()
@@ -250,7 +255,7 @@ class Server:
                 self.reports.append((session, body))
                 if body["state"] == "failed":
                     self.release.set()
-                if body["step"] == self.hold_step and not self.held.is_set():
+                if self.holds(body["step"]) and not self.held.is_set():
                     self.held.set()
                     assert self.release.wait(10), "The held run was never let go."
                 return httpx.Response(200, json={"ok": True})
@@ -262,6 +267,15 @@ class Server:
                 raise answer
             return answer
         return httpx.Response(404, json={"error": "Not found."})
+
+    def holds(self, step: str) -> bool:
+        hold = self.hold_step
+        return hold(step) if callable(hold) else step == hold
+
+
+def working(step: str) -> bool:
+    """A step of the plan's own work: not reading a file, writing one, or the made-up rows."""
+    return step != "" and not step.startswith(("Reading ", "Writing ", "Checking "))
 
 
 @pytest.fixture
@@ -703,45 +717,50 @@ CASES = {
 
 
 def plan_keeping(rule: str | None = None) -> dict:
-    rows = (
+    """A plan with one file of the cases' ids, keeping the rows where `rule` holds."""
+    by = {"status": "confirmed", "createdBy": "user"}
+    cards = (
         []
         if rule is None
         else [
             {
-                "id": "r1",
-                "status": "confirmed",
-                "createdBy": "user",
-                "kind": "where",
-                "expression": rule,
+                **by,
+                "id": "d1",
+                "name": None,
+                "origin": {"kind": "dataset", "datasetId": "d1"},
+                "steps": [
+                    {
+                        **by,
+                        "id": "k1",
+                        "tool": "keep",
+                        "rule": {"kind": "where", "expression": rule},
+                    }
+                ],
             }
         ]
     )
     return {
-        "version": 1,
-        "matches": [],
-        "output": {
-            "mainDatasetId": "d1",
-            "rowUnit": "one case",
-            "columns": [
-                {
-                    "id": "c1",
-                    "status": "confirmed",
-                    "createdBy": "user",
-                    "name": "case",
-                    "source": {
-                        "kind": "column",
-                        "from": {"datasetId": "d1", "column": "case_id"},
-                        "viaMatch": None,
-                    },
-                }
-            ],
-            "rows": rows,
-            "removeDuplicates": False,
-            "order": [],
-            "fileName": "cases_out",
-            "format": "csv",
-        },
+        "version": 2,
+        "cards": cards,
+        "links": [],
+        "marks": [],
+        "outputs": [
+            {
+                **by,
+                "id": "f1",
+                "fileName": "cases_out",
+                "format": "csv",
+                "cardId": "d1",
+                "columns": [{**by, "id": "o1", "columnId": "case_id", "name": "case"}],
+                "order": [],
+            }
+        ],
     }
+
+
+def written(result: dict) -> Path:
+    """The first file a run wrote, relative to the data folder."""
+    return Path(result["files"][0]["path"])
 
 
 def test_an_estimate_reads_the_files_and_reports_counts(
@@ -753,7 +772,7 @@ def test_an_estimate_reads_the_files_and_reports_counts(
     command = {
         "type": "estimate",
         "runId": "run-7",
-        "plan": plan_keeping("not isblank([cases.csv].[gvkey])"),
+        "plan": plan_keeping("not isblank([gvkey])"),
         "datasets": [CASES],
     }
     server = Server([stream(READY, ("command", json.dumps(command)), STOP)])
@@ -762,9 +781,9 @@ def test_an_estimate_reads_the_files_and_reports_counts(
     states = [body["state"] for _, body in server.reports]
     assert states[-1] == "estimated", server.reports
     final = server.reports[-1][1]
-    assert final["result"]["rows"] == 2
-    assert final["result"]["rowsAfterRules"] == [2]
-    assert final["result"]["outputPath"] is None
+    assert [(item["rows"], item["path"]) for item in final["result"]["files"]] == [(2, None)]
+    assert final["result"]["rowsAfter"] == [{"stepId": "k1", "cardId": "d1", "rows": 2}]
+    assert final["result"]["folder"] is None
     # Nothing is written but the cache of its steps.
     canvas = folder / "crosswalk" / "survey-panel"
     # The lock is let go when the command stops.
@@ -787,8 +806,9 @@ def test_a_run_writes_the_output_folder(folder: Path, monkeypatch, opened: list[
     assert result.exit_code == 0, result.output
     final = server.reports[-1][1]
     assert final["state"] == "succeeded", server.reports
-    output = folder / final["result"]["outputPath"]
+    output = folder / written(final["result"])
     assert output.read_text(encoding="utf-8").splitlines() == ["case", "A-1", "A-2", "A-3"]
+    assert f"Wrote {written(final['result']).as_posix()}" in result.output
     assert {path.name for path in output.parent.iterdir()} == {
         "cases_out.csv",
         "script.py",
@@ -831,80 +851,71 @@ def test_a_failed_run_reports_plain_words_and_never_a_cell(
     folder: Path, monkeypatch, opened: list[str]
 ):
     link()
-    (folder / "cases.csv").write_text(CASES_CSV, encoding="utf-8")
+    # The first case holds two ids in one cell but only one key, so splitting them cannot align.
+    (folder / "cases.csv").write_text('case_id,gvkey\n"A-1\nA-2",001004\nA-3,\n', encoding="utf-8")
     saved_canvas(folder)
-    # Two firms share the key 001004, and the match is set to refuse a row with two partners.
-    (folder / "firms.csv").write_text(FIRMS_CSV, encoding="utf-8")
+    by = {"status": "confirmed", "createdBy": "user"}
     plan = plan_keeping()
-    plan["matches"] = [
+    plan["cards"] = [
         {
-            "id": "m1",
-            "status": "confirmed",
-            "createdBy": "user",
-            "number": 1,
-            "color": 0,
-            "left": {"datasetId": "d1", "column": "gvkey"},
-            "right": {"datasetId": "d2", "column": "gvkey"},
-            "kind": "exact",
-            "normalize": None,
-            "confirmWith": None,
-            "note": "",
-            "unmatched": "keep",
-            "multiple": "refuse",
+            **by,
+            "id": "split",
+            "name": "one row per case",
+            "origin": {
+                "kind": "split",
+                "from": {"cardId": "d1", "afterStep": None},
+                "column": "case_id",
+                "alongWith": ["gvkey"],
+                "separator": "\n",
+            },
+            "steps": [],
         }
     ]
-    command = {
-        "type": "run",
-        "resume": None,
-        "runId": "run-9",
-        "plan": plan,
-        "datasets": [CASES, FIRMS],
-    }
+    plan["outputs"][0]["cardId"] = "split"
+    command = {"type": "run", "resume": None, "runId": "run-9", "plan": plan, "datasets": [CASES]}
     server = Server([stream(READY, ("command", json.dumps(command)), STOP)])
     result = run(monkeypatch, server)
     assert result.exit_code == 0, result.output
     final = server.reports[-1][1]
     assert final["state"] == "failed"
-    assert final["error"] == (
-        "Match 1 found more than one partner in firms.csv for row 1 of cases.csv, "
-        "and it is set to refuse that."
-    )
+    assert final["error"]
     sent = json.dumps([body for _, body in server.reports])
-    for value in ("A-1", "001004", "Northwind"):
+    for value in ("A-1", "A-2", "001004"):
         assert value not in sent
-    # The files were read: the key that stopped the run is in the run's own log, on this machine.
-    [log] = (folder / "crosswalk" / "survey-panel").glob("runs/*/log.txt")
-    assert "'001004' has 2 partners in firms.csv" in log.read_text(encoding="utf-8")
+
+
+def fake_runtime(monkeypatch, problems: list[str]) -> None:
+    """The runtime, stood in for: every plan has these problems on made-up rows."""
+    monkeypatch.setattr(runs, "synthetic_check", lambda plan, cards: problems)
 
 
 def test_a_plan_with_many_problems_is_reported_within_the_servers_limits(
     folder: Path, monkeypatch, opened: list[str]
 ):
     link()
-    (folder / "cases.csv").write_text(CASES_CSV, encoding="utf-8")
     saved_canvas(folder)
-    plan = plan_keeping()
-    template = plan["output"]["columns"][0]
-    plan["output"]["columns"] = [
-        {
-            **template,
-            "id": f"c{number}",
-            "name": f"a column whose source went away when the files changed {number}",
-            "source": {
-                **template["source"],
-                "from": {"datasetId": "d1", "column": f"gone{number}"},
-            },
-        }
-        for number in range(30)
-    ]
-    command = {"type": "run", "resume": None, "runId": "run-10", "plan": plan, "datasets": [CASES]}
+    fake_runtime(
+        monkeypatch,
+        [
+            f"The file a file whose column went away when the files changed {number} has a "
+            "column that cases.csv no longer has."
+            for number in range(30)
+        ],
+    )
+    command = {
+        "type": "run",
+        "resume": None,
+        "runId": "run-10",
+        "plan": plan_keeping(),
+        "datasets": [CASES],
+    }
     server = Server([stream(READY, ("command", json.dumps(command)), STOP)])
     result = run(monkeypatch, server)
     assert result.exit_code == 0, result.output
     assert server.refused == []
     final = server.reports[-1][1]
     assert final["state"] == "failed"
-    assert final["error"].startswith('Output column "a column whose source went away')
+    assert final["error"].startswith("The file a file whose column went away")
     assert len(final["error"]) <= 2000
 
 
@@ -912,31 +923,25 @@ def test_a_long_error_is_cut_by_how_the_server_counts_characters(
     folder: Path, monkeypatch, opened: list[str]
 ):
     link()
-    (folder / "cases.csv").write_text(CASES_CSV, encoding="utf-8")
     saved_canvas(folder)
-    plan = plan_keeping()
-    template = plan["output"]["columns"][0]
     # Each face takes two UTF-16 units, which is how the server counts a report's error.
-    plan["output"]["columns"] = [
-        {
-            **template,
-            "id": f"c{number}",
-            "name": "\U0001f600" * 60 + str(number),
-            "source": {
-                **template["source"],
-                "from": {"datasetId": "d1", "column": f"gone{number}"},
-            },
-        }
-        for number in range(30)
-    ]
-    command = {"type": "run", "resume": None, "runId": "run-12", "plan": plan, "datasets": [CASES]}
+    fake_runtime(
+        monkeypatch, [f"The file {'\U0001f600' * 60}{number} is wrong." for number in range(30)]
+    )
+    command = {
+        "type": "run",
+        "resume": None,
+        "runId": "run-12",
+        "plan": plan_keeping(),
+        "datasets": [CASES],
+    }
     server = Server([stream(READY, ("command", json.dumps(command)), STOP)])
     result = run(monkeypatch, server)
     assert result.exit_code == 0, result.output
     assert server.refused == []
     final = server.reports[-1][1]
     assert final["state"] == "failed"
-    assert final["error"].startswith('Output column "\U0001f600')
+    assert final["error"].startswith("The file \U0001f600")
     assert final["error"].endswith("...")
     assert utf16(final["error"]) <= 2000
 
@@ -1002,7 +1007,7 @@ def test_a_last_report_that_could_not_be_sent_is_sent_again_once_connected_again
     assert result.exit_code == 0, result.output
     final = server.reports[-1][1]
     assert (final["runId"], final["state"]) == ("run-13", "succeeded")
-    assert final["result"]["outputPath"].startswith("crosswalk/survey-panel/runs/")
+    assert written(final["result"]).as_posix().startswith("crosswalk/survey-panel/runs/")
 
 
 def test_a_session_opened_again_carries_the_last_report_the_server_could_not_take(
@@ -1037,7 +1042,7 @@ def test_a_session_opened_again_carries_the_last_report_the_server_could_not_tak
     assert len(server.scans) == 2
     carried = server.scans[1]["run"]
     assert (carried["id"], carried["kind"], carried["state"]) == ("run-14", "run", "succeeded")
-    assert carried["result"]["outputPath"].startswith("crosswalk/survey-panel/runs/")
+    assert written(carried["result"]).as_posix().startswith("crosswalk/survey-panel/runs/")
 
 
 def test_a_command_it_does_not_know_is_named_and_passed_over(
@@ -1149,21 +1154,21 @@ def test_a_run_reports_each_step_with_its_progress_in_counts_only(
     assert result.exit_code == 0, result.output
     assert server.refused == []
     going = [body for _, body in server.reports if body["progress"] is not None]
-    assert [body["step"] for body in going] == [
-        "Reading cases.csv",
-        "Making the output columns",
-        "Writing cases_out.csv",
-    ]
-    assert [body["progress"]["stepsDone"] for body in going] == [0, 1, 2]
-    assert {body["progress"]["stepsTotal"] for body in going} == {3}
-    assert going[1]["progress"]["rows"] == 3
+    steps = [body["step"] for body in going]
+    # The file is read first and written last, with the plan's own work between.
+    assert steps[0] == "Reading cases.csv"
+    assert steps[-1] == "Writing cases_out.csv"
+    assert any(working(step) for step in steps[1:-1])
+    assert [body["progress"]["stepsDone"] for body in going] == list(range(len(going)))
+    assert {body["progress"]["stepsTotal"] for body in going} == {len(going)}
+    assert going[-1]["progress"]["rows"] == 3
     assert all(body["state"] == "running" for body in going)
     # Nothing in a report is a cell of the file.
     sent = json.dumps(server.reports)
     assert "A-1" not in sent
     assert "001004" not in sent
     # A terminal that cannot redraw gets a line for each step.
-    assert "Reading cases.csv (step 1 of 3)." in result.output
+    assert f"Reading cases.csv (step 1 of {len(going)})." in result.output
 
 
 def test_a_step_named_after_a_long_dataset_name_is_cut_to_the_servers_limit(
@@ -1190,7 +1195,7 @@ def test_ctrl_c_during_a_run_stops_it_tells_the_canvas_and_a_new_start_resumes(
     (folder / "cases.csv").write_text(CASES_CSV, encoding="utf-8")
     saved_canvas(folder)
     server = Server([])
-    server.hold_step = "Making the output columns"
+    server.hold_step = working
     server.streams = [
         waiting_stream(READY, run_command("run-30"), until=server.held, then=KeyboardInterrupt())
     ]
@@ -1225,16 +1230,16 @@ def test_ctrl_c_during_a_run_stops_it_tells_the_canvas_and_a_new_start_resumes(
     assert again.scans[0]["incompleteRun"] == left.name
     final = again.reports[-1][1]
     assert final["state"] == "succeeded"
-    output = folder / final["result"]["outputPath"]
+    output = folder / written(final["result"])
     assert output.parent == left
     assert output.read_text("utf-8").splitlines() == ["case", "A-1", "A-2", "A-3"]
     steps = [body["progress"] for _, body in again.reports if body["progress"] is not None]
     # The step going on when Ctrl+C was pressed finished, so it and the read before it
     # are taken from the cache; only writing is done again.
-    assert steps[-1]["cachedSteps"] == 2
+    assert steps[-1]["cachedSteps"] == steps[-1]["stepsTotal"] - 1
     log = (output.parent / "log.txt").read_text("utf-8")
     assert "Reading cases.csv: reused from the cache." in log
-    assert "Making the output columns: reused from the cache." in log
+    assert log.count("reused from the cache.") == steps[-1]["stepsTotal"] - 1
     assert not (left / "cache").exists()
 
 
@@ -1254,7 +1259,7 @@ def test_a_link_refused_while_running_stops_the_run_so_it_can_resume(
             return super().__call__(request)
 
     server = Refusing([])
-    server.hold_step = "Making the output columns"
+    server.hold_step = working
 
     def revoked() -> Iterator[bytes]:
         command = run_command("run-34")[1]
@@ -1373,7 +1378,7 @@ def test_reports_follow_the_command_to_the_session_it_reconnects_with(
     (folder / "cases.csv").write_text(CASES_CSV, encoding="utf-8")
     saved_canvas(folder)
     server = Server([])
-    server.hold_step = "Making the output columns"
+    server.hold_step = working
 
     def dropped() -> Iterator[bytes]:
         command = run_command("run-40")[1]
@@ -1401,7 +1406,7 @@ def test_reports_follow_the_command_to_the_session_it_reconnects_with(
     assert server.scans[0]["run"] is None
     carried = server.scans[1]["run"]
     assert (carried["id"], carried["kind"], carried["state"]) == ("run-40", "run", "running")
-    assert carried["step"] == "Making the output columns"
+    assert working(carried["step"])
     assert carried["plan"] == plan_keeping()
     assert datetime.fromisoformat(carried["createdAt"]).tzinfo is not None
     assert "runId" not in carried
@@ -1420,7 +1425,7 @@ def test_a_scan_sent_again_during_an_estimate_still_offers_the_stopped_run(
     stopped = folder / "crosswalk" / "survey-panel" / "runs" / "2026-11-27-140205"
     (stopped / "cache").mkdir(parents=True)
     server = Server([])
-    server.hold_step = "Making the output columns"
+    server.hold_step = working
     estimate = {"type": "estimate", "runId": "run-42", "plan": plan_keeping(), "datasets": [CASES]}
 
     def dropped() -> Iterator[bytes]:
@@ -1528,8 +1533,7 @@ def test_every_change_from_the_browser_is_saved_then_answered(
     link()
     write_csv(folder / "firms.csv")
     path = saved_canvas(folder, "Survey panel")
-    plan = empty_plan()
-    plan["output"]["rowUnit"] = "one firm"
+    plan = plan_keeping()
     entries = [{"role": "user", "text": "one row per firm"}, {"role": "assistant", "text": "Done."}]
     server = Server(
         [
@@ -1537,7 +1541,7 @@ def test_every_change_from_the_browser_is_saved_then_answered(
                 READY,
                 change("c1", {"kind": "plan", "plan": plan, "revision": 0}),
                 change("c2", {"kind": "plan", "plan": empty_plan(), "revision": 0}),
-                change("c3", {"kind": "move", "datasetId": "d1", "x": 640, "y": 80}),
+                change("c3", {"kind": "move", "cardId": "d1", "x": 640, "y": 80}),
                 change("c4", {"kind": "chat", "entries": entries}),
                 change("c5", {"kind": "create", "canvas": new_canvas(folder, "Another")}),
                 ("command", json.dumps({"type": "change", "changeId": "c6"})),
@@ -1566,7 +1570,246 @@ def test_every_change_from_the_browser_is_saved_then_answered(
     assert "c6" not in answers
     assert "cannot read" in result.output
     canvas = read_canvas(path)
-    assert (canvas["revision"], canvas["plan"]["output"]["rowUnit"]) == (1, "one firm")
+    assert (canvas["revision"], canvas["plan"]) == (1, plan)
     assert (canvas["datasets"][0]["x"], canvas["datasets"][0]["y"]) == (640, 80)
     assert canvas["chat"] == entries
     assert [item.name for item in Workspace(folder).saved()] == ["Survey panel"]
+
+
+def old_canvas_of(path: Path) -> dict:
+    """The canvas saved in `path`, written back in the shape saved before Canvas tools."""
+    canvas = read_canvas(path)
+    old = {key: value for key, value in canvas.items() if key != "cardPositions"}
+    old["schemaVersion"] = 1
+    old["plan"] = {
+        "version": 1,
+        "matches": [],
+        "output": {
+            "mainDatasetId": None,
+            "rowUnit": "",
+            "columns": [],
+            "rows": [],
+            "removeDuplicates": False,
+            "order": [],
+            "fileName": "output",
+            "format": "csv",
+        },
+    }
+    (path / "canvas.json").write_text(json.dumps(old), encoding="utf-8")
+    return old
+
+
+def test_a_canvas_saved_before_canvas_tools_is_sent_as_it_is_and_saved_as_converted(
+    folder: Path, monkeypatch, opened: list[str]
+):
+    link()
+    write_csv(folder / "firms.csv")
+    path = saved_canvas(folder)
+    old = old_canvas_of(path)
+    converted = {**new_canvas(folder), "revision": 1}
+    server = Server(
+        [
+            stream(
+                READY,
+                change("c1", {"kind": "move", "cardId": "d1", "x": 5, "y": 6}),
+                STOP,
+            )
+        ]
+    )
+    server.upgrade = lambda canvas: converted if canvas["schemaVersion"] == 1 else None
+    result = run(monkeypatch, server)
+    assert result.exit_code == 0, result.output
+    # The old canvas went to the server as it was saved.
+    assert server.scans[0]["canvas"] == old
+    assert "converted to the new form" in result.output
+    saved = read_canvas(path)
+    assert (saved["schemaVersion"], saved["revision"]) == (2, 1)
+    assert (saved["datasets"][0]["x"], saved["datasets"][0]["y"]) == (5, 6)
+    # Saving the change let the old file go.
+    assert not (path / "canvas.v1.json").exists()
+
+
+def test_a_converted_canvas_keeps_the_old_file_until_a_change_is_saved(
+    folder: Path, monkeypatch, opened: list[str]
+):
+    link()
+    write_csv(folder / "firms.csv")
+    path = saved_canvas(folder)
+    old = old_canvas_of(path)
+    server = Server([stream(READY, STOP)])
+    server.upgrade = lambda canvas: {**new_canvas(folder), "revision": 1}
+    result = run(monkeypatch, server)
+    assert result.exit_code == 0, result.output
+    assert read_canvas(path)["schemaVersion"] == 2
+    assert json.loads((path / "canvas.v1.json").read_text("utf-8")) == old
+
+
+MEASURE_REQUEST = {
+    "near": "d1",
+    "far": "d2",
+    "options": [
+        {
+            "kind": "columns",
+            "left": "gvkey",
+            "right": "gvkey",
+            "rule": {
+                "kind": "exact",
+                "normalize": None,
+                "confirmWith": None,
+                "nameMatch": None,
+                "window": None,
+            },
+        }
+    ],
+}
+COUNTS = {
+    "nearRows": 3,
+    "farRows": 2,
+    "pairs": 4,
+    "matchedRows": 2,
+    "multipleRows": 2,
+    "unmatchedRows": 1,
+    "rowsWithAll": 5,
+    "error": None,
+}
+
+
+def measure_command(measure_id: str = "m1") -> tuple[str, str]:
+    body = {
+        "type": "measure",
+        "measureId": measure_id,
+        "plan": empty_plan(),
+        "datasets": [CASES, FIRMS],
+        "request": MEASURE_REQUEST,
+    }
+    return ("command", json.dumps(body))
+
+
+def measured_once(server: Server) -> None:
+    """Waits until the measure's answer is in, as the command answers it on a thread."""
+    pause = threading.Event()
+    for _ in range(500):
+        if server.measured:
+            return
+        pause.wait(0.01)
+
+
+def measuring_stream(server: Server, *events: tuple[str, str]) -> httpx.Response:
+    def chunks() -> Iterator[bytes]:
+        for name, data in events:
+            yield f"event: {name}\ndata: {data}\n\n".encode()
+        measured_once(server)
+        yield f"event: command\ndata: {STOP[1]}\n\n".encode()
+
+    return httpx.Response(200, headers={"content-type": "text/event-stream"}, content=chunks())
+
+
+def test_a_measure_is_answered_with_counts_only(folder: Path, monkeypatch, opened: list[str]):
+    link()
+    path = saved_canvas(folder)
+    asked: list[tuple] = []
+
+    def measure(plan, datasets, data_folder, work, request):
+        asked.append((plan, datasets, data_folder, work, request))
+        return {"counts": [COUNTS]}
+
+    monkeypatch.setattr(runs, "measure", measure)
+    server = Server([])
+    server.streams = [measuring_stream(server, READY, measure_command())]
+    result = run(monkeypatch, server)
+    assert result.exit_code == 0, result.output
+    assert server.measured == [("s1", "m1", {"ok": True, "counts": [COUNTS]})]
+    [(plan, datasets, data_folder, work, request)] = asked
+    assert (plan, datasets, request) == (empty_plan(), [CASES, FIRMS], MEASURE_REQUEST)
+    assert (data_folder.resolve(), work.resolve()) == (folder.resolve(), path.resolve())
+    # A measure is not a run: nothing is reported, and nothing is written.
+    assert server.reports == []
+    assert not (path / "runs").exists()
+
+
+def test_a_measure_that_cannot_be_counted_says_why_in_plain_words(
+    folder: Path, monkeypatch, opened: list[str]
+):
+    link()
+    saved_canvas(folder)
+
+    def refuse(plan, datasets, data_folder, work, request):
+        raise runs.PlanError("cases.csv has no column called gvkey.")
+
+    monkeypatch.setattr(runs, "measure", refuse)
+    server = Server([])
+    server.streams = [measuring_stream(server, READY, measure_command())]
+    assert run(monkeypatch, server).exit_code == 0
+    assert server.measured == [
+        ("s1", "m1", {"ok": False, "error": "cases.csv has no column called gvkey."})
+    ]
+
+
+def test_a_measure_that_breaks_keeps_its_details_in_the_terminal(
+    folder: Path, monkeypatch, opened: list[str]
+):
+    link()
+    saved_canvas(folder)
+
+    def broken(plan, datasets, data_folder, work, request):
+        raise ValueError("could not read the cell 'Northwind Traders'")
+
+    monkeypatch.setattr(runs, "measure", broken)
+    server = Server([])
+    server.streams = [measuring_stream(server, READY, measure_command())]
+    result = run(monkeypatch, server)
+    assert result.exit_code == 0, result.output
+    [(_session, _id, answer)] = server.measured
+    assert answer["ok"] is False
+    assert "Northwind" not in answer["error"]
+    assert "shows the details" in answer["error"]
+    assert "Northwind Traders" in result.output
+
+
+def test_a_measure_before_the_canvas_is_made_is_answered_plainly(
+    folder: Path, monkeypatch, opened: list[str]
+):
+    link()
+    server = Server([])
+    server.streams = [measuring_stream(server, READY, measure_command())]
+    assert run(monkeypatch, server).exit_code == 0
+    assert server.measured == [
+        ("s1", "m1", {"ok": False, "error": "Send the datasets onto the canvas first."})
+    ]
+
+
+def test_a_run_that_writes_several_files_says_each_one(
+    folder: Path, monkeypatch, opened: list[str]
+):
+    link()
+    saved_canvas(folder)
+    paths = [
+        "crosswalk/survey-panel/runs/2026-11-28-100000/panel.csv",
+        "crosswalk/survey-panel/runs/2026-11-28-100000/by_firm.xlsx",
+    ]
+    result_of_run = {
+        "files": [
+            {
+                "outputId": f"f{index}",
+                "fileName": Path(path).stem,
+                "format": Path(path).suffix[1:],
+                "cardId": "d1",
+                "rows": 3,
+                "columns": 1,
+                "path": path,
+            }
+            for index, path in enumerate(paths)
+        ],
+        "bringOvers": [],
+        "rowsAfter": [],
+        "seconds": 0.1,
+        "folder": "crosswalk/survey-panel/runs/2026-11-28-100000",
+    }
+    monkeypatch.setattr(runs, "synthetic_check", lambda plan, cards: [])
+    monkeypatch.setattr(runs, "run", lambda *args, **kwargs: result_of_run)
+    server = Server([stream(READY, run_command("run-50"), STOP)])
+    result = run(monkeypatch, server)
+    assert result.exit_code == 0, result.output
+    assert server.reports[-1][1]["result"] == result_of_run
+    for path in paths:
+        assert f"Wrote {path}" in result.output

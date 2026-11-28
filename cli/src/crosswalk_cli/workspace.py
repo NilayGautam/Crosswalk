@@ -15,6 +15,11 @@ canvas.json is written whole to a temporary file and renamed into place, so
 it is never half written, and it is checked against the contract's JSON
 Schema every time it is read and before it is written. Deleting `crosswalk/`
 forgets everything.
+
+A canvas saved before Canvas tools, with schema version 1, is still read
+and sent as it is. The server converts it once and answers with the
+converted canvas, which is saved as canvas.json with the old file kept
+beside it as canvas.v1.json, until the person saves a change.
 """
 
 from __future__ import annotations
@@ -41,8 +46,13 @@ CROSSWALK = "crosswalk"
 MARKER = "crosswalk.json"
 TOKEN_KEY = "token-key"
 CANVAS_FILE = "canvas.json"
+LEGACY_FILE = "canvas.v1.json"
 LOCK = "canvas.lock"
+# The version of the marker file.
 SCHEMA_VERSION = 1
+# The version of canvas.json this command writes, and the one before it, which it reads.
+CANVAS_VERSION = 2
+CANVAS_SCHEMAS = {1: "canvas.v1.schema.json", 2: "canvas.schema.json"}
 # The longest a canvas's folder name is, short of what any filesystem allows.
 MOST_FOLDER_NAME = 60
 
@@ -70,19 +80,26 @@ def now() -> str:
 
 
 @cache
-def _validator() -> Draft202012Validator:
-    schema = json.loads(files("crosswalk_cli").joinpath("canvas.schema.json").read_text("utf-8"))
+def _validator(version: int) -> Draft202012Validator:
+    name = CANVAS_SCHEMAS[version]
+    schema = json.loads(files("crosswalk_cli").joinpath(name).read_text("utf-8"))
     return Draft202012Validator(schema)
 
 
-def check_canvas(canvas: object) -> dict[str, Any]:
-    """The canvas when it follows the contract. Raises Damaged with a plain reason otherwise."""
+def check_canvas(canvas: object, *, legacy: bool = False) -> dict[str, Any]:
+    """The canvas when it follows the contract. Raises Damaged with a plain reason otherwise.
+
+    With `legacy`, a canvas in the shape saved before Canvas tools is taken
+    too, as it is read; only the shape saved now is ever written.
+    """
     if not isinstance(canvas, dict):
         raise Damaged("It does not hold a canvas.")
     version = canvas.get("schemaVersion")
-    if isinstance(version, int) and version > SCHEMA_VERSION:
+    if isinstance(version, int) and not isinstance(version, bool) and version > CANVAS_VERSION:
         raise Damaged("It was saved by a newer crosswalk. Update crosswalk to open it.")
-    error = next(iter(sorted(_validator().iter_errors(canvas), key=lambda e: list(e.path))), None)
+    shape = version if legacy and version in CANVAS_SCHEMAS else CANVAS_VERSION
+    validator = _validator(shape)
+    error = next(iter(sorted(validator.iter_errors(canvas), key=lambda e: list(e.path))), None)
     if error is not None:
         where = "/".join(str(part) for part in error.absolute_path) or "the top"
         raise Damaged(f"Its contents do not have the expected form, at {where}.")
@@ -170,6 +187,18 @@ class CanvasFolder:
         )
         self.canvas = canvas
 
+    def upgrade(self, canvas: dict[str, Any]) -> None:
+        """Saves the canvas the server converted, keeping the old file beside it as canvas.v1.json.
+
+        The old file is kept until the person saves a change. Raises Damaged
+        when the converted canvas does not follow the contract, and OSError
+        when it cannot be written; canvas.json is then left as it was.
+        """
+        check_canvas(canvas)
+        old = (self.path / CANVAS_FILE).read_text(encoding="utf-8")
+        _write_atomically(self.path / LEGACY_FILE, old)
+        self.save(canvas)
+
     def apply(self, change: dict[str, Any]) -> dict[str, Any]:
         """Saves a change from the browser and gives the answer for the server.
 
@@ -191,12 +220,19 @@ class CanvasFolder:
         elif kind == "datasets":
             canvas["datasets"] = change.get("datasets")
         elif kind == "move":
+            # A dataset's card moves its dataset; a derived card has a position of its own.
+            card_id = change.get("cardId")
             datasets = [dict(dataset) for dataset in canvas["datasets"]]
-            moved = [dataset for dataset in datasets if dataset["id"] == change.get("datasetId")]
-            if not moved:
-                return {"ok": False, "error": "That dataset is not on this canvas.", "stale": False}
-            moved[0]["x"], moved[0]["y"] = change.get("x"), change.get("y")
-            canvas["datasets"] = datasets
+            moved = [dataset for dataset in datasets if dataset["id"] == card_id]
+            if moved:
+                moved[0]["x"], moved[0]["y"] = change.get("x"), change.get("y")
+                canvas["datasets"] = datasets
+            elif isinstance(card_id, str):
+                positions = dict(canvas.get("cardPositions", {}))
+                positions[card_id] = {"x": change.get("x"), "y": change.get("y")}
+                canvas["cardPositions"] = positions
+            else:
+                return {"ok": False, "error": "That card is not on this canvas.", "stale": False}
         elif kind == "chat":
             entries = change.get("entries")
             if not isinstance(entries, list):
@@ -215,6 +251,8 @@ class CanvasFolder:
     def _saved(self, canvas: dict[str, Any]) -> dict[str, Any]:
         try:
             self.save(canvas)
+            # A change the person saved on the converted canvas lets the old file go.
+            (self.path / LEGACY_FILE).unlink(missing_ok=True)
         except Damaged as damaged:
             return {"ok": False, "error": f"The change was not saved. {damaged}", "stale": False}
         except OSError as error:
@@ -235,7 +273,7 @@ def read_canvas(path: Path) -> dict[str, Any]:
         raise Damaged(f"It could not be read ({error.strerror}).") from None
     except ValueError:
         raise Damaged("It is not readable JSON.") from None
-    return check_canvas(raw)
+    return check_canvas(raw, legacy=True)
 
 
 def _take_lock(path: Path) -> int:

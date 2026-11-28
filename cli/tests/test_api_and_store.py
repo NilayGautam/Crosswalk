@@ -145,6 +145,30 @@ def test_opening_a_session():
 
     session = client(handler, "t").open_session({"folderName": "data"})
     assert (session.id, session.url, session.needs_approval) == ("s1", "u", True)
+    assert session.upgraded is None
+
+
+def test_opening_a_session_gives_the_canvas_the_server_converted():
+    converted = {"schemaVersion": 2, "name": "Firm panel"}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            201,
+            json={"sessionId": "s1", "url": "u", "needsApproval": False, "upgraded": converted},
+        )
+
+    assert client(handler, "t").open_session({"folderName": "data"}).upgraded == converted
+
+
+def test_a_measure_is_answered_by_its_id():
+    seen: list[tuple[str, object]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append((request.url.path, json.loads(request.content)))
+        return httpx.Response(200, json={"ok": True})
+
+    client(handler, "t").answer_measure("s1", "m1", {"ok": False, "error": "No."})
+    assert seen == [("/api/sessions/s1/measures/m1", {"ok": False, "error": "No."})]
 
 
 def test_a_change_is_answered_by_its_id():
@@ -206,6 +230,7 @@ def test_a_command_must_have_a_type_and_the_fields_its_type_needs():
         '{"type": "change", "changeId": "c1"}',
         '{"type": "run", "runId": "r", "plan": {}, "datasets": []}',
         '{"type": "estimate", "runId": 4, "plan": {}, "datasets": []}',
+        '{"type": "measure", "measureId": "m1", "plan": {}, "datasets": []}',
     ):
         with pytest.raises(ValueError):
             parse_command(data)

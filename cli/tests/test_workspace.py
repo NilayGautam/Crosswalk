@@ -47,7 +47,48 @@ def card(key: str, columns: tuple[str, ...] = ("id", "name")) -> dict:
     }
 
 
+def empty_plan() -> dict:
+    return {"version": 2, "cards": [], "links": [], "outputs": [], "marks": []}
+
+
+def plan_with_file(file_name: str) -> dict:
+    return {
+        **empty_plan(),
+        "outputs": [
+            {
+                "id": "f1",
+                "status": "confirmed",
+                "createdBy": "user",
+                "fileName": file_name,
+                "format": "csv",
+                "cardId": None,
+                "columns": [],
+                "order": [],
+            }
+        ],
+    }
+
+
 def canvas(name: str = "Firm panel", *cards: dict) -> dict:
+    return {
+        "schemaVersion": 2,
+        "name": name,
+        "createdAt": NOW,
+        "updatedAt": NOW,
+        "datasets": [
+            {**item, "id": f"d{index}", "x": 0, "y": 0, "confidential": False, "updatedAt": NOW}
+            for index, item in enumerate(cards, start=1)
+        ],
+        "plan": empty_plan(),
+        "revision": 0,
+        "chat": [],
+        "templateRequests": [],
+        "cardPositions": {},
+    }
+
+
+def old_canvas(name: str = "Firm panel", *cards: dict) -> dict:
+    """A canvas as it was saved before Canvas tools."""
     return {
         "schemaVersion": 1,
         "name": name,
@@ -145,7 +186,7 @@ def test_a_canvas_that_does_not_follow_the_contract_is_never_read_or_written(tmp
     folder = Workspace(tmp_path).create(canvas())
     with pytest.raises(Damaged, match="datasets"):
         folder.save({**canvas(), "datasets": [{"key": "no place"}]})
-    newer = {**canvas(), "schemaVersion": 2}
+    newer = {**canvas(), "schemaVersion": 3}
     (folder.path / "canvas.json").write_text(json.dumps(newer), encoding="utf-8")
     with pytest.raises(Damaged, match="newer crosswalk"):
         read_canvas(folder.path)
@@ -163,7 +204,7 @@ def test_canvas_json_is_replaced_whole_and_nothing_is_left_beside_it(tmp_path: P
 
 def test_changes_are_saved_and_a_plan_on_an_older_revision_is_refused(tmp_path: Path):
     folder = Workspace(tmp_path).create(canvas("Firm panel", card("firms.csv")))
-    plan = {**canvas()["plan"], "output": {**canvas()["plan"]["output"], "rowUnit": "one firm"}}
+    plan = plan_with_file("one firm")
     saved = folder.apply({"kind": "plan", "plan": plan, "revision": 0})
     assert (saved["ok"], saved["revision"]) == (True, 1)
     assert saved["updatedAt"] != NOW
@@ -173,9 +214,12 @@ def test_changes_are_saved_and_a_plan_on_an_older_revision_is_refused(tmp_path: 
         "error": "The plan was changed somewhere else first.",
         "stale": True,
     }
-    moved = folder.apply({"kind": "move", "datasetId": "d1", "x": 500, "y": -20})
+    moved = folder.apply({"kind": "move", "cardId": "d1", "x": 500, "y": -20})
     assert moved["ok"] is True
-    missing = folder.apply({"kind": "move", "datasetId": "nope", "x": 0, "y": 0})
+    # Any other card is a derived card, which keeps its own position.
+    placed = folder.apply({"kind": "move", "cardId": "count-1", "x": 40, "y": 80})
+    assert placed["ok"] is True
+    missing = folder.apply({"kind": "move", "x": 0, "y": 0})
     assert missing["ok"] is False
     unknown = folder.apply({"kind": "rename", "name": "x"})
     assert "does not know" in unknown["error"]
@@ -184,9 +228,49 @@ def test_changes_are_saved_and_a_plan_on_an_older_revision_is_refused(tmp_path: 
     assert broken["ok"] is False
     saved_now = read_canvas(folder.path)
     assert saved_now["revision"] == 1
-    assert saved_now["plan"]["output"]["rowUnit"] == "one firm"
+    assert saved_now["plan"]["outputs"][0]["fileName"] == "one firm"
     assert (saved_now["datasets"][0]["x"], saved_now["datasets"][0]["y"]) == (500, -20)
+    assert saved_now["cardPositions"] == {"count-1": {"x": 40, "y": 80}}
     folder.release()
+
+
+def test_a_canvas_saved_before_canvas_tools_is_read_and_kept_until_a_change_is_saved(
+    tmp_path: Path,
+):
+    made = Workspace(tmp_path).create(canvas("Firm panel", card("firms.csv")))
+    made.release()
+    old = old_canvas("Firm panel", card("firms.csv"))
+    (made.path / "canvas.json").write_text(json.dumps(old), encoding="utf-8")
+    # It is read in its old shape, as it was saved.
+    assert read_canvas(made.path) == old
+    [listed] = Workspace(tmp_path).saved()
+    assert (listed.name, listed.problem) == ("Firm panel", None)
+
+    folder = CanvasFolder.open(made.path)
+    converted = {**canvas("Firm panel", card("firms.csv")), "revision": 1}
+    folder.upgrade(converted)
+    assert read_canvas(made.path) == converted
+    assert json.loads((made.path / "canvas.v1.json").read_text("utf-8")) == old
+    # The old file stays while nothing is saved, and goes once a change is.
+    assert folder.apply({"kind": "move", "cardId": "d1", "x": 1, "y": 2})["ok"] is True
+    assert not (made.path / "canvas.v1.json").exists()
+    folder.release()
+
+
+def test_a_converted_canvas_that_does_not_follow_the_contract_leaves_the_old_one_alone(
+    tmp_path: Path,
+):
+    made = Workspace(tmp_path).create(canvas())
+    old = old_canvas()
+    (made.path / "canvas.json").write_text(json.dumps(old), encoding="utf-8")
+    with pytest.raises(Damaged):
+        made.upgrade({**canvas(), "cardPositions": "nowhere"})
+    assert read_canvas(made.path) == old
+    assert not (made.path / "canvas.v1.json").exists()
+    # The old shape is read, never written.
+    with pytest.raises(Damaged):
+        made.save(old)
+    made.release()
 
 
 def test_a_canvas_is_held_by_one_command_at_a_time(tmp_path: Path):

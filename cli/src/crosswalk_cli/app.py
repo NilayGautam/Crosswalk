@@ -43,7 +43,7 @@ from crosswalk_cli.api import (
     parse_command,
 )
 from crosswalk_cli.datasets import LIMITS, DatasetCard, NotRead, Unsure, find_files, scan
-from crosswalk_cli.runs import PlainWatch, PlanWorker, Watch
+from crosswalk_cli.runs import MeasureWorker, PlainWatch, PlanWorker, Watch
 from crosswalk_cli.workspace import (
     CanvasFolder,
     Damaged,
@@ -345,6 +345,9 @@ class Connection:
         self.worker = PlanWorker(
             folder, lambda: None if self.canvas is None else self.canvas.path, say=_say, watch=watch
         )
+        self.measures = MeasureWorker(
+            folder, lambda: None if self.canvas is None else self.canvas.path, say=_say
+        )
         self.browser = browser
         self.backoff = Backoff()
         # The client and session the command holds now, which every report goes to,
@@ -400,6 +403,7 @@ class Connection:
                 client = self._linked_client()
                 session = client.open_session(self.body())
                 self.client, self.session = client, session
+                self._upgrade(session)
                 self._announce(session, first)
                 first = False
                 self._follow(client, session)
@@ -412,6 +416,22 @@ class Connection:
             except Disconnected as error:
                 _say(str(error))
                 self.backoff.wait()
+
+    def _upgrade(self, session: Session) -> None:
+        """Saves the canvas the server converted from the shape saved before Canvas tools."""
+        if session.upgraded is None or self.canvas is None:
+            return
+        if self.canvas.canvas.get("schemaVersion") == session.upgraded.get("schemaVersion"):
+            return
+        try:
+            self.canvas.upgrade(session.upgraded)
+        except (Damaged, OSError) as error:
+            _say(f"The canvas could not be saved in its new form, so it is kept as it was: {error}")
+            return
+        _say(
+            "This canvas was saved by an earlier crosswalk, so it was converted to the new form. "
+            "The old file is kept beside it as canvas.v1.json until you save a change."
+        )
 
     def _open(self, url: str) -> None:
         if self.browser:
@@ -489,6 +509,11 @@ class Connection:
                 client.answer(session.id, command["changeId"], answer)
             except ApiError as error:
                 _say(f"Crosswalk could not be told the change was saved: {error}")
+        elif kind == "measure":
+            self.measures.submit(
+                command,
+                lambda body: client.answer_measure(session.id, command["measureId"], body),
+            )
         elif kind in ("estimate", "run"):
             _say(f"The canvas asked for {'an estimate' if kind == 'estimate' else 'a run'}.")
             self.worker.submit(command, self.report)

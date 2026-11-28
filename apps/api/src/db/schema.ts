@@ -80,7 +80,7 @@ export const deviceCode = pgTable("device_code", {
 });
 
 // Crosswalk's own table. The database holds only accounts, sign-in sessions,
-// linked devices (sessions opened by the CLI), and sealed AI keys. Nothing
+// linked computers (sessions opened by the CLI), and sealed AI keys. Nothing
 // about a canvas is ever written here: canvases are saved in the user's data
 // folder by the command, and the server holds a live session in memory only.
 

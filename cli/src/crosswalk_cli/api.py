@@ -62,6 +62,9 @@ class Session:
     url: str
     # True when the browser names the canvas or sends changed files before it opens.
     needs_approval: bool
+    # The canvas the command sent, converted from the shape saved before Canvas tools,
+    # for the command to save; None when nothing was converted.
+    upgraded: dict | None = None
 
 
 @dataclass(frozen=True)
@@ -166,8 +169,12 @@ class Client:
     def open_session(self, body: dict) -> Session:
         answer = self._json("POST", "/api/sessions", body)
         try:
+            upgraded = answer.get("upgraded")
             return Session(
-                str(answer["sessionId"]), str(answer["url"]), bool(answer["needsApproval"])
+                str(answer["sessionId"]),
+                str(answer["url"]),
+                bool(answer["needsApproval"]),
+                upgraded if isinstance(upgraded, dict) else None,
             )
         except KeyError:
             raise Disconnected("Crosswalk answered in an unexpected form.") from None
@@ -196,6 +203,10 @@ class Client:
         """Tells the server a change was saved, or why it was not."""
         self._json("POST", f"/api/sessions/{session_id}/changes/{change_id}", body)
 
+    def answer_measure(self, session_id: str, measure_id: str, body: dict) -> None:
+        """Gives the server a measure's counts, or why there are none. Never a key or a cell."""
+        self._json("POST", f"/api/sessions/{session_id}/measures/{measure_id}", body)
+
 
 def read_events(lines: Iterable[str]) -> Iterator[Event]:
     """Server-sent events from the lines of a stream."""
@@ -222,6 +233,7 @@ _COMMAND_FIELDS: dict[str, dict[str, type | tuple[type, ...]]] = {
     "change": {"changeId": str, "change": dict},
     "estimate": {"runId": str, "plan": dict, "datasets": list},
     "run": {"runId": str, "plan": dict, "datasets": list, "resume": (str, type(None))},
+    "measure": {"measureId": str, "plan": dict, "datasets": list, "request": dict},
     "stop": {"reason": str},
 }
 

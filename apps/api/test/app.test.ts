@@ -88,7 +88,7 @@ describe("accounts", () => {
 });
 
 describe("what the account holds", () => {
-  it("is sign-in, linked devices, and AI keys: there are no projects or saved canvases", async () => {
+  it("is sign-in, your computers, and AI keys: there are no projects or saved canvases", async () => {
     const browser = new Browser(server);
     await browser.signUp("ada@example.com");
     for (const path of ["/api/projects", "/api/projects/p1/datasets", "/api/folder-sessions"]) {
@@ -163,7 +163,7 @@ describe("linking the CLI", () => {
     expect(response.status).toBe(400);
   });
 
-  it("lists linked devices and unlinks one", async () => {
+  it("lists your computers and unlinks one", async () => {
     const browser = new Browser(server);
     await browser.signUp("ada@example.com");
     const token = await linkCli(server, browser, "crosswalk-cli/0.1.0 (Ada's MacBook; macOS)");

@@ -1,5 +1,5 @@
 import { emptyPlan, type Plan } from "@crosswalk/contract";
-import type { RunRecord, SessionView } from "@crosswalk/contract/folder";
+import type { RunRecord, RunResult, SessionView } from "@crosswalk/contract/folder";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   Browser,
@@ -7,6 +7,7 @@ import {
   EventReader,
   FakeCommand,
   openCanvas,
+  planWithFile,
   startTestServer,
   type TestServer,
 } from "./harness";
@@ -32,17 +33,45 @@ async function connected(email = "ada@example.com", incompleteRun: string | null
 }
 
 function completePlan(datasetId: string): Plan {
-  const plan = emptyPlan();
-  plan.output.mainDatasetId = datasetId;
-  plan.output.columns.push({
-    id: "c1",
-    status: "confirmed",
-    createdBy: "user",
-    name: "case_id",
-    source: { kind: "column", from: { datasetId, column: "case_id" }, viaMatch: null },
-  });
-  return plan;
+  return planWithFile("cases_out", { id: datasetId, column: "case_id" });
 }
+
+/** What a run that wrote two files reports. */
+const written: RunResult = {
+  files: [
+    {
+      outputId: "file-cases_out",
+      fileName: "cases_out",
+      format: "csv",
+      cardId: "cases",
+      rows: 3,
+      columns: 1,
+      path: "crosswalk/cases/runs/2026-11-27-120000/cases_out.csv",
+    },
+    {
+      outputId: "file-by-firm",
+      fileName: "by_firm",
+      format: "xlsx",
+      cardId: "count",
+      rows: 2,
+      columns: 2,
+      path: "crosswalk/cases/runs/2026-11-27-120000/by_firm.xlsx",
+    },
+  ],
+  bringOvers: [
+    {
+      stepId: "b1",
+      cardId: "cases",
+      nearRows: 3,
+      matchedRows: 2,
+      unmatchedRows: 1,
+      multipleRows: 0,
+    },
+  ],
+  rowsAfter: [{ stepId: "k1", cardId: "cases", rows: 3 }],
+  seconds: 0.4,
+  folder: "crosswalk/cases/runs/2026-11-27-120000",
+};
 
 async function latest(browser: Browser, sessionId: string): Promise<RunRecord | null> {
   const response = await browser.fetch(`/api/sessions/${sessionId}/runs/latest`);
@@ -172,17 +201,21 @@ describe("starting a run", () => {
     const { browser, sessionId, datasets } = await connected();
     const plan = completePlan(datasets[0]?.id ?? "");
     const proposed = structuredClone(plan);
-    proposed.output.columns[0] = {
-      ...plan.output.columns[0],
-      status: "proposed",
-    } as Plan["output"]["columns"][number];
+    const column = proposed.outputs[0]?.columns[0];
+    if (column !== undefined) {
+      column.status = "proposed";
+    }
     const refused = await start(browser, sessionId, { kind: "run", plan: proposed });
     expect(refused.status).toBe(409);
     expect(await refused.json()).toEqual({
       error: "Accept or reject the dashed suggestions before running.",
     });
     const renamed = structuredClone(plan);
-    renamed.output.proposedFile = {
+    const file = renamed.outputs[0];
+    if (file === undefined) {
+      throw new Error("The plan has a file.");
+    }
+    file.proposedFile = {
       status: "proposed",
       createdBy: "ai",
       fileName: "panel",
@@ -193,16 +226,28 @@ describe("starting a run", () => {
 
     const broken = await start(browser, sessionId, { kind: "run", plan: emptyPlan() });
     expect(broken.status).toBe(409);
-    expect(((await broken.json()) as { error: string }).error).toContain("Choose the main dataset");
+    expect(((await broken.json()) as { error: string }).error).toContain(
+      "Make an output file: nothing would be written.",
+    );
 
     // A formula on a column the folder no longer sends is refused too, before the folder fails on it.
     const formula = structuredClone(plan);
-    formula.output.columns.push({
-      id: "c2",
+    formula.cards.push({
+      id: datasets[0]?.id ?? "",
       status: "confirmed",
       createdBy: "user",
-      name: "gone",
-      source: { kind: "formula", expression: "[cases.csv].[filed_on]" },
+      name: null,
+      origin: { kind: "dataset", datasetId: datasets[0]?.id ?? "" },
+      steps: [
+        {
+          id: "f1",
+          status: "confirmed",
+          createdBy: "user",
+          tool: "formula",
+          name: "gone",
+          expression: "[filed_on]",
+        },
+      ],
     });
     const missing = await start(browser, sessionId, { kind: "run", plan: formula });
     expect(missing.status).toBe(409);
@@ -251,14 +296,7 @@ describe("reports", () => {
     const { run } = (await started.json()) as { run: RunRecord };
     await tab.until("runs");
 
-    const result = {
-      rows: 3,
-      columns: 1,
-      matches: [],
-      rowsAfterRules: [],
-      seconds: 0.4,
-      outputPath: "crosswalk/cases/runs/2026-11-27-120000/output.csv",
-    };
+    const result = written;
     const body = { runId: run.id, state: "succeeded", step: "", result, error: null };
     expect((await report(command, { ...body, state: "exploded" })).status).toBe(400);
     expect((await report(command, "nonsense")).status).toBe(400);
@@ -298,14 +336,7 @@ describe("reports", () => {
     });
     expect(await latest(browser, sessionId)).toMatchObject({ id: run.id, ...going, plan });
 
-    const result = {
-      rows: 3,
-      columns: 1,
-      matches: [],
-      rowsAfterRules: [],
-      seconds: 0.4,
-      outputPath: "crosswalk/cases/runs/2026-11-27-120000/output.csv",
-    };
+    const result = written;
     const body = { runId: run.id, state: "succeeded", step: "", result, error: null };
     expect((await report(again, body)).status).toBe(200);
     expect(await latest(browser, sessionId)).toMatchObject({

@@ -1,7 +1,18 @@
 import { randomBytes } from "node:crypto";
 import { join } from "node:path";
-import { CLI_CLIENT_ID, type Dataset, type DatasetCard } from "@crosswalk/contract";
-import type { CanvasChange, CanvasFile, ChangeAnswer } from "@crosswalk/contract/canvas";
+import {
+  CLI_CLIENT_ID,
+  type Dataset,
+  type DatasetCard,
+  emptyPlan,
+  type Plan,
+} from "@crosswalk/contract";
+import type {
+  CanvasChange,
+  CanvasFile,
+  CanvasFileV1,
+  ChangeAnswer,
+} from "@crosswalk/contract/canvas";
 import type { Command, OpenSessionResponse } from "@crosswalk/contract/folder";
 import { PGlite } from "@electric-sql/pglite";
 import { drizzle } from "drizzle-orm/pglite";
@@ -249,8 +260,58 @@ export async function openSession(
   return (await response.json()) as OpenSessionResponse;
 }
 
+/**
+ * A plan with one confirmed file, named as given, so two plans can be told
+ * apart. With a card, the file has the card's column as its one column.
+ */
+export function planWithFile(
+  fileName: string,
+  card: { id: string; column: string } | null = null,
+): Plan {
+  const plan = emptyPlan();
+  plan.outputs.push({
+    id: `file-${fileName}`,
+    status: "confirmed",
+    createdBy: "user",
+    fileName,
+    format: "csv",
+    cardId: card?.id ?? null,
+    columns:
+      card === null
+        ? []
+        : [
+            {
+              id: `column-${fileName}`,
+              status: "confirmed",
+              createdBy: "user",
+              columnId: card.column,
+              name: null,
+            },
+          ],
+    order: [],
+  });
+  return plan;
+}
+
 /** A canvas as the command saves it. */
 export function savedCanvas(overrides: Partial<CanvasFile> = {}): CanvasFile {
+  return {
+    schemaVersion: 2,
+    name: "Cases",
+    createdAt: "2026-11-27T09:00:00.000Z",
+    updatedAt: "2026-11-27T09:00:00.000Z",
+    datasets: [],
+    plan: emptyPlan(),
+    revision: 0,
+    chat: [],
+    templateRequests: [],
+    cardPositions: {},
+    ...overrides,
+  };
+}
+
+/** A canvas as the command saved it before Canvas tools. */
+export function savedCanvasV1(overrides: Partial<CanvasFileV1> = {}): CanvasFileV1 {
   return {
     schemaVersion: 1,
     name: "Cases",
@@ -323,7 +384,8 @@ export class FakeCommand {
     overrides: Record<string, unknown> = {},
   ): Promise<{ command: FakeCommand; opened: OpenSessionResponse }> {
     const opened = await openSession(send, overrides);
-    const canvas = (overrides.canvas as CanvasFile | null | undefined) ?? null;
+    // A canvas the server converted is saved as converted, as the command does.
+    const canvas = opened.upgraded ?? (overrides.canvas as CanvasFile | null | undefined) ?? null;
     const command = new FakeCommand(send, opened.sessionId, canvas);
     await command.connect();
     return { command, opened };
@@ -397,11 +459,15 @@ export class FakeCommand {
     } else if (change.kind === "datasets") {
       this.canvas = { ...canvas, datasets: change.datasets, updatedAt: now };
     } else if (change.kind === "move") {
+      const isDataset = canvas.datasets.some((dataset) => dataset.id === change.cardId);
       this.canvas = {
         ...canvas,
         datasets: canvas.datasets.map((dataset) =>
-          dataset.id === change.datasetId ? { ...dataset, x: change.x, y: change.y } : dataset,
+          dataset.id === change.cardId ? { ...dataset, x: change.x, y: change.y } : dataset,
         ),
+        cardPositions: isDataset
+          ? canvas.cardPositions
+          : { ...canvas.cardPositions, [change.cardId]: { x: change.x, y: change.y } },
         updatedAt: now,
       };
     } else {
@@ -425,6 +491,10 @@ export class FakeCommand {
   async nextCommand(index: number): Promise<Command> {
     await this.until(() => this.commands.length > index);
     return this.commands[index] as Command;
+  }
+
+  answerMeasure(measureId: string, answer: unknown): Promise<Response> {
+    return this.send(`/api/sessions/${this.sessionId}/measures/${measureId}`, "POST", answer);
   }
 
   report(body: unknown): Promise<Response> {
