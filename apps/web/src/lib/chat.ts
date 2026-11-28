@@ -1,4 +1,4 @@
-import { MATCH_COLOR_COUNT, type Plan, type PlanOutput } from "@crosswalk/contract";
+import { MATCH_COLOR_COUNT, type Plan, type PlanOutput, sameColumns } from "@crosswalk/contract";
 import {
   CHAT_HISTORY_MAX,
   CHAT_TEXT_MAX,
@@ -75,13 +75,20 @@ const SETTINGS = ["mainDatasetId", "rowUnit"] as const;
  * taken from the chat only where the person has not changed them since the
  * chat started. The file's name and format never come from the chat: only
  * its proposal does, and only while the person has not accepted or rejected
- * the one there was when the chat started. A new match whose number was
- * taken in the meantime gets the next free one. Every column brought from a
+ * the one there was when the chat started. A new match on two columns that
+ * a match of the plan as it is now already joins is left out. A new match
+ * whose number was taken in the meantime gets the next free one. Every column brought from a
  * dataset is then pointed at the match it now comes through. Answers
  * `current` itself when nothing changes.
  */
 export function mergeChatPlan(current: Plan, base: Plan, proposed: Plan): Plan {
-  const matches = mergeParts(current.matches, base.matches, proposed.matches);
+  // A new match on two columns a match now joins, such as one the person drew
+  // while the reply was written, would join the same dataset twice.
+  const matches = mergeParts(current.matches, base.matches, proposed.matches).filter(
+    (match) =>
+      current.matches.includes(match) ||
+      !current.matches.some((now) => now.id !== match.id && sameColumns(now, match)),
+  );
   const columns = mergeParts(current.output.columns, base.output.columns, proposed.output.columns);
   const rows = mergeParts(current.output.rows, base.output.rows, proposed.output.rows);
 

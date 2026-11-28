@@ -140,6 +140,36 @@ describe("mergeChatPlan", () => {
     ]);
   });
 
+  it("leaves out a new match on two columns the person matched meanwhile, in either direction", () => {
+    const mine = { ...match("mine", 1, "confirmed"), right: { datasetId: "firms", column: "id" } };
+    const theirs = { ...match("ai", 1), left: mine.right, right: mine.left };
+    const other = match("other", 2);
+    const brought: OutputColumn = {
+      id: "c1",
+      status: "proposed",
+      createdBy: "ai",
+      name: "firm",
+      source: { kind: "column", from: { datasetId: "firms", column: "name" }, viaMatch: "ai" },
+    };
+    const base = plan((p) => {
+      p.output.mainDatasetId = "cases";
+    });
+    const proposed = plan((p) => {
+      p.output.mainDatasetId = "cases";
+      p.matches.push(theirs, other);
+      p.output.columns.push(brought);
+    });
+    // While the reply streamed, the person drew the same line on the canvas.
+    const current = plan((p) => {
+      p.output.mainDatasetId = "cases";
+      p.matches.push(mine);
+    });
+    const merged = mergeChatPlan(current, base, proposed);
+    expect(merged.matches.map((item) => item.id)).toEqual(["mine", "other"]);
+    // A column the chat brought across its own match comes across the person's instead.
+    expect(merged.output.columns[0]?.source).toMatchObject({ viaMatch: "mine" });
+  });
+
   it("removes what the AI withdrew unless the person accepted it", () => {
     const base = plan((p) => {
       p.output.columns.push(column("a", "first"), column("b", "second"));
