@@ -2,7 +2,8 @@
 
 With several partners a near row takes the first, a count, a list in one
 cell, or a row for each partner. A near row with none keeps its place with
-blanks. A brought column with the name of a near column takes its place,
+blanks, its count included: a count is never 0, so "not found" never reads
+as "none recorded". A brought column with the name of a near column takes its place,
 unless the step restores the old one.
 """
 
@@ -68,7 +69,9 @@ def bring(
     if multiple == "count":
         name = free_name(near.live_names, f"partners in {far_name}")
         frame = base.with_columns(
-            pl.Series(f"{made_by}:count", [str(len(rows)) for rows in found], pl.String)
+            pl.Series(
+                f"{made_by}:count", [str(len(rows)) if rows else None for rows in found], pl.String
+            )
         )
         return State(frame, {**near.names, f"{made_by}:count": name}, near.redirects, near.pairs)
 

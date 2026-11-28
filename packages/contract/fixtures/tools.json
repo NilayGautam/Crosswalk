@@ -780,7 +780,7 @@
       ]
     },
     {
-      "name": "bring over counts partners",
+      "name": "bring over counts partners and leaves a row with none blank",
       "datasets": [
         {
           "id": "cases",
@@ -878,7 +878,7 @@
         {
           "fileName": "f",
           "columns": ["case_id", "partners in keys.csv"],
-          "rows": [["C1", "2"], ["C2", "1"], ["C3", "0"]]
+          "rows": [["C1", "2"], ["C2", "1"], ["C3", null]]
         }
       ]
     },

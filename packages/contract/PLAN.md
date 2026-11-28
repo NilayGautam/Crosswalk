@@ -144,7 +144,8 @@ The card the columns come from is the **far** card.
   Keep removes such rows when they are not wanted.
 - With several partners:
   - `first` brings the first partner's cells.
-  - `count` adds one column holding the number of partners, `0` for none, instead of the partners' cells, named `partners in <far card>`.
+  - `count` adds one column holding the number of partners instead of the partners' cells, named `partners in <far card>`.
+    A near row with no partner is blank, never `0`, so a row not found in the far card never reads as one with no records there.
   - `list` puts every partner's cell in one cell, in the far card's order, separated by line feeds, so every brought column has the same number of slots.
     A blank partner cell is an empty slot, and a near row with no partner is blank.
   - `all` keeps one row per partner: one row per near row and partner, in near order and then far order, and a near row with no partner keeps one row with blanks.

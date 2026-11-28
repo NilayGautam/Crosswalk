@@ -189,10 +189,10 @@ def test_bring_over_lists_every_partner_in_one_cell() -> None:
     ]
 
 
-def test_bring_over_counts_partners() -> None:
+def test_bring_over_counts_partners_and_leaves_a_row_with_none_blank() -> None:
     made = brought("count")
     assert made.live_names == ["id", "name", "partners in far.csv"]
-    assert made.frame.get_column("b:count").to_list() == ["2", "0", "1"]
+    assert made.frame.get_column("b:count").to_list() == ["2", None, "1"]
 
 
 def test_bring_over_all_keeps_a_row_per_pair_and_one_for_a_row_with_none() -> None:
