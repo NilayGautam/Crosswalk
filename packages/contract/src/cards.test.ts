@@ -290,6 +290,34 @@ describe("derived cards", () => {
 });
 
 describe("planProblems", () => {
+  it("refuses a Stack whose source has two columns that pair as one", () => {
+    const made = plan([
+      datasetCard("cases", [
+        clean("s1", "gvkey", { trim: true }, ["gvkey"]),
+        clean("s2", "gvkey", { rename: "gvkey_raw" }),
+        { id: "f1", ...by, tool: "formula", name: "gvkey", expression: "[gvkey_raw]" },
+      ]),
+      derived("both", {
+        kind: "stack",
+        from: [
+          { cardId: "cases", afterStep: "f1" },
+          { cardId: "firms", afterStep: null },
+        ],
+      }),
+    ]);
+    expect(names(made, "cases")).toEqual([
+      "case_id",
+      "gvkey_raw",
+      "gvkey (cleaned)",
+      "filed",
+      "closed",
+      "gvkey",
+    ]);
+    expect(planProblems(made, datasets)).toEqual([
+      'The Stack card both pairs two columns of cases.csv as "gvkey", so it cannot tell which to stack.',
+    ]);
+  });
+
   it("accepts a plan whose every reference holds", () => {
     expect(planProblems(plan([]), datasets)).toEqual([]);
   });

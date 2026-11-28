@@ -3487,6 +3487,129 @@
       ]
     },
     {
+      "name": "stack refuses a source with two columns that pair as one",
+      "datasets": [
+        {
+          "id": "cases",
+          "name": "cases.csv",
+          "columns": ["case_id", "gvkey"],
+          "rows": [["C1", " 7"]]
+        },
+        {
+          "id": "firms",
+          "name": "firms.csv",
+          "columns": ["gvkey"],
+          "rows": [["9"]]
+        }
+      ],
+      "plan": {
+        "version": 2,
+        "cards": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "cases",
+            "name": null,
+            "origin": {
+              "kind": "dataset",
+              "datasetId": "cases"
+            },
+            "steps": [
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "s1",
+                "tool": "clean",
+                "column": "gvkey",
+                "ops": {
+                  "trim": true,
+                  "case": null,
+                  "padZerosTo": null,
+                  "stripPunctuation": false,
+                  "stripLegalSuffixes": false,
+                  "standardizeNames": false,
+                  "parseDate": null,
+                  "takeYear": false,
+                  "rename": null
+                },
+                "restored": ["gvkey"]
+              },
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "s2",
+                "tool": "clean",
+                "column": "gvkey",
+                "ops": {
+                  "trim": false,
+                  "case": null,
+                  "padZerosTo": null,
+                  "stripPunctuation": false,
+                  "stripLegalSuffixes": false,
+                  "standardizeNames": false,
+                  "parseDate": null,
+                  "takeYear": false,
+                  "rename": "gvkey_raw"
+                },
+                "restored": []
+              },
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "f1",
+                "tool": "formula",
+                "name": "gvkey",
+                "expression": "[gvkey_raw]"
+              }
+            ]
+          },
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "both",
+            "name": "both",
+            "origin": {
+              "kind": "stack",
+              "from": [
+                {
+                  "cardId": "cases",
+                  "afterStep": "f1"
+                },
+                {
+                  "cardId": "firms",
+                  "afterStep": null
+                }
+              ]
+            },
+            "steps": []
+          }
+        ],
+        "links": [],
+        "outputs": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "f",
+            "fileName": "f",
+            "format": "csv",
+            "cardId": "both",
+            "columns": [
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "f-0",
+                "columnId": "both:name:gvkey",
+                "name": null
+              }
+            ],
+            "order": []
+          }
+        ],
+        "marks": []
+      },
+      "error": "pairs two columns of cases.csv as \"gvkey\""
+    },
+    {
       "name": "count has one row per group in first-appearance order with its summaries",
       "datasets": [
         {

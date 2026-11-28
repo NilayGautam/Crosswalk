@@ -209,6 +209,7 @@ These change what one row is, so each makes a new card.
   Columns are paired by name, exactly, in the order the names first appear; a column missing from one card is blank on its rows, and the run's log lists each such column.
   A column pairs by the name it would have if no column had been restored, so restoring a column on one card never changes a Stack column's values or moves a part on it.
   The restored column itself pairs only with restored columns of the same name, after the other columns, named `<name> (restored)` and blank on the rows of cards without it.
+  A card with two columns that pair by the same name is refused, since the Stack could not tell which to stack.
   A `source card` column holding the name of the card each row came from is added.
 
 ## Confidential

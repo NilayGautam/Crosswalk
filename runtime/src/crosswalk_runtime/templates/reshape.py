@@ -166,9 +166,16 @@ def stack(states: Sequence[tuple[str, State]], card_id: str, log: RunLog, card_n
     each other, after the rest.
     """
     keys: list[tuple[bool, str]] = []
-    for _, state in states:
+    for source, state in states:
+        seen: set[tuple[bool, str]] = set()
         for item in state.ids:
             found = _stack_key(state, item)
+            if found in seen:
+                raise PlanError(
+                    f'The Stack card {card_name} pairs two columns of {source} as "{found[1]}", '
+                    "so it cannot tell which to stack."
+                )
+            seen.add(found)
             if found not in keys:
                 keys.append(found)
     keys = [key for key in keys if not key[0]] + [key for key in keys if key[0]]

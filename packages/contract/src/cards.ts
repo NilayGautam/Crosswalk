@@ -402,6 +402,19 @@ export class PlanReader {
         break;
       }
       case "stack": {
+        origin.from.forEach((start, index) => {
+          const seen = new Set<string>();
+          for (const column of carried(sources[index] ?? null)) {
+            const pair = pairName(column);
+            const found = `${pair === null}:${pair ?? column.name}`;
+            if (seen.has(found)) {
+              this.say(
+                `${label} pairs two columns of ${this.name(start.cardId)} as "${pair ?? column.name}", so it cannot tell which to stack.`,
+              );
+            }
+            seen.add(found);
+          }
+        });
         const paired = stackColumns(sources.map(carried));
         const names = paired.map((column) => column.name);
         columns = [
