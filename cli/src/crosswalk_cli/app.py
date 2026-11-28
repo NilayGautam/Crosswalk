@@ -144,6 +144,9 @@ def crosswalk(
         connection.interrupted()
         errors.print("Stopped. The folder is no longer connected.")
         raise typer.Exit(130) from None
+    except ApiError:
+        connection.interrupted()
+        raise
 
 
 def _client(server: str, token: str | None = None) -> Client:

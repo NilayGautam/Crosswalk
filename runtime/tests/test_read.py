@@ -147,6 +147,30 @@ def test_parquet_decimals_longer_than_28_digits_keep_every_digit(tmp_path: Path)
     ]
 
 
+def test_32_bit_numbers_read_as_the_number_the_file_holds(tmp_path: Path) -> None:
+    import numpy as np
+    import pandas as pd
+
+    stored = np.array([0.1, 2.5, 1234.56, 3e-7, 16777216.0], dtype=np.float32)
+    pd.DataFrame({"p": stored, "wide": stored.astype(np.float64)}).to_stata(
+        tmp_path / "single.dta", write_index=False
+    )
+    pl.DataFrame({"p": pl.Series(stored, dtype=pl.Float32)}).write_parquet(
+        tmp_path / "single.parquet"
+    )
+    written = [("0.1",), ("2.5",), ("1234.56",), ("3e-7",), ("16777216",)]
+    dta = read_dataset(tmp_path, ds("single.dta", "dta"))
+    assert rows(dta.select("p")) == written
+    assert rows(dta.select("wide")) == [
+        ("0.10000000149011612",),
+        ("2.5",),
+        ("1234.56005859375",),
+        ("3.000000106112566e-7",),
+        ("16777216",),
+    ]
+    assert rows(read_dataset(tmp_path, ds("single.parquet", "parquet"))) == written
+
+
 def cell_value(cell: dict) -> object:
     """A shared case's cell as the Python value a file would store."""
     (kind, value), *_ = cell.items()

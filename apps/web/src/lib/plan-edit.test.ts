@@ -15,6 +15,7 @@ import {
   addMatch,
   addSourceColumn,
   moveColumn,
+  nameTaken,
   rejectFile,
   rejectMainDataset,
   rejectPart,
@@ -189,6 +190,23 @@ describe("output columns", () => {
     plan = removeColumn(plan, second ?? "", NAMED);
     expect(plan.output.columns.map((column) => column.id)).toEqual([first]);
     expect(plan.output.order).toEqual([]);
+  });
+
+  it("refuses a rename to a name another column has, so formulas and the sort keep their column", () => {
+    let plan = started();
+    plan = addSourceColumn(plan, ref("cases", "case_id"), "cases.csv").plan;
+    plan = addSourceColumn(plan, ref("cases", "filed"), "cases.csv").plan;
+    plan = addFormulaColumn(plan, "z", '[filed] & "!"').plan;
+    plan = setOrder(plan, [{ column: "filed", direction: "asc" }]);
+    const [first, second] = plan.output.columns.map((column) => column.id);
+    expect(renameColumn(plan, first ?? "", "filed")).toBe(plan);
+    expect(renameColumn(plan, first ?? "", " FILED ")).toBe(plan);
+    expect(nameTaken(plan.output.columns, " Filed ")).toBe(true);
+    expect(nameTaken(plan.output.columns, "filed", second)).toBe(false);
+    const recased = renameColumn(plan, second ?? "", "Filed");
+    expect(recased.output.columns.map((column) => column.name)).toEqual(["case_id", "Filed", "z"]);
+    expect(formulas(recased)).toEqual(['[Filed] & "!"']);
+    expect(recased.output.order).toEqual([{ column: "Filed", direction: "asc" }]);
   });
 
   it("renames a column in the formulas that use it, and nowhere else", () => {

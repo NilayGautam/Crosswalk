@@ -153,6 +153,40 @@ def test_remove_duplicates_and_sort() -> None:
     assert sort_rows(rows, []).rows() == rows.rows()
 
 
+def test_whole_numbers_sort_exactly_at_any_length() -> None:
+    def ids(values: list[str | None], descending: bool = False) -> list[str | None]:
+        rows = frame(["id"], [[value] for value in values])
+        return [row[0] for row in sort_rows(rows, [("id", descending)]).rows()]
+
+    assert ids(["9007199254740993", "9007199254740992"]) == [
+        "9007199254740992",
+        "9007199254740993",
+    ]
+    assert ids(["12345678901234567891", "12345678901234567890", "-12345678901234567891"]) == [
+        "-12345678901234567891",
+        "12345678901234567890",
+        "12345678901234567891",
+    ]
+    assert ids(["-5", "10", None, "-12", "0", "7", "-13", "100000000000000000001"]) == [
+        "-13",
+        "-12",
+        "-5",
+        "0",
+        "7",
+        "10",
+        "100000000000000000001",
+        None,
+    ]
+    assert ids(["9007199254740992", "-1", "9007199254740993", None], descending=True) == [
+        "9007199254740993",
+        "9007199254740992",
+        "-1",
+        None,
+    ]
+    assert ids(["007", "10", "7", "-0", "0"]) == ["-0", "0", "007", "7", "10"]
+    assert ids(["2.5", "10", "-1"]) == ["-1", "2.5", "10"]
+
+
 OUTPUT = frame(
     ["firm id", "1st", "if", "note"],
     [["007", "=1+1", "x", None], ["010", "http://example.com", "y", "a"]],

@@ -13,7 +13,7 @@ import polars as pl
 
 from crosswalk_runtime.errors import PlanError
 from crosswalk_runtime.plan import Dataset
-from crosswalk_runtime.values import decimal_text, number_text
+from crosswalk_runtime.values import decimal_text, float32_text, number_text
 
 FORMATS = ("csv", "tsv", "xlsx", "xls", "parquet", "dta")
 _WITH_TIME = "%Y-%m-%d %H:%M:%S"
@@ -70,8 +70,9 @@ def _read(file: Path, dataset: Dataset) -> pl.DataFrame:
         return pl.read_parquet(file, glob=False)
     import pyreadstat
 
-    frame, _ = pyreadstat.read_dta(str(file))
-    return pl.from_pandas(frame)
+    frame, meta = pyreadstat.read_dta(str(file))
+    singles = [name for name, kind in meta.readstat_variable_types.items() if kind == "float"]
+    return pl.from_pandas(frame).with_columns(pl.col(singles).cast(pl.Float32))
 
 
 def _read_sheet(file: Path, dataset: Dataset) -> pl.DataFrame:
@@ -139,7 +140,8 @@ def _as_text(column: pl.Expr, dtype: pl.DataType, label: str, name: str) -> pl.E
     if dtype.is_float():
         # Text has no way to write infinity, so a number that is not finite is blank, as NaN is.
         finite = pl.when(column.is_finite()).then(column)
-        return finite.map_elements(number_text, return_dtype=pl.String, skip_nulls=True)
+        write = float32_text if dtype == pl.Float32 else number_text
+        return finite.map_elements(write, return_dtype=pl.String, skip_nulls=True)
     if dtype.is_decimal():
         # A decimal is a number, so 12.50 reads as 12.5, as text() writes it, and exactly.
         return column.map_elements(decimal_text, return_dtype=pl.String, skip_nulls=True)

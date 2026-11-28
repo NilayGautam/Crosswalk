@@ -975,6 +975,46 @@ def test_ctrl_c_during_a_run_stops_it_tells_the_canvas_and_a_new_start_resumes(
     assert not (left / "cache").exists()
 
 
+def test_a_link_refused_while_running_stops_the_run_so_it_can_resume(
+    folder: Path, monkeypatch, opened: list[str], sleeps: list[float]
+):
+    link()
+    (folder / "cases.csv").write_text(CASES_CSV, encoding="utf-8")
+
+    class Refusing(Server):
+        def __call__(self, request: httpx.Request) -> httpx.Response:
+            if request.url.path == "/api/auth/device/token":
+                # The person refuses in the browser, and the held run may go on to its next step.
+                self.release.set()
+                return httpx.Response(400, json={"error": "access_denied"})
+            return super().__call__(request)
+
+    server = Refusing([])
+    server.hold_step = "Making the output columns"
+
+    def revoked() -> Iterator[bytes]:
+        command = run_command("run-34")[1]
+        yield f"event: ready\ndata: \n\nevent: command\ndata: {command}\n\n".encode()
+        assert server.held.wait(10)
+        # The token is revoked while the run is going, so the command must link again.
+        server.valid_tokens.clear()
+        raise httpx.ReadError("The connection dropped.")
+
+    server.streams = [
+        httpx.Response(200, headers={"content-type": "text/event-stream"}, content=revoked())
+    ]
+    result = run(monkeypatch, server)
+    assert result.exit_code == 1
+    assert "refused in the browser" in str(result.exception)
+    assert opened[-1] == DEVICE_URL
+    assert "Stopping the run before its next step." in result.output
+    assert "Wrote " not in result.output
+    [left] = (folder / "crosswalk_out").glob("2*")
+    record = json.loads((left / "run.json").read_text("utf-8"))
+    assert (record["state"], record["error"]) == ("stopped", "Stopped in the terminal.")
+    assert (left / "cache").is_dir()
+
+
 def test_ctrl_c_while_the_file_is_written_still_stops_the_run(
     folder: Path, monkeypatch, opened: list[str]
 ):

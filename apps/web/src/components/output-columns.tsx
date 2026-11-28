@@ -6,6 +6,7 @@ import {
   acceptPart,
   addFormulaColumn,
   moveColumn,
+  nameTaken,
   rejectPart,
   removeColumn,
   renameColumn,
@@ -155,6 +156,7 @@ function ColumnRow({
         {renaming ? (
           <RenameField
             name={column.name}
+            taken={(name) => nameTaken(plan.output.columns, name, column.id)}
             onDone={(name) => {
               setRenaming(false);
               if (name !== null && name.trim() !== "" && name !== column.name) {
@@ -231,29 +233,48 @@ function ColumnRow({
   );
 }
 
-function RenameField({ name, onDone }: { name: string; onDone: (name: string | null) => void }) {
+function RenameField({
+  name,
+  taken,
+  onDone,
+}: {
+  name: string;
+  taken: (name: string) => boolean;
+  onDone: (name: string | null) => void;
+}) {
   const [value, setValue] = useState(name);
+  const clash = taken(value);
   return (
-    <input
-      // biome-ignore lint/a11y/noAutofocus: renaming starts from a deliberate key or click
-      autoFocus
-      aria-label={`New name for ${name}`}
-      className="h-8 min-w-0 flex-1 border border-ink bg-leaf px-2 font-mono text-sm"
-      maxLength={200}
-      value={value}
-      onChange={(event) => setValue(event.target.value)}
-      onKeyDown={(event) => {
-        if (event.key === "Enter") {
-          event.preventDefault();
-          onDone(value);
-        } else if (event.key === "Escape") {
-          event.preventDefault();
-          event.stopPropagation();
-          onDone(null);
-        }
-      }}
-      onBlur={() => onDone(value)}
-    />
+    <span className="flex min-w-0 flex-1 flex-col gap-1">
+      <input
+        // biome-ignore lint/a11y/noAutofocus: renaming starts from a deliberate key or click
+        autoFocus
+        aria-label={`New name for ${name}`}
+        aria-invalid={clash || undefined}
+        className="h-8 min-w-0 border border-ink bg-leaf px-2 font-mono text-sm"
+        maxLength={200}
+        value={value}
+        onChange={(event) => setValue(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.key === "Enter") {
+            event.preventDefault();
+            if (!clash) {
+              onDone(value);
+            }
+          } else if (event.key === "Escape") {
+            event.preventDefault();
+            event.stopPropagation();
+            onDone(null);
+          }
+        }}
+        onBlur={() => onDone(clash ? null : value)}
+      />
+      {clash && (
+        <span className="text-xs font-medium text-rubric-deep">
+          Another column already has that name.
+        </span>
+      )}
+    </span>
   );
 }
 
@@ -275,9 +296,7 @@ function FormulaAdder() {
     );
   }
 
-  const nameTaken = columns.some(
-    (column) => column.name.trim().toLowerCase() === name.trim().toLowerCase(),
-  );
+  const taken = nameTaken(columns, name);
   const problems =
     expression.trim() === ""
       ? []
@@ -289,8 +308,7 @@ function FormulaAdder() {
             columns: dataset.columns.map((column) => column.name),
           })),
         });
-  const ready =
-    name.trim() !== "" && !nameTaken && expression.trim() !== "" && problems.length === 0;
+  const ready = name.trim() !== "" && !taken && expression.trim() !== "" && problems.length === 0;
 
   return (
     <form
@@ -315,11 +333,11 @@ function FormulaAdder() {
           className="h-9 border border-ink bg-leaf px-2.5 font-mono text-sm"
           maxLength={200}
           value={name}
-          aria-invalid={nameTaken || undefined}
+          aria-invalid={taken || undefined}
           onChange={(event) => setName(event.target.value)}
         />
       </label>
-      {nameTaken && (
+      {taken && (
         <p className="text-xs font-medium text-rubric-deep">
           Another column already has that name.
         </p>

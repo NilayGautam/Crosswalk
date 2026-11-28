@@ -222,15 +222,18 @@ class PlanWorker:
         """Start the command, or report that another one is still going. True when started."""
         with self._lock:
             if self.busy:
-                report(
-                    _body(
-                        command["runId"],
-                        "failed",
-                        "",
-                        error="Another estimate or run is still going in this folder. "
-                        "Wait for it to finish, then try again.",
+                try:
+                    report(
+                        _body(
+                            command["runId"],
+                            "failed",
+                            "",
+                            error="Another estimate or run is still going in this folder. "
+                            "Wait for it to finish, then try again.",
+                        )
                     )
-                )
+                except Exception as error:
+                    self.say(f"Crosswalk could not be told the folder is busy: {error}")
                 return False
             self._job = Job(command, self.folder, report, self.say, self.watch)
             self._thread = threading.Thread(

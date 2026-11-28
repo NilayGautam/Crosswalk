@@ -9,6 +9,7 @@ from __future__ import annotations
 import datetime as dt
 import math
 import re
+import struct
 from decimal import Decimal
 from functools import lru_cache
 
@@ -52,6 +53,20 @@ def number_text(number: float) -> str:
     same text.
     """
     return decimal_text(Decimal(repr(number)))
+
+
+def float32_text(number: float) -> str:
+    """A number a file stores in 32 bits, written by the rules of number_text.
+
+    It uses the fewest digits that read back as the same 32-bit number, so a
+    stored 0.1 is 0.1 rather than the 0.10000000149011612 it widens to.
+    """
+    stored = struct.pack("<f", number)
+    for digits in range(1, 10):
+        text = f"{number:.{digits}g}"
+        if struct.pack("<f", float(text)) == stored:
+            return decimal_text(Decimal(text))
+    return number_text(number)
 
 
 def decimal_text(number: Decimal) -> str:

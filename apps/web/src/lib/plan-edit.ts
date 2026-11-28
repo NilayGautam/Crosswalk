@@ -232,10 +232,20 @@ function withReferences(
   });
 }
 
-/** Renames an output column, and the sort and formulas that use it. */
+/** Whether an output column other than `exceptId` already has the name, ignoring case and spaces around it. */
+export function nameTaken(
+  columns: readonly OutputColumn[],
+  name: string,
+  exceptId?: string,
+): boolean {
+  const wanted = name.trim().toLowerCase();
+  return columns.some((item) => item.id !== exceptId && item.name.trim().toLowerCase() === wanted);
+}
+
+/** Renames an output column, and the sort and formulas that use it. A name another column has is refused. */
 export function renameColumn(plan: Plan, id: string, name: string): Plan {
   const column = plan.output.columns.find((item) => item.id === id);
-  if (column === undefined || name.trim() === "") {
+  if (column === undefined || name.trim() === "" || nameTaken(plan.output.columns, name, id)) {
     return plan;
   }
   const old = column.name.trim().toLowerCase();
