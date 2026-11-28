@@ -13,7 +13,7 @@ import polars as pl
 
 from crosswalk_runtime.errors import PlanError
 from crosswalk_runtime.plan import Dataset
-from crosswalk_runtime.values import decimal_text, float32_text, number_text
+from crosswalk_runtime.values import decimal_text, float16_text, float32_text, number_text
 
 FORMATS = ("csv", "tsv", "xlsx", "xls", "parquet", "dta")
 _WITH_TIME = "%Y-%m-%d %H:%M:%S"
@@ -145,7 +145,9 @@ def _as_text(column: pl.Expr, dtype: pl.DataType, label: str, name: str) -> pl.E
     if dtype.is_float():
         # Text has no way to write infinity, so a number that is not finite is blank, as NaN is.
         finite = pl.when(column.is_finite()).then(column)
-        write = float32_text if dtype == pl.Float32 else number_text
+        # A narrow number is written with the fewest digits that read back at its own width.
+        narrow = {pl.Float16: float16_text, pl.Float32: float32_text}
+        write = next((text for kind, text in narrow.items() if dtype == kind), number_text)
         return finite.map_elements(write, return_dtype=pl.String, skip_nulls=True)
     if dtype.is_decimal():
         # A decimal is a number, so 12.50 reads as 12.5, as text() writes it, and exactly.

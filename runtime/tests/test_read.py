@@ -174,6 +174,17 @@ def test_32_bit_numbers_read_as_the_number_the_file_holds(tmp_path: Path) -> Non
     assert rows(parquet) == [*written, ("3.4028235e+38",)]
 
 
+def test_16_bit_numbers_read_as_the_number_the_file_holds(tmp_path: Path) -> None:
+    import numpy as np
+
+    stored = np.array([0.1, 2.5, 1234.0, -0.3333, 65504.0], dtype=np.float16)
+    pl.DataFrame({"h": pl.Series(stored, dtype=pl.Float16)}).write_parquet(
+        tmp_path / "half.parquet"
+    )
+    read = read_dataset(tmp_path, ds("half.parquet", "parquet"))
+    assert rows(read) == [("0.1",), ("2.5",), ("1234",), ("-0.3333",), ("65500",)]
+
+
 def test_a_stata_date_stored_as_a_32_bit_number_reads_as_a_date(tmp_path: Path) -> None:
     import numpy as np
     import pandas as pd

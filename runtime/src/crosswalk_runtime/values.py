@@ -55,22 +55,32 @@ def number_text(number: float) -> str:
     return decimal_text(Decimal(repr(number)))
 
 
+def _narrow_text(number: float, layout: str, most_digits: int) -> str:
+    """The fewest digits that read back as the same number stored with `layout`."""
+    stored = struct.pack(layout, number)
+    for digits in range(1, most_digits + 1):
+        text = f"{number:.{digits}g}"
+        try:
+            same = struct.pack(layout, float(text)) == stored
+        except OverflowError:
+            continue
+        if same:
+            return decimal_text(Decimal(text))
+    return number_text(number)
+
+
 def float32_text(number: float) -> str:
     """A number a file stores in 32 bits, written by the rules of number_text.
 
     It uses the fewest digits that read back as the same 32-bit number, so a
     stored 0.1 is 0.1 rather than the 0.10000000149011612 it widens to.
     """
-    stored = struct.pack("<f", number)
-    for digits in range(1, 10):
-        text = f"{number:.{digits}g}"
-        try:
-            same = struct.pack("<f", float(text)) == stored
-        except OverflowError:
-            continue
-        if same:
-            return decimal_text(Decimal(text))
-    return number_text(number)
+    return _narrow_text(number, "<f", 9)
+
+
+def float16_text(number: float) -> str:
+    """A number a file stores in 16 bits, written as float32_text writes one in 32 bits."""
+    return _narrow_text(number, "<e", 5)
 
 
 def decimal_text(number: Decimal) -> str:
