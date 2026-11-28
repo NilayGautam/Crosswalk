@@ -25,7 +25,9 @@ It proved the plumbing: accounts, the link between the terminal and the browser,
       Built, but not yet tried with real Google credentials.
 - [x] One account for the same email, whichever way it signs in.
 - [x] Create, rename, open, and delete named projects.
+      Replaced by Local-first in v2: canvases are saved in the data folder, and the account has no project list.
 - [x] A project is only visible to its owner.
+      Replaced by Local-first in v2: the server stores no projects at all.
 
 ### Phase 2: The CLI link and schemas
 
@@ -40,13 +42,14 @@ It proved the plumbing: accounts, the link between the terminal and the browser,
 - [x] A canvas per project with pan and zoom.
 - [x] Dataset cards that arrive live, do not overlap, and show a column's profile.
 - [x] Draggable cards whose positions are saved.
+      Replaced in part by Local-first in v2: positions are saved in the canvas's `canvas.json`, not on the server.
 - [x] Every canvas action also works from the keyboard.
 - [x] An end-to-end test that runs the real CLI against the real server in a real browser.
 - [ ] **v1 gate:** I do it by hand with my own files, from a clean start.
 
 ## v2: the first output file
 
-v2 is Phases 4 to 7.
+v2 is Phases 4 to 7 and the Local-first phase, all in one pull request.
 It is done when I can open a folder, run one command, describe a joined file by drawing or by typing, and get that file.
 v2 has no AI matching: every match is exact or a normalized ID.
 
@@ -60,9 +63,11 @@ v2 has no AI matching: every match is exact or a normalized ID.
 - [x] Ctrl+C stops a run cleanly and tells the canvas.
 - [x] It links the computer through the browser when needed, with no separate login command.
 - [x] The approval page: pick or create the project, see every dataset with every column name, and send.
+      Replaced by Local-first: the page names a new canvas instead of picking a project.
 - [ ] The header check, with a way to say which row holds the headers.
 - [x] A "not read" list on the approval page: other file types, links, and files that could not be opened.
 - [x] The folder's choices are remembered, so a second start goes straight to the canvas.
+      Replaced by Local-first: the terminal lists the saved canvases, and a resumed canvas with unchanged files opens without approval.
 - [x] The canvas shows whether the folder's command is connected.
 - [x] Remove the `login`, `link`, and `status` commands.
 - [ ] **Replace-me check:** my professor gets their own files onto a canvas by typing one word.
@@ -87,6 +92,7 @@ v2 has no AI matching: every match is exact or a normalized ID.
 - [x] The compiler, with a test that the same Plan always gives the same script.
 - [x] Run from the canvas: the synthetic-data run, the dry run, and the estimate screen.
 - [x] The output in a new folder with its script and run record, and inputs opened read-only.
+      Replaced in part by Local-first: runs move from `crosswalk_out/` to `crosswalk/<canvas-name>/runs/`.
 - [x] Run status and the result shown in the output area: rows, columns, and the match rate of each match.
 - [ ] A clear message when no template fits, and a recorded template request.
 - [ ] **Replace-me check:** an identifier join and a filtered subset that I built by hand come out identical through Crosswalk.
@@ -100,6 +106,36 @@ v2 has no AI matching: every match is exact or a normalized ID.
 - [x] The chat writes formulas, shown to the user before they are accepted.
 - [x] The chat asks a question when a request is ambiguous instead of guessing.
 - [x] A whole task done by typing only, with nothing drawn.
+
+### Local-first
+
+The work moves off the server and into the data folder, before the v2 pull request.
+The account keeps only sign-in, linked devices, and AI keys.
+
+- [ ] The database holds only users, sign-in sessions, linked devices, and sealed AI keys; projects, datasets, Plans, folder sessions, and runs are removed from it.
+- [ ] Signing in with no command running shows the account, with its AI keys and linked devices, and says to run `crosswalk` in a data folder; the project list page is removed.
+- [ ] The `crosswalk/` folder in the data folder, with one subfolder per canvas, replacing `.crosswalk/folder.json` and `crosswalk_out/`.
+- [ ] Only the top-level `crosswalk/` is Crosswalk's, recognised by a marker file; it is never scanned and is not shown in the not read list.
+- [ ] A subfolder named `crosswalk` deeper down is scanned as ordinary data, and a top-level `crosswalk/` without the marker stops the command with a request to rename it.
+- [ ] The token key is kept once per data folder in `crosswalk/`, so a value gets the same token in every canvas of the folder.
+- [ ] `canvas.json` holds the display name, created and updated times, the cards with their column names and profiles, confidential marks, card positions, the Plan with its revision, and the chat history.
+- [ ] `canvas.json` is written atomically, validated against the contract on read, and carries a schema version.
+- [ ] Runs, their records, scripts, and caches are written in `crosswalk/<canvas-name>/runs/<timestamp>/`, and the resume offer comes from the canvas folder.
+- [ ] The terminal lists saved canvases by name, most recent first and chosen, plus "Start a new canvas", and Enter resumes the chosen one.
+- [ ] Without a terminal, the command resumes the most recent canvas or starts a new one when there is none, and `--new` starts a new one.
+- [ ] The file list marks files that changed or vanished since a resumed canvas was saved.
+- [ ] A new canvas is named in the browser, with the folder's name filled in, and names are unique within the folder; the canvas's folder name is a filesystem-safe form of it, with a numeric suffix such as `name-2` on a collision.
+- [ ] A resumed canvas whose files are unchanged opens without approval.
+- [ ] The command sends the canvas state when it connects, and the server holds the session in memory only.
+- [ ] Every change from the browser is written to `canvas.json` by the command and confirmed only once it answers with the new revision; a change on an older revision is refused with the current state.
+- [ ] The server streams a chat reply to the browser and sends the finished turn to the command, which saves it in `canvas.json`, so a closed tab never loses a turn; the server stores none of it.
+- [ ] When the command disconnects, the canvas says so and is read-only; the server keeps the session for 5 minutes, then drops it.
+- [ ] After that window or a server restart, an open tab says the command has gone and how to start it again, and the canvas comes back when the command reconnects.
+- [ ] A lock file in the canvas folder, so a second command for the same canvas is refused with a plain message, while two commands on different canvases of one folder work at once.
+- [ ] Template requests are recorded in the canvas folder, and nothing about them goes to the server.
+- [ ] A test that nothing about a canvas reaches the server's database or logs.
+- [ ] The end-to-end test starts a canvas, names it, stops the command, and resumes it.
+- [ ] **Replace-me check:** I stop `crosswalk` halfway through a canvas, run it again in the same folder the next day, and pick up exactly where I left off.
 - [ ] **v2 gate:** my professor types a request the way they would email it to me, accepts the proposed lines, and gets the right file.
 
 ## v3: AI matching
@@ -149,9 +185,12 @@ v2 has no AI matching: every match is exact or a normalized ID.
 - [ ] Deploy on merge to `main`.
 - [ ] Email verification and password reset.
 - [ ] Shared projects.
-- [ ] Saved definitions: save a confirmed match, formula column, or row rule with a name and description, and reuse it in another project by choosing which column plays each role.
+      Replaced by Local-first: the server stores no projects, so how a canvas is shared is still to be decided.
+- [ ] Saved definitions: save a confirmed match, formula column, or row rule with a name and description, on the user's machine, and reuse it in another canvas by choosing which column plays each role.
+- [ ] A definition is shared by sending its file.
 - [ ] A plan records which definition and version each part came from.
 - [ ] Definitions shared across a research group.
+      To be revisited, since definitions are files on the user's machine and not on the account.
 - [ ] Windows and Linux installers.
 - [ ] A short guide written for someone who has never used a terminal.
 
@@ -169,6 +208,7 @@ v2 has no AI matching: every match is exact or a normalized ID.
 - A desktop app that starts the command for users who will not open a terminal.
 - More audit options, such as two judges that must agree.
 - A public library of plans for common datasets.
+  It would be an opt-in publish, since plans are otherwise kept only on the user's machine.
 - Re-running a plan when a source file changes.
 
 ## Open decisions
@@ -197,3 +237,6 @@ Each one is written into the spec as if decided, and should be confirmed or chan
 8. **Python is the only script language until Phase 12.**
 9. **Credits route values through our server.**
    That is the one case where values pass through Crosswalk, and it needs its own privacy terms first.
+10. **The server keeps a live session for 5 minutes after its command disconnects.**
+    You asked for whatever is usual when a command line tool uses a website as its front end.
+    I chose to keep the session in memory only, for a short window so a network blip or a laptop sleeping does not end it, and to write nothing about a canvas to the database or logs.

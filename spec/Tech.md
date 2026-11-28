@@ -6,6 +6,9 @@
   Its stack was chosen to match the one I already know from nilaygautam.com, and it depends on nothing in that site.
 - It is a hosted web app with accounts, plus a command line tool on the user's machine.
   Until the deployment phase, the whole thing runs on one laptop, started with one command.
+- Local-first.
+  The command is the source of truth for a canvas and saves it in the data folder.
+  The server only relays a live session, from memory, and keeps nothing about a canvas.
 - Favor quality, simplicity, robustness, and long term maintainability over development speed.
 - Nothing runs 24/7.
   Every server-side workload scales to zero.
@@ -18,24 +21,28 @@
 ```
  Browser                       Crosswalk server                 User's machine
  ---------------------         ----------------------           ---------------------------
- Canvas  <-- one Plan -->      Accounts and projects            crosswalk CLI (stays running)
- Chat                          Plan store                       - reads headers and profiles
- Output area                   AI planning and suggestions      - compiles the Plan with templates
- Estimate and consent          AI keys, encrypted               - runs the script in its own Python
+ Canvas  <-- one Plan -->      Accounts, linked devices         crosswalk CLI (stays running)
+ Chat                          Live session, in memory only     - saves crosswalk/<canvas>/
+ Output area                   AI planning and suggestions      - reads headers and profiles
+ Estimate and consent          AI keys, encrypted               - compiles the Plan with templates
+                                                                - runs the script in its own Python
                                                                 - calls AI providers directly
-        <-- schema cards, plan, run requests, status, results -->   - files never leave here
+                                                                - files never leave here
+        <-- schema cards, canvas state, changes and acks, run requests, status, results -->
 ```
 
 There are three parts.
 
 1. **Web app.**
-   The canvas, the chat, the output area, accounts, and saved projects.
+   The canvas, the chat, the output area, and the account pages: sign in, AI keys, and linked devices.
+   It has no list of saved work.
 2. **Server.**
-   Stores accounts, projects, Plans, and the user's AI keys.
-   Talks to the AI models that help build a Plan.
+   Stores accounts, linked devices, and the user's AI keys.
+   Holds a live session in memory, passes changes between the browser and the command, and talks to the AI models that help build a Plan.
+   It writes nothing about a canvas.
 3. **CLI.**
    One long-running command on the user's machine, in the folder with the datasets.
-   It is the only part that ever opens a file, and the only part that runs anything.
+   It is the only part that ever opens a file, the only part that runs anything, and the only part that saves a canvas.
 
 ## Stack
 
@@ -71,6 +78,8 @@ There are three parts.
 - On a laptop the database is PGlite, which is Postgres running inside the server process and storing its files in a local folder.
   There is no Docker and no database to install.
 - When Crosswalk is deployed, the same schema and migrations point at a hosted Postgres, and only the connection changes.
+- It holds only users, sign-in sessions, linked devices, and sealed AI keys, and later credits and their usage.
+  Nothing about a canvas is ever written to it.
 
 ### Accounts
 
@@ -78,8 +87,9 @@ There are three parts.
 - Google sign-in is switched on by setting a Google OAuth client ID and secret.
   Without them the Google button is not shown.
 - An account signed up by email and the same email signing in through Google are one account.
-- A user has named **projects**.
-  A project is one canvas, its datasets, its Plan, and its one output.
+- An account exists only for signing in, linked devices, the user's AI keys, and later bought credits and their usage.
+- It holds no projects, canvases, datasets, profiles, Plans, chat history, or run records, and there is no project list page.
+- Signing in on the website with no command running shows the account, with its AI keys and linked devices, and says to open a terminal in a data folder and run `crosswalk`.
 
 ### AI keys
 
@@ -122,7 +132,7 @@ It describes the output file, not a sequence of operations.
 - Every part has a status, `proposed` or `confirmed`, and records who created it: the user or the AI.
 - The Plan is language-neutral.
   It says what the file is, never how to build it in a particular language.
-- One project has exactly one Plan and one output.
+- One canvas has exactly one Plan and one output.
 
 ### How the canvas shows it
 
@@ -138,17 +148,20 @@ It describes the output file, not a sequence of operations.
 - Every drawing action has a keyboard path: on a focused column row, `A` adds it to the output and `M` opens a list of columns to match it with.
 - The chat is a panel at the left edge that folds away, or a bar above the output area on a narrow window.
 - An estimate or run is shown in the output area in place of the Plan, with its own buttons in the area's foot.
-- Each open canvas holds one server-sent event stream, which says when the datasets or the Plan, the folder's connection, or the latest run changed.
+- Each open canvas holds one server-sent event stream, which says when the datasets or the Plan, the command's connection, or the latest run changed.
 
 ### How the Plan is stored
 
-- The server keeps one Plan per project with a revision number, at `GET` and `PUT /api/projects/:id/plan`.
-  A project with no saved Plan reads as the empty Plan at revision 0.
+- The command keeps the Plan, with a revision number, in the canvas's `canvas.json` in the data folder.
+  A new canvas starts with the empty Plan at revision 0.
+- While the command is connected, the server holds the session's Plan in memory and serves it to the browser.
 - A save names the revision it was made on.
-  A save on an older revision is refused with 409 and the stored Plan, so two windows never silently overwrite each other.
-- Each save tells the project's open canvases to read the Plan again, over the same server-sent events that announce new datasets.
+  The server passes it to the command, which writes `canvas.json` and answers with the new revision, and only then is the save confirmed to the browser.
+  A save on an older revision is refused with 409 and the current Plan, so two windows never silently overwrite each other.
+- While the command is not connected, nothing can be saved and the canvas is read-only.
+- Each confirmed save tells the session's open canvases to read the Plan again, over the same server-sent events that announce new datasets.
 - The canvas holds the Plan in a Zustand store, shows a change at once, and saves after a short pause, one save at a time.
-  When a save is refused, the canvas takes the stored Plan and tells the user that their last change conflicted.
+  When a save is refused, the canvas takes the current Plan and tells the user that their last change conflicted.
 - The Plan refers to datasets by id.
   Removing a card leaves the parts that used it in place, and `planProblems` names each of them.
 - Formulas are parsed in TypeScript by `packages/contract/src/formula.ts` as they are typed, and in Python by the runtime when they run.
@@ -160,11 +173,13 @@ The chat changes the Plan by calling tools such as `add_match` and `add_output_c
 
 ### Saved definitions
 
-- A definition is a reviewed piece of a plan: a match, a formula column, or a row rule, with a name, a description, the account that saved it, and a version number.
-- It refers to columns by role, such as "the firm identifier", not by a file's column names, so it can be used with another project's datasets.
-- Adding it to a project asks the user which column plays each role, then adds it as proposed parts drawn dashed, like the chat's suggestions.
+- A definition is a reviewed piece of a plan: a match, a formula column, or a row rule, with a name, a description, who saved it, and a version number.
+- It refers to columns by role, such as "the firm identifier", not by a file's column names, so it can be used with another canvas's datasets.
+- Adding it to a canvas asks the user which column plays each role, then adds it as proposed parts drawn dashed, like the chat's suggestions.
 - A plan records the definition and version each part came from, and the run record lists them.
-- Definitions belong to an account until sharing exists, then to a research group.
+- Definitions are saved on the user's machine, for example in `~/.crosswalk/definitions/`, and are shared by sending the file.
+  They are not stored on the account.
+  Sharing them across a research group is revisited later.
 
 ## Templates
 
@@ -200,6 +215,7 @@ No AI takes part in compiling.
 
 - The chat says what it cannot do and why, and proposes the nearest thing it can.
 - The request is recorded, with the Plan around it, as a template request.
+  It is kept locally in the canvas folder, for example as a list in `canvas.json` or a file beside it, and nothing about it goes to the server.
 - New templates ship in a release of the runtime, with tests.
   Nothing is ever patched in at run time.
 
@@ -232,8 +248,8 @@ The planning models in the first two AI rows are paid for with the user's own An
 
 - The chat runs on the server with the user's Anthropic key and the model `claude-opus-5-5`.
   On a refusal, the API's server-side fallback retries the request on a model chosen for the refusal's category.
-- Each message is sent with the saved Plan, its revision, and up to 40 earlier turns.
-  A message on a revision that is no longer the saved one is refused, so the model always works on the stored Plan.
+- Each message is sent with the session's Plan, which is the one the command last saved, its revision, and up to 40 earlier turns of the chat history the command saved.
+  A message on a revision that is no longer the saved one is refused, so the model always works on the saved Plan.
 - The model sees the datasets as names, column names, types, and profiles, and the Plan as JSON.
   It never sees a cell value, because the server never has one.
   A confidential dataset is shown to it the same way, since confidential governs cell values, not names or profiles.
@@ -244,8 +260,10 @@ The planning models in the first two AI rows are paid for with the user's own An
   When a request is ambiguous it asks a question in its reply instead of guessing.
 - The reply streams to the browser as server-sent events: the text as it is written, the Plan after each change, and a final result or a plain sentence about what went wrong.
   Closing the reply, or pressing Stop, ends the model call.
-- The chat never saves.
-  The canvas merges the result into the Plan as it is now: parts with new ids are added, parts it withdrew are removed while still proposed, and a new match on two columns a match already joins is left out.
+- The chat never saves the Plan.
+  When a reply ends, the server itself sends the finished turn to the command, which saves it in the chat history in `canvas.json`, so a closed tab never loses a turn.
+  The server stores none of it.
+- The canvas merges the result into the Plan as it is now: parts with new ids are added, parts it withdrew are removed while still proposed, and a new match on two columns a match already joins is left out.
   A proposed file name, main dataset, or row unit is taken only while the user has not accepted or rejected the one there was when the message was sent, and a proposed main dataset or row unit is dropped once the user has chosen one.
 
 ### Model registry
@@ -262,48 +280,84 @@ Prices are updated from the providers' published pricing, never guessed.
 - One installer command sets up `uv` and installs the `crosswalk` command.
   `uv` downloads its own Python, so the user needs neither Python nor an editor.
 - The user opens a terminal in the folder with their files and runs `crosswalk`.
+- If `crosswalk/` holds saved canvases, the command first lists them by name, most recent first and chosen, with "Start a new canvas" at the end.
+  The arrow keys move through the list as in the file list, and Enter resumes the chosen canvas, so Enter at once resumes the most recent.
+  When the terminal is not interactive, the command resumes the most recent canvas, or starts a new one when there is none.
+  `--new` starts a new canvas without asking.
 - The command lists every file it found, readable or not, and the user chooses which to send:
   - The arrow keys move through the list, Space ticks or unticks a file, and Enter sends the ticked files.
   - Every readable file starts ticked, so pressing Enter at once sends them all.
   - A file that cannot be sent (an unreadable format, a link, a held-back header, an Office lock file) is shown with its reason and cannot be ticked.
   - An Office lock file (`~$name.xlsx`) means the workbook is open in Excel; the list says so and suggests closing it and starting again.
   - Hidden files are listed too, at the end, so nothing is skipped without the user seeing it.
-  - This, and saying whether a file's first row is column names when the header check cannot tell, are the only choices made in the terminal; everything else happens in the browser.
+  - For a resumed canvas, files that changed or vanished since it was saved are marked.
+  - Choosing the canvas, this, and saying whether a file's first row is column names when the header check cannot tell, are the only choices made in the terminal; everything else happens in the browser.
   - With `--all`, or when the terminal is not interactive (its input or output is not a terminal), the choice is skipped and every readable file is sent.
   - The list is drawn one row per line, each cut to the terminal's width, and scrolls when it is longer than the terminal; the reasons cut short there are printed in full once the choice is made.
   - The keys are read from the terminal with Python's standard library and the list is drawn with Rich, so the choice needs no further library.
 - If the computer is not linked yet, the command opens the browser on a page that links it.
   The token is stored in the operating system's keychain.
-- The command then opens the browser on the folder's approval page and stays running.
-- Stopping the command, or closing the terminal, disconnects the folder.
-  The canvas shows whether a folder is connected.
+- The command then opens the browser on its session and stays running.
+- Stopping the command, or closing the terminal, disconnects the session.
+  The canvas shows whether the command is connected, and is read-only while it is not.
 - If the server stops knowing the computer's token, the command clears it and links the computer through the browser again.
   Unlinking is done from the web app's Linked devices page, which also stops a command running on that computer.
 - `--show` prints exactly what would be sent and contacts nobody, after the same choice of files, and `--no-browser` prints the pages to open instead of opening them.
 
-### The folder session
+### The canvas folder
+
+The folder is the project.
+
+- Everything Crosswalk keeps lives in a visible `crosswalk/` folder at the top of the data folder.
+  Deleting it forgets everything.
+- Only that top-level `crosswalk/` folder is Crosswalk's, and it is recognised by a marker file inside it.
+  It is never scanned and is not shown in the not read list.
+  A subfolder named `crosswalk` deeper down is the user's own data and is scanned like any other.
+- When a top-level `crosswalk/` folder exists without the marker, the command stops and asks the user to rename it.
+- Each canvas has its own subfolder, `crosswalk/<canvas-name>/`, whose name is a filesystem-safe form of the canvas's name.
+  Canvas names are unique within the data folder.
+  When two names give the same folder name, the later one gets a numeric suffix, as in `name-2`.
+- The token key lives in `crosswalk/`, for example as `crosswalk/token-key`, so it covers every canvas of the data folder.
+- `canvas.json` in that subfolder holds the canvas's display name, when it was created and last updated, the cards with their column names and profiles, the confidential marks, the card positions, the Plan with its revision, and the chat history.
+- `canvas.json` is written atomically, to a temporary file that is then renamed into place.
+  It carries a schema version and is validated against the contract when it is read.
+- `runs/<timestamp>/` in that subfolder holds each run's output, run record, and script, and its `cache/` while the run is incomplete.
+- This layout replaces the old `.crosswalk/folder.json` and the `crosswalk_out/` output folder.
+- While a command has a canvas open, it holds a lock file in the canvas's subfolder.
+  A second command for the same canvas is refused with a plain message.
+  The lock is per canvas, so two commands can work on different canvases of the same data folder at once.
+
+### The live session
 
 The protocol is written down in `packages/contract/src/folder.ts`.
 
-- A folder is known by a random key the command keeps in `.crosswalk/folder.json` inside it, so renaming or moving the folder keeps its project.
-- Each start opens a folder session with the scan: the cards it could read and the list of what it did not read.
-  The server holds the scan as pending, and a scan never approved is gone after a day.
-- When the folder already has a project and every card equals what the project holds, the session needs no approval and the browser opens the canvas.
-- The command then holds one server-sent event stream open, reconnecting with a growing wait when it drops.
-  The server sends it commands on that stream, and it answers runs with reports.
-- A folder has one connected command at a time, and so does a project.
-  A newer start tells the older one to stop.
+- The command is the source of truth.
+  Each start opens a session with the scan, which is the cards it could read and the list of what it did not read, and with the canvas state of a resumed canvas, or nothing for a new one.
+- The server holds that session state in memory only, to serve the browser and to call the AI.
+- Every change from the browser, such as a Plan edit, a card move, or a confidential mark, goes to the command, and so does each finished chat turn, which the server sends.
+  The command writes `canvas.json` and answers with the new revision, and only then is the change confirmed to the browser.
+  A change made on an older revision is refused with the current state, as the 409 rule for the Plan does.
+- The command holds one server-sent event stream open, reconnecting with a growing wait when it drops.
+  The server sends it commands on that stream, and it answers with acknowledgements and reports.
+- When the command disconnects, the browser says it is gone and the canvas is read-only.
+  The server keeps the session in memory for 5 minutes, so a network blip or a laptop sleeping does not end it, and then drops it.
+- After that window, or after a server restart, an open browser tab shows that the command has gone and how to start it again.
+  The canvas comes back when the command reconnects and sends its state.
+- Nothing about a canvas is ever written to the server's database or logs.
+- There is no pending scan on the server that outlives its command.
 
 ### Approving what is sent
 
-The approval page lists every dataset the command found, with its row count and every column name, and has one button to send them.
+The approval page lists every dataset the command found, with its row count and every column name, and has one button to send them onto the canvas.
 
 - Only the files chosen in the terminal reach the page.
-  Their names and profiles are held by the server as a pending scan, and nothing is added to a project before the user presses Send.
-- The page is where the user picks or creates the project, and marks a dataset confidential.
+  Their names and profiles are held by the server in memory for the live session only, and nothing goes onto the canvas before the user presses Send.
+- For a new canvas, the page first asks for its name, with the data folder's name filled in as a suggestion.
+- The page is where the user marks a dataset confidential.
 - Anything in the folder that was not read is listed with the reason: a file type Crosswalk does not read, a file or folder that is a link, a followed link that leads outside the folder or to a folder read already, a file or folder that could not be opened, a hidden file, an Office lock file.
 - The command looks inside subfolders.
-- The choice is remembered for the folder, so the next start goes straight to the canvas and only new or changed files need approving.
+- A resumed canvas whose files are unchanged needs no approval, and the browser opens the canvas.
+  When files changed or vanished since the canvas was saved, the page marks them.
 
 ### Header check
 
@@ -334,16 +388,18 @@ When a match line is drawn or suggested, the server asks the folder's command to
 
 ### What is sent to the server
 
-| What            | Contents                                                                 |
-| --------------- | ------------------------------------------------------------------------ |
-| Schema cards    | File names, sheet names, row counts, and column names.                   |
-| Not read list   | The path of each thing not read, and a reason written by the command.    |
-| Column profiles | Inferred type, null rate, uniqueness, and value shape.                   |
-| Run status      | Step reached, row counts, match rates, time, cost, and the audit result. |
+| What            | Contents                                                                                     |
+| --------------- | -------------------------------------------------------------------------------------------- |
+| Schema cards    | File names, sheet names, row counts, and column names.                                       |
+| Not read list   | The path of each thing not read, and a reason written by the command.                        |
+| Column profiles | Inferred type, null rate, uniqueness, and value shape.                                       |
+| Run status      | Step reached, row counts, match rates, time, cost, and the audit result.                     |
+| Canvas state    | For a resumed canvas: its cards, Plan, confidential marks, card positions, and chat history. |
 
 Value shape describes form, not content, for example "six digits", "date as MM-DD-YYYY", or "several lines per cell".
 A profile is computed from the first 100,000 rows of a file, and the row count is always the real one.
 No cell value is ever sent to the server.
+The server holds all of this in memory for the live session only, and keeps none of it.
 
 ### Confidential data and AI steps
 
@@ -354,7 +410,7 @@ Cell values leave the machine only for an AI step, and only to the AI provider.
 - A confidential dataset's name, path, column names, types, and profiles are not cell values, so they are shared like any dataset's, with the server and with the planning chat.
 - A dataset marked confidential when it is added has every column marked.
 - A column can be sent as tokens: a keyed hash of the cleaned value.
-  The same value gets the same token everywhere in the project.
+  The same value gets the same token in every canvas of the data folder, because the key is kept once per data folder, in `crosswalk/`.
   The key and the token-to-value map stay on the user's machine.
 - A step that compares names needs real values, so it cannot use a confidential or tokenized column.
   The Plan is refused at confirm time with an explanation.
@@ -365,7 +421,7 @@ This is the same idea as the pointer tokens in `src/lex_machina_vault`, made gen
 ### Running a Plan
 
 1. The user confirms the Plan and presses Run on the canvas.
-2. The server sends the Plan to the folder's running command.
+2. The server sends the Plan to the canvas's running command.
 3. The command compiles the Plan into a script with its templates.
 4. The command runs the script on synthetic data built from the profiles, to catch crashes before touching real data.
 5. The command does a dry run on the real data: it runs every deterministic step, counts the rows that still need AI, and reports the estimated time and cost for the run and for each audit option.
@@ -374,7 +430,7 @@ This is the same idea as the pointer tokens in `src/lex_machina_vault`, made gen
    An estimate describes the Plan it was made from: once the Plan changes, the screen says so and only a new estimate can lead to a run.
    The user agrees.
 7. The command runs the script.
-   Outputs go to a new `crosswalk_out/<run>/` folder, and inputs are opened read-only.
+   Outputs go to a new `crosswalk/<canvas-name>/runs/<timestamp>/` folder, and inputs are opened read-only.
    While it runs, the terminal shows the step, rows done, time so far and time left, and the output's size on disk; once AI steps exist it also shows the cost so far.
    The canvas shows the same step and figures.
    Each report carries them as counts and times only: steps done and in all, steps taken from the cache, rows so far, time so far and left, and bytes written.
@@ -386,15 +442,16 @@ This is the same idea as the pointer tokens in `src/lex_machina_vault`, made gen
 
 - Every step's result is cached, keyed by the SHA-256 of the input files it reads, the part of the plan it carries out, and the runtime's version.
 - Crosswalk is used once per task, so the cache only lasts until the file is written.
-  Estimates keep their steps in `crosswalk_out/estimate-cache/`, which a new estimate of the same or a changed plan reuses, and which is deleted when it has not been used for a day.
-  A run takes that cache over into its own folder, `crosswalk_out/<run>/cache/`, and deletes the cache of every run before it.
+  Estimates keep their steps in `crosswalk/<canvas-name>/estimate-cache/`, which a new estimate of the same or a changed plan reuses, and which is deleted when it has not been used for a day.
+  A run takes that cache over into its own folder, `crosswalk/<canvas-name>/runs/<timestamp>/cache/`, and deletes the cache of every run before it.
   The run's cache is deleted as soon as the output file is written, and kept when the run stops or fails.
 - Ctrl+C stops the run in progress: the command tells the canvas the run was stopped in the terminal and exits.
   The canvas is told at once, with the error "Stopped in the terminal.", and the work stops before its next step; `run.json` and `log.txt` say the same.
   Stop means stop: when the last step finishes after Ctrl+C, the run is still recorded as stopped in `run.json` (state `stopped`), the terminal does not say it succeeded, and no succeeded report is sent.
   A run that has finished can no longer be stopped, so the two never disagree.
   A second Ctrl+C exits at once.
-- When the command starts in a folder whose most recent run stopped or failed and still holds its cache, it says so in one plain line and sends that run's folder name with the scan.
+- When the command opens a canvas whose most recent run stopped or failed and still holds its cache, it says so in one plain line and sends that run's folder name with the scan.
+  The offer comes from the canvas folder, not from anything the server kept.
   The canvas then offers to resume it, until a run is started.
   Resuming carries out the plan as it is now in that run's folder, reusing its cache, and deletes the cache once the file is written.
 - Reports go to the session the command holds at the time, so a run that started before the command reconnected still reaches the canvas.
@@ -483,11 +540,11 @@ A target is only offered once every template a Plan needs exists and is tested f
 projects/Crosswalk/
   apps/
     web/               # Next.js canvas, chat, and output area, static export
-    api/               # Hono server: accounts, projects, plans, AI planning, CLI link
+    api/               # Hono server: accounts, linked devices, AI keys, live session relay, AI planning
   packages/
     contract/          # dataset card types and card geometry, shared by web and api
     plan/              # Zod schema for the Plan, shared by web and api
-  cli/                 # Python CLI: link, scan, profile, compile, run
+  cli/                 # Python CLI: link, canvas folder, scan, profile, compile, run
   runtime/             # Python runtime library: templates, formulas, AI client, auditor
   registry/            # model registry
   spec/                # this constitution
@@ -505,12 +562,16 @@ The Lex Machina project's rules still apply to it: Crosswalk's code and tests ne
 - One Hono process serves both the API and the static web build, so there is one origin and no CORS.
 - That single process is also what gets deployed later, as one container, on a host that scales to zero.
   The host and the database provider are chosen in the deployment phase.
+- The server stores only accounts, sign-in sessions, linked devices, and sealed AI keys, and later credits and their usage.
+  Live sessions are held in memory, so a restart ends them, and each command opens its session again with the canvas state it saved.
 
 ## Security and privacy
 
 - The user's files never leave their machine.
-- The server stores accounts, projects, schema cards, profiles, Plans, run summaries, audit results, and encrypted AI keys.
-  It never stores or receives a cell value.
+- The server stores accounts, sign-in sessions, linked devices, and encrypted AI keys, and later credits and their usage.
+- It holds a canvas's schema cards, profiles, Plan, chat, and run status in memory only, while its command is connected and for 5 minutes after, and never writes them to its database or logs.
+- It never stores or receives a cell value.
+- Canvases, Plans, chat history, run records, and audit results are saved only in the data folder, on the user's machine.
 - Cell values go only to an AI provider, only for an AI step, only for the columns the user agreed to, and directly from the user's machine.
 - An AI key is given only to a CLI linked to the same account, for one run, and is held in memory.
 - The approval page shows what will be sent before it is sent, and the estimate screen shows what a run will do before it runs.
@@ -534,6 +595,7 @@ The Lex Machina project's rules still apply to it: Crosswalk's code and tests ne
 - **Resumable:** stopping a run at any point and starting it again loses no paid answers.
 - **Audits agree with people:** on the template test sets, an AI-judged accuracy is within 5 points of the by-hand accuracy, or that judge model is not offered for that template.
 - **Nothing leaks:** no test can make a cell value appear in anything sent to the server, or a confidential value appear in anything sent to a provider.
+- **Nothing kept:** no test can find anything about a canvas in the server's database or logs.
 - **Aligned:** every derived column on a multi-value cell has the same number of slots as its source, checked on every run.
 - **Accessible:** WCAG 2.2 AA, and everything that can be done by drawing can also be done from the keyboard and from the chat.
 - **Zero tolerance:** no lint warnings, and no failing or flaky tests on `main`.

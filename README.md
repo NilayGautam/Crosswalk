@@ -31,9 +31,13 @@ pnpm install-cli
 ## Use it
 
 1. Open <http://localhost:8787> and create an account.
+   The account keeps only your AI keys and linked computers; with no command running, the page says to run `crosswalk` in a data folder.
 2. Open a terminal in a folder that holds datasets and run `crosswalk`.
    This is the only thing you type in a terminal.
+   If the folder already has saved canvases, the terminal first lists them by name, most recent first, with "Start a new canvas" at the end.
+   Move with the arrows and press Enter; Enter at once resumes the most recent one.
 3. The terminal lists every file it found, and every file it can read starts ticked.
+   For a canvas you resume, files that changed or went missing since it was saved are marked.
    Move with the up and down arrows (Page Up, Page Down, Home, and End jump), press Space to untick or tick a file, and press Enter to send the ticked files.
    Pressing Enter at once sends them all.
    A file it cannot send is listed with the reason and cannot be ticked; hidden files are listed too, at the end.
@@ -42,27 +46,31 @@ pnpm install-cli
 4. The first time, the browser opens a page to link this computer.
    Check that it shows the code the terminal printed, and link it.
 5. The browser then opens the approval page.
-   It lists every dataset you ticked with its row count and every column name, and what was not read and why.
+   A new canvas first asks for its name, with the folder's name filled in.
+   The page lists every dataset you ticked with its row count and every column name, and what was not read and why.
    A file you unticked is not sent at all, so it is not listed.
-   Pick a project or make a new one, mark any dataset confidential, and press Send.
-   Nothing is added to a project until you do.
-6. The cards appear on the canvas, and the top bar says the folder is connected.
+   Mark any dataset confidential, and press Send.
+   Nothing goes onto the canvas until you do.
+6. The cards appear on the canvas, and the top bar says the command is connected.
    Drag the cards where you want them.
 7. Leave `crosswalk` running.
-   Press Ctrl+C to stop it, which disconnects the folder.
+   Press Ctrl+C to stop it, which disconnects the canvas; the browser then says so and nothing can be changed.
 
-The folder remembers its project, so the next `crosswalk` in it goes straight to the canvas.
+Everything about a canvas is saved in the folder, in `crosswalk/<canvas name>/`, and nothing about it is kept on the server.
+Running `crosswalk` again in the folder resumes it, and a resumed canvas whose files are unchanged opens straight on the canvas.
 When files were added or changed, the approval page opens again and marks what is new or changed.
+Deleting the `crosswalk` folder forgets every canvas in it.
 To unlink a computer, open Linked devices in the web app.
 
-| Command                    | What it does                                                                              |
-| -------------------------- | ----------------------------------------------------------------------------------------- |
-| `crosswalk`                | Link if needed, scan this folder, choose the files, open the browser, and stay connected. |
-| `crosswalk --all`          | Send every readable file without choosing them in the terminal.                           |
-| `crosswalk --show`         | Print exactly what would be sent, after choosing the files, and send nothing.             |
-| `crosswalk --no-browser`   | Print the pages to open instead of opening them.                                          |
-| `crosswalk --follow-links` | Also read files and folders that are links to somewhere in this folder.                   |
-| `crosswalk --server <url>` | Talk to another Crosswalk server.                                                         |
+| Command                    | What it does                                                                               |
+| -------------------------- | ------------------------------------------------------------------------------------------ |
+| `crosswalk`                | Link if needed, choose a canvas, scan, choose the files, open the browser, stay connected. |
+| `crosswalk --new`          | Start a new canvas without choosing among the saved ones.                                  |
+| `crosswalk --all`          | Send every readable file without choosing them in the terminal.                            |
+| `crosswalk --show`         | Print exactly what would be sent, after choosing the files, and send nothing.              |
+| `crosswalk --no-browser`   | Print the pages to open instead of opening them.                                           |
+| `crosswalk --follow-links` | Also read files and folders that are links to somewhere in this folder.                    |
+| `crosswalk --server <url>` | Talk to another Crosswalk server.                                                          |
 
 The tool reads CSV, TSV, XLSX, XLS, Parquet, and Stata `.dta` files.
 It never sends a cell value.
@@ -73,7 +81,7 @@ Everything it does not read is listed on the approval page with the reason:
 - a file or folder that is a link, unless you pass `--follow-links`,
 - with `--follow-links`, a link that leads outside the folder, because a run reads only files inside it, or to a folder that is read already,
 - a folder that could not be opened,
-- a hidden folder, or one of the tool folders `node_modules`, `__pycache__`, `site-packages`, and `crosswalk_out`,
+- a hidden folder, or one of the tool folders `node_modules`, `__pycache__`, and `site-packages`,
 - a file that could not be opened,
 - a hidden file, whose name starts with a dot,
 - an Office lock file, whose name starts with `~$`, which means a workbook or document is open,
@@ -88,12 +96,17 @@ A name with a digit that has only the outline of the values beneath it, such as 
 When no other name settles it, `crosswalk` asks in the terminal whether that file's first row is column names, and holds the file back if you say no.
 Without a terminal to ask in, as when its input is piped, the file is held back, and running `crosswalk` in a terminal lets you include it.
 
-The folder's own key is kept in `.crosswalk/folder.json` inside the folder, so renaming or moving the folder keeps its project.
+Each canvas is kept in its own folder, `crosswalk/<canvas name>/`, inside the data folder.
+`canvas.json` there holds the cards, the plan, the confidential marks, the card positions, and the chat, and `runs/` holds every run.
+Only one `crosswalk` can have a canvas open at a time; a second one for the same canvas is refused, but two can work on different canvases of the folder at once.
+Only the `crosswalk` folder at the top of the data folder is Crosswalk's, marked by a file inside it, and it is never scanned or listed as not read.
+A folder named `crosswalk` deeper down is read like any other.
+If the top-level `crosswalk` folder is not Crosswalk's, the command stops and asks you to rename it.
 
 ## Describe the output file
 
-The panel at the right edge of the canvas is the one file the project makes.
-Everything you draw is saved as the project's plan, and every open window of the project shows the same plan.
+The panel at the right edge of the canvas is the one file the canvas makes.
+Everything you draw is saved by the command as the canvas's plan, and every open window of the canvas shows the same plan.
 
 - **Match two columns** by dragging from the square at the edge of a column's row to a column on another card.
   Each match gets a number and a colour.
@@ -121,15 +134,15 @@ Leave `crosswalk` running in the folder, and press Run in the output area.
    Version 2 has no AI steps, so no data leaves your computer for a run.
 2. Press Write the file.
    The output area shows the file's path inside the folder once it is written.
-3. Each run writes a new folder, `crosswalk_out/<date and time>/`, holding the file, the `script.py` that made it, `run.json` with the plan and the input files' hashes, and `log.txt`.
+3. Each run writes a new folder, `crosswalk/<canvas name>/runs/<date and time>/`, holding the file, the `script.py` that made it, `run.json` with the plan and the input files' hashes, and `log.txt`.
    The input files are only read.
 
 While an estimate or run works, the terminal shows one line that keeps itself up to date: the step, a bar of the steps done, the rows so far, the time so far and the time left, and how much the run has written to disk.
 The output area shows the same step and figures, updated every few seconds.
 
 Every step's result is kept on your computer while it is needed, keyed by the input files' SHA-256, the part of the plan the step carries out, and the version of Crosswalk.
-Estimates keep their steps in `crosswalk_out/estimate-cache/`, so changing one output column and estimating again does not read and join the files again.
-The run after an estimate takes that cache into its own folder, as `crosswalk_out/<date and time>/cache/`, so it only writes the file.
+Estimates keep their steps in `crosswalk/<canvas name>/estimate-cache/`, so changing one output column and estimating again does not read and join the files again.
+The run after an estimate takes that cache into its own folder, as `crosswalk/<canvas name>/runs/<date and time>/cache/`, so it only writes the file.
 Once the file is written, the run's cache is deleted; an estimate's cache not used for a day is deleted too.
 The cache never changes a result, holds only what was read from your own files, and is never sent anywhere.
 
@@ -138,7 +151,7 @@ The output area says at once that it was stopped in the terminal, the work stops
 A stopped run stays stopped: even if its last step finishes meanwhile, `run.json` records it as stopped and the terminal does not say it was written.
 Press Ctrl+C a second time to exit without waiting for the step to finish.
 A run that stopped or failed keeps its cache in its folder.
-Start `crosswalk` again: it says in one line that the run did not finish, and the output area offers to resume it.
+Start `crosswalk` again and open the same canvas: it says in one line that the run did not finish, and the output area offers to resume it.
 Resuming carries out the plan again in that run's folder, reusing every step it worked out, and deletes the cache once the file is written.
 Starting a new run instead deletes the caches of the runs before it.
 
@@ -169,7 +182,7 @@ When the model declines a request, the API's server-side fallback tries again on
 The assistant sees dataset names, column names, and column profiles, never a cell value.
 It cannot change or remove anything you confirmed.
 It only proposes a main dataset or what one row is while you have not chosen one, and a proposal you settle, or a value you choose, while it is replying stays as you left it.
-The conversation is kept for each project while the browser tab is open.
+When a reply ends, the server sends it to the command, which saves the conversation in the canvas's `canvas.json`, so closing the tab never loses a reply and the server keeps none of it.
 
 Keys for OpenAI and TypeSafe can be added too, for the AI steps of later versions.
 They are checked the first time Crosswalk uses them.
@@ -213,7 +226,7 @@ For Google sign-in, create an OAuth client in Google Cloud with the redirect add
 ## Layout
 
 ```
-apps/api/           Hono server: accounts, projects, datasets, plans, folder sessions, runs, AI keys, the chat, live events
+apps/api/           Hono server: accounts, linked devices, AI keys, live sessions held in memory, the chat, live events
 apps/web/           Next.js web app: the canvas and every other screen
 packages/contract/  Types, card geometry, the Plan, and the formula parser, shared by the server and the web app
 cli/                The crosswalk command, in Python

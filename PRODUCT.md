@@ -46,10 +46,13 @@ Matching recipes are tested code, not code an AI writes fresh each time, and eve
 Version 1 has accounts, named projects, linking the command line tool, schema cards with column profiles, and a canvas with draggable cards whose positions are saved.
 Version 1 has no arrows, no chat, no scripts, and no AI.
 Version 1 runs on one laptop.
+Version 2 replaces named projects with canvases saved in the data folder, in a `crosswalk` folder, and the account then holds only sign-in, linked devices, and AI keys.
+There is no list of projects or canvases on the website; the user starts and resumes a canvas from the terminal, and names a new one in the browser.
 A column profile holds a type, the share of empty cells, the number of different values, and a description of what values look like.
 A profile never contains a cell value.
 
 Terms that must stay consistent: project, dataset, card, column, profile, link, canvas.
+The project is the data folder, and a canvas is one named plan inside it that leads to one output file.
 A crosswalk is the table that maps one dataset's identifiers onto another's.
 
 ## Brand Commitments

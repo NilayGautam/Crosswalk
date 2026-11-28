@@ -115,8 +115,8 @@ The same Plan and the same input files give byte-identical output with or withou
 - A step whose key is in the cache is not carried out again, so changing one output column does not read or join the files again, and changing a file redoes only the steps that depend on it.
 - An entry is written in a folder of its own and then renamed into place, so it is either whole or absent.
   An entry that does not read back exactly as it was written, by the SHA-256 of its table, is removed and the step is carried out again.
-- Estimates share one cache, `crosswalk_out/estimate-cache/`, which is emptied when it has not been used for a day.
-- A run's cache is the `cache/` folder in its own folder, `crosswalk_out/<run>/cache/`.
+- Estimates share one cache, `crosswalk/<canvas-name>/estimate-cache/`, which is emptied when it has not been used for a day.
+- A run's cache is the `cache/` folder in its own folder, `crosswalk/<canvas-name>/runs/<timestamp>/cache/`.
   A new run starts it from the estimates' cache, which it takes over, and deletes the cache of every run before it.
   It is deleted once the output file is written, and kept when the run stops or fails, so that run can be resumed.
 - Resuming a run carries it out again in its own folder, with the Plan as it is now, reusing its cache.
