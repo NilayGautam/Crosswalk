@@ -110,7 +110,8 @@ Each dataset is a card on the canvas, showing its columns as they stand after th
 The file itself is never changed: every step is recorded in the canvas's plan, in order, and carried out by a tested template when the files are written.
 Everything you do is saved by the command, and every open window of the canvas shows the same plan.
 
-The toolbar above the canvas holds the tools.
+The toolbar above the canvas holds the tools, each named under its mark.
+Point at one, or reach it with Tab and the arrow keys, to see its key and what it does.
 Click one, or press its letter, and the cursor shows it; Escape puts it down again for Move.
 
 | Tool              | Key | What it does                                                                                                                                     |
@@ -278,3 +279,8 @@ spec/               Mission, Tech, and Roadmap
 
 Crosswalk lives inside the Lex Machina project but never reads its data.
 Its code and tests do not open `folder1/` or the `data/`, `outputs/`, and `legacy/` links, and every test uses made-up datasets.
+
+## Credits
+
+The canvas is drawn with [React Flow](https://reactflow.dev) (`@xyflow/react`, MIT licence) by xyflow.
+The canvas hides React Flow's corner attribution, so the credit is here.
