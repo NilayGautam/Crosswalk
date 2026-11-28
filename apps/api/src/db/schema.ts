@@ -1,5 +1,5 @@
 import type { ColumnProfile, DatasetCard, DatasetFormat, Plan } from "@crosswalk/contract";
-import type { NotRead, RunResult, RunState } from "@crosswalk/contract/folder";
+import type { NotRead, RunProgress, RunResult, RunState } from "@crosswalk/contract/folder";
 import {
   boolean,
   doublePrecision,
@@ -203,6 +203,8 @@ export const run = pgTable(
     kind: text("kind").$type<"estimate" | "run">().notNull(),
     state: text("state").$type<RunState>().notNull(),
     step: text("step").notNull().default(""),
+    /** Counts and times only, as runProgressSchema defines them. Never a cell value. */
+    progress: jsonb("progress").$type<RunProgress>(),
     /** Counts only, as runResultSchema defines them. Never a cell value. */
     result: jsonb("result").$type<RunResult>(),
     error: text("error"),

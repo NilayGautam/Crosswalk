@@ -33,6 +33,7 @@ function toRecord(row: typeof run.$inferSelect, now = Date.now()): RunRecord {
     kind: row.kind,
     state: stale ? "failed" : row.state,
     step: stale ? "" : row.step,
+    progress: stale || FINISHED.has(row.state) ? null : (row.progress ?? null),
     result: row.result ?? null,
     error: stale
       ? "The folder's command stopped answering. Start crosswalk in the folder and try again."
@@ -57,6 +58,7 @@ export async function recordReport(
     .set({
       state: report.state,
       step: report.step,
+      progress: report.progress ?? null,
       result: report.result,
       error: report.error,
       updatedAt: new Date(),

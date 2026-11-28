@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { errorMessage } from "./api";
 import {
+  formatBytes,
   formatDuration,
   formatShare,
   formatUserCode,
@@ -36,6 +37,19 @@ describe("formatDuration", () => {
     expect(formatDuration(59.96)).toBe("1 minute");
     expect(formatDuration(60)).toBe("1 minute");
     expect(formatDuration(185.2)).toBe("3 minutes 5 seconds");
+  });
+});
+
+describe("formatBytes", () => {
+  it("says a size on disk in the unit that keeps it short", () => {
+    expect(formatBytes(0)).toBe("0 bytes");
+    expect(formatBytes(1)).toBe("1 byte");
+    expect(formatBytes(999)).toBe("999 bytes");
+    expect(formatBytes(1000)).toBe("1 KB");
+    expect(formatBytes(999_600)).toBe("1 MB");
+    expect(formatBytes(3_240_000)).toBe("3.2 MB");
+    expect(formatBytes(14_400_000_000)).toBe("14 GB");
+    expect(formatBytes(2_000_000_000_000_000)).toBe("2,000 TB");
   });
 });
 

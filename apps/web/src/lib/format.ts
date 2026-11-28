@@ -87,6 +87,23 @@ export function formatDuration(seconds: number): string {
   return rest === 0 ? minutePart : `${minutePart} ${plural(rest, "second")}`;
 }
 
+const BYTE_UNITS = ["KB", "MB", "GB", "TB"];
+
+/** A size on disk as people read it: "512 bytes", "3.2 MB", "14 GB", counting 1,000 to a unit. */
+export function formatBytes(bytes: number): string {
+  if (bytes < 1000) {
+    return plural(bytes, "byte");
+  }
+  let value = bytes / 1000;
+  let index = 0;
+  while (Math.round(value) >= 1000 && index < BYTE_UNITS.length - 1) {
+    value /= 1000;
+    index += 1;
+  }
+  const shown = value < 9.95 ? Math.round(value * 10) / 10 : Math.round(value);
+  return `${formatCount(shown)} ${BYTE_UNITS[index]}`;
+}
+
 /** "3 minutes ago" for a moment in the past, relative to now. */
 export function timeAgo(iso: string, now: Date = new Date()): string {
   const seconds = Math.max(0, Math.round((now.getTime() - new Date(iso).getTime()) / 1000));

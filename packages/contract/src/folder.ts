@@ -32,8 +32,12 @@ import { type Plan, planSchema } from "./plan";
 /**
  * Why something in the folder was not read: a file type Crosswalk does not
  * read, a file or folder that is a link, a hidden or tool folder, a file that
- * could not be opened, a table whose first row looks like data, or a table
- * outside what the server accepts.
+ * could not be opened, a table whose first row looks like data, a table
+ * outside what the server accepts, a hidden file, or the lock file Office
+ * keeps beside a workbook that is open.
+ *
+ * Files the user unticked in the terminal are not sent at all, so they are
+ * never listed.
  */
 export const NOT_READ_REASONS = [
   "format",
@@ -42,6 +46,8 @@ export const NOT_READ_REASONS = [
   "unreadable",
   "header",
   "limits",
+  "hidden",
+  "locked",
 ] as const;
 
 export const notReadSchema = z.object({
@@ -159,12 +165,34 @@ export const runResultSchema = z.object({
 });
 export type RunResult = z.infer<typeof runResultSchema>;
 
+/**
+ * Where an estimate or run is, while it works. Counts and times only, never a
+ * value. The step's own name is the report's `step`.
+ */
+export const runProgressSchema = z.object({
+  stepsDone: z.number().int().min(0),
+  stepsTotal: z.number().int().min(0),
+  /** Steps taken from the command's cache instead of being worked out again. */
+  cachedSteps: z.number().int().min(0),
+  /** Rows in the result of the last step that finished, once one has. */
+  rows: z.number().int().min(0).nullable(),
+  /** Time so far. */
+  seconds: z.number().min(0),
+  /** The estimated time left, once the command can tell. */
+  secondsLeft: z.number().min(0).nullable(),
+  /** The size on disk of what a run has written so far; null for an estimate. */
+  outputBytes: z.number().int().min(0).nullable(),
+});
+export type RunProgress = z.infer<typeof runProgressSchema>;
+
 /** What the command reports back, for a run. */
 export const reportBodySchema = z.object({
   runId: z.string(),
   state: z.enum(RUN_STATES),
   /** A short line about the current step, for the canvas. */
   step: z.string().max(200),
+  /** Where the work is, while it is going. Left out by commands that do not tell. */
+  progress: runProgressSchema.nullable().optional(),
   /** Filled for estimated, succeeded, and for failed when the failure came from the data. */
   result: runResultSchema.nullable(),
   /** A plain sentence when failed. Never contains a cell value. */
@@ -187,6 +215,8 @@ export interface RunRecord {
   kind: RunKind;
   state: RunState;
   step: string;
+  /** Where the work is while it is going, as last reported; null otherwise. */
+  progress: RunProgress | null;
   result: RunResult | null;
   error: string | null;
   /** The plan as it was when the run was asked for, which its result describes. */

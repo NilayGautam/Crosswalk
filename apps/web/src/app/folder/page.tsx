@@ -35,6 +35,8 @@ const REASONS: Record<NotRead["reason"], string> = {
   unreadable: "Could not be opened",
   header: "Held back",
   limits: "Cannot be sent",
+  hidden: "Hidden",
+  locked: "Open in Office",
 };
 
 function message(error: unknown): string {

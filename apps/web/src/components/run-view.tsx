@@ -1,9 +1,9 @@
 "use client";
 
 import type { Dataset, Plan } from "@crosswalk/contract";
-import type { RunRecord, RunResult } from "@crosswalk/contract/folder";
+import type { RunProgress, RunRecord, RunResult } from "@crosswalk/contract/folder";
 import { useEffect, useRef } from "react";
-import { formatCount, formatDuration, formatShare, plural } from "@/lib/format";
+import { formatBytes, formatCount, formatDuration, formatShare, plural } from "@/lib/format";
 import { type RunFlow, samePlan } from "@/lib/run-flow";
 import { columnName, usePlan, useWorkspace } from "@/lib/workspace";
 import { Chip } from "./plan-ui";
@@ -54,14 +54,21 @@ export function RunView({ flow, run }: { flow: RunFlow; run: RunRecord }) {
         {title}.
       </p>
       {(run.state === "estimating" || run.state === "running") && (
-        <div className="mt-4 flex flex-col gap-2" role="status">
-          <p className="text-sm">
-            {run.state === "estimating"
-              ? "The crosswalk command is trying the plan on your files. Nothing is written yet."
-              : "The crosswalk command is building the file in your folder."}
-          </p>
-          <p className="text-sm text-mute">{run.step === "" ? "Starting" : run.step}.</p>
-          <Skeleton className="h-1.5 w-full" />
+        <div className="mt-4 flex flex-col gap-2">
+          {/* Only the step is announced; the figures change too often to be read out each time. */}
+          <div className="flex flex-col gap-2" role="status">
+            <p className="text-sm">
+              {run.state === "estimating"
+                ? "The crosswalk command is trying the plan on your files. Nothing is written yet."
+                : "The crosswalk command is building the file in your folder."}
+            </p>
+            <p className="text-sm text-mute">{run.step === "" ? "Starting" : run.step}.</p>
+          </div>
+          {run.progress === null ? (
+            <Skeleton className="h-1.5 w-full" />
+          ) : (
+            <Going progress={run.progress} />
+          )}
         </div>
       )}
       {run.state === "estimated" && run.result !== null && (
@@ -105,6 +112,51 @@ export function RunView({ flow, run }: { flow: RunFlow; run: RunRecord }) {
         </div>
       )}
     </section>
+  );
+}
+
+/**
+ * How far the folder's command has got, as it last reported: its steps,
+ * rows, times, and what it has written.
+ */
+function Going({ progress }: { progress: RunProgress }) {
+  const { stepsDone, stepsTotal } = progress;
+  const steps = `${formatCount(stepsDone)} of ${formatCount(stepsTotal)}`;
+  return (
+    <>
+      <div
+        role="progressbar"
+        aria-label="Steps done"
+        aria-valuemin={0}
+        aria-valuemax={stepsTotal}
+        aria-valuenow={stepsDone}
+        aria-valuetext={`${steps} steps`}
+        className="h-1.5 w-full bg-hair"
+      >
+        <span
+          className="block h-full bg-ink transition-[width] duration-300 motion-reduce:transition-none"
+          style={{ width: `${stepsTotal === 0 ? 0 : (100 * stepsDone) / stepsTotal}%` }}
+        />
+      </div>
+      <dl className="mt-1 flex flex-col gap-1 text-sm" aria-label="Progress">
+        <Leader label="Steps done">{steps}</Leader>
+        {progress.rows !== null && (
+          <Leader label="Rows so far">{formatCount(progress.rows)}</Leader>
+        )}
+        <Leader label="Time so far">{formatDuration(progress.seconds)}</Leader>
+        <Leader label="Time left">
+          {progress.secondsLeft === null
+            ? "Working it out"
+            : `About ${formatDuration(progress.secondsLeft)}`}
+        </Leader>
+        {progress.outputBytes !== null && (
+          <Leader label="Written so far">{formatBytes(progress.outputBytes)}</Leader>
+        )}
+        {progress.cachedSteps > 0 && (
+          <Leader label="Reused from the last run">{plural(progress.cachedSteps, "step")}</Leader>
+        )}
+      </dl>
+    </>
   );
 }
 

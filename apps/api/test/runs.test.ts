@@ -214,6 +214,56 @@ describe("reports", () => {
     await commands.cancel();
   });
 
+  it("carry the run's progress while it goes, in counts only, and drop it once it finishes", async () => {
+    const { browser, projectId, send, sessionId, commands, datasets } = await connected();
+    const started = await browser.json(`/api/projects/${projectId}/runs`, "POST", {
+      kind: "run",
+      plan: completePlan(datasets[0]?.id ?? ""),
+    });
+    const { run } = (await started.json()) as { run: RunRecord };
+    expect(await latest(browser, projectId)).toMatchObject({ progress: null });
+
+    const progress = {
+      stepsDone: 2,
+      stepsTotal: 5,
+      cachedSteps: 1,
+      rows: 1200,
+      seconds: 3.5,
+      secondsLeft: 4,
+      outputBytes: 2048,
+    };
+    const going = { runId: run.id, state: "running", step: "Match 1: joining firms.csv" };
+    const body = { ...going, progress, result: null, error: null };
+    expect((await report(send, sessionId, body)).status).toBe(200);
+    expect(await latest(browser, projectId)).toMatchObject({
+      state: "running",
+      step: "Match 1: joining firms.csv",
+      progress,
+    });
+
+    // Anything but counts is refused, and so is a negative count.
+    const worded = { ...progress, rows: "1,200" };
+    expect((await report(send, sessionId, { ...body, progress: worded })).status).toBe(400);
+    const negative = { ...progress, stepsDone: -1 };
+    expect((await report(send, sessionId, { ...body, progress: negative })).status).toBe(400);
+    // A command that does not tell its progress leaves it out.
+    expect((await report(send, sessionId, { ...going, result: null, error: null })).status).toBe(
+      200,
+    );
+    expect(await latest(browser, projectId)).toMatchObject({ progress: null });
+
+    expect((await report(send, sessionId, body)).status).toBe(200);
+    const stopped = { ...going, state: "failed", step: "", progress, result: null };
+    const failed = { ...stopped, error: "Stopped in the terminal." };
+    expect((await report(send, sessionId, failed)).status).toBe(200);
+    expect(await latest(browser, projectId)).toMatchObject({
+      state: "failed",
+      error: "Stopped in the terminal.",
+      progress: null,
+    });
+    await commands.cancel();
+  });
+
   it("leave a finished run as it finished", async () => {
     const { browser, projectId, send, sessionId, commands, datasets } = await connected();
     const started = await browser.json(`/api/projects/${projectId}/runs`, "POST", {
