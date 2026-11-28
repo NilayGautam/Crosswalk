@@ -25,7 +25,7 @@ interface CheckCases {
 }
 
 interface ReadCase {
-  cells: Record<string, string | number | boolean>[];
+  cells: { number?: number; boolean?: boolean; date?: string; datetime?: string; text?: string }[];
   text: string[];
 }
 
