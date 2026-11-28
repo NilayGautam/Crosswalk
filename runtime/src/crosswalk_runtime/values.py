@@ -63,7 +63,7 @@ def decimal_text(number: Decimal) -> str:
     if number == 0:
         return "0"
     sign = "-" if number < 0 else ""
-    parts = abs(number).as_tuple()
+    parts = number.copy_abs().as_tuple()
     digits = "".join(str(digit) for digit in parts.digits).rstrip("0")
     exponent = int(parts.exponent) + len(parts.digits) - len(digits)
     count = len(digits)

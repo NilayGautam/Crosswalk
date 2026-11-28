@@ -126,6 +126,27 @@ def test_parquet_decimals_read_as_text_writes_numbers(tmp_path: Path) -> None:
     ]
 
 
+def test_parquet_decimals_longer_than_28_digits_keep_every_digit(tmp_path: Path) -> None:
+    from decimal import Decimal
+
+    pl.DataFrame(
+        {
+            "long": pl.Series(
+                [
+                    Decimal("12345678901234567890.123456789012345000"),
+                    Decimal("-12345678901234567890.123456789012345000"),
+                ],
+                dtype=pl.Decimal(38, 18),
+            ),
+        }
+    ).write_parquet(tmp_path / "long.parquet")
+    frame = read_dataset(tmp_path, ds("long.parquet", "parquet"))
+    assert rows(frame) == [
+        ("12345678901234567890.123456789012345",),
+        ("-12345678901234567890.123456789012345",),
+    ]
+
+
 def cell_value(cell: dict) -> object:
     """A shared case's cell as the Python value a file would store."""
     (kind, value), *_ = cell.items()
