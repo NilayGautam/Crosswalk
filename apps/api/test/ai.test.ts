@@ -425,6 +425,90 @@ describe("runChat", () => {
     expect(JSON.stringify(toolResult)).toContain("every row of cases.csv");
   });
 
+  /** A stream that sends these events, then breaks off with malformed data, as a dropped stream can. */
+  function brokenStream(text: string | null): Response {
+    const events: object[] = [
+      {
+        type: "message_start",
+        message: {
+          id: "msg_broken",
+          type: "message",
+          role: "assistant",
+          model: CHAT_MODEL,
+          content: [],
+          stop_reason: null,
+          stop_sequence: null,
+          usage: { input_tokens: 10, output_tokens: 0 },
+        },
+      },
+    ];
+    if (text !== null) {
+      events.push(
+        { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } },
+        { type: "content_block_delta", index: 0, delta: { type: "text_delta", text } },
+      );
+    }
+    const body = `${events
+      .map((data) => `event: ${(data as { type: string }).type}\ndata: ${JSON.stringify(data)}\n\n`)
+      .join("")}event: content_block_delta\ndata: {"type": "content_bl\n\n`;
+    return new Response(body, { status: 200, headers: { "content-type": "text/event-stream" } });
+  }
+
+  async function chatWith(replies: Response[]) {
+    let requests = 0;
+    const client = new Anthropic({
+      apiKey: "sk-ant-test",
+      maxRetries: 0,
+      fetch: async () => {
+        requests += 1;
+        const next = replies.shift();
+        if (next === undefined) {
+          throw new Error("More requests than the test expected.");
+        }
+        return next;
+      },
+    });
+    let streamed = "";
+    const outcome = await runChat({
+      client,
+      plan: emptyPlan(),
+      datasets: DATASETS,
+      history: [],
+      message: "x",
+      checkFormula: noFormulaProblems,
+      onText: (delta) => {
+        streamed += delta;
+      },
+      onPlan: () => {},
+    }).then(
+      (result) => ({ result, error: null }),
+      (error: unknown) => ({ result: null, error }),
+    );
+    return { ...outcome, streamed, requests };
+  }
+
+  it("tries the turn again when the stream breaks before any text was streamed", async () => {
+    const { result, error, streamed, requests } = await chatWith([
+      brokenStream(null),
+      sse([{ type: "text", text: "Done." }], "end_turn"),
+    ]);
+    expect(error).toBeNull();
+    expect(requests).toBe(2);
+    expect(result?.reply).toBe("Done.");
+    expect(streamed).toBe("Done.");
+  });
+
+  it("does not try again once text was streamed, so the browser never sees it twice", async () => {
+    const { result, error, streamed, requests } = await chatWith([
+      brokenStream("I will start "),
+      sse([{ type: "text", text: "I will start from cases.csv." }], "end_turn"),
+    ]);
+    expect(result).toBeNull();
+    expect(error).toBeInstanceOf(Error);
+    expect(requests).toBe(1);
+    expect(streamed).toBe("I will start ");
+  });
+
   it("reports a refusal without running that turn's tools", async () => {
     const client = new Anthropic({
       apiKey: "sk-ant-test",

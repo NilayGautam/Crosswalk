@@ -201,11 +201,16 @@ export async function runChat(request: ChatRequest): Promise<ChatResult> {
   let reply = "";
   let refused = false;
   for (let attempt = 0; ; attempt++) {
+    // Whether the browser has text of the message now streaming. Once it has, the
+    // message cannot be asked for again, or the browser and the reply would hold it twice.
+    let streamed = false;
     try {
       for await (const messageStream of runner) {
+        streamed = false;
         for await (const event of messageStream) {
           if (event.type === "content_block_delta" && event.delta.type === "text_delta") {
             reply += event.delta.text;
+            streamed = true;
             request.onText(event.delta.text);
           }
         }
@@ -225,6 +230,7 @@ export async function runChat(request: ChatRequest): Promise<ChatResult> {
       if (
         error instanceof Anthropic.APIError ||
         error instanceof TruncatedToolInput ||
+        streamed ||
         attempt >= MAX_RETRIES
       ) {
         throw error;
