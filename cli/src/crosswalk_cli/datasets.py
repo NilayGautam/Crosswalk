@@ -44,6 +44,11 @@ FOLDER = "folder"
 UNREADABLE = "unreadable"
 HEADER = "header"
 LIMITS = "limits"
+HIDDEN = "hidden"
+LOCKED = "locked"
+
+# The files Excel opens, whose lock files say a workbook is open in Excel.
+WORKBOOK_SUFFIXES = {".xlsx", ".xlsm", ".xls", ".csv", ".tsv"}
 
 # Tool folders, which never hold a researcher's datasets.
 SKIPPED_FOLDERS = {
@@ -111,14 +116,14 @@ class FoundFiles:
 def find_files(root: Path, *, follow_links: bool = False) -> FoundFiles:
     """Every dataset file under the folder, in a stable order.
 
-    Hidden files and Office lock files are passed over. Hidden folders, tool
-    folders, files of other types, and, unless asked, folders and files that
-    are links are left out and reported, except the folder that holds this
-    folder's own key. A followed link is read only when it leads somewhere
-    inside the folder, because a run reads only files inside it. A link to a
-    folder the walk reads anyway, or has entered already, is left out, so
-    nothing is read twice and a link back up the folder cannot loop. A
-    folder that cannot be listed is reported.
+    Hidden files, Office lock files, hidden folders, tool folders, files of
+    other types, and, unless asked, folders and files that are links are left
+    out and reported, except the folder that holds this folder's own key, so
+    nothing is passed over without the user seeing it. A followed link is
+    read only when it leads somewhere inside the folder, because a run reads
+    only files inside it. A link to a folder the walk reads anyway, or has
+    entered already, is left out, so nothing is read twice and a link back up
+    the folder cannot loop. A folder that cannot be listed is reported.
     """
     files: list[Path] = []
     not_read: list[NotRead] = []
@@ -163,10 +168,14 @@ def find_files(root: Path, *, follow_links: bool = False) -> FoundFiles:
             kept.append(folder)
         folders[:] = kept
         for name in sorted(names):
-            if name.startswith((".", "~$")):
-                continue
             path = here / name
             relative = path.relative_to(root).as_posix()
+            if name.startswith("."):
+                not_read.append(NotRead(relative, HIDDEN, "Hidden files are never read."))
+                continue
+            if name.startswith("~$"):
+                not_read.append(NotRead(relative, LOCKED, _lock_detail(name)))
+                continue
             suffix = Path(name).suffix.lower()
             if suffix not in FORMATS:
                 not_read.append(NotRead(relative, FORMAT, _format_detail(suffix)))
@@ -188,6 +197,19 @@ def _link_detail(kind: str) -> str:
     return (
         f"It is a link to a {kind}, and links are read only when crosswalk "
         "is started with --follow-links."
+    )
+
+
+def _lock_detail(name: str) -> str:
+    if Path(name).suffix.lower() in WORKBOOK_SUFFIXES:
+        return (
+            "Excel keeps this lock file while a workbook is open, so the workbook is open in "
+            "Excel and changes not yet saved are not read. Close it in Excel, then start "
+            "crosswalk again."
+        )
+    return (
+        "Office keeps this lock file while a document is open. Close the document, then "
+        "start crosswalk again."
     )
 
 

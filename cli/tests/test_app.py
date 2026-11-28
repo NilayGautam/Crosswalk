@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+import threading
 import uuid
 import webbrowser
 from collections.abc import Iterator
@@ -46,10 +47,34 @@ def utf16(text: str) -> int:
     return len(text.encode("utf-16-le")) // 2
 
 
+PROGRESS_COUNTS = {"stepsDone", "stepsTotal", "cachedSteps", "rows", "outputBytes"}
+PROGRESS_TIMES = {"seconds", "secondsLeft"}
+
+
+def progress_problem(progress: object) -> str | None:
+    """What the server's runProgressSchema refuses: anything but counts and times."""
+    if progress is None:
+        return None
+    if not isinstance(progress, dict) or set(progress) != PROGRESS_COUNTS | PROGRESS_TIMES:
+        return "A report's progress has the wrong fields."
+    for name, value in progress.items():
+        if value is None and name in ("rows", "outputBytes", "secondsLeft"):
+            continue
+        whole = isinstance(value, int) and not isinstance(value, bool)
+        number = whole or isinstance(value, float)
+        if not (whole if name in PROGRESS_COUNTS else number) or value < 0:
+            return f"A report's progress has {name} that is not a count or a time."
+    return None
+
+
 def report_problem(body: object) -> str | None:
     """What the server's reportBodySchema (packages/contract/src/folder.ts) refuses, or None."""
-    if not isinstance(body, dict) or set(body) != {"runId", "state", "step", "result", "error"}:
+    fields = {"runId", "state", "step", "result", "error"}
+    if not isinstance(body, dict) or set(body) - {"progress"} != fields:
         return "A report has the wrong fields."
+    problem = progress_problem(body.get("progress"))
+    if problem is not None:
+        return problem
     if not isinstance(body["runId"], str) or body["state"] not in RUN_STATES:
         return "A report names no run or an unknown state."
     if not isinstance(body["step"], str) or utf16(body["step"]) > 200:
@@ -69,6 +94,10 @@ class Server:
     response, an exception to raise, or nothing more once it runs out. A
     report the real server would refuse is answered 400, as it would be, and
     a report in one of `failing_states` is answered 503.
+
+    A report of the step `hold_step` is held, which holds the run that sent
+    it, until `release` is set or a report says a run failed; `held` is set
+    as it is held.
     """
 
     def __init__(
@@ -87,6 +116,9 @@ class Server:
         self.reports: list[tuple[str, dict]] = []
         self.commands_asked: list[str] = []
         self.gone: set[str] = set()
+        self.hold_step: str | None = None
+        self.held = threading.Event()
+        self.release = threading.Event()
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         path = request.url.path
@@ -133,6 +165,11 @@ class Server:
                 if body["state"] in self.failing_states:
                     return httpx.Response(503, json={"error": "Crosswalk is restarting."})
                 self.reports.append((session, body))
+                if body["state"] == "failed":
+                    self.release.set()
+                if body["step"] == self.hold_step and not self.held.is_set():
+                    self.held.set()
+                    assert self.release.wait(10), "The held run was never let go."
                 return httpx.Response(200, json={"ok": True})
             self.commands_asked.append(session)
             if not self.streams:
@@ -313,7 +350,7 @@ def test_everything_left_out_is_listed_with_its_reason(
     write_csv(folder / "firms.csv")
     (folder / "notes.txt").write_text("not a dataset", encoding="utf-8")
     (folder / "README").write_text("no extension", encoding="utf-8")
-    (folder / ".DS_Store").write_text("hidden files are passed over", encoding="utf-8")
+    (folder / ".DS_Store").write_text("hidden files are listed too", encoding="utf-8")
     (folder / "raw.csv").write_text(
         "001001,Northwind,2019\n001002,Contoso,2020\n", encoding="utf-8"
     )
@@ -332,6 +369,7 @@ def test_everything_left_out_is_listed_with_its_reason(
     [scan] = server.scans
     assert [card["key"] for card in scan["datasets"]] == ["firms.csv"]
     assert [(item["path"], item["reason"]) for item in scan["notRead"]] == [
+        (".DS_Store", "hidden"),
         (".cache", "folder"),
         ("README", "format"),
         ("linked", "link"),
@@ -559,7 +597,8 @@ def test_an_estimate_reads_the_files_and_reports_counts(
     assert final["result"]["rows"] == 2
     assert final["result"]["rowsAfterRules"] == [2]
     assert final["result"]["outputPath"] is None
-    assert not (folder / "crosswalk_out").exists()
+    # Nothing is written but the cache of its steps.
+    assert [path.name for path in (folder / "crosswalk_out").iterdir()] == [".cache"]
 
 
 def test_a_run_writes_the_output_folder(folder: Path, monkeypatch, opened: list[str]):
@@ -734,7 +773,8 @@ def test_a_report_that_fails_after_the_file_is_written_is_not_turned_into_a_fail
     )
     result = run(monkeypatch, server)
     assert result.exit_code == 0, result.output
-    assert [body["state"] for _, body in server.reports] == ["running", "running"]
+    states = [body["state"] for _, body in server.reports]
+    assert states and set(states) == {"running"}
     assert "Crosswalk could not be told the run finished" in result.output
     assert "Wrote crosswalk_out/" in result.output
     assert len(list((folder / "crosswalk_out").glob("*/cases_out.csv"))) == 1
@@ -808,3 +848,166 @@ def test_ctrl_c_says_the_folder_is_no_longer_connected(
     result = run(monkeypatch, Server([stream(READY, then=KeyboardInterrupt())]))
     assert result.exit_code == 130
     assert "Stopped. The folder is no longer connected." in result.output
+
+
+def waiting_stream(
+    *events: tuple[str, str], until: threading.Event, then: Exception
+) -> httpx.Response:
+    """A commands stream that sends these events, waits for `until`, and then fails with `then`."""
+
+    def chunks() -> Iterator[bytes]:
+        for name, data in events:
+            yield f"event: {name}\ndata: {data}\n\n".encode()
+        assert until.wait(10), "What the stream waited for never happened."
+        raise then
+
+    return httpx.Response(200, headers={"content-type": "text/event-stream"}, content=chunks())
+
+
+def run_command(run_id: str, plan: dict | None = None) -> tuple[str, str]:
+    body = {"type": "run", "runId": run_id, "plan": plan or plan_keeping(), "datasets": [CASES]}
+    return ("command", json.dumps(body))
+
+
+def test_a_run_reports_each_step_with_its_progress_in_counts_only(
+    folder: Path, monkeypatch, opened: list[str]
+):
+    link()
+    (folder / "cases.csv").write_text(CASES_CSV, encoding="utf-8")
+    server = Server([stream(READY, run_command("run-20"), STOP)])
+    result = run(monkeypatch, server)
+    assert result.exit_code == 0, result.output
+    assert server.refused == []
+    going = [body for _, body in server.reports if body["progress"] is not None]
+    assert [body["step"] for body in going] == [
+        "Reading cases.csv",
+        "Making the output columns",
+        "Writing cases_out.csv",
+    ]
+    assert [body["progress"]["stepsDone"] for body in going] == [0, 1, 2]
+    assert {body["progress"]["stepsTotal"] for body in going} == {3}
+    assert going[1]["progress"]["rows"] == 3
+    assert all(body["state"] == "running" for body in going)
+    # Nothing in a report is a cell of the file.
+    sent = json.dumps(server.reports)
+    assert "A-1" not in sent
+    assert "001004" not in sent
+    # A terminal that cannot redraw gets a line for each step.
+    assert "Reading cases.csv (step 1 of 3)." in result.output
+
+
+def test_a_step_named_after_a_long_dataset_name_is_cut_to_the_servers_limit(
+    folder: Path, monkeypatch, opened: list[str]
+):
+    link()
+    (folder / "cases.csv").write_text(CASES_CSV, encoding="utf-8")
+    dataset = {**CASES, "name": f"{'very long name ' * 20}.csv"}
+    plan = plan_keeping()
+    body = {"type": "estimate", "runId": "run-21", "plan": plan, "datasets": [dataset]}
+    server = Server([stream(READY, ("command", json.dumps(body)), STOP)])
+    result = run(monkeypatch, server)
+    assert result.exit_code == 0, result.output
+    assert server.refused == []
+    assert server.reports[-1][1]["state"] == "estimated"
+    assert any(utf16(body["step"]) == 200 for _, body in server.reports)
+
+
+def test_ctrl_c_during_a_run_stops_it_tells_the_canvas_and_a_new_start_resumes(
+    folder: Path, monkeypatch, opened: list[str]
+):
+    link()
+    (folder / "cases.csv").write_text(CASES_CSV, encoding="utf-8")
+    server = Server([])
+    server.hold_step = "Making the output columns"
+    server.streams = [
+        waiting_stream(READY, run_command("run-30"), until=server.held, then=KeyboardInterrupt())
+    ]
+    result = run(monkeypatch, server)
+    assert result.exit_code == 130
+    assert "Stopping the run before its next step. Press Ctrl+C again" in result.output
+    assert "Stopped. The folder is no longer connected." in result.output
+    # The canvas is told the run failed, in these words, and nothing is reported after.
+    last = server.reports[-1][1]
+    assert (last["runId"], last["state"], last["error"]) == (
+        "run-30",
+        "failed",
+        "Stopped in the terminal.",
+    )
+    # What the run wrote stays in its own folder.
+    [left] = (folder / "crosswalk_out").glob("2*")
+    assert sorted(path.name for path in left.iterdir()) == ["log.txt", "run.json", "script.py"]
+    assert json.loads((left / "run.json").read_text("utf-8"))["error"] == (
+        "Stopped in the terminal."
+    )
+
+    again = Server([stream(READY, run_command("run-31"), STOP)])
+    result = run(monkeypatch, again)
+    assert result.exit_code == 0, result.output
+    final = again.reports[-1][1]
+    assert final["state"] == "succeeded"
+    output = folder / final["result"]["outputPath"]
+    assert output.read_text("utf-8").splitlines() == ["case", "A-1", "A-2", "A-3"]
+    steps = [body["progress"] for _, body in again.reports if body["progress"] is not None]
+    # The step going on when Ctrl+C was pressed finished, so it and the read before it
+    # are taken from the cache; only writing is done again.
+    assert steps[-1]["cachedSteps"] == 2
+    log = (output.parent / "log.txt").read_text("utf-8")
+    assert "Reading cases.csv: reused from the cache." in log
+    assert "Making the output columns: reused from the cache." in log
+
+
+def test_a_second_ctrl_c_ends_the_command_at_once(folder: Path, monkeypatch, opened: list[str]):
+    link()
+    (folder / "cases.csv").write_text(CASES_CSV, encoding="utf-8")
+    server = Server([])
+    server.hold_step = "Reading cases.csv"
+    server.streams = [
+        waiting_stream(READY, run_command("run-32"), until=server.held, then=KeyboardInterrupt())
+    ]
+    # The run is held at its first step, so only a second Ctrl+C ends the wait for it.
+    monkeypatch.setattr(server, "release", threading.Event())
+    presses = iter([KeyboardInterrupt()])
+
+    def join(self, timeout: float | None = None) -> None:
+        raise next(presses)
+
+    monkeypatch.setattr(cli.PlanWorker, "join", join)
+    try:
+        result = run(monkeypatch, server)
+        assert result.exit_code == 130
+        assert "Stopped. The folder is no longer connected." in result.output
+        assert server.reports[-1][1]["error"] == "Stopped in the terminal."
+    finally:
+        server.release.set()
+
+
+def test_reports_follow_the_command_to_the_session_it_reconnects_with(
+    folder: Path, monkeypatch, opened: list[str], sleeps: list[float]
+):
+    link()
+    (folder / "cases.csv").write_text(CASES_CSV, encoding="utf-8")
+    server = Server([])
+    server.hold_step = "Making the output columns"
+
+    def dropped() -> Iterator[bytes]:
+        command = run_command("run-40")[1]
+        yield f"event: ready\ndata: \n\nevent: command\ndata: {command}\n\n".encode()
+        assert server.held.wait(10)
+        # The server forgets the scan while the run is going, so the command opens a new one.
+        server.gone.add("s1")
+        raise httpx.ReadError("The connection dropped.")
+
+    def reconnected() -> Iterator[bytes]:
+        yield b"event: ready\ndata: \n\n"
+        server.release.set()
+        yield f"event: command\ndata: {STOP[1]}\n\n".encode()
+
+    server.streams = [
+        httpx.Response(200, headers={"content-type": "text/event-stream"}, content=dropped()),
+        httpx.Response(200, headers={"content-type": "text/event-stream"}, content=reconnected()),
+    ]
+    result = run(monkeypatch, server)
+    assert result.exit_code == 0, result.output
+    assert len(server.scans) == 2
+    session, final = server.reports[-1]
+    assert (session, final["runId"], final["state"]) == ("s2", "run-40", "succeeded")

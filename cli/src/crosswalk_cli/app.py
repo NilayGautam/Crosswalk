@@ -1,9 +1,10 @@
 """The `crosswalk` command.
 
 It is the only thing a person types. It links the computer when it needs to,
-scans the folder, opens the browser where the person approves what is sent,
-and then waits for the server's commands until it is stopped. It never asks a
-question in the terminal.
+scans the folder, lets the person choose which files to send, opens the
+browser where the person approves what is sent, and then waits for the
+server's commands until it is stopped. Choosing the files is the only thing
+it asks in the terminal, and only when a person is there to press keys.
 """
 
 from __future__ import annotations
@@ -15,12 +16,16 @@ from pathlib import Path
 from typing import Annotated, Any
 
 import typer
-from rich.console import Console
+from crosswalk_runtime import Progress as RunProgress
+from crosswalk_runtime import Snapshot
+from rich.console import Console, Group
+from rich.live import Live
 from rich.progress import BarColumn, MofNCompleteColumn, Progress, TextColumn
+from rich.progress_bar import ProgressBar
 from rich.table import Table
 from rich.text import Text
 
-from crosswalk_cli import __version__, limits, store
+from crosswalk_cli import __version__, limits, picker, store
 from crosswalk_cli.api import (
     ApiError,
     Client,
@@ -30,8 +35,8 @@ from crosswalk_cli.api import (
     SessionGone,
     parse_command,
 )
-from crosswalk_cli.datasets import DatasetCard, NotRead, find_files, scan
-from crosswalk_cli.runs import PlanWorker
+from crosswalk_cli.datasets import LIMITS, DatasetCard, NotRead, find_files, scan
+from crosswalk_cli.runs import PlainWatch, PlanWorker, Watch
 
 app = typer.Typer(
     help="Put the datasets in this folder on a Crosswalk canvas, and keep the folder connected.",
@@ -46,6 +51,8 @@ errors = Console(stderr=True, highlight=False, markup=False, emoji=False)
 # How long to wait before trying the server again, doubling up to the last.
 RETRY_SECONDS = (1, 2, 4, 8, 16, 30)
 MAX_FOLDER_NAME_LENGTH = 255
+# The widest the bar of steps done is drawn, in cells.
+BAR_WIDTH = 20
 
 
 def main() -> None:
@@ -82,6 +89,13 @@ def crosswalk(
             help="Also read files and folders that are links to somewhere inside this folder.",
         ),
     ] = False,
+    all_files: Annotated[
+        bool,
+        typer.Option(
+            "--all",
+            help="Send every file that can be sent, without choosing them in the terminal.",
+        ),
+    ] = False,
     no_browser: Annotated[
         bool,
         typer.Option("--no-browser", help="Print the pages to open instead of opening them."),
@@ -93,7 +107,13 @@ def crosswalk(
 ) -> None:
     """Scan this folder, approve what is sent in the browser, and stay connected."""
     folder = Path.cwd()
-    fitted = _scan_folder(folder, follow_links)
+    try:
+        fitted, unticked = _scan_folder(
+            folder, follow_links, choose=not all_files and picker.interactive()
+        )
+    except (KeyboardInterrupt, EOFError):
+        errors.print("Stopped. Nothing was sent.")
+        raise typer.Exit(130) from None
     body = {
         "folderKey": store.folder_key(folder),
         "folderName": _folder_name(folder),
@@ -104,10 +124,12 @@ def crosswalk(
         # Printed plainly, so it can be piped to a file and read in full.
         print(json.dumps(body, indent=2, ensure_ascii=False))
         return
-    _print_summary(fitted)
+    _print_summary(fitted, unticked)
+    connection = Connection(store.server_url(server), folder, body, browser=not no_browser)
     try:
-        Connection(store.server_url(server), folder, body, browser=not no_browser).run()
+        connection.run()
     except KeyboardInterrupt:
+        connection.interrupted()
         errors.print("Stopped. The folder is no longer connected.")
         raise typer.Exit(130) from None
 
@@ -137,16 +159,109 @@ class Backoff:
         time.sleep(seconds)
 
 
+class LiveWatch:
+    """One line that redraws itself while an estimate or run works, in a terminal that can."""
+
+    def __init__(self) -> None:
+        self._live: Live | None = None
+
+    def begin(self, what: str, progress: RunProgress) -> None:
+        heading = "Estimating" if what == "estimate" else "Running"
+
+        class Drawn:
+            def __rich__(self) -> Group:
+                return Group(*_progress_lines(heading, progress.snapshot(), console.size.width))
+
+        self._live = Live(Drawn(), console=console, refresh_per_second=4, transient=True)
+        self._live.start()
+
+    def step(self, snapshot: Snapshot) -> None:
+        del snapshot
+
+    def end(self) -> None:
+        if self._live is not None:
+            self._live.stop()
+            self._live = None
+
+
+def _clock(seconds: float) -> str:
+    whole = round(seconds)
+    hours, rest = divmod(whole, 3600)
+    minutes, seconds_left = divmod(rest, 60)
+    return f"{hours}:{minutes:02}:{seconds_left:02}" if hours else f"{minutes}:{seconds_left:02}"
+
+
+def _size(count: int) -> str:
+    """A size on disk, counting 1,000 to a unit as the canvas does."""
+    if count < 1000:
+        return f"{count:,} bytes"
+    value, unit = count / 1000, "KB"
+    for larger in ("MB", "GB", "TB"):
+        if value < 1000:
+            break
+        value, unit = value / 1000, larger
+    return f"{value:.1f} {unit}"
+
+
+def _progress_lines(heading: str, snapshot: Snapshot, width: int) -> list[Text | Table]:
+    """The step, a bar of the steps done, and the figures, each cut to the width so none wraps."""
+    done, total = snapshot.steps_done, snapshot.steps_total
+    figures = [f"step {min(done + 1, total)} of {total}"] if total else []
+    if snapshot.rows is not None:
+        figures.append(f"{snapshot.rows:,} rows")
+    figures.append(f"{_clock(snapshot.seconds)} so far")
+    if snapshot.seconds_left is not None:
+        figures.append(f"about {_clock(snapshot.seconds_left)} left")
+    if snapshot.output_bytes is not None:
+        figures.append(f"{_size(snapshot.output_bytes)} written")
+    if snapshot.cached_steps:
+        figures.append(f"{_count(snapshot.cached_steps, 'step')} from the cache")
+    step = Text.assemble((f"{heading}: ", "bold"), snapshot.step or "starting", no_wrap=True)
+    step.truncate(width, overflow="ellipsis")
+    bar_width = min(BAR_WIDTH, max(width // 4, 1))
+    numbers = Text(", ".join(figures), style="dim", no_wrap=True)
+    numbers.truncate(max(width - bar_width - 2, 1), overflow="ellipsis")
+    row = Table.grid(padding=(0, 2))
+    row.add_row(ProgressBar(total=max(total, 1), completed=done, width=bar_width), numbers)
+    return [step, row]
+
+
 class Connection:
     """One folder held open against the server until a stop or Ctrl+C."""
 
     def __init__(self, server: str, folder: Path, body: dict[str, Any], *, browser: bool) -> None:
         self.server = server
         self.folder = folder
-        self.worker = PlanWorker(folder, say=_say)
+        watch: Watch = LiveWatch() if console.is_terminal else PlainWatch(_say)
+        self.worker = PlanWorker(folder, say=_say, watch=watch)
         self.body = body
         self.browser = browser
         self.backoff = Backoff()
+        # The client and session the command holds now, which every report goes to,
+        # including those of a run that started before the command reconnected.
+        self.client: Client | None = None
+        self.session: Session | None = None
+
+    def report(self, body: dict[str, Any]) -> None:
+        if self.client is None or self.session is None:
+            raise Disconnected("The command is not connected to Crosswalk.")
+        self.client.report(self.session.id, body)
+
+    def interrupted(self) -> None:
+        """After Ctrl+C: stop the work going on before its next step, and wait for that.
+
+        The canvas is told at once. A second Ctrl+C ends the command without waiting.
+        """
+        doing = self.worker.doing
+        if doing is None:
+            return
+        _say(f"Stopping the {doing} before its next step. Press Ctrl+C again to stop at once.")
+        self.worker.stop()
+        try:
+            while self.worker.busy:
+                self.worker.join(0.1)
+        except KeyboardInterrupt:
+            console.show_cursor(True)
 
     def run(self) -> None:
         first = True
@@ -154,6 +269,7 @@ class Connection:
             try:
                 client = self._linked_client()
                 session = client.open_session(self.body)
+                self.client, self.session = client, session
                 self._announce(session, first)
                 first = False
                 self._follow(client, session)
@@ -236,7 +352,7 @@ class Connection:
             _say(f"Sent. The datasets are on the canvas: {command['url']}")
         elif kind in ("estimate", "run"):
             _say(f"The canvas asked for {'an estimate' if kind == 'estimate' else 'a run'}.")
-            self.worker.submit(command, lambda report: client.report(session.id, report))
+            self.worker.submit(command, self.report)
         elif kind == "stop":
             if self.worker.busy:
                 _say("Finishing the run that is going first.")
@@ -252,7 +368,13 @@ def _folder_name(folder: Path) -> str:
     return limits.shorten(folder.name or "Folder", MAX_FOLDER_NAME_LENGTH)
 
 
-def _scan_folder(folder: Path, follow_links: bool) -> limits.Fitted:
+def _scan_folder(folder: Path, follow_links: bool, *, choose: bool) -> tuple[limits.Fitted, int]:
+    """Read the folder, let the person choose what to send when `choose`, and fit it to a request.
+
+    A card the server would refuse whatever else is sent cannot be chosen;
+    it is listed as not read. Files the person unticks are left out entirely,
+    and only their number is given back, beside what is sent.
+    """
     found = find_files(folder, follow_links=follow_links)
     cards: list[DatasetCard] = []
     not_read: list[NotRead] = list(found.not_read)
@@ -274,10 +396,22 @@ def _scan_folder(folder: Path, follow_links: bool) -> limits.Fitted:
                         not_read.append(item)
                     else:
                         cards.append(item)
-    return limits.fit(cards, not_read)
+    sendable: list[DatasetCard] = []
+    for card in cards:
+        reason = limits.problem(card.to_json())
+        if reason is None:
+            sendable.append(card)
+        else:
+            not_read.append(NotRead(card.label, LIMITS, reason))
+    chosen = sendable
+    if choose and sendable:
+        chosen = picker.choose(
+            picker.file_choices(sendable, not_read), picker.terminal_keys(), console
+        )
+    return limits.fit(chosen, not_read), len(sendable) - len(chosen)
 
 
-def _print_summary(fitted: limits.Fitted) -> None:
+def _print_summary(fitted: limits.Fitted, unticked: int) -> None:
     if fitted.cards:
         table = Table(box=None, pad_edge=False, header_style="bold")
         table.add_column("Dataset", overflow="fold")
@@ -286,9 +420,11 @@ def _print_summary(fitted: limits.Fitted) -> None:
         for card in fitted.cards:
             table.add_row(Text(card.label), f"{card.row_count:,}", f"{len(card.columns):,}")
         console.print(table)
-    else:
+    elif unticked == 0:
         _say("No datasets were found in this folder.")
         _say("Crosswalk reads CSV, TSV, XLSX, XLS, Parquet, and Stata .dta files.")
+    if unticked:
+        _say(f"{_count(unticked, 'dataset')} left unticked, so not sent.")
     for item in fitted.not_read:
         note = item.detail if item.local is None else f"{item.detail} {item.local}"
         _say("Not read: ", (item.path, "bold"), f". {note}")

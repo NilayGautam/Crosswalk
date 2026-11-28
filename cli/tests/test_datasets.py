@@ -100,7 +100,7 @@ def test_csv_with_uneven_rows_and_odd_bytes(tmp_path: Path):
     assert card.row_count == 3
 
 
-def test_find_files_skips_what_is_not_a_dataset(tmp_path: Path):
+def test_find_files_lists_everything_that_is_not_a_dataset(tmp_path: Path):
     sample_frame().write_csv(tmp_path / "keep.csv")
     (tmp_path / "notes.txt").write_text("hello", encoding="utf-8")
     (tmp_path / "~$keep.xlsx").write_text("lock", encoding="utf-8")
@@ -113,14 +113,31 @@ def test_find_files_skips_what_is_not_a_dataset(tmp_path: Path):
         "keep.csv",
         "nested/inner.CSV",
     ]
-    # Every folder and file that was not read is named, so nothing is left out quietly.
+    # Every folder and file that was not read is named, so nothing is left out quietly,
+    # not even a hidden file or the lock file of a workbook open in Excel.
     assert [(item.path, item.reason) for item in found.not_read] == [
         (".git", "folder"),
+        (".hidden.csv", "hidden"),
         ("crosswalk_out", "folder"),
         ("nested/__pycache__", "folder"),
         ("node_modules", "folder"),
         ("notes.txt", "format"),
+        ("~$keep.xlsx", "locked"),
     ]
+    details = {item.path: item.detail for item in found.not_read}
+    assert details[".hidden.csv"] == "Hidden files are never read."
+    assert "open in Excel" in details["~$keep.xlsx"]
+    assert "Close it in Excel, then start crosswalk again." in details["~$keep.xlsx"]
+
+
+def test_the_lock_file_of_another_office_document_says_to_close_it(tmp_path: Path):
+    (tmp_path / "~$notes.docx").write_text("lock", encoding="utf-8")
+    [item] = find_files(tmp_path).not_read
+    assert (item.reason, item.detail) == (
+        "locked",
+        "Office keeps this lock file while a document is open. Close the document, then "
+        "start crosswalk again.",
+    )
 
 
 def test_folders_named_env_and_venv_are_read(tmp_path: Path):
