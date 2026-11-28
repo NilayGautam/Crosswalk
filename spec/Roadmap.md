@@ -156,74 +156,74 @@ Cards are shaped in place by tools from a toolbar, cards that change what one ro
 
 The Plan:
 
-- [ ] The Plan records cards, each card's steps in order, derived cards with the step of their source they start after, links, and output files, and has no main dataset.
-- [ ] `packages/contract/PLAN.md` says what every tool's step means, and each tool maps to one template with its own test set.
-- [ ] The same Plan gives the same files, byte for byte, with a test that compiles a Plan using every tool twice.
-- [ ] `planProblems` names a step whose column was removed by an earlier step, a card that would depend on itself, and an output file whose card is gone.
-- [ ] A canvas saved with the old Plan shape opens in the new one (see open decision 13).
+- [x] The Plan records cards, each card's steps in order, derived cards with the step of their source they start after, links, and output files, and has no main dataset.
+- [x] `packages/contract/PLAN.md` says what every tool's step means, and each tool maps to one template with its own test set.
+- [x] The same Plan gives the same files, byte for byte, with a test that compiles a Plan using every tool twice.
+- [x] `planProblems` names a step whose column was removed by an earlier step, a card that would depend on itself, and an output file whose card is gone.
+- [x] A canvas saved with the old Plan shape opens in the new one (see open decision 13).
 
 Cards and steps:
 
-- [ ] A card shows its dataset as it stands after its steps, and the raw file is never changed.
-- [ ] Each card lists its steps in order, and any step can be undone or removed.
-- [ ] Split, Count, Spread over years, and Stack make a new card beside the source, joined to it by a thin derivation line.
+- [x] A card shows its dataset as it stands after its steps, and the raw file is never changed.
+- [x] Each card lists its steps in order, and any step can be undone or removed.
+- [x] Split, Count, Spread over years, and Stack make a new card beside the source, joined to it by a thin derivation line.
 
 The toolbar, one item per tool:
 
-- [ ] The toolbar switches the cursor between tools, each with a one-letter shortcut and a cursor that shows the active tool; Move is the default and Escape returns to it.
-- [ ] Move (V): drag and select cards.
-- [ ] Link (L): draw a match line between two columns, with its kind: exact, normalized ID, name match, or time-aware.
-- [ ] Bring over (B): drag a column from one card onto another, with a dialog that asks every time how rows pair (exact, cleaned ID, built-in name match, within a date window, or a Link already drawn) and what to do when several rows match (first, all as extra rows, count, or list in one cell), with no recommendation offered.
-- [ ] Clean (E): click a column to trim it, change its case, pad it with zeros, parse dates with a pattern, standardize names, take the year, or rename it.
-- [ ] Split (S): a cell holding several values becomes one row per value, with the other per-value columns kept aligned.
-- [ ] Stack (A): put cards with the same columns on top of each other.
-- [ ] Keep (K): click a column to set a rule for which rows stay, including keeping rows found in another card.
-- [ ] Formula (F): build a computed column from the columns clicked.
-- [ ] Count (G): one row per group, with counts, sums, or other summaries.
-- [ ] Spread over years (Y): a row with a start and an end date becomes one row per year.
-- [ ] Dedupe (D): keep one row per value of a column.
-- [ ] Sample (R): a random set of rows with a fixed seed.
-- [ ] Classify (I): shown in the toolbar but switched off, saying it comes with AI steps in v3, and the chat cannot propose it.
-- [ ] Name match settings: using a name match, in Bring over or as a Link's kind, opens a settings panel that asks whether exact matches are expected, whether to clean the names first and with which cleanings (case, punctuation, legal suffixes such as Inc, Corp, and LLC, extra spaces), and whether other identifiers in both datasets, such as state, ticker, or CUSIP, can confirm a match, with their columns picked.
-- [ ] Name match by rules only: names cleaned as the settings say are paired when they come out equal, with the identifiers combined as the user chooses: all must agree, the name or any identifier agrees, the name agrees and no identifier disagrees with the most agreeing identifiers breaking ties (the default), or identifiers only.
-- [ ] Each way of combining names and identifiers shows measured counts of pairs found, rows with several partners, and rows with none.
-- [ ] Keeping every partner in Bring over asks each time whether to make a new card with one row per pair or grow the card in place, each with measured counts (rows now, rows after, rows with more than one partner, rows with none) and a small before-and-after picture, and growing in place warns that later steps and outputs will count one row per pair.
-- [ ] Match measuring: the folder's command counts, for each pairing option, the pairs found and the rows with several partners or none, with no AI, and sends back counts only, never a key or a cell.
-- [ ] Clicking the line of a name match opens the same settings, to change them.
-- [ ] Confidential (C): mark a column or a whole card.
-- [ ] Output (O): click columns, or the wider strip above a card's column headers to pick them all, to put them in a file.
-- [ ] Every tool also works from the keyboard, on a focused column row.
+- [x] The toolbar switches the cursor between tools, each with a one-letter shortcut and a cursor that shows the active tool; Move is the default and Escape returns to it.
+- [x] Move (V): drag and select cards.
+- [x] Link (L): draw a match line between two columns, with its kind: exact, normalized ID, name match, or time-aware.
+- [x] Bring over (B): drag a column from one card onto another, with a dialog that asks every time how rows pair (exact, cleaned ID, built-in name match, within a date window, or a Link already drawn) and what to do when several rows match (first, all as extra rows, count, or list in one cell), with no recommendation offered.
+- [x] Clean (E): click a column to trim it, change its case, pad it with zeros, parse dates with a pattern, standardize names, take the year, or rename it.
+- [x] Split (S): a cell holding several values becomes one row per value, with the other per-value columns kept aligned.
+- [x] Stack (A): put cards with the same columns on top of each other.
+- [x] Keep (K): click a column to set a rule for which rows stay, including keeping rows found in another card.
+- [x] Formula (F): build a computed column from the columns clicked.
+- [x] Count (G): one row per group, with counts, sums, or other summaries.
+- [x] Spread over years (Y): a row with a start and an end date becomes one row per year.
+- [x] Dedupe (D): keep one row per value of a column.
+- [x] Sample (R): a random set of rows with a fixed seed.
+- [x] Classify (I): shown in the toolbar but switched off, saying it comes with AI steps in v3, and the chat cannot propose it.
+- [x] Name match settings: using a name match, in Bring over or as a Link's kind, opens a settings panel that asks whether exact matches are expected, whether to clean the names first and with which cleanings (case, punctuation, legal suffixes such as Inc, Corp, and LLC, extra spaces), and whether other identifiers in both datasets, such as state, ticker, or CUSIP, can confirm a match, with their columns picked.
+- [x] Name match by rules only: names cleaned as the settings say are paired when they come out equal, with the identifiers combined as the user chooses: all must agree, the name or any identifier agrees, the name agrees and no identifier disagrees with the most agreeing identifiers breaking ties (the default), or identifiers only.
+- [x] Each way of combining names and identifiers shows measured counts of pairs found, rows with several partners, and rows with none.
+- [x] Keeping every partner in Bring over asks each time whether to make a new card with one row per pair or grow the card in place, each with measured counts (rows now, rows after, rows with more than one partner, rows with none) and a small before-and-after picture, and growing in place warns that later steps and outputs will count one row per pair.
+- [x] Match measuring: the folder's command counts, for each pairing option, the pairs found and the rows with several partners or none, with no AI, and sends back counts only, never a key or a cell.
+- [x] Clicking the line of a name match opens the same settings, to change them.
+- [x] Confidential (C): mark a column or a whole card.
+- [x] Output (O): click columns, or the wider strip above a card's column headers to pick them all, to put them in a file.
+- [x] Every tool also works from the keyboard, on a focused column row.
 
 The output pane:
 
-- [ ] Output cards live in a fixed pane beside the canvas, not on it, and cannot be moved.
-- [ ] Output cards have the shape of dataset cards and are styled to read clearly as output.
-- [ ] No output card exists until the user makes one, with the Output tool or the pane's "New file" control.
-- [ ] An output card is made from one card's rows, set by the first column put on it, and a column from another card opens the Bring over dialog.
-- [ ] An output card shows its file name and format, its columns in order, and in plain words what one row is, with no preview of values.
-- [ ] A canvas can make several files, and the estimate and the run cover every one, written together in one run folder.
+- [x] Output cards live in a fixed pane beside the canvas, not on it, and cannot be moved.
+- [x] Output cards have the shape of dataset cards and are styled to read clearly as output.
+- [x] No output card exists until the user makes one, with the Output tool or the pane's "New file" control.
+- [x] An output card is made from one card's rows, set by the first column put on it, and a column from another card opens the Bring over dialog.
+- [x] An output card shows its file name and format, its columns in order, and in plain words what one row is, with no preview of values.
+- [x] A canvas can make several files, and the estimate and the run cover every one, written together in one run folder.
 
 Changed-column cues:
 
-- [ ] A tool that changes a column adds the new column beside the old one.
-- [ ] The old column is marked as going away and the new one as new with still cues, the old name struck through in grey and a "New" tag on the new column, in a final form set in the design pass.
-- [ ] The old column is left out of later steps and outputs, and one click restores it.
+- [x] A tool that changes a column adds the new column beside the old one.
+- [x] The old column is marked as going away and the new one as new with still cues, the old name struck through in grey and a "New" tag on the new column, in a final form set in the design pass.
+- [x] The old column is left out of later steps and outputs, and one click restores it.
 
 The chat using the tools:
 
-- [ ] The chat can use every tool, through Plan tools that mirror the toolbar, and `set_main_dataset` and `set_row_unit` are removed.
-- [ ] Everything the chat does is a proposal drawn dashed until the user accepts it, including a Bring over's pairing, which it states as a setting rather than recommending it in the dialog.
-- [ ] The chat can propose a confidential mark but never remove one.
-- [ ] A whole task with several files done by typing only, with nothing drawn.
+- [x] The chat can use every tool, through Plan tools that mirror the toolbar, and `set_main_dataset` and `set_row_unit` are removed.
+- [x] Everything the chat does is a proposal drawn dashed until the user accepts it, including a Bring over's pairing, which it states as a setting rather than recommending it in the dialog.
+- [x] The chat can propose a confidential mark but never remove one.
+- [x] A whole task with several files done by typing only, with nothing drawn.
 
 Naming:
 
-- [ ] "Linked devices" is renamed "Your computers" in the web app: its page, its link in the top bar, and every message that names it.
+- [x] "Linked devices" is renamed "Your computers" in the web app: its page, its link in the top bar, and every message that names it.
 
 Design and checks:
 
-- [ ] A design pass names the tools and draws their cursors, the toolbar, the derivation line, the changed-column cues, and the output cards, recorded in `apps/web/DESIGN.md`.
-- [ ] The end-to-end test shapes cards with the tools, makes two output files on one canvas, and runs them.
+- [x] A design pass names the tools and draws their cursors, the toolbar, the derivation line, the changed-column cues, and the output cards, recorded in `apps/web/DESIGN.md`.
+- [x] The end-to-end test shapes cards with the tools, makes two output files on one canvas, and runs them.
 - [ ] **Replace-me check:** a task of mine with no base file, such as a firm-year panel and a count by firm from the same files, comes out identical through one canvas.
 - [ ] **v2 gate:** my professor types a request the way they would email it to me, accepts the proposed tools and lines, and gets the right files.
 

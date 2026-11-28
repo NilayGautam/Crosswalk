@@ -6,9 +6,9 @@ Crosswalk puts your datasets on a canvas so you can describe what you want done 
 A command line tool reads the files on your machine and sends only column names and a profile of each column.
 The constitution is in [`spec/`](spec/): [Mission](spec/Mission.md), [Tech](spec/Tech.md), and [Roadmap](spec/Roadmap.md).
 
-Version 1 is the walking skeleton: accounts, projects, linking the command line tool, schema cards, and a canvas with draggable cards.
-Version 2 makes the first output files: `crosswalk` links, scans, and stays connected, the browser approves what is sent, you shape the cards with the toolbar's tools or by chatting, and the command writes every file the canvas describes in your folder.
-The toolbar, the output pane, and several files per canvas are the Canvas tools phase of the [Roadmap](spec/Roadmap.md) and are not built yet; the sections below describe what runs today.
+Version 1 is the walking skeleton: accounts, linking the command line tool, schema cards, and a canvas with draggable cards.
+Version 2 makes the output files: `crosswalk` links, scans, and stays connected, the browser approves what is sent, you shape the cards with the toolbar's tools or by chatting, and the command writes every file the canvas describes in your folder.
+There is no main dataset: a canvas can make several files, each from the card you choose.
 
 ## Run it
 
@@ -61,7 +61,7 @@ Everything about a canvas is saved in the folder, in `crosswalk/<canvas name>/`,
 Running `crosswalk` again in the folder resumes it, and a resumed canvas whose files are unchanged opens straight on the canvas.
 When files were added or changed, the approval page opens again and marks what is new or changed.
 Deleting the `crosswalk` folder forgets every canvas in it.
-To unlink a computer, open Linked devices in the web app, which the Canvas tools phase renames Your computers.
+To unlink a computer, open Your computers in the web app.
 
 | Command                    | What it does                                                                               |
 | -------------------------- | ------------------------------------------------------------------------------------------ |
@@ -104,65 +104,100 @@ Only the `crosswalk` folder at the top of the data folder is Crosswalk's, marked
 A folder named `crosswalk` deeper down is read like any other.
 If the top-level `crosswalk` folder is not Crosswalk's, the command stops and asks you to rename it.
 
-## Describe the output file
+## Shape the cards
 
-This section describes the canvas as built today.
-The Canvas tools phase replaces the output area and its main dataset with a toolbar of tools, changed columns shown beside the old ones, and output cards in a fixed pane, one per file; see [Mission](spec/Mission.md).
+Each dataset is a card on the canvas, showing its columns as they stand after the steps you add to it.
+The file itself is never changed: every step is recorded in the canvas's plan, in order, and carried out by a tested template when the files are written.
+Everything you do is saved by the command, and every open window of the canvas shows the same plan.
 
-The panel at the right edge of the canvas is the one file the canvas makes.
-Everything you draw is saved by the command as the canvas's plan, and every open window of the canvas shows the same plan.
+The toolbar above the canvas holds the tools.
+Click one, or press its letter, and the cursor shows it; Escape puts it down again for Move.
 
-- **Match two columns** by dragging from the square at the edge of a column's row to a column on another card.
-  Each match gets a number and a colour.
-  Click its line or its number to choose how the columns compare, write a note, and say what happens to rows with no match or with several.
-- **Add a column to the file** with the Output button on a card's row.
-  It wears the number and colour of the match it comes through.
-  Point at it in the output area to see its line back to the card.
-- **Add a formula column, keep only some rows, remove duplicates, and sort** in the output area.
-  Formulas are checked as you type.
-- **Read the plan in plain words** at the top of the output area.
+| Tool              | Key | What it does                                                                                                                                     |
+| ----------------- | --- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Move              | V   | Drag cards, and point at a column to read its profile.                                                                                           |
+| Link              | L   | Click a column, then a column of another card, or drag between their squares, to say they identify the same thing.                               |
+| Bring over        | B   | Drag a column onto another card, then choose how their rows pair and what to do when several match.                                              |
+| Clean             | E   | Click a column to trim it, change its case, pad it with zeros, strip punctuation or legal suffixes, read its dates, take the year, or rename it. |
+| Formula           | F   | Click columns to build a computed column from them.                                                                                              |
+| Classify          | I   | Shown but switched off: it comes with AI steps in v3.                                                                                            |
+| Keep              | K   | Click a column to keep the rows where a rule holds, or whose value is found in another card.                                                     |
+| Dedupe            | D   | Click the columns whose values each row must not repeat.                                                                                         |
+| Sample            | R   | Click a card to keep a random set of its rows, with a seed you can write down.                                                                   |
+| Split             | S   | Click a column whose cells hold several values to make a new card with one row per value.                                                        |
+| Count             | G   | Click the columns to group by, for a new card with one row per group and its counts or other summaries.                                          |
+| Spread over years | Y   | Click a start date to make a new card with one row per year until the end date.                                                                  |
+| Stack             | A   | Click two or more cards with the same columns to put their rows one after another in a new card.                                                 |
+| Confidential      | C   | Click a column, or a card's name, to mark it confidential, or to take the mark off.                                                              |
+| Output            | O   | Click columns, or the strip above a card's columns for all of them, to put them in a file.                                                       |
 
-Everything works from the keyboard too.
-On a focused column row, press `A` to add it to the output and `M` to match it with a column of another dataset.
-In the output area, `Alt` with the up or down arrow moves the focused column, `F2` renames it, and `Delete` removes it.
+- Bring over asks, every time, how the rows pair: exactly, by a cleaned identifier, by the built-in name match, within a date window, or through a link already drawn.
+  It also asks what to do when several rows match: take the first, keep them all as extra rows, count them, or list them in one cell.
+  Keeping them all asks whether to make a new card with one row per pair or to grow the card in place, with a picture of each.
+  Crosswalk recommends none of these.
+- Each choice shows counts the command measured on your computer: the pairs found, the rows with more than one partner, and the rows with none.
+  Only the counts leave your computer.
+- The built-in name match is by rules: it cleans the names as you choose, and can check other identifiers in both cards, such as state, ticker, or CUSIP.
+  Choosing a name match, in Bring over or as a link's kind, opens its settings, and clicking a name match's line opens them again.
+- A tool that changes a column, such as Clean, puts the new column beside the old one, which is struck through and left out of later steps and files.
+  Restore brings the old one back with one click.
+- Split, Count, Spread over years, Stack, and a Bring over that makes a new card put the new card beside its source, joined by a thin line.
+  A new card starts from its source as it is when you make it, so later steps on the source do not reach it.
+- Each card lists its steps in order: remove any of them, or press Undo for the last.
+- Everything works from the keyboard too: focus a column row, move with the arrow keys, and press Enter to use the tool in hand on it.
+  Link and Bring over then open a list to choose the other column or card from.
 
-Anything an assistant proposes is dashed until you accept it.
-Run stays off, and says why, until the plan has no problems and nothing is left to accept.
+## Make the files
+
+The Files pane at the right edge holds one output card for each file the canvas makes, and none until you make one.
+Pick up the Output tool and click a column, or press New file in the pane.
+
+- A file is made from one card's rows, set by the first column you put on it.
+  A column from another card opens the Bring over dialog, which brings it onto the file's card first.
+- Each output card shows the file's name and format (CSV, Excel workbook, or Stata), its columns in order, and in plain words what one row is.
+  Rename a column for the file with F2, move it with Alt and an arrow, and remove it with Delete.
+  Choose the order of the file's rows under its columns.
+- Anything an assistant proposes is dashed until you accept it.
+  Run stays off, and says why, until the plan has no problems and nothing is left to accept.
 
 ## Run the plan
 
-Leave `crosswalk` running in the folder, and press Run in the output area.
+Leave `crosswalk` running in the folder, and press Run in the Files pane.
 
 1. Run asks the command for an estimate first, and nothing is written.
-   The output area shows how many rows and columns the file will have, how many rows each match matched and left unmatched with its match rate, how many rows are left after each row rule, and how long the estimate took.
+   The pane shows each file's rows and columns, how many rows each Bring over paired and left unpaired with its pairing rate, the rows left after each Keep, Dedupe, and Sample, and how long the estimate took.
    Version 2 has no AI steps, so no data leaves your computer for a run.
-2. Press Write the file.
-   The output area shows the file's path inside the folder once it is written.
-3. Each run writes a new folder, `crosswalk/<canvas name>/runs/<date and time>/`, holding the file, the `script.py` that made it, `run.json` with the plan and the input files' hashes, and `log.txt`.
+2. Press Write the files.
+   The pane shows where each file was written.
+3. Each run writes every file into one new folder, `crosswalk/<canvas name>/runs/<date and time>/`, beside the `script.py` that made them, `run.json` with the plan and the input files' hashes, and `log.txt`.
    The input files are only read.
 
 While an estimate or run works, the terminal shows one line that keeps itself up to date: the step, a bar of the steps done, the rows so far, the time so far and the time left, and how much the run has written to disk.
-The output area shows the same step and figures, updated every few seconds.
+The Files pane shows the same step and figures, updated every few seconds.
 
 Every step's result is kept on your computer while it is needed, keyed by the input files' SHA-256, the part of the plan the step carries out, and the version of Crosswalk.
-Estimates keep their steps in `crosswalk/<canvas name>/estimate-cache/`, so changing one output column and estimating again does not read and join the files again.
-The run after an estimate takes that cache into its own folder, as `crosswalk/<canvas name>/runs/<date and time>/cache/`, so it only writes the file.
-Once the file is written, the run's cache is deleted; an estimate's cache not used for a day is deleted too.
+Estimates keep their steps in `crosswalk/<canvas name>/estimate-cache/`, so changing one file's columns and estimating again does not read and pair the files again.
+The run after an estimate takes that cache into its own folder, as `crosswalk/<canvas name>/runs/<date and time>/cache/`, so it only writes the files.
+Once every file is written, the run's cache is deleted; an estimate's cache not used for a day is deleted too.
 The cache never changes a result, holds only what was read from your own files, and is never sent anywhere.
 
 Press Ctrl+C in the terminal to stop an estimate or run.
-The output area says at once that it was stopped in the terminal, the work stops before its next step, and the command exits.
+The pane says at once that it was stopped in the terminal, the work stops before its next step, and the command exits.
 A stopped run stays stopped: even if its last step finishes meanwhile, `run.json` records it as stopped and the terminal does not say it was written.
 Press Ctrl+C a second time to exit without waiting for the step to finish.
 A run that stopped or failed keeps its cache in its folder.
-Start `crosswalk` again and open the same canvas: it says in one line that the run did not finish, and the output area offers to resume it.
-Resuming carries out the plan again in that run's folder, reusing every step it worked out, and deletes the cache once the file is written.
+Start `crosswalk` again and open the same canvas: it says in one line that the run did not finish, and the pane offers to resume it.
+Resuming carries out the plan again in that run's folder, reusing every step it worked out, and deletes the cache once the files are written.
 Starting a new run instead deletes the caches of the runs before it.
 
-If you change the plan after an estimate, the estimate no longer describes it: the output area says so, and you estimate again before writing.
-When something stops a run, the output area says why in a plain sentence and offers to try again.
+If you change the plan after an estimate, the estimate no longer describes it: the pane says so, and you estimate again before writing.
+When something stops a run, the pane says why in a plain sentence and offers to try again.
 
-## Chat about the file
+A canvas saved before the toolbar arrived opens in the new shape: its main dataset becomes the card its file is made from, its matches become links and Bring over steps, and its row rules become Keep steps.
+The old `canvas.json` is kept beside the new one as `canvas.v1.json` until you save a change.
+A join that refused several partners has no such choice now, so it comes back as a proposed Bring over taking the first partner, for you to accept or change.
+
+## Chat about the files
 
 The chat uses your own Anthropic key.
 
@@ -174,18 +209,18 @@ The chat uses your own Anthropic key.
    Anthropic refuses such a key without one, and the page then says so and offers both fixes: create a key inside a workspace instead, or enter the workspace ID in the field below the key.
    The ID is in the workspace's settings in the Console and starts with `wrkspc_`.
    It is not a secret, so the page shows it beside the key, and every call Crosswalk makes with the key, the check and the chat alike, names that workspace in the `anthropic-workspace-id` header.
-2. On the canvas, open the chat at the left edge, or above the output area on a phone.
-3. Describe the file the way you would in an email, for example "one row per case, with the firm's name from firms.csv".
+2. On the canvas, open the chat at the left edge, or above the Files pane on a phone.
+3. Describe the files the way you would in an email, for example "one file of cases with the firm's name from firms.csv, and one with the number of cases per firm".
    The reply streams in, and Stop ends it early.
-4. What the assistant proposes appears dashed on the canvas: matches, output columns, formulas, and row rules.
-   A main dataset, what one row is, and a file name and format it proposes appear dashed in the output area, marked "(recommended)", for example "cases.csv (recommended)".
-   Accept or reject each one.
+4. The assistant uses the same tools as the toolbar: links, steps on a card, new cards, confidential marks, files and their columns, and a file's name and format.
+   Everything it proposes is dashed on the canvas and in the Files pane until you accept or reject it.
+   A Bring over it proposes says how rows pair and what to do with several partners, as settings you see before you accept.
+   It can mark a column confidential but never remove a mark, and it cannot use Classify before AI steps arrive.
 
 The chat runs on the server, with the model `claude-opus-5-5`.
 When the model declines a request, the API's server-side fallback tries again on a model suited to it, and a reply that is still declined is shown as declined.
-The assistant sees dataset names, column names, and column profiles, never a cell value.
-It cannot change or remove anything you confirmed.
-It only proposes a main dataset or what one row is while you have not chosen one, and a proposal you settle, or a value you choose, while it is replying stays as you left it.
+The assistant sees card names, column names, and column profiles, never a cell value.
+It cannot change or remove anything you confirmed, and a proposal that would leave the plan with a new problem is refused.
 When a reply ends, the server sends it to the command, which saves the conversation in the canvas's `canvas.json`, so closing the tab never loses a reply and the server keeps none of it.
 
 Keys for OpenAI and TypeSafe can be added too, for the AI steps of later versions.
@@ -232,7 +267,7 @@ For Google sign-in, create an OAuth client in Google Cloud with the redirect add
 ```
 apps/api/           Hono server: accounts, linked computers, AI keys, live sessions held in memory, the chat, live events
 apps/web/           Next.js web app: the canvas and every other screen
-packages/contract/  Types, card geometry, the Plan, and the formula parser, shared by the server and the web app
+packages/contract/  Types, card geometry, the Plan with its cards and problems, and the formula parser, shared by the server and the web app
 cli/                The crosswalk command, in Python
 runtime/            The runtime that carries out a Plan, in Python, used by the command
 scripts/            The installer for the command line tool

@@ -130,23 +130,23 @@ A toolbar switches the cursor between tools.
 Each tool has a one-letter shortcut and a cursor that shows which tool is active.
 The names below are working names, to be refined in the design pass.
 
-| Tool              | Key | What it does                                                                                                                  |
-| ----------------- | --- | ----------------------------------------------------------------------------------------------------------------------------- |
-| Move              | V   | Drag and select cards; the default tool.                                                                                      |
-| Link              | L   | Draw a match line saying two columns identify the same thing, with its kind.                                                  |
-| Bring over        | B   | Drag a column from one card onto another, and choose how rows pair.                                                           |
-| Clean             | E   | Click a column to fix it: trim, change case, pad with zeros, parse dates, standardize names, take the year, or rename.        |
-| Split             | S   | A cell holding several values becomes one row per value, with the other per-value columns kept aligned.                       |
-| Stack             | A   | Put cards with the same columns on top of each other.                                                                         |
-| Keep              | K   | Click a column to set a rule for which rows stay.                                                                             |
-| Formula           | F   | Build a computed column from the columns clicked.                                                                             |
-| Count             | G   | One row per group, with counts, sums, or other summaries.                                                                     |
-| Spread over years | Y   | A row with a start and an end date becomes one row per year.                                                                  |
-| Dedupe            | D   | Keep one row per value of a column.                                                                                           |
-| Sample            | R   | A random set of rows, with a fixed seed.                                                                                      |
-| Classify          | I   | An AI step that puts each row into categories the user names, shown but switched off until AI steps arrive.                   |
-| Confidential      | C   | Mark a column, or a whole card, as confidential.                                                                              |
-| Output            | O   | Click columns, or the wider strip above a card's column headers to pick them all, to put them in a file.                      |
+| Tool              | Key | What it does                                                                                                           |
+| ----------------- | --- | ---------------------------------------------------------------------------------------------------------------------- |
+| Move              | V   | Drag and select cards; the default tool.                                                                               |
+| Link              | L   | Draw a match line saying two columns identify the same thing, with its kind.                                           |
+| Bring over        | B   | Drag a column from one card onto another, and choose how rows pair.                                                    |
+| Clean             | E   | Click a column to fix it: trim, change case, pad with zeros, parse dates, standardize names, take the year, or rename. |
+| Split             | S   | A cell holding several values becomes one row per value, with the other per-value columns kept aligned.                |
+| Stack             | A   | Put cards with the same columns on top of each other.                                                                  |
+| Keep              | K   | Click a column to set a rule for which rows stay.                                                                      |
+| Formula           | F   | Build a computed column from the columns clicked.                                                                      |
+| Count             | G   | One row per group, with counts, sums, or other summaries.                                                              |
+| Spread over years | Y   | A row with a start and an end date becomes one row per year.                                                           |
+| Dedupe            | D   | Keep one row per value of a column.                                                                                    |
+| Sample            | R   | A random set of rows, with a fixed seed.                                                                               |
+| Classify          | I   | An AI step that puts each row into categories the user names, shown but switched off until AI steps arrive.            |
+| Confidential      | C   | Mark a column, or a whole card, as confidential.                                                                       |
+| Output            | O   | Click columns, or the wider strip above a card's column headers to pick them all, to put them in a file.               |
 
 Bring over asks, every time, how the rows of the two cards pair: exactly, by a cleaned identifier, by the built-in name match, within a date window, or through a Link already drawn.
 It also asks what to do when several rows match: take the first, keep them all as extra rows, count them, or list them in one cell.

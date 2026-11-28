@@ -121,15 +121,15 @@ A Plan is a JSON document validated by one Zod schema.
 It records cards, the steps applied to each card in order, the cards made from other cards, and the output files.
 There is no main dataset: what one row of a file is follows from the steps of the card it is made from.
 
-| Part         | Holds                                                                                                                                                       |
-| ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Datasets     | Name, columns, types, profiles, and which columns are confidential.                                                                                         |
-| Cards        | Each starts from a dataset, or is a derived card made from one or more cards by a tool that changes what one row is, and holds its list of steps.           |
-| Steps        | An ordered list per card, where each step names one tool, its settings, and the columns it reads and writes, and maps to one template.                      |
-| Links        | Each says a column on one card and a column on another identify the same thing, with a number, a colour, a match kind, and a nuance note.                   |
-| Output files | An ordered list, each with a file name, a format, the one card its rows come from, its columns in order, and the order of its rows.                         |
-| Analysis     | Optional tables, models, and charts made from a card, in later phases.                                                                                      |
-| Run choices  | The audit, the models, and which columns each AI step may send.                                                                                             |
+| Part         | Holds                                                                                                                                             |
+| ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Datasets     | Name, columns, types, profiles, and which columns are confidential.                                                                               |
+| Cards        | Each starts from a dataset, or is a derived card made from one or more cards by a tool that changes what one row is, and holds its list of steps. |
+| Steps        | An ordered list per card, where each step names one tool, its settings, and the columns it reads and writes, and maps to one template.            |
+| Links        | Each says a column on one card and a column on another identify the same thing, with a number, a colour, a match kind, and a nuance note.         |
+| Output files | An ordered list, each with a file name, a format, the one card its rows come from, its columns in order, and the order of its rows.               |
+| Analysis     | Optional tables, models, and charts made from a card, in later phases.                                                                            |
+| Run choices  | The audit, the models, and which columns each AI step may send.                                                                                   |
 
 - Every card, step, link, and output file has a status, `proposed` or `confirmed`, and records who created it: the user or the AI.
 - A derived card names the card it comes from and the step of that card it starts after, so later steps on the source do not flow into it and no card can depend on itself.
