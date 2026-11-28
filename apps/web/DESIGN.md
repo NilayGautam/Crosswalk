@@ -414,6 +414,7 @@ It never shows a cell value.
 
 A square tag: the match number in bold Caption type on Leaf, inside a 2px rule in the match colour, 20px high.
 A column from the main dataset wears an empty chip ruled in Hair, a formula column wears an equals sign, and a column whose dataset was removed or is not connected wears a question mark ruled in Rubric.
+Under Canvas tools there is no main dataset: a column that was not brought over wears the empty Hair chip, and a brought column wears the chip of the link or Bring over it came through.
 
 ### Match panel
 
@@ -430,6 +431,8 @@ A search field narrows a list of the other datasets' columns, each a leader row 
 
 ### Output area
 
+Replaced by the output pane in the Canvas tools phase, described under Canvas tools below; this section records what is built now.
+
 The one file the canvas leads into, fixed at the right edge from 768px (376px wide, 400px from 1024px) and along the bottom below that.
 It is Leaf, set off from the canvas by a 3px double Ink rule, with an 11px Ink arrowhead on that rule pointing into it.
 Below 768px the rule runs along its top, the arrowhead points down, and the body opens with a Show button.
@@ -439,11 +442,15 @@ The foot, ruled off by the double rule, always holds the problems and the Run bu
 
 ### Output line
 
+Removed in the Canvas tools phase: output cards sit in their own pane, and no line runs from a card to them.
+
 While an output column is pointed at, focused, or selected, one line is drawn over the canvas from its column's row to the output area's edge level with its row, ending in an arrowhead.
 It is 2px in the column's match colour, or Ink for the main dataset, on a 6px Paper halo so it reads over other lines.
 Its source row on the card takes the active column style, and its output row takes the Wash ground.
 
 ### Estimate and run
+
+Under Canvas tools, the estimate and run take the place of the output cards in the output pane and cover every file, with each file's figures under its name.
 
 An estimate or run takes the place of the plan in the output area's body, under a heading on the double rule that says what is happening: "Estimating", "The estimate", "Writing the file", "The file is written", or what stopped.
 While the command works, its step is a Mute line over a pulsing Hair bar.
@@ -457,7 +464,7 @@ The foot keeps one primary button, which says the next step: Write the file, Est
 The planning chat sits at the left edge of the canvas, 336px wide (360px from 1024px), Leaf with a 1px Ink rule on its right and no shadow, because it does not move.
 Its heading "Chat" sits on the double rule with a Hide button, and its foot, ruled off by the double rule, holds the message box and a Secondary Send that becomes Stop while a reply is written.
 Folded, it is a 44px Leaf strip holding one button with a drawn speech box and the words "Open the chat" set vertically.
-Below 768px it is a bar above the output area, and opens to at most 46% of the height.
+Below 768px it is a bar above the output area, or the output pane under Canvas tools, and opens to at most 46% of the height.
 The person's messages hang from a 2px Ink rule on their left; replies are plain.
 Each message is labelled "You" or "Crosswalk" in Mute Caption type, with "Declined" or "Stopped" beside the label when that happened.
 A reply that stopped after proposing changes keeps its turn and says, in Mute Caption type, how many changes are dashed on the canvas.
@@ -469,6 +476,33 @@ A proposed file name sits under the file name and format, which keep what the us
 A proposed main dataset or row unit sits in a dashed Ink box under its field, read as a sentence that ends "(recommended)", such as "Start from every row of cases.csv (recommended)." or "One row is one case (recommended).", with Accept and Reject below.
 While a main dataset is proposed, its field takes a dashed border, and the proposed dataset's option reads "cases.csv (recommended)".
 Choosing a value in the field settles the proposal, as accepting it does.
+Under Canvas tools the main dataset and row unit fields are gone, and so are these two proposals; a proposed step, derived card, or output card is dashed in the same way, with Accept and Reject.
+
+### Canvas tools (design pass pending)
+
+The Canvas tools phase in `spec/Roadmap.md` adds the parts below.
+Their look is chosen in a design pass and recorded here once built; until then these are the constraints the system's rules already set.
+
+- **Toolbar:** one control per tool, each with its one-letter shortcut shown, the active tool marked by a shape or word as well as by fill, and a cursor that shows the active tool.
+  It does not move, so it has no shadow.
+- **Step list:** each card lists its steps in order, each with undo and remove; removing a step is a two-step, like removing a card.
+- **Derivation line:** a thin Ink line from a derived card to its source, distinct from match lines, which alone wear the match palette.
+- **Changed columns:** the new column sits directly after the old one.
+  The cue for "going away" and the cue for "new" each pair a shape or word with any colour, per the Do's below.
+  Neither may use Rubric, which means the active column, an error, or a destructive action, nor green, which means only the live connection.
+  A pulsing cue would read as the loading placeholder, so the cues are still: the old name struck through in Mute grey, and a "New" tag on the new column, with their final form set in the design pass.
+- **Output pane:** fixed beside the canvas, where the output area is now, with output cards in it that have the dataset card's shape and none of its shadow, since they cannot be picked up.
+  What marks a card as output is chosen in the design pass, and must be a shape or word as well as any colour.
+  The pane holds a "New file" control, and its foot holds the problems and the one primary Run button.
+- **Output strip:** with the Output tool, a strip above a card's column headers, wider than one row, picks every column at once.
+- **Bring over dialog:** opens over the canvas with the Lifted shadow, asks how rows pair and what to do with several matches, and shows no recommendation.
+  When every partner is kept, it offers a new card or growing the card in place, each with a small picture of the rows before and after, designed in the design pass, and leader rows of measured counts: rows now, rows after, rows with more than one partner, and rows with none.
+  Growing in place carries a warning, in the problem box's style with Ink text, that later steps and outputs will count one row per pair.
+- **Name match settings:** a panel with the Lifted shadow that opens when a name match is chosen, in Bring over or as a Link's kind, and again when a name match's line is clicked.
+  It asks, in plain words, whether exact matches are expected, whether to clean the names first and with which cleanings (case, punctuation, legal suffixes such as Inc, Corp, and LLC, extra spaces), and which other identifiers in both datasets, such as state, ticker, or CUSIP, confirm a match, with a column picked on each side.
+  It then asks how the name and identifiers combine, as four choices with the default (name agrees, no identifier disagrees) chosen first, each with leader rows of measured counts: pairs found, rows with several partners, and rows with none.
+- **Classify, switched off:** its toolbar control is shown at 55% opacity, like a disabled button, and says it comes with AI steps in v3.
+- **Your computers:** the account page now called Linked devices, and its top-bar link, are renamed "Your computers".
 
 ### Read-only canvas
 

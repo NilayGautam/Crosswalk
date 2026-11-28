@@ -36,6 +36,7 @@ It proved the plumbing: accounts, the link between the terminal and the browser,
 - [x] Folder scan for CSV, TSV, XLSX, XLS, Parquet, and `.dta`, including subfolders.
 - [x] A schema card per dataset, and a full profile per column.
 - [x] Linked devices listed in the web app, with a way to unlink one.
+      Renamed in Canvas tools: the page is called Your computers.
 
 ### Phase 3: The canvas
 
@@ -49,9 +50,10 @@ It proved the plumbing: accounts, the link between the terminal and the browser,
 
 ## v2: the first output file
 
-v2 is Phases 4 to 7 and the Local-first phase, all in one pull request.
-It is done when I can open a folder, run one command, describe a joined file by drawing or by typing, and get that file.
-v2 has no AI matching: every match is exact or a normalized ID.
+v2 is Phases 4 to 7, the Local-first phase, and the Canvas tools phase, all in one pull request.
+It is done when I can open a folder, run one command, shape the cards with the toolbar's tools or by typing, and get every file the canvas describes.
+v2's pairings are exact, normalized ID, a name match by rules only, and a date window.
+v2 has no AI steps: Classify is in the toolbar but switched off, marked as coming with AI steps in v3.
 
 ### Phase 4: One terminal action
 
@@ -76,12 +78,19 @@ v2 has no AI matching: every match is exact or a normalized ID.
 
 - [x] The Plan schema in Zod, exported as JSON Schema, with three example Plans written by hand.
 - [x] The fixed output area: columns, what one row is, and which rows are kept.
+      Replaced by Canvas tools: output cards in a fixed output pane, one per file, made only when the user asks.
 - [x] Match lines between cards: numbered, colour coded, with a match kind and a nuance note.
+      Kept by Canvas tools as the Link tool.
 - [x] Output columns added from a card, wearing their match's number and colour, with the line drawn on hover, focus, or selection.
+      Replaced by Canvas tools: the Output tool puts columns on an output card, and output lines are gone.
 - [x] Choose the main dataset, and what happens to rows that find no match.
+      Replaced by Canvas tools: there is no main dataset, and the Bring over dialog asks how rows pair and what to do with several matches.
 - [x] Row rules: keep rows where a rule holds, and keep rows found in another dataset.
+      Replaced by Canvas tools: the Keep tool adds these rules as steps on a card.
 - [x] The Plan read back in plain language.
+      Replaced in part by Canvas tools: each output card says in plain words what one row is, and each card lists its steps.
 - [x] Everything that can be drawn can also be done from the keyboard.
+      Replaced in part by Canvas tools: every tool has a shortcut and a keyboard path.
 - [ ] **Replace-me check:** I draw one of my past join tasks and my professor reads the plain-language Plan correctly.
 
 ### Phase 6: Templates and the first output
@@ -94,6 +103,7 @@ v2 has no AI matching: every match is exact or a normalized ID.
 - [x] The output in a new folder with its script and run record, and inputs opened read-only.
       Replaced in part by Local-first: runs move from `crosswalk_out/` to `crosswalk/<canvas-name>/runs/`.
 - [x] Run status and the result shown in the output area: rows, columns, and the match rate of each match.
+      Replaced in part by Canvas tools: the output pane shows them for every file, with each Bring over's pairing rate.
 - [ ] A clear message when no template fits, and a recorded template request.
 - [ ] **Replace-me check:** an identifier join and a filtered subset that I built by hand come out identical through Crosswalk.
 
@@ -102,6 +112,7 @@ v2 has no AI matching: every match is exact or a normalized ID.
 - [x] AI keys in account settings, one per provider, encrypted at rest.
 - [x] Chat that edits the Plan through tool calls, using the user's Anthropic key.
 - [x] Proposed matches and output columns drawn dashed, with accept and reject.
+      Replaced in part by Canvas tools: every proposed link, step, derived card, and output file is drawn dashed.
 - [ ] Match suggestions and column role tags from the small model as lines are drawn.
 - [x] The chat writes formulas, shown to the user before they are accepted.
 - [x] The chat asks a question when a request is ambiguous instead of guessing.
@@ -110,10 +121,10 @@ v2 has no AI matching: every match is exact or a normalized ID.
 ### Local-first
 
 The work moves off the server and into the data folder, before the v2 pull request.
-The account keeps only sign-in, linked devices, and AI keys.
+The account keeps only sign-in, linked computers, and AI keys.
 
-- [x] The database holds only users, sign-in sessions, linked devices, and sealed AI keys; projects, datasets, Plans, folder sessions, and runs are removed from it.
-- [x] Signing in with no command running shows the account, with its AI keys and linked devices, and says to run `crosswalk` in a data folder; the project list page is removed.
+- [x] The database holds only users, sign-in sessions, linked computers, and sealed AI keys; projects, datasets, Plans, folder sessions, and runs are removed from it.
+- [x] Signing in with no command running shows the account, with its AI keys and linked computers, and says to run `crosswalk` in a data folder; the project list page is removed.
 - [x] The `crosswalk/` folder in the data folder, with one subfolder per canvas, replacing `.crosswalk/folder.json` and `crosswalk_out/`.
 - [x] Only the top-level `crosswalk/` is Crosswalk's, recognised by a marker file; it is never scanned and is not shown in the not read list.
 - [x] A subfolder named `crosswalk` deeper down is scanned as ordinary data, and a top-level `crosswalk/` without the marker stops the command with a request to rename it.
@@ -137,18 +148,100 @@ The account keeps only sign-in, linked devices, and AI keys.
 - [x] A test that nothing about a canvas reaches the server's database or logs.
 - [x] The end-to-end test starts a canvas, names it, stops the command, and resumes it.
 - [ ] **Replace-me check:** I stop `crosswalk` halfway through a canvas, run it again in the same folder the next day, and pick up exactly where I left off.
-- [ ] **v2 gate:** my professor types a request the way they would email it to me, accepts the proposed lines, and gets the right file.
+
+### Canvas tools
+
+The canvas stops leading into one output fed by a main dataset.
+Cards are shaped in place by tools from a toolbar, cards that change what one row is are made beside their source, and output files live in a pane of their own, before the v2 pull request.
+
+The Plan:
+
+- [ ] The Plan records cards, each card's steps in order, derived cards with the step of their source they start after, links, and output files, and has no main dataset.
+- [ ] `packages/contract/PLAN.md` says what every tool's step means, and each tool maps to one template with its own test set.
+- [ ] The same Plan gives the same files, byte for byte, with a test that compiles a Plan using every tool twice.
+- [ ] `planProblems` names a step whose column was removed by an earlier step, a card that would depend on itself, and an output file whose card is gone.
+- [ ] A canvas saved with the old Plan shape opens in the new one (see open decision 13).
+
+Cards and steps:
+
+- [ ] A card shows its dataset as it stands after its steps, and the raw file is never changed.
+- [ ] Each card lists its steps in order, and any step can be undone or removed.
+- [ ] Split, Count, Spread over years, and Stack make a new card beside the source, joined to it by a thin derivation line.
+
+The toolbar, one item per tool:
+
+- [ ] The toolbar switches the cursor between tools, each with a one-letter shortcut and a cursor that shows the active tool; Move is the default and Escape returns to it.
+- [ ] Move (V): drag and select cards.
+- [ ] Link (L): draw a match line between two columns, with its kind: exact, normalized ID, name match, or time-aware.
+- [ ] Bring over (B): drag a column from one card onto another, with a dialog that asks every time how rows pair (exact, cleaned ID, built-in name match, within a date window, or a Link already drawn) and what to do when several rows match (first, all as extra rows, count, or list in one cell), with no recommendation offered.
+- [ ] Clean (E): click a column to trim it, change its case, pad it with zeros, parse dates with a pattern, standardize names, take the year, or rename it.
+- [ ] Split (S): a cell holding several values becomes one row per value, with the other per-value columns kept aligned.
+- [ ] Stack (A): put cards with the same columns on top of each other.
+- [ ] Keep (K): click a column to set a rule for which rows stay, including keeping rows found in another card.
+- [ ] Formula (F): build a computed column from the columns clicked.
+- [ ] Count (G): one row per group, with counts, sums, or other summaries.
+- [ ] Spread over years (Y): a row with a start and an end date becomes one row per year.
+- [ ] Dedupe (D): keep one row per value of a column.
+- [ ] Sample (R): a random set of rows with a fixed seed.
+- [ ] Classify (I): shown in the toolbar but switched off, saying it comes with AI steps in v3, and the chat cannot propose it.
+- [ ] Name match settings: using a name match, in Bring over or as a Link's kind, opens a settings panel that asks whether exact matches are expected, whether to clean the names first and with which cleanings (case, punctuation, legal suffixes such as Inc, Corp, and LLC, extra spaces), and whether other identifiers in both datasets, such as state, ticker, or CUSIP, can confirm a match, with their columns picked.
+- [ ] Name match by rules only: names cleaned as the settings say are paired when they come out equal, with the identifiers combined as the user chooses: all must agree, the name or any identifier agrees, the name agrees and no identifier disagrees with the most agreeing identifiers breaking ties (the default), or identifiers only.
+- [ ] Each way of combining names and identifiers shows measured counts of pairs found, rows with several partners, and rows with none.
+- [ ] Keeping every partner in Bring over asks each time whether to make a new card with one row per pair or grow the card in place, each with measured counts (rows now, rows after, rows with more than one partner, rows with none) and a small before-and-after picture, and growing in place warns that later steps and outputs will count one row per pair.
+- [ ] Match measuring: the folder's command counts, for each pairing option, the pairs found and the rows with several partners or none, with no AI, and sends back counts only, never a key or a cell.
+- [ ] Clicking the line of a name match opens the same settings, to change them.
+- [ ] Confidential (C): mark a column or a whole card.
+- [ ] Output (O): click columns, or the wider strip above a card's column headers to pick them all, to put them in a file.
+- [ ] Every tool also works from the keyboard, on a focused column row.
+
+The output pane:
+
+- [ ] Output cards live in a fixed pane beside the canvas, not on it, and cannot be moved.
+- [ ] Output cards have the shape of dataset cards and are styled to read clearly as output.
+- [ ] No output card exists until the user makes one, with the Output tool or the pane's "New file" control.
+- [ ] An output card is made from one card's rows, set by the first column put on it, and a column from another card opens the Bring over dialog.
+- [ ] An output card shows its file name and format, its columns in order, and in plain words what one row is, with no preview of values.
+- [ ] A canvas can make several files, and the estimate and the run cover every one, written together in one run folder.
+
+Changed-column cues:
+
+- [ ] A tool that changes a column adds the new column beside the old one.
+- [ ] The old column is marked as going away and the new one as new with still cues, the old name struck through in grey and a "New" tag on the new column, in a final form set in the design pass.
+- [ ] The old column is left out of later steps and outputs, and one click restores it.
+
+The chat using the tools:
+
+- [ ] The chat can use every tool, through Plan tools that mirror the toolbar, and `set_main_dataset` and `set_row_unit` are removed.
+- [ ] Everything the chat does is a proposal drawn dashed until the user accepts it, including a Bring over's pairing, which it states as a setting rather than recommending it in the dialog.
+- [ ] The chat can propose a confidential mark but never remove one.
+- [ ] A whole task with several files done by typing only, with nothing drawn.
+
+Naming:
+
+- [ ] "Linked devices" is renamed "Your computers" in the web app: its page, its link in the top bar, and every message that names it.
+
+Design and checks:
+
+- [ ] A design pass names the tools and draws their cursors, the toolbar, the derivation line, the changed-column cues, and the output cards, recorded in `apps/web/DESIGN.md`.
+- [ ] The end-to-end test shapes cards with the tools, makes two output files on one canvas, and runs them.
+- [ ] **Replace-me check:** a task of mine with no base file, such as a firm-year panel and a count by firm from the same files, comes out identical through one canvas.
+- [ ] **v2 gate:** my professor types a request the way they would email it to me, accepts the proposed tools and lines, and gets the right files.
 
 ## v3: AI matching
 
 ### Phase 8: Name matching and accuracy
 
 - [ ] Name match template: clean, match exactly, retrieve candidates, AI picks only from candidates.
+      Moved in part to Canvas tools: v2's name match is rules only, cleaning names as its settings say and pairing the ones that come out equal, and the AI choosing among close candidates stays here.
 - [ ] Match evidence: the folder's command measures how many keys find a partner under each cleaning, and sends back counts only.
+      Moved in part to Canvas tools: the measuring of counts per pairing option, for the Bring over dialog and the name match settings; showing evidence on the match panel and to the chat stays here.
 - [ ] The match panel shows the evidence and suggests the cleaning that fits best.
 - [ ] The chat sees match evidence when it proposes or explains a match.
 - [ ] Time-aware match template.
+      Moved to Canvas tools: Bring over pairs rows within a date window, and Link has the time-aware kind.
 - [ ] AI classify and AI extract templates, with their prompts shown and editable through the nuance note.
+- [ ] The Classify tool, shown but switched off since Canvas tools, is switched on, going through every AI step rule: columns shown, consent, confidential, estimate, and audit.
+- [ ] The AI matcher chooses among close name candidates for names the rules left without a partner, and uses the confirming identifiers from the name match settings as evidence.
 - [ ] AI client with retries, bounded concurrency, and a versioned, checkpointed cache.
 - [ ] The key handed to the linked CLI for one run and held in memory only.
 - [ ] Model registry, limited to the providers the user has keys for.
@@ -157,7 +250,7 @@ The account keeps only sign-in, linked devices, and AI keys.
 - [ ] Every row ends as a match or no match, with the source and confidence recorded and nothing withheld.
 - [ ] The auditor: seeded sampling across AI matches, exact matches, and unmatched rows.
 - [ ] Audit choices on the estimate screen with their cost: deep, wide, custom, by hand, none.
-- [ ] Accuracy shown in the output area and saved in the run record.
+- [ ] Accuracy shown in the output pane and saved in the run record.
 - [ ] **Replace-me check:** I run a name match on files of my own, read the accuracy, and then check it with a by-hand audit of the same run.
 
 ## v4: the rest of the job
@@ -165,8 +258,11 @@ The account keeps only sign-in, linked devices, and AI keys.
 ### Phase 9: Reshaping and summaries
 
 - [ ] Templates: split a multi-value cell into rows and collapse it back, wide to long and back, one row per year between two dates, stack files.
+      Moved in part to Canvas tools: Split, Spread over years, and Stack; collapsing back and wide to long stay here.
 - [ ] Templates: group and summarize, counts by category, top N, seeded sample.
+      Moved in part to Canvas tools: Count and Sample; counts by category spread across columns and top N stay here.
 - [ ] "What one row is" in the output area drives these.
+      Replaced by Canvas tools: each tool states what it does to rows, and an output card says what one row is.
 - [ ] **Replace-me check:** a firm-year panel I built by hand comes out identical.
 
 ### Phase 10: Analysis
@@ -188,7 +284,7 @@ The account keeps only sign-in, linked devices, and AI keys.
 - [ ] Email verification and password reset.
 - [ ] Shared projects.
       Replaced by Local-first: the server stores no projects, so how a canvas is shared is still to be decided.
-- [ ] Saved definitions: save a confirmed match, formula column, or row rule with a name and description, on the user's machine, and reuse it in another canvas by choosing which column plays each role.
+- [ ] Saved definitions: save a confirmed link, Formula step, or Keep rule with a name and description, on the user's machine, and reuse it in another canvas by choosing which column plays each role.
 - [ ] A definition is shared by sending its file.
 - [ ] A plan records which definition and version each part came from.
 - [ ] Definitions shared across a research group.
@@ -242,3 +338,29 @@ Each one is written into the spec as if decided, and should be confirmed or chan
 10. **The server keeps a live session for 5 minutes after its command disconnects.**
     You asked for whatever is usual when a command line tool uses a website as its front end.
     I chose to keep the session in memory only, for a short window so a network blip or a laptop sleeping does not end it, and to write nothing about a canvas to the database or logs.
+11. **v2's name match is rules only.**
+    Confirmed by you.
+    Names are cleaned as the name match settings say and paired when they come out equal, and the user chooses how the identifiers combine with the name, with measured counts for each choice; the default is that the name must agree and no identifier may disagree, with the most agreeing identifiers breaking ties.
+    The AI choosing among close candidates, using the same identifiers, and its accuracy audit stay in Phase 8.
+12. **Classify is shown but switched off in v2.**
+    Confirmed by you.
+    It appears in the toolbar, says it comes with AI steps in v3, and is switched on in Phase 8, so the AI client, the key handed to the CLI, the model registry, the outbound gate, and the consent on the estimate screen stay there.
+13. **Canvases saved with the old Plan shape are converted once.**
+    Confirmed by you.
+    A saved Plan's main dataset becomes a card whose matches and output columns turn into Bring over steps and one output card, and its row rules become Keep steps.
+    The old file is kept beside the new one until the user saves a change.
+14. **A derived card starts after one step of its source.**
+    Confirmed by you.
+    A derived card is made from its source as it stood when it was made, so a later step on the source does not flow into it.
+    This lets a count be brought back onto the card it counts without the two depending on each other.
+15. **Keeping every partner: a new card or the card grown in place.**
+    Decided by you.
+    The Bring over dialog asks each time whether to make a new card beside the card with one row per pair, or to grow the card in place to one row per pair, with measured counts and a small picture for each.
+    Growing in place warns that later steps and outputs built on that card will count one row per pair.
+16. **The order of a file's rows is set on its output card.**
+    Confirmed by you.
+    No tool sorts, so sorting is a setting of each output file, and a card keeps its rows in the order its steps leave them.
+17. **Tool shortcuts replace the old column keys.**
+    Confirmed by you.
+    `A` used to add a focused column to the output and `M` to match it, and `A` is now Stack.
+    With a column row focused, Enter applies the active tool, so `A` and `M` no longer act on a row.

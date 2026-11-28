@@ -19,6 +19,24 @@ A research assistant receives tabular datasets and is asked to do one of four th
 | Analyze   | Summary tables, panels and reshaping, regressions and statistics, charts.                       |
 | Construct | Build a new dataset by filtering, sampling, cherry-picking, or combining the three tasks above. |
 
+Each job is done on the canvas with the toolbar's tools, described under Core ideas.
+
+- **Join.**
+  Clean the key columns so they agree, and draw a Link between them to see how many keys find a partner.
+  Then Bring over the wanted columns from one card onto the other, choosing how rows pair.
+  Keep removes the rows that found no partner, when only matched rows are wanted.
+- **Enrich.**
+  Bring over columns from another card, compute new ones with Formula, or, once AI steps arrive, put each row into categories with Classify.
+  None of these changes which rows a card has.
+- **Analyze.**
+  Count makes a summary table with one row per group.
+  Spread over years makes a panel with one row per year.
+  Split turns a cell of several values into one row per value.
+  Regressions, statistics, and charts come later, in tools of their own.
+- **Construct.**
+  Keep, Dedupe, and Sample choose rows, and Stack puts cards with the same columns on top of each other.
+  Output picks the columns of each file, and any of the tools above can come first.
+
 The syntax of these tasks is easy.
 The judgment is what takes an RA's time, and it is what Crosswalk has to carry:
 
@@ -60,14 +78,16 @@ Crosswalk must serve both without asking either to configure anything.
    The page shows the chosen files with every column name, and nothing goes onto the canvas until the user sends it.
    A canvas picked up again whose files have not changed opens straight away.
 4. **The datasets appear as cards on the canvas.**
-5. **The user describes the output file, in any order, by drawing lines or by chatting.**
-6. **The user confirms the plan.**
+5. **The user shapes the cards with the toolbar's tools, or by chatting, in any order.**
+   Each tool adds a step to a card, or makes a new card beside it.
+6. **The user makes an output card for each file they want**, with the Output tool or a "New file" control in the output pane.
+7. **The user confirms the plan.**
    Anything the AI proposed is dashed until it is accepted.
-7. **The user reviews the estimate.**
-   Run time, AI cost, exactly which columns each AI step would send, and which accuracy audit to run.
-8. **Run.**
-   The waiting command builds the file on the user's own machine.
-9. **The output file appears in the canvas's folder, inside `crosswalk`**, with a record of how it was made and, when AI matching was used, its accuracy.
+8. **The user reviews the estimate.**
+   Run time, AI cost, exactly which columns each AI step would send, and which accuracy audit to run, for every output file of the canvas.
+9. **Run.**
+   The waiting command builds the files on the user's own machine.
+10. **The output files appear in the canvas's folder, inside `crosswalk`**, with a record of how they were made and, when AI matching was used, their accuracy.
 
 ## Core ideas
 
@@ -85,49 +105,105 @@ Later it will also hold credits bought from us, and what they were spent on.
 It holds no canvases, datasets, plans, chats, or runs, and the website has no list of past work.
 Signing in on the website without the command running shows the account, and says to open a terminal in a data folder and run `crosswalk`.
 
-### One canvas, one output
+### No main dataset
 
-A canvas leads to exactly one output file.
-A second deliverable is a second canvas in the same folder, which can use the same datasets.
+There is no base file to choose and no single output the whole canvas leads into.
+Many tasks have no base file at all, and a canvas can make several files.
+What one row of a file is follows from the tools used, because each tool states what it does to rows.
 
-### The output area
+### Cards and steps
 
-The output file is not a card and cannot be dragged.
-It is a fixed area the whole canvas leads into, and it reads as a description of the file:
+A card shows a dataset as it stands after the steps applied to it.
+The raw file is never changed.
+Each step is recorded in the plan, in order, and carried out by a tested template when the files are built.
+The same plan always gives the same files.
 
-- **Its columns**, in order.
-- **What one row is**, for example one row per case, or one row per firm per year.
-- **Which rows are kept**, for example only S&P 500 firms.
+- Tools that keep a card's rows change the card in place: Clean, Formula, Bring over, Classify, Keep, Dedupe, and Sample.
+  The one exception is a Bring over that keeps every partner, when the user chooses to grow the card in place to one row per pair.
+  Keep, Dedupe, and Sample only ever remove rows.
+- Tools that change what one row is make a new card beside the source, joined to it by a thin derivation line: Split (one row per value), Count (one row per group), Spread over years (one row per year), and Stack (all the rows of two or more cards with matching columns).
+- Every step can be undone, or removed from the card's list of steps.
 
-The user thinks about the file they want, not about a sequence of operations.
+### The toolbar
+
+A toolbar switches the cursor between tools.
+Each tool has a one-letter shortcut and a cursor that shows which tool is active.
+The names below are working names, to be refined in the design pass.
+
+| Tool              | Key | What it does                                                                                                                  |
+| ----------------- | --- | ----------------------------------------------------------------------------------------------------------------------------- |
+| Move              | V   | Drag and select cards; the default tool.                                                                                      |
+| Link              | L   | Draw a match line saying two columns identify the same thing, with its kind.                                                  |
+| Bring over        | B   | Drag a column from one card onto another, and choose how rows pair.                                                           |
+| Clean             | E   | Click a column to fix it: trim, change case, pad with zeros, parse dates, standardize names, take the year, or rename.        |
+| Split             | S   | A cell holding several values becomes one row per value, with the other per-value columns kept aligned.                       |
+| Stack             | A   | Put cards with the same columns on top of each other.                                                                         |
+| Keep              | K   | Click a column to set a rule for which rows stay.                                                                             |
+| Formula           | F   | Build a computed column from the columns clicked.                                                                             |
+| Count             | G   | One row per group, with counts, sums, or other summaries.                                                                     |
+| Spread over years | Y   | A row with a start and an end date becomes one row per year.                                                                  |
+| Dedupe            | D   | Keep one row per value of a column.                                                                                           |
+| Sample            | R   | A random set of rows, with a fixed seed.                                                                                      |
+| Classify          | I   | An AI step that puts each row into categories the user names, shown but switched off until AI steps arrive.                   |
+| Confidential      | C   | Mark a column, or a whole card, as confidential.                                                                              |
+| Output            | O   | Click columns, or the wider strip above a card's column headers to pick them all, to put them in a file.                      |
+
+Bring over asks, every time, how the rows of the two cards pair: exactly, by a cleaned identifier, by the built-in name match, within a date window, or through a Link already drawn.
+It also asks what to do when several rows match: take the first, keep them all as extra rows, count them, or list them in one cell.
+Keeping them all changes what one row is, so the dialog then asks, every time, whether to make a new card with one row per pair beside the card the columns were dragged onto, or to grow that card in place to one row per pair.
+Growing it in place warns that later steps and outputs built on that card will now count one row per pair.
+Each choice shows a small picture of the rows before and after, and counts the command measured on the user's machine: the card's rows now, the rows it would have, the rows with more than one partner, and the rows with none.
+Only counts are measured and sent, never a key or a cell.
+Crosswalk offers no recommendation for the pairing, because a guess here would too often be wrong.
+
+Classify is shown in the toolbar but switched off until AI steps arrive in v3, and says so.
+Once on, it goes through every rule for AI steps below: the columns it would send are shown, the user agrees, confidential columns are refused, the cost is estimated, and its accuracy is audited.
+
+### Changed columns
+
+A tool that changes a column, such as Clean, or Bring over replacing a column, adds the new column beside the old one.
+The old column is marked as going away and the new one as new, with still cues: the old name struck through in grey and a "New" tag on the new column, in a final form set in the design pass.
+The old column is left out of later steps and of every file, and one click restores it.
+Nothing is edited in place where the user cannot see what it was before.
+
+### Output files
+
+A canvas can make several files.
+A second deliverable can be a second output card on the same canvas, or a second canvas in the same folder.
+
+- Output cards live in a fixed pane beside the canvas, not on the canvas, and cannot be moved.
+  They have the same shape as dataset cards and are styled so they read clearly as output.
+- No output card exists until the user makes one, with the Output tool or a "New file" control in the pane.
+- An output card is a file made from one card's rows.
+  The first column put on it sets which card that is.
+  A column from another card brings up the Bring over dialog, which asks how its rows pair.
+- An output card shows the file's name and format, its columns in order, and, in plain words, what one row is.
+  It shows no preview of values.
+- The estimate and the run cover every output file of the canvas.
 
 ### Lines
 
-There are two kinds of line, and both are numbered and colour coded.
+Lines are drawn only between cards on the canvas.
 
-| Line        | Connects                                     | Says                                       | Drawn                            |
-| ----------- | -------------------------------------------- | ------------------------------------------ | -------------------------------- |
-| Match line  | A column on one card to a column on another  | These two columns identify the same thing. | Always.                          |
-| Output line | A column on a card to a column in the output | This column is in the file.                | For the column being pointed at. |
+| Line            | Connects                                    | Says                                       |
+| --------------- | ------------------------------------------- | ------------------------------------------ |
+| Match line      | A column on one card to a column on another | These two columns identify the same thing. |
+| Derivation line | A card to the card it was made from         | This card's rows were made from that one.  |
 
-Each match gets a number and a colour.
-Every output column wears the number and colour of the match it came through, so a glance at the output area shows where each column came from.
-Output lines are not all drawn at once, because a file with fifty columns would bury the canvas.
-
-A column that comes from no dataset, such as a formula or a column an AI step fills in, starts in the output area.
-
-Lines the AI proposes are dashed until the user accepts them.
+Each match line gets a number and a colour, and a column brought over through it wears that number and colour wherever it appears, on a card or on an output card.
+Lines and steps the AI proposes are dashed until the user accepts them.
 
 ### One plan, two editors
 
 The canvas and the chat both edit the same plan.
 The plan is structured data, not a picture, so the canvas never has to be interpreted by an AI.
-The chat can ask about lines, propose new ones, and draw them itself.
-A user who never wants to draw can describe the whole file in words.
+The chat can use every tool, always as proposals the user accepts.
+A user who never wants to use a tool can describe every file in words.
 
 ### Match kinds
 
 Every match line has a kind, chosen first, and an optional note describing the nuance.
+The same kinds are the ways Bring over can pair rows.
 
 | Match kind    | When to use it                                                                                |
 | ------------- | --------------------------------------------------------------------------------------------- |
@@ -135,6 +211,24 @@ Every match line has a kind, chosen first, and an optional note describing the n
 | Normalized ID | The same identifier in different formats, checked against a second field to catch collisions. |
 | Name match    | Company, person, or organization names that are written differently.                          |
 | Time-aware    | The link only holds in certain years or within a window around a date.                        |
+
+### Name match settings
+
+Using a name match, in Bring over or as a Link's kind, opens a settings panel that asks in plain words:
+
+- **Do you expect exact matches?**
+- **Clean the names first?**
+  If so, which cleanings: case, punctuation, legal suffixes such as Inc, Corp, and LLC, and extra spaces.
+- **Are there other identifiers in both datasets that can confirm a match?**
+  For example state, ticker, or CUSIP, with the columns picked on each side.
+- **How should the name and the identifiers combine?**
+  The name and the identifiers must all agree; or the name or any identifier agrees; or the name must agree and the identifiers must not disagree, with the most agreeing identifiers breaking ties, which is the default; or the identifiers alone, with no name match.
+  A blank identifier never disagrees.
+
+Each option shows counts the command measured on the user's machine, so the user can compare them before choosing: the pairs found, the rows with several partners, and the rows with none.
+In v2 the name match is rules only: rows are paired by the names cleaned as asked and the identifiers combined as chosen.
+Later, an AI matcher chooses among close candidates for the names left over, and uses the same identifiers.
+Clicking the line of a name match opens the same settings, to change them.
 
 ### Matches backed by evidence
 
@@ -147,16 +241,16 @@ Only the counts and percentages leave the machine, never a key.
 ### Definitions you can reuse
 
 Research groups use the same ideas again and again: an S&P 500 firm, a filing year, the link from Compustat to CRSP.
-A confirmed match, formula, or row rule can be saved as a named definition, with a plain description, who reviewed it, and when.
+A confirmed match, formula, or Keep rule can be saved as a named definition, with a plain description, who reviewed it, and when.
 A saved definition can be added to any canvas in one step and shows where it came from.
 Changing a definition never changes a plan that already used it; the plan keeps the version it was built with.
 Definitions are saved on the user's own computer, not on the account, and are shared by sending the file.
 
 ### Runs you can watch, stop, and resume
 
-While a run works, the command shows where it is: the step, rows done, time so far and time left, the output's size on disk, and, once AI steps exist, the cost so far.
+While a run works, the command shows where it is: the step, rows done, time so far and time left, the size on disk of what it has written, and, once AI steps exist, the cost so far.
 Every step's result is cached on the user's machine, keyed by the input files, the part of the plan it carries out, and the runtime's version.
-Crosswalk is used once per task, so the cache lives in the run's own folder and is deleted as soon as the file is written.
+Crosswalk is used once per task, so the cache lives in the run's own folder and is deleted as soon as every file is written.
 Stopping a run with Ctrl+C means it stays stopped, and its folder keeps the cache.
 The next time that canvas is opened, the command says the run did not finish, and the canvas offers to resume it, reusing every cached step instead of redoing it.
 Ending a run for good is as simple as deleting its folder.
@@ -219,6 +313,7 @@ Before any AI step runs, Crosswalk shows exactly which columns it would send and
   An AI step that needs them cannot run until the user removes the mark.
 - A confidential column's name and profile are not cell values, so they are shared like any other column's: on the canvas, and with the planning chat.
 - A dataset can be marked confidential when it is added, which marks every one of its columns.
+  On the canvas, the Confidential tool marks a column or a whole card.
 - A column can be sent **as tokens** instead of as values, when a step only needs to know which rows are the same.
   The key that turns tokens back into values stays on the user's machine, in the `crosswalk` folder.
   It is the same for every canvas in that folder, so a value gets the same token in each of them.
@@ -259,7 +354,7 @@ A non-technical user is never asked and never told, and gets the default.
 - **No surprise spending.**
   Time, cost, and storage are estimated from real counts before a run, shown as it goes, and every step is cached so an interrupted run resumes without redoing work or paying twice.
 - **Reproducible.**
-  Every output has a record with input hashes, the plan, template versions, the models used, and the cost.
+  Every run has a record with input hashes, the plan, template versions, the models used, and the cost, covering every file it wrote.
 - **Simple for the least technical user.**
   If my professor needs me to explain a screen, the screen is wrong.
 
@@ -268,7 +363,7 @@ A non-technical user is never asked and never told, and gets the default.
 - Not a data warehouse or a hosting service for datasets.
 - Not a place to store work: the account keeps no canvases, plans, or chats.
 - Not a spreadsheet or a general notebook.
-- Not a place to edit cell values.
+- Not a place to edit cell values: a tool changes a whole column by a rule, never one cell by hand.
 - No code written by an AI at run time.
 - No uncertain piles, review queues, or approval columns.
 - No scraping or crawling of external sources.
@@ -277,7 +372,7 @@ A non-technical user is never asked and never told, and gets the default.
 
 - My professor completes a real join, enrichment, or panel request from start to finish without contacting me.
 - A plan that reproduces a task I have already done by hand gives the same output as my hand-written pipeline.
-- The same plan run twice produces the same script and the same output.
+- The same plan run twice produces the same script and the same files.
 - No cell value ever leaves the user's machine except for an AI step the user approved, column by column.
 - Nothing about a canvas is ever found in the server's database or logs.
 - A user who closes the terminal and runs `crosswalk` in the same folder the next day picks up exactly where they left off.

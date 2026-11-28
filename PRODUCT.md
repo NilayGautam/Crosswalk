@@ -39,20 +39,24 @@ Matching recipes are tested code, not code an AI writes fresh each time, and eve
 - Each dataset appears on a canvas as a card that lists its columns.
 - Datasets are CSV, TSV, Excel, Parquet, and Stata files, often licensed, often with hundreds of columns.
 - Column names are the user's own and can be long, cryptic, or duplicated.
-- The canvas is where later versions draw arrows between columns to describe joins and matches.
+- A toolbar switches the cursor between tools that shape the cards: Move, Link, Bring over, Clean, Split, Stack, Keep, Formula, Count, Spread over years, Dedupe, Sample, Classify, Confidential, and Output.
+- Each tool adds a step to a card or makes a new card beside it, and a changed column appears beside the old one, which is marked as going away.
+- Output cards, one per file, sit in a fixed pane beside the canvas, have the shape of dataset cards, and read clearly as output.
 
 ## Capabilities and Constraints
 
 Version 1 has accounts, named projects, linking the command line tool, schema cards with column profiles, and a canvas with draggable cards whose positions are saved.
 Version 1 has no arrows, no chat, no scripts, and no AI.
 Version 1 runs on one laptop.
-Version 2 replaces named projects with canvases saved in the data folder, in a `crosswalk` folder, and the account then holds only sign-in, linked devices, and AI keys.
+Version 2 replaces named projects with canvases saved in the data folder, in a `crosswalk` folder, and the account then holds only sign-in, linked computers, and AI keys.
 There is no list of projects or canvases on the website; the user starts and resumes a canvas from the terminal, and names a new one in the browser.
+Version 2 also replaces the single output area and its main dataset with the toolbar's tools and an output pane that can hold several files.
 A column profile holds a type, the share of empty cells, the number of different values, and a description of what values look like.
 A profile never contains a cell value.
 
-Terms that must stay consistent: project, dataset, card, column, profile, link, canvas.
-The project is the data folder, and a canvas is one named plan inside it that leads to one output file.
+Terms that must stay consistent: project, dataset, card, derived card, step, tool, column, profile, link, canvas, output card.
+The project is the data folder, and a canvas is one named plan inside it that can make several output files.
+There is no main dataset.
 A crosswalk is the table that maps one dataset's identifiers onto another's.
 
 ## Brand Commitments

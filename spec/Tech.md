@@ -21,9 +21,9 @@
 ```
  Browser                       Crosswalk server                 User's machine
  ---------------------         ----------------------           ---------------------------
- Canvas  <-- one Plan -->      Accounts, linked devices         crosswalk CLI (stays running)
+ Canvas  <-- one Plan -->      Accounts, linked computers       crosswalk CLI (stays running)
  Chat                          Live session, in memory only     - saves crosswalk/<canvas>/
- Output area                   AI planning and suggestions      - reads headers and profiles
+ Toolbar, output pane          AI planning and suggestions      - reads headers and profiles
  Estimate and consent          AI keys, encrypted               - compiles the Plan with templates
                                                                 - runs the script in its own Python
                                                                 - calls AI providers directly
@@ -34,10 +34,10 @@
 There are three parts.
 
 1. **Web app.**
-   The canvas, the chat, the output area, and the account pages: sign in, AI keys, and linked devices.
+   The canvas with its toolbar, the chat, the output pane, and the account pages: sign in, AI keys, and linked computers.
    It has no list of saved work.
 2. **Server.**
-   Stores accounts, linked devices, and the user's AI keys.
+   Stores accounts, linked computers, and the user's AI keys.
    Holds a live session in memory, passes changes between the browser and the command, and talks to the AI models that help build a Plan.
    It writes nothing about a canvas.
 3. **CLI.**
@@ -78,7 +78,7 @@ There are three parts.
 - On a laptop the database is PGlite, which is Postgres running inside the server process and storing its files in a local folder.
   There is no Docker and no database to install.
 - When Crosswalk is deployed, the same schema and migrations point at a hosted Postgres, and only the connection changes.
-- It holds only users, sign-in sessions, linked devices, and sealed AI keys, and later credits and their usage.
+- It holds only users, sign-in sessions, linked computers, and sealed AI keys, and later credits and their usage.
   Nothing about a canvas is ever written to it.
 
 ### Accounts
@@ -87,9 +87,9 @@ There are three parts.
 - Google sign-in is switched on by setting a Google OAuth client ID and secret.
   Without them the Google button is not shown.
 - An account signed up by email and the same email signing in through Google are one account.
-- An account exists only for signing in, linked devices, the user's AI keys, and later bought credits and their usage.
+- An account exists only for signing in, linked computers, the user's AI keys, and later bought credits and their usage.
 - It holds no projects, canvases, datasets, profiles, Plans, chat history, or run records, and there is no project list page.
-- Signing in on the website with no command running shows the account, with its AI keys and linked devices, and says to open a terminal in a data folder and run `crosswalk`.
+- Signing in on the website with no command running shows the account, with its AI keys and linked computers, and says to open a terminal in a data folder and run `crosswalk`.
 
 ### AI keys
 
@@ -118,36 +118,75 @@ The Plan is the single source of truth.
 The canvas draws it, the chat edits it, and the CLI compiles it into a script.
 
 A Plan is a JSON document validated by one Zod schema.
-It describes the output file, not a sequence of operations.
+It records cards, the steps applied to each card in order, the cards made from other cards, and the output files.
+There is no main dataset: what one row of a file is follows from the steps of the card it is made from.
 
-| Part           | Holds                                                                                                                                                         |
-| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Datasets       | Name, columns, types, profiles, and which columns are confidential.                                                                                           |
-| Matches        | Each links a column on one dataset to a column on another, with a number, a colour, a match kind, a nuance note, and what to do with rows that find no match. |
-| Output columns | An ordered list. Each is a source column, a formula, or the result of an AI step, and records which match it came through.                                    |
-| Output rows    | The main dataset, what one row is, which rows are kept, the order, and any sample.                                                                            |
-| Analysis       | Optional tables, models, and charts made from the output.                                                                                                     |
-| Run choices    | The audit, the models, and which columns each AI step may send.                                                                                               |
+| Part         | Holds                                                                                                                                                       |
+| ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Datasets     | Name, columns, types, profiles, and which columns are confidential.                                                                                         |
+| Cards        | Each starts from a dataset, or is a derived card made from one or more cards by a tool that changes what one row is, and holds its list of steps.           |
+| Steps        | An ordered list per card, where each step names one tool, its settings, and the columns it reads and writes, and maps to one template.                      |
+| Links        | Each says a column on one card and a column on another identify the same thing, with a number, a colour, a match kind, and a nuance note.                   |
+| Output files | An ordered list, each with a file name, a format, the one card its rows come from, its columns in order, and the order of its rows.                         |
+| Analysis     | Optional tables, models, and charts made from a card, in later phases.                                                                                      |
+| Run choices  | The audit, the models, and which columns each AI step may send.                                                                                             |
 
-- Every part has a status, `proposed` or `confirmed`, and records who created it: the user or the AI.
+- Every card, step, link, and output file has a status, `proposed` or `confirmed`, and records who created it: the user or the AI.
+- A derived card names the card it comes from and the step of that card it starts after, so later steps on the source do not flow into it and no card can depend on itself.
+- A step that replaces a column, such as Clean, keeps the old column on the card marked as going away.
+  Later steps and output files leave it out, and restoring it is a setting on that step.
 - The Plan is language-neutral.
-  It says what the file is, never how to build it in a particular language.
-- One canvas has exactly one Plan and one output.
+  It says what each file is, never how to build it in a particular language.
+- One canvas has exactly one Plan, and the Plan can name several output files.
+- What a Plan means, step by step, is written down in `packages/contract/PLAN.md`.
+
+### Tools and templates
+
+Each tool on the toolbar writes one kind of Plan part, and each kind of step is carried out by one template family.
+
+| Tool              | Writes                                                           | Template                                                               |
+| ----------------- | ---------------------------------------------------------------- | ---------------------------------------------------------------------- |
+| Move              | Card positions, kept in `canvas.json`, not in the Plan           | None                                                                   |
+| Link              | A link                                                           | Match: measured for evidence, and reused by Bring over                 |
+| Bring over        | A step on the card that receives the columns, or a derived card  | Enrich: bring columns across, paired by a Match template               |
+| Clean             | A step on the card, adding the cleaned column beside the old one | Clean                                                                  |
+| Split             | A derived card                                                   | Reshape: one row per value of a multi-value cell                       |
+| Stack             | A derived card from two or more cards                            | Reshape: stack cards with the same columns                             |
+| Keep              | A step on the card                                               | Rows: keep rows where a rule holds, or keep rows found in another card |
+| Formula           | A step on the card, adding a computed column                     | Formula evaluator                                                      |
+| Count             | A derived card                                                   | Summarize                                                              |
+| Spread over years | A derived card                                                   | Reshape: one row per year between two dates                            |
+| Dedupe            | A step on the card                                               | Rows: remove duplicates                                                |
+| Sample            | A step on the card                                               | Rows: seeded sample                                                    |
+| Classify          | A step on the card, adding the category and its confidence       | Enrich: classify each row with AI; switched off until v3               |
+| Confidential      | A confidential mark on a dataset's column or on a card           | None: enforced by the outbound gate                                    |
+| Output            | An output file, or a column added to one                         | Write                                                                  |
 
 ### How the canvas shows it
 
-- A **match** is a line between two cards, always drawn, in its own colour with its number.
-- An **output column** is a row in the fixed output area, wearing the number and colour of the match it came through.
-  Its line back to the source column is drawn while that column is hovered, focused, or selected.
-- A formula or AI column starts in the output area and has no line.
-- A `proposed` part is drawn dashed, with accept and reject.
-- The output area cannot be moved.
-  It sits at the edge the canvas leads into and is always in view.
+- A **card** shows its dataset as it stands after its steps, with its list of steps, each of which can be undone or removed.
+- A **derived card** sits beside its source, joined to it by a thin derivation line.
+- A **changed column** sits beside the column it replaces.
+  The old name is struck through in grey and the new column wears a "New" tag, in a final form set in the design pass, and one click restores the old one.
+- A **link** is a match line between two cards, always drawn, in its own colour with its number.
+  A column brought over through it wears its number and colour.
+- Choosing a **name match**, for a link or a Bring over, opens the name match settings: whether exact matches are expected, which cleanings to apply first (case, punctuation, legal suffixes, extra spaces), which other identifiers in both cards confirm a match, and how the name and identifiers combine.
+  Each way of combining shows measured counts of pairs found, rows with several partners, and rows with none.
+- When a Bring over keeps every partner, its dialog asks whether to make a new card or grow the card in place, with measured counts and a small before-and-after picture for each, and a warning on growing in place that later steps and outputs will count one row per pair.
+  Clicking a name match's line opens the same settings.
+- **Classify** is in the toolbar but switched off, saying it comes with AI steps in v3.
+- The **toolbar** switches the cursor between tools, each with a one-letter shortcut and a cursor that shows it.
+  Move is the default, and Escape returns to it.
+- The **output pane** is fixed beside the canvas and is not part of it, so output cards cannot be moved.
+  It is empty until the user makes an output card, with the Output tool or the pane's "New file" control.
   On a narrow window it sits along the bottom and opens on request.
+- An **output card** has the shape of a dataset card and reads clearly as output.
+  It shows the file name and format, its columns in order, and in plain words what one row is, and never a preview of values.
+- A `proposed` part is drawn dashed, with accept and reject.
 - A line that would pass behind another card goes over it, so it never seems to touch a card it does not join.
-- Every drawing action has a keyboard path: on a focused column row, `A` adds it to the output and `M` opens a list of columns to match it with.
-- The chat is a panel at the left edge that folds away, or a bar above the output area on a narrow window.
-- An estimate or run is shown in the output area in place of the Plan, with its own buttons in the area's foot.
+- Every tool has a keyboard path: with a column row focused, pressing Enter applies the active tool to it, and a tool that needs a second column opens a list to choose it from.
+- The chat is a panel at the left edge that folds away, or a bar above the output pane on a narrow window.
+- An estimate or run is shown in the output pane in place of the output cards, covering every file, with its own buttons in the pane's foot.
 - Each open canvas holds one server-sent event stream, which says when the datasets or the Plan, the command's connection, or the latest run changed.
 
 ### How the Plan is stored
@@ -168,12 +207,13 @@ It describes the output file, not a sequence of operations.
   Both parsers are tested against `packages/contract/fixtures/formulas.json`.
 
 Because the canvas is only a view of the Plan, no AI is needed to read it.
-Drawing a line writes a match or an output column.
-The chat changes the Plan by calling tools such as `add_match` and `add_output_column`, and its changes arrive as proposed parts.
+Using a tool writes a step, a derived card, a link, or an output file.
+The chat changes the Plan through the same tools, and its changes arrive as proposed parts.
+The same Plan always gives the same files, and the chat only ever adds proposals to it.
 
 ### Saved definitions
 
-- A definition is a reviewed piece of a plan: a match, a formula column, or a row rule, with a name, a description, who saved it, and a version number.
+- A definition is a reviewed piece of a plan: a link, a Formula step, or a Keep rule, with a name, a description, who saved it, and a version number.
 - It refers to columns by role, such as "the firm identifier", not by a file's column names, so it can be used with another canvas's datasets.
 - Adding it to a canvas asks the user which column plays each role, then adds it as proposed parts drawn dashed, like the chat's suggestions.
 - A plan records the definition and version each part came from, and the run record lists them.
@@ -185,15 +225,16 @@ The chat changes the Plan by calling tools such as `add_match` and `add_output_c
 
 A template is a tested piece of the runtime that does one job.
 Compiling a Plan means choosing templates and filling in their settings.
+Each step of a card, each derived card, and each output file maps to one template, as the table under The Plan shows.
 No AI takes part in compiling.
 
 | Family    | Templates                                                                                                                                             |
 | --------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Read      | Read a file or a sheet, with the header row, rows to skip, and column types as settings.                                                              |
-| Clean     | Trim and case, pad with zeros, strip punctuation or legal suffixes, parse a date, take a year, split one cell into several rows.                      |
+| Clean     | Trim and case, pad with zeros, strip punctuation or legal suffixes, standardize names, parse a date, take a year, rename.                             |
 | Match     | Exact, normalized ID with a collision check, name match, time-aware.                                                                                  |
 | Enrich    | Bring columns across a match. Classify each row into fixed categories with AI. Extract a field with AI.                                               |
-| Rows      | Keep rows where a rule holds, keep rows found in another dataset, top N, seeded sample, remove duplicates.                                            |
+| Rows      | Keep rows where a rule holds, keep rows found in another card, top N, seeded sample, remove duplicates.                                               |
 | Reshape   | One row per value of a multi-value cell, collapse back, wide to long and back, one row per year between two dates, stack files with the same columns. |
 | Summarize | Group and count, sum, average, or count distinct. Counts by category spread across columns.                                                           |
 | Analyze   | Coverage and summary tables, cross tabulations, regressions with fixed effects and clustered errors, windows before and after a date, charts.         |
@@ -232,6 +273,7 @@ No AI takes part in compiling.
 | ---------------------------------------------------- | -------------------------------------------------------------------- |
 | Turn the canvas into a Plan                          | No AI. The canvas is the Plan.                                       |
 | Tag column roles, suggest a match as a line is drawn | Small fast model, one short structured call.                         |
+| Choose how Bring over pairs rows                     | No AI. The user chooses every time, and nothing is recommended.      |
 | Understand a typed request and propose Plan parts    | Large model with tool calls that edit the Plan.                      |
 | Write a formula or a prompt                          | Large model. The user reads it before confirming.                    |
 | Compile the Plan into a script                       | No AI. Templates and settings.                                       |
@@ -253,18 +295,19 @@ The planning models in the first two AI rows are paid for with the user's own An
 - The model sees the datasets as names, column names, types, and profiles, and the Plan as JSON.
   It never sees a cell value, because the server never has one.
   A confidential dataset is shown to it the same way, since confidential governs cell values, not names or profiles.
-- It changes the Plan only through tools: `set_main_dataset`, `set_row_unit`, `set_output_file`, `add_match`, `add_output_column`, `add_row_rule`, and `withdraw` for its own proposals.
+- It changes the Plan only through tools that mirror the toolbar: `add_link`, `add_step` (Bring over, Clean, Keep, Formula, Dedupe, or Sample on a card, and Classify once it is switched on in v3), `add_derived_card` (Split, Count, Spread over years, or Stack), `mark_confidential`, `add_output_file`, `add_output_column`, `set_output_file` for a file's name and format, and `withdraw` for its own proposals.
   Every part it adds is `proposed`, it cannot change or remove a part the user confirmed, and its formulas pass the same checks as the canvas's.
-  `set_output_file` only proposes a name and format, held in `output.proposedFile`; the file keeps the user's until they accept it.
-  `set_main_dataset` and `set_row_unit` only propose, held in `output.proposedMainDataset` and `output.proposedRowUnit`, and only while the user has chosen none; the output area shows them dashed and marked "(recommended)", and they count as parts to accept, so the Plan cannot run until they are settled.
+  `set_output_file` only proposes a name and format, held on that output file as `proposedFile`; the file keeps the user's until they accept it.
+  A Bring over it proposes states its pairing and what to do with several matches, like any other setting, and the user sees both before accepting; it is a proposal, not a recommendation made inside the dialog.
+  `mark_confidential` can only add a mark, never remove one.
   When a request is ambiguous it asks a question in its reply instead of guessing.
 - The reply streams to the browser as server-sent events: the text as it is written, the Plan after each change, and a final result or a plain sentence about what went wrong.
   Closing the reply, or pressing Stop, ends the model call.
 - The chat never saves the Plan.
   When a reply ends, the server itself sends the finished turn to the command, which saves it in the chat history in `canvas.json`, so a closed tab never loses a turn.
   The server stores none of it.
-- The canvas merges the result into the Plan as it is now: parts with new ids are added, parts it withdrew are removed while still proposed, and a new match on two columns a match already joins is left out.
-  A proposed file name, main dataset, or row unit is taken only while the user has not accepted or rejected the one there was when the message was sent, and a proposed main dataset or row unit is dropped once the user has chosen one.
+- The canvas merges the result into the Plan as it is now: parts with new ids are added, parts it withdrew are removed while still proposed, and a new link on two columns a link already joins is left out.
+  A proposed file name is taken only while the user has not accepted or rejected the one there was when the message was sent, and a proposed step on a card or column the user has since removed is left out.
 
 ### Model registry
 
@@ -301,7 +344,7 @@ Prices are updated from the providers' published pricing, never guessed.
 - Stopping the command, or closing the terminal, disconnects the session.
   The canvas shows whether the command is connected, and is read-only while it is not.
 - If the server stops knowing the computer's token, the command clears it and links the computer through the browser again.
-  Unlinking is done from the web app's Linked devices page, which also stops a command running on that computer.
+  Unlinking is done from the web app's Your computers page, which also stops a command running on that computer.
 - `--show` prints exactly what would be sent and contacts nobody, after the same choice of files, and `--no-browser` prints the pages to open instead of opening them.
 
 ### The canvas folder
@@ -377,10 +420,13 @@ A file whose first row is really data would leak cell values that way.
 
 ### Match evidence
 
-When a match line is drawn or suggested, the server asks the folder's command to measure it.
+When a match line is drawn or suggested, or a Bring over's pairing is being chosen, the server asks the folder's command to measure it.
+The measuring needed by the Bring over dialog and the name match settings is in v2; showing evidence on a match's panel and to the chat stays in Phase 8.
 
 - The command reads both columns in full, on the user's machine.
 - For each cleaning the match could use (as is, trimmed, punctuation stripped, padded with zeros to the common width), it counts the distinct keys on each side, the keys that find a partner, and the keys with more than one partner.
+- For each pairing option in the Bring over dialog, and each way of combining names and identifiers in the name match settings, it counts the pairs found, the near rows with more than one partner, and the near rows with none.
+- For keeping every partner, it counts the near card's rows now and the rows it would have, for a new card and for growing in place.
 - It sends back only those counts and the share they make, never a key or a cell.
 - A confidential dataset is measured the same way, since only counts leave the machine.
 - The canvas shows the best cleaning on the match's panel, and the chat sees the counts when it proposes or explains a match.
@@ -409,6 +455,8 @@ Cell values leave the machine only for an AI step, and only to the AI provider.
 - `confidential` means a column's cell values never leave the machine: the CLI's outbound gate refuses them, whatever the Plan says.
 - A confidential dataset's name, path, column names, types, and profiles are not cell values, so they are shared like any dataset's, with the server and with the planning chat.
 - A dataset marked confidential when it is added has every column marked.
+  The Confidential tool marks a column or a whole card on the canvas later.
+- A column made from a confidential column by any step, on the same card or on a card derived from it or brought over onto another, is confidential too.
 - A column can be sent as tokens: a keyed hash of the cleaned value.
   The same value gets the same token in every canvas of the data folder, because the key is kept once per data folder, in `crosswalk/`.
   The key and the token-to-value map stay on the user's machine.
@@ -424,19 +472,20 @@ This is the same idea as the pointer tokens in `src/lex_machina_vault`, made gen
 2. The server sends the Plan to the canvas's running command.
 3. The command compiles the Plan into a script with its templates.
 4. The command runs the script on synthetic data built from the profiles, to catch crashes before touching real data.
-5. The command does a dry run on the real data: it runs every deterministic step, counts the rows that still need AI, and reports the estimated time and cost for the run and for each audit option.
-6. The estimate screen shows that, the columns each AI step would send, and the audit choices.
-   In v2 it shows the rows and columns of the file, each match's matched and unmatched rows and match rate, the rows left after each row rule, and the time the estimate took, and says that no data leaves the computer, since v2 has no AI steps.
+5. The command does a dry run on the real data: it runs every deterministic step that any output file needs, counts the rows that still need AI, and reports the estimated time and cost for the run and for each audit option.
+6. The estimate screen shows that, the columns each AI step would send, and the audit choices, for every output file of the canvas.
+   For each file it shows its rows and columns, and for each card the file is made from it shows each Bring over's paired and unpaired rows and pairing rate and the rows left after each step that removes rows, with the time the estimate took.
+   When no step of the Plan is an AI step, it says that no data leaves the computer.
    An estimate describes the Plan it was made from: once the Plan changes, the screen says so and only a new estimate can lead to a run.
    The user agrees.
 7. The command runs the script.
-   Outputs go to a new `crosswalk/<canvas-name>/runs/<timestamp>/` folder, and inputs are opened read-only.
-   While it runs, the terminal shows the step, rows done, time so far and time left, and the output's size on disk; once AI steps exist it also shows the cost so far.
+   Every output file of the canvas goes to one new `crosswalk/<canvas-name>/runs/<timestamp>/` folder, under its own file name, and inputs are opened read-only.
+   While it runs, the terminal shows the step, rows done, time so far and time left, and the size on disk of what it has written; once AI steps exist it also shows the cost so far.
    The canvas shows the same step and figures.
    Each report carries them as counts and times only: steps done and in all, steps taken from the cache, rows so far, time so far and left, and bytes written.
    They are reported as each step begins and every two seconds between, which also keeps a long step from looking like a command that died.
    The time left is the input still to work through, by bytes, at the pace of the steps worked out so far.
-8. The chosen audit runs, and the result is shown in the output area and saved with the output.
+8. The chosen audit runs, and the result is shown in the output pane and saved with the files.
 
 ### Caching and resuming
 
@@ -444,7 +493,7 @@ This is the same idea as the pointer tokens in `src/lex_machina_vault`, made gen
 - Crosswalk is used once per task, so the cache only lasts until the file is written.
   Estimates keep their steps in `crosswalk/<canvas-name>/estimate-cache/`, which a new estimate of the same or a changed plan reuses, and which is deleted when it has not been used for a day.
   A run takes that cache over into its own folder, `crosswalk/<canvas-name>/runs/<timestamp>/cache/`, and deletes the cache of every run before it.
-  The run's cache is deleted as soon as the output file is written, and kept when the run stops or fails.
+  The run's cache is deleted as soon as every output file is written, and kept when the run stops or fails.
 - Ctrl+C stops the run in progress: the command tells the canvas the run was stopped in the terminal and exits.
   The canvas is told at once, with the error "Stopped in the terminal.", and the work stops before its next step; `run.json` and `log.txt` say the same.
   Stop means stop: when the last step finishes after Ctrl+C, the run is still recorded as stopped in `run.json` (state `stopped`), the terminal does not say it succeeded, and no succeeded report is sent.
@@ -453,9 +502,10 @@ This is the same idea as the pointer tokens in `src/lex_machina_vault`, made gen
 - When the command opens a canvas whose most recent run stopped or failed and still holds its cache, it says so in one plain line and sends that run's folder name with the scan.
   The offer comes from the canvas folder, not from anything the server kept.
   The canvas then offers to resume it, until a run is started.
-  Resuming carries out the plan as it is now in that run's folder, reusing its cache, and deletes the cache once the file is written.
+  Resuming carries out the plan as it is now in that run's folder, reusing its cache, and deletes the cache once every file is written.
 - Reports go to the session the command holds at the time, so a run that started before the command reconnected still reaches the canvas.
-- Writing the output file is the one step that is not cached, since every run writes a new folder.
+- Writing an output file is the one kind of step that is not cached, since every run writes a new folder.
+  A card that several output files are made from is worked out once and shared by them.
   How keys are made, and why caching never changes a result, is written down in `packages/contract/PLAN.md`.
 - Deleting a run's folder removes that run and its cache.
 - The cache only ever holds data that was already on the user's machine, and it never leaves it.
@@ -539,8 +589,8 @@ A target is only offered once every template a Plan needs exists and is tested f
 ```
 projects/Crosswalk/
   apps/
-    web/               # Next.js canvas, chat, and output area, static export
-    api/               # Hono server: accounts, linked devices, AI keys, live session relay, AI planning
+    web/               # Next.js canvas, toolbar, chat, and output pane, static export
+    api/               # Hono server: accounts, linked computers, AI keys, live session relay, AI planning
   packages/
     contract/          # shared by web, api, and cli: dataset cards, card geometry, the Plan
                        # and its formula parser, canvas.json and the live session protocol
@@ -562,13 +612,13 @@ The Lex Machina project's rules still apply to it: Crosswalk's code and tests ne
 - One Hono process serves both the API and the static web build, so there is one origin and no CORS.
 - That single process is also what gets deployed later, as one container, on a host that scales to zero.
   The host and the database provider are chosen in the deployment phase.
-- The server stores only accounts, sign-in sessions, linked devices, and sealed AI keys, and later credits and their usage.
+- The server stores only accounts, sign-in sessions, linked computers, and sealed AI keys, and later credits and their usage.
   Live sessions are held in memory, so a restart ends them, and each command opens its session again with the canvas state it saved.
 
 ## Security and privacy
 
 - The user's files never leave their machine.
-- The server stores accounts, sign-in sessions, linked devices, and encrypted AI keys, and later credits and their usage.
+- The server stores accounts, sign-in sessions, linked computers, and encrypted AI keys, and later credits and their usage.
 - It holds a canvas's schema cards, profiles, Plan, chat, and run status in memory only, while its command is connected and for 5 minutes after, and never writes them to its database or logs.
 - It never stores or receives a cell value.
 - Canvases, Plans, chat history, run records, and audit results are saved only in the data folder, on the user's machine.
@@ -596,6 +646,7 @@ The Lex Machina project's rules still apply to it: Crosswalk's code and tests ne
 - **Audits agree with people:** on the template test sets, an AI-judged accuracy is within 5 points of the by-hand accuracy, or that judge model is not offered for that template.
 - **Nothing leaks:** no test can make a cell value appear in anything sent to the server, or a confidential value appear in anything sent to a provider.
 - **Nothing kept:** no test can find anything about a canvas in the server's database or logs.
-- **Aligned:** every derived column on a multi-value cell has the same number of slots as its source, checked on every run.
+- **Aligned:** every derived column on a multi-value cell has the same number of slots as its source, checked on every run, and Split keeps the per-value columns it splits together aligned.
+- **One template per step:** every tool's step has a template with its own test set, and a Plan using every tool compiles to the same script twice.
 - **Accessible:** WCAG 2.2 AA, and everything that can be done by drawing can also be done from the keyboard and from the chat.
 - **Zero tolerance:** no lint warnings, and no failing or flaky tests on `main`.

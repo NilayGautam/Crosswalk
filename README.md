@@ -7,7 +7,8 @@ A command line tool reads the files on your machine and sends only column names 
 The constitution is in [`spec/`](spec/): [Mission](spec/Mission.md), [Tech](spec/Tech.md), and [Roadmap](spec/Roadmap.md).
 
 Version 1 is the walking skeleton: accounts, projects, linking the command line tool, schema cards, and a canvas with draggable cards.
-Version 2 makes the first output file: `crosswalk` links, scans, and stays connected, the browser approves what is sent, you describe the file by drawing or by chatting, and the command writes it in your folder.
+Version 2 makes the first output files: `crosswalk` links, scans, and stays connected, the browser approves what is sent, you shape the cards with the toolbar's tools or by chatting, and the command writes every file the canvas describes in your folder.
+The toolbar, the output pane, and several files per canvas are the Canvas tools phase of the [Roadmap](spec/Roadmap.md) and are not built yet; the sections below describe what runs today.
 
 ## Run it
 
@@ -60,7 +61,7 @@ Everything about a canvas is saved in the folder, in `crosswalk/<canvas name>/`,
 Running `crosswalk` again in the folder resumes it, and a resumed canvas whose files are unchanged opens straight on the canvas.
 When files were added or changed, the approval page opens again and marks what is new or changed.
 Deleting the `crosswalk` folder forgets every canvas in it.
-To unlink a computer, open Linked devices in the web app.
+To unlink a computer, open Linked devices in the web app, which the Canvas tools phase renames Your computers.
 
 | Command                    | What it does                                                                               |
 | -------------------------- | ------------------------------------------------------------------------------------------ |
@@ -104,6 +105,9 @@ A folder named `crosswalk` deeper down is read like any other.
 If the top-level `crosswalk` folder is not Crosswalk's, the command stops and asks you to rename it.
 
 ## Describe the output file
+
+This section describes the canvas as built today.
+The Canvas tools phase replaces the output area and its main dataset with a toolbar of tools, changed columns shown beside the old ones, and output cards in a fixed pane, one per file; see [Mission](spec/Mission.md).
 
 The panel at the right edge of the canvas is the one file the canvas makes.
 Everything you draw is saved by the command as the canvas's plan, and every open window of the canvas shows the same plan.
@@ -226,7 +230,7 @@ For Google sign-in, create an OAuth client in Google Cloud with the redirect add
 ## Layout
 
 ```
-apps/api/           Hono server: accounts, linked devices, AI keys, live sessions held in memory, the chat, live events
+apps/api/           Hono server: accounts, linked computers, AI keys, live sessions held in memory, the chat, live events
 apps/web/           Next.js web app: the canvas and every other screen
 packages/contract/  Types, card geometry, the Plan, and the formula parser, shared by the server and the web app
 cli/                The crosswalk command, in Python

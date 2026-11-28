@@ -2,21 +2,54 @@
 
 `src/plan.ts` defines the shape of a Plan.
 `plan.schema.json` is that shape as JSON Schema, written from it by `pnpm --filter @crosswalk/contract schema`.
-`examples/` holds three Plans written by hand, each with the dataset cards it uses: an exact match with a text date, a normalized ID match with a second pair of columns, and a subset kept by row rules alone.
+`examples/` holds Plans written by hand, each with the dataset cards it uses.
 This file defines what a Plan means, so the web app, the server, and the runtime agree.
 The runtime is the only place a Plan is carried out, and it must follow this file exactly.
+
+This file describes the Plan of the Canvas tools phase in `spec/Roadmap.md`: cards with steps, derived cards, links, and several output files, with no main dataset.
+Until that phase is built, `src/plan.ts` and the three examples still hold the earlier shape, with one output, a main dataset, matches, output columns, and row rules.
+The sections on reading datasets, caching, and formulas carry over from it, changed only where the new parts need it.
+
+## What a Plan records
+
+- **Datasets**: the files sent from the folder, with their columns, types, profiles, and confidential marks.
+- **Cards**: each card either starts from one dataset, or is a **derived card** made from other cards by Split, Count, Spread over years, Stack, or a Bring over that keeps every partner.
+  A derived card names its source card or cards, the step of each source it starts after, the tool that made it, and that tool's settings.
+- **Steps**: each card has an ordered list of steps.
+  A step names its tool, its settings, the columns it reads, and the columns it adds or replaces.
+  The tools whose steps sit on a card are Clean, Formula, Bring over, Classify, Keep, Dedupe, and Sample.
+- **Links**: each says that a column on one card and a column on another identify the same thing, with a number, a colour, a match kind, its cleaning settings, and a nuance note.
+  A link changes no rows by itself; it is measured for evidence and can be chosen as the pairing of a Bring over.
+- **Output files**: an ordered list.
+  Each has a file name, a format, the one card its rows come from, its columns in order (each a column of that card, with an optional name for the file), and the order of its rows.
+- **Run choices**: the audit, the models, and which columns each AI step may send.
+
+Card positions on the canvas are kept in `canvas.json` beside the Plan, not in it, because they change no file.
+
+Columns are referred to by a stable id within their card, so a renamed column keeps every step that uses it.
+A step sees a card's columns as they stand after the steps before it.
+
+## The same Plan gives the same files
+
+- Each step, each derived card, and each output file maps to one template, with the settings the Plan gives it.
+- The same Plan, the same input files, and the same runtime version give the same script, byte for byte, and the same files.
+- No step depends on anything outside the Plan and the input files: no clock, no randomness without its seed, and no order other than file order.
+- An AI step, which only Classify is once it is switched on in v3, gives the same answers on a second run because its answers are cached by model, prompt text, template version, and row.
+- The chat never changes a confirmed part.
+  It only adds `proposed` parts, which do nothing until the user accepts them.
 
 ## Which parts run
 
 Only parts with status `confirmed` run.
 A Plan with any `proposed` part cannot be run: the canvas asks the user to accept or reject the dashed parts first.
-A file name and format someone else proposed, such as the chat, is held apart in `output.proposedFile`, and the file keeps its `fileName` and `format` until the user accepts it.
+A file name and format someone else proposed, such as the chat, is held apart on its output file in `proposedFile`, and the file keeps its `fileName` and `format` until the user accepts it.
 Accepting it writes it into `fileName` and `format` and removes it; rejecting it removes it.
 While it is there it is a proposed part like the others, so the Plan cannot be run.
-A main dataset or a row unit someone else proposed while the user had chosen none is held apart the same way, in `output.proposedMainDataset` and `output.proposedRowUnit`.
-Accepting one writes it into `mainDatasetId` or `rowUnit` and removes it, rejecting it removes it, and choosing a value directly settles it too.
-While either is there, the Plan cannot be run.
 A Plan with any problem from `planProblems` cannot be run.
+A Plan with no output file cannot be run, since it would write nothing.
+
+Only what some output file needs is worked out.
+A card that no output file is made from, directly or through a card or Bring over that uses it, is not read or carried out.
 
 ## Reading datasets
 
@@ -34,92 +67,159 @@ A Plan with any problem from `planProblems` cannot be run.
 - The `read` cases in `fixtures/formulas.json` hold every format to these rules.
 - A dataset's rows keep their file order.
   "First" always means first in file order, and row 1 is the first row under the header.
+- A card that starts from a dataset starts with that dataset's rows and columns, before any of its steps.
 
-## Joining
+## Order of work
 
-The output starts from the rows of the main dataset.
-Other datasets are joined to it one match at a time.
+- A card is worked out by starting from its dataset, or from its derived card's sources, and applying its steps in list order, each to the rows and columns the step before left.
+- A derived card reads each source as it stood just after the step it names, so a step added to the source later does not reach it.
+- A Bring over reads the card the columns come from as it stands after all of that card's steps.
+- A card can never depend on itself, through derived cards and Bring over steps in any combination; `planProblems` reports a Plan where one would.
+- A card's rows keep their order through every step, unless the step says otherwise below.
 
-Every match has its own number, and no two matches join the same pair of columns, in either direction; `planProblems` reports a plan that breaks either rule.
+## Changed columns
 
-1. Order the confirmed matches by their number.
-2. Repeat until no match can be applied: take the lowest-numbered unapplied match that has exactly one side in the datasets already joined, and apply it.
-   The side already joined is the **near** side and the other is the **far** side.
-3. When no match can be applied, every confirmed match whose two sides are both joined is a **check**, applied in number order: rows where the two columns do not agree, by the match's own rules, are dropped.
-   This is how a cycle of matches is read.
-4. A confirmed match whose sides are both unreachable is ignored; `planProblems` reports any column that needs it.
+- A step that changes a column, Clean or a Bring over onto a column of the same name, adds the new column directly after the old one, and marks the old one as going away.
+- The new column takes the old column's name, and the old one keeps its own id so the step can restore it.
+- A column marked as going away is left out of every later step and every output file.
+  A later step or output column that named it now names the new column.
+- Restoring it is a setting of the step that replaced it: the old column comes back under its own name, and the new one is named with ` (cleaned)` or ` (brought over)` added, with a number after that when the name is taken.
+- Removing the step removes the new column and brings the old one back as it was.
 
-Applying a match:
+## Links
 
-- **exact**: a near row and a far row agree when their key cells are equal as text.
+Every link has its own number, and no two links join the same pair of columns, in either direction; `planProblems` reports a Plan that breaks either rule.
+
+Two cells agree through a link by the link's kind:
+
+- **exact**: the key cells are equal as text.
   Blank never agrees with anything, including blank.
 - **normalized_id**: both keys are cleaned with `normalize`, in this order: trim, strip punctuation, change case, pad with zeros to the given width.
   Padding never shortens a key.
   A key with nothing left after stripping is blank, and padding does not turn it into zeros.
   They agree when the cleaned keys are equal and not blank.
   When `confirmWith` is set, the two confirming cells must also be equal after the same cleaning, and not blank; a pair whose keys agree but whose confirming cells differ is not a partner.
-  The confirming columns are on the two datasets the match joins: `confirmWith.left` on the left key's dataset and `confirmWith.right` on the right key's.
-- `unmatched: keep` keeps a near row that has no partner, with blanks for the far dataset's columns.
-  `unmatched: drop` removes it.
-- `multiple: all` keeps one output row per partner, in the far dataset's file order.
-  `multiple: first` keeps only the first partner.
-  `multiple: refuse` stops the run with an error that names the near dataset and the row number, in file order, of the first row with more than one partner.
-  The key itself is a cell value, so it is written only to the run's log in the output folder, never sent to the server.
-- A dataset is joined at most once.
-  Its columns, brought across that join, are what every reference to that dataset means.
-- A run reports the counts of every match it applied, joins and then checks, in the order they were applied.
+  The confirming columns are on the two cards the link joins: `confirmWith.left` on the left key's card and `confirmWith.right` on the right key's.
+- **name_match**: rules only in v2, set by the name match settings the user answers when choosing it.
+  - `expectExact`: when true, names are compared as read, trimmed, with no further cleaning.
+  - `clean`: otherwise, the cleanings to apply to both names, in this order: change case, strip punctuation, strip legal suffixes (such as Inc, Corp, and LLC), and collapse extra spaces.
+  - Two names agree when they are equal after cleaning and not blank.
+  - `identifiers`: a list of pairs of columns, one on each card, such as state, ticker, or CUSIP, each cleaned with `normalize`.
+    Two identifier cells agree when they are equal after cleaning and neither is blank, and disagree when both are present and differ; a blank never agrees and never disagrees.
+  - `identifierMode`: how the name and the identifiers combine, chosen by the user, used only when `identifiers` is not empty.
+    - `all_agree`: a pair of rows is a partner when the names agree and every identifier pair agrees.
+    - `any_agrees`: a pair of rows is a partner when the names agree or any identifier pair agrees.
+    - `name_no_conflict`, the default: a pair of rows is a partner when the names agree and no identifier pair disagrees; among a near row's partners, only those that agree on the most identifier pairs are kept, which breaks ties.
+    - `identifiers_only`: names are not compared, and a pair of rows is a partner when every identifier pair agrees.
+  - The several-partners choice of the Bring over applies to the partners left after these rules.
+  - In a later phase, a name that finds no partner by these rules may be given to an AI that chooses only among close candidates, using the identifier columns too; that never changes the rules above for rows they pair.
+- **time_aware**: the keys agree by one of the kinds above, and a date on the card the columns come from falls within a window around a date on the card that receives them, with both ends of the window and whether they are included given as settings.
 
-## Row rules
+## Bring over
 
-Row rules apply after all joins, in list order, each to the rows the previous one kept.
+A Bring over step sits on the card that receives the columns, called the **near** card here.
+The card the columns come from is the **far** card.
 
-- `where` keeps a row when its formula is true.
-  False and blank both drop the row.
-  Output columns are made after the row rules, so a `where` formula uses only source columns, `[dataset].[column]`.
-- `in_dataset` keeps a row when the row's `column` value, as text, appears among the values of `listedIn`.
-  `negate` keeps the rows that do not appear instead.
-  A blank value never appears.
+- Its settings are the far card, the columns brought over, the pairing, and what to do with several partners.
+- The pairing is chosen by the user every time, and nothing is recommended.
+  It is one of: exact, cleaned ID (`normalized_id`), the built-in name match (`name_match`), within a date window (`time_aware`), or a link already drawn between the two cards, whose kind and settings are then used.
+- A near row's partners are the far rows that agree with it, in the far card's order.
+- A near row with no partner keeps its place, with blanks in the brought columns.
+  Keep removes such rows when they are not wanted.
+- With several partners:
+  - `first` brings the first partner's cells.
+  - `count` adds one column holding the number of partners, `0` for none, instead of the partners' cells.
+  - `list` puts every partner's cell in one cell, in the far card's order, separated by line feeds, so every brought column has the same number of slots.
+  - `all` keeps one row per partner: one row per near row and partner, in near order and then far order, and a near row with no partner keeps one row with blanks.
+    The user chooses, each time, where those rows go, in the setting `allRows`:
+    - `new_card` makes a derived card beside the near card, and the near card is unchanged.
+    - `in_place` grows the near card itself to one row per pair, as a step on it, and every later step and output file built on the near card then counts one row per pair.
+- Before the user chooses, the dialog shows counts measured by the folder's command for each option, never a key or a cell: the near card's rows now, the rows it would have, the near rows with more than one partner, and the near rows with none.
+- A brought column keeps its far card's name, and a name already on the near card is the changed-column case above.
+- A brought column wears the number and colour of the link it was paired through, and a Bring over that paired by its own settings gets a number and colour of its own from the same sequence.
+- An estimate or run reports, for every Bring over it carried out, the near rows that found a partner, the rows that found none, and the rows that found more than one.
 
-## Output columns
+## Steps on a card
 
-After the row rules, output columns are made in list order.
+These keep the card's rows, or only remove some of them.
 
-- A `column` source copies the joined column's text.
-- A `formula` source evaluates its formula on each row.
-  It may use source columns and output columns that come earlier in the list.
-  An output column is found by its name trimmed and ignoring case, as output column names are unique that way.
-  Trimmed means without the whitespace JavaScript's `trim()` removes at either end, in both the canvas and the runtime.
-  A source column is named exactly.
+- **Clean** applies its operations to one column in the order listed: trim, change case, pad with zeros to a width, strip punctuation, strip legal suffixes, standardize names, parse a date with a pattern (written as `YYYY-MM-DD`, or blank when it does not fit), take the year, and rename.
+  A Clean whose only operation is rename changes the column's name in place, without the old column beside it.
+- **Formula** adds one column, named by the user, whose value on each row is its formula, written as `text()` writes it.
+- **Classify** is switched off until AI steps arrive in v3, so a Plan holding a Classify step cannot be run before then.
+  Once on, it adds a category column and a confidence column, filled by an AI model for each row from the categories the user named, from the columns the user agreed to send.
+  Every row gets one of the named categories or `other`, so no row is left without an answer.
+- **Keep** removes rows by one rule:
+  - `where` keeps a row when its formula is true; false and blank both drop the row.
+  - `in_card` keeps a row when its column's value, as text, appears among the values of a column on another card, as that card stands after all its steps; `negate` keeps the rows that do not appear instead.
+    A blank value never appears.
+- **Dedupe** keeps the first row for each value of the chosen columns taken together, and removes the rest.
+  With every column chosen, it removes rows equal in every column.
+- **Sample** keeps a seeded random set of rows, either a number of rows or a share of them, chosen without replacement, and keeps them in their order.
+  The seed is part of the step, shown to the user, so the same sample can be drawn again.
 
-Then, when `removeDuplicates` is true, rows that are equal in every output column are reduced to the first.
-Then the rows are sorted by `order`, a stable sort, with blanks last in both directions.
-A column made only of text that all reads as numbers sorts as numbers.
-When every one of those numbers is a whole number written as plain digits, with an optional leading minus, they are compared exactly by value at any length, so long identifiers such as `9007199254740992` and `9007199254740993` sort in order.
+## Derived cards
 
-The file is written with the output column names as its header, in the chosen format.
-Every cell is written as text, so identifiers keep their leading zeros in every format.
-A formula's value is written as `text()` writes it, true and false as `true` and `false`, and blank as an empty cell.
-For `.dta` only, column names are changed to names Stata accepts, and the run record lists every change.
+These change what one row is, so each makes a new card.
+
+- **Split** turns each row into one row per value of the chosen column, whose values are separated by line feeds unless another separator is given.
+  Other columns chosen as per-value columns are split with it, slot by slot.
+  A row whose per-value columns have different numbers of slots stops the run with an error naming the card and the row number, since they cannot be aligned.
+  Columns not chosen are repeated on every new row.
+  A blank cell gives one row with a blank value.
+- **Count** has one row per distinct combination of the group columns, in the order each combination first appears.
+  Each summary is one column: the number of rows, the number of distinct values of a column, or the sum, mean, smallest, or largest of a column read as numbers, skipping blanks.
+- **Spread over years** turns each row into one row per calendar year from the year of its start date to the year of its end date, both included, and adds a `year` column.
+  A blank end date runs to a year given as a setting, and a column marking those rows as still open is added.
+  A row whose end is before its start, or whose start date is blank, gives no rows and is counted in the run record.
+- **Stack** puts the rows of two or more cards one after another, in the order the cards are listed.
+  Columns are paired by name; a column missing from one card is blank on its rows, and the step lists each such column.
+  A column naming which card each row came from is added.
+
+## Confidential
+
+- A confidential mark is on a dataset's column, or on a whole card, which marks every column it has.
+- A column made from a confidential column, by any step, on the same card, on a card derived from it, or brought over onto another card, is confidential too.
+- The marks change no file, and are enforced by the CLI's outbound gate for every AI step.
+
+## Output files
+
+- An output file is made from exactly one card, set by the first column put on it.
+  Its rows are that card's rows, as the card stands after all its steps.
+- A column from another card cannot be put on it directly: the canvas opens the Bring over dialog, and the confirmed result is a Bring over step on the file's card whose columns then go on the file.
+- Its columns are the card's columns it lists, in its order, each under the card's name for it or under a name given for this file only.
+  File column names must be unique, trimmed and ignoring case.
+- Its rows are sorted by its `order`, a stable sort, with blanks last in both directions.
+  A column made only of text that all reads as numbers sorts as numbers.
+  When every one of those numbers is a whole number written as plain digits, with an optional leading minus, they are compared exactly by value at any length, so long identifiers such as `9007199254740992` and `9007199254740993` sort in order.
+- The output card states in plain words what one row is, worked out from the card's dataset and steps, for example "one row per case" or "one row per firm per year".
+- The file is written with its column names as its header, in the chosen format.
+  Every cell is written as text, so identifiers keep their leading zeros in every format.
+  A formula's value is written as `text()` writes it, true and false as `true` and `false`, and blank as an empty cell.
+  For `.dta` only, column names are changed to names Stata accepts, and the run record lists every change.
+- File names must be unique within the canvas, ignoring case, since every file of a run is written to the same folder.
+- A run writes every output file of the canvas, and its record lists each file with its rows, columns, and the card it was made from.
 
 ## Caching
 
 Every step of an estimate or run is cached on the user's machine while it is needed, and caching never changes a result.
-The same Plan and the same input files give byte-identical output with or without the cache, and with any entries in it.
+The same Plan and the same input files give byte-identical files with or without the cache, and with any entries in it.
 
-- The steps are: reading each dataset, each join or check, each row rule, and making the output columns, which also removes duplicates and sorts.
-  Writing the file is never cached, since every run writes a new folder.
+- The steps are: reading each dataset, each step of each card, making each derived card, and making each output file's table, which also selects, names, and sorts its columns.
+  Writing a file is never cached, since every run writes a new folder.
 - A step's key is the SHA-256 of the runtime's fingerprint, the part of the Plan the step carries out, and its inputs, as canonical JSON (keys sorted, no spaces).
   The fingerprint covers the runtime's version, every one of its source files, and the versions of the libraries that read the files, so a step cached by other code is never reused.
 - A read's inputs are the SHA-256 of the dataset's file, and its part is the file's path, sheet, and format.
-- Every later step's inputs are the keys of the steps it starts from, and of the reads of any dataset it brings in, so a key covers everything upstream of it.
-  A join's part is the match as it is applied, with which side is near; a row rule's part is its formula in canonical form or its `in_dataset` settings, with every dataset's name, which formulas use; the columns' part is every output column, the dataset names, `removeDuplicates`, and `order`.
-- A step whose key is in the cache is not carried out again, so changing one output column does not read or join the files again, and changing a file redoes only the steps that depend on it.
+- Every later step's inputs are the keys of the steps it starts from, and of the last step of every card it reads, such as a Bring over's far card or a Keep rule's other card, so a key covers everything upstream of it.
+  A step's part is its tool and settings, with every formula in canonical form and every card it names by its id.
+- A card that several output files or steps read is worked out once and shared by them.
+- A step whose key is in the cache is not carried out again, so changing one output file's columns does not read or join the files again, and changing a file redoes only the steps that depend on it.
 - An entry is written in a folder of its own and then renamed into place, so it is either whole or absent.
   An entry that does not read back exactly as it was written, by the SHA-256 of its table, is removed and the step is carried out again.
 - Estimates share one cache, `crosswalk/<canvas-name>/estimate-cache/`, which is emptied when it has not been used for a day.
 - A run's cache is the `cache/` folder in its own folder, `crosswalk/<canvas-name>/runs/<timestamp>/cache/`.
   A new run starts it from the estimates' cache, which it takes over, and deletes the cache of every run before it.
-  It is deleted once the output file is written, and kept when the run stops or fails, so that run can be resumed.
+  It is deleted once every output file is written, and kept when the run stops or fails, so that run can be resumed.
 - Resuming a run carries it out again in its own folder, with the Plan as it is now, reusing its cache.
   Only the most recent run that did not finish and still holds its cache can be resumed, and not while a command is carrying it out: a run holds a lock file in its folder while it works, which the operating system lets go of if the command dies.
 - A run asked to stop stays stopped: when its last step finishes anyway, `run.json` has state `stopped` and the error "Stopped in the terminal.", and no result is reported.
@@ -131,6 +231,7 @@ The same Plan and the same input files give byte-identical output with or withou
 Formulas are a small spreadsheet-like language.
 They are parsed and evaluated by Crosswalk.
 They are never run as code: a formula cannot open a file, reach the network, loop, or define anything.
+A formula belongs to one step on one card, a Formula or a Keep `where`, and sees that card's columns as they stand before the step.
 
 ### Grammar
 
@@ -148,8 +249,8 @@ primary     := number | string | "true" | "false" | "blank"
              | column | call | "(" formula ")"
 number      := digits ( "." digits )?  |  "." digits
 string      := '"' ( any character but '"', or '""' for one quote )* '"'
-column      := "[" name "]"                       an output column
-             | "[" name "]" "." "[" name "]"      a source column: [dataset].[column]
+column      := "[" name "]"                       a column of the step's card
+             | "[" name "]" "." "[" name "]"      [card].[column], naming the step's own card
 name        := any characters, with "]]" for one "]"
 call        := function "(" ( formula ( "," formula )* )? ")"
 ```
@@ -164,9 +265,12 @@ call        := function "(" ( formula ( "," formula )* )? ")"
   Operators do not add a level, so a chain of them as long as a formula can hold is allowed.
   So `1 + 2 * 3` is one level, `(((1)))` is four, `upper(trim([a]))` is three, and `[q1] + [q2] + ... + [q200]` is one.
 - `!=` means the same as `<>`.
-- In `[dataset].[column]`, the dataset is named as the canvas shows it, for example `[cases_2010.xls / Sheet1].[Filed On]`.
-  When two datasets have that name, the reference is an error, because it could mean either.
-  The dataset must be joined to the main one through confirmed matches.
+- `[name]` is a column of the step's card, found by its name trimmed and ignoring case.
+  Trimmed means without the whitespace JavaScript's `trim()` removes at either end, in both the canvas and the runtime.
+  When two columns of the card have that name, the reference is an error, because it could mean either.
+- `[card].[column]` is kept so formulas written before Canvas tools still read.
+  The card is named as the canvas shows it, for example `[cases_2010.xls / Sheet1].[Filed On]`, and must be the step's own card; any other card is an error, since its columns are brought over first.
+- A column marked as going away cannot be named.
 
 ### Values
 
@@ -217,7 +321,7 @@ There are five kinds of value: number, text, true or false, date, and blank.
 - In a `date` pattern, `YYYY` is four digits and `MM` and `DD` are one or two, each used once; every other character must be a separator, not a letter.
   A pattern that breaks this is an error when it is written as text in the formula, and gives blank otherwise.
 
-A date is written to the output as `YYYY-MM-DD`.
+A date is written to a file as `YYYY-MM-DD`.
 Unknown functions, the wrong number of arguments, and unknown columns are errors found when the formula is checked, not when it runs.
 
 ### Canonical form
@@ -230,8 +334,8 @@ Both parsers write the same canonical form, which the shared tests in `fixtures/
 | text          | `(str "a")`, with JSON string escaping                                                |
 | true, false   | `(bool true)`, `(bool false)`                                                         |
 | blank         | `(blank)`                                                                             |
-| output column | `(col "name")`                                                                        |
-| source column | `(src "dataset" "column")`                                                            |
+| column        | `(col "name")`                                                                        |
+| card column   | `(src "card" "column")`                                                               |
 | operator      | `(+ a b)`, with `<>` for both `<>` and `!=`, and `and`, `or`                          |
 | negation      | `(neg a)` and `(not a)`                                                               |
 | call          | `(call upper a)`, the name in lower case                                              |
