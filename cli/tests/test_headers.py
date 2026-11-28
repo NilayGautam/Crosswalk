@@ -6,7 +6,7 @@ from pathlib import Path
 import polars as pl
 import pytest
 
-from crosswalk_cli.datasets import NotRead, find_files, scan
+from crosswalk_cli.datasets import DatasetCard, NotRead, find_files, scan
 from crosswalk_cli.headers import HeaderLooksLikeData, check_header
 
 
@@ -213,8 +213,6 @@ def test_an_exact_shape_match_is_still_held_back_without_asking(tmp_path: Path):
 
 
 def test_an_unsure_table_is_read_when_the_person_says_its_first_row_is_names(tmp_path: Path):
-    from crosswalk_cli.datasets import DatasetCard
-
     (tmp_path / "codes.csv").write_text("E11,AB12\nJ4599,CD345\nK210,EF3\n", encoding="utf-8")
     unsure = outcome(tmp_path, "codes.csv")
     card = unsure.settle(True)
@@ -260,11 +258,10 @@ def test_an_unsure_single_sheet_workbook_is_named_by_its_file_as_a_held_one_is(t
             book.add_format({"num_format": "yyyy-mm-dd"}),
         ),
         lambda sheet, book: sheet.write_boolean(0, 0, True),
-        lambda sheet, book: sheet.write_number(0, 0, 12.5),
     ],
-    ids=["a date", "true or false", "a number"],
+    ids=["a date", "true or false"],
 )
-def test_a_workbook_sheet_whose_first_row_holds_a_cell_that_is_not_text_is_held_back(
+def test_a_workbook_sheet_whose_first_row_holds_a_date_or_true_or_false_is_held_back(
     tmp_path: Path, first
 ):
     import xlsxwriter
@@ -280,6 +277,35 @@ def test_a_workbook_sheet_whose_first_row_holds_a_cell_that_is_not_text_is_held_
     assert held.reason == "header"
     # Nothing of the row is sent, not even the text beside the date.
     assert "Ada" not in json.dumps(held.to_json())
+
+
+def test_years_typed_as_numbers_over_counts_in_a_wide_panel_workbook_are_kept(tmp_path: Path):
+    import xlsxwriter
+
+    with xlsxwriter.Workbook(tmp_path / "panel.xlsx") as book:
+        sheet = book.add_worksheet("Panel")
+        sheet.write_row(0, 0, ["country"])
+        sheet.write_number(0, 1, 2019)
+        sheet.write_number(0, 2, 2020)
+        for index, row in enumerate([["Avalon", 12, 15], ["Brigadoon", 7, 9]], start=1):
+            sheet.write_row(index, 0, row)
+    read = outcome(tmp_path, "panel.xlsx")
+    assert isinstance(read, DatasetCard)
+    assert [column.name for column in read.columns] == ["country", "2019", "2020"]
+
+
+def test_a_workbook_first_row_of_numbers_over_numbers_of_the_same_outline_is_held_back(
+    tmp_path: Path,
+):
+    import xlsxwriter
+
+    with xlsxwriter.Workbook(tmp_path / "readings.xlsx") as book:
+        sheet = book.add_worksheet("Readings")
+        for index, row in enumerate([[12.5, 3.75], [13.25, 4.5], [11.75, 2.25]]):
+            sheet.write_row(index, 0, row)
+    held = outcome(tmp_path, "readings.xlsx")
+    assert isinstance(held, NotRead)
+    assert held.reason == "header"
 
 
 def test_whole_numbers_too_large_for_64_bits_are_compared_without_failing():

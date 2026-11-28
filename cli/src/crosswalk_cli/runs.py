@@ -15,7 +15,9 @@ estimates keep their steps in crosswalk/<canvas>/estimate-cache/.
 
 The last report of an estimate or run that could not reach the server, as
 during a restart of it, is kept and sent again once the command is connected
-again, so a file that was written is never shown as lost.
+again. A command that opens its session again sends the work it carries out,
+or carried out last, as it last reported it, so a server that restarted
+shows it too, and a file that was written is never shown as lost.
 
 Every report goes to the server, so nothing in one may quote a cell value:
 the runtime's `PlanError` messages are written for that, and progress is
@@ -28,7 +30,7 @@ from __future__ import annotations
 import threading
 import traceback
 from collections.abc import Callable
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -129,6 +131,22 @@ class Job:
         self._lock = threading.Lock()
         self._finished = False
         self._done = threading.Event()
+        now = datetime.now(UTC).isoformat(timespec="milliseconds")
+        self.created_at = now.replace("+00:00", "Z")
+        self._last = _body(self.run_id, self.started, "")
+
+    def carried(self) -> dict[str, Any]:
+        """The work as last reported, with its kind, plan, and when it was asked for."""
+        with self._lock:
+            last = dict(self._last)
+        del last["runId"]
+        return {
+            **last,
+            "id": self.run_id,
+            "kind": self.what,
+            "plan": self.command["plan"],
+            "createdAt": self.created_at,
+        }
 
     def send(self, body: dict[str, Any], *, last: bool = False) -> None:
         """Report to the server, unless the last report has been sent already.
@@ -140,6 +158,7 @@ class Job:
             if self._finished:
                 return
             self._finished = last
+            self._last = body
         try:
             self._report(body)
         except Exception as error:
@@ -254,6 +273,11 @@ class PlanWorker:
             except Exception:
                 with self._lock:
                     self._unsent.append(body)
+
+    def carried(self) -> dict[str, Any] | None:
+        """The work going on, or the last done, as last reported, or None before any."""
+        job = self._job
+        return None if job is None else job.carried()
 
     def _keep(self, body: dict[str, Any]) -> None:
         with self._lock:

@@ -7,6 +7,7 @@ import re
 import threading
 import webbrowser
 from collections.abc import Iterator
+from datetime import datetime
 from pathlib import Path
 
 import httpx
@@ -580,8 +581,14 @@ def test_show_prints_what_would_be_sent_and_contacts_nobody(folder: Path, monkey
         "changedKeys",
         "missingKeys",
         "incompleteRun",
+        "run",
     }
-    assert (body["sessionId"], body["canvas"], body["incompleteRun"]) == (None, None, None)
+    assert (body["sessionId"], body["canvas"], body["incompleteRun"], body["run"]) == (
+        None,
+        None,
+        None,
+        None,
+    )
     # Nothing is written in the folder either.
     assert not (folder / "crosswalk").exists()
     assert [column["name"] for column in body["datasets"][0]["columns"]] == [
@@ -998,6 +1005,41 @@ def test_a_last_report_that_could_not_be_sent_is_sent_again_once_connected_again
     assert final["result"]["outputPath"].startswith("crosswalk/survey-panel/runs/")
 
 
+def test_a_session_opened_again_carries_the_last_report_the_server_could_not_take(
+    folder: Path, monkeypatch, opened: list[str], sleeps: list[float]
+):
+    link()
+    (folder / "cases.csv").write_text(CASES_CSV, encoding="utf-8")
+    saved_canvas(folder)
+    server = Server([], failing_states=frozenset({"succeeded"}))
+    server.fail_once = True
+
+    def finished_then_forgotten() -> Iterator[bytes]:
+        command = run_command("run-14")[1]
+        yield f"event: ready\ndata: \n\nevent: command\ndata: {command}\n\n".encode()
+        pause = threading.Event()
+        for _ in range(1000):
+            if server.failing_states == frozenset():
+                break
+            pause.wait(0.01)
+        # The server restarted while it could not take the last report.
+        server.gone.add("s1")
+        raise httpx.ReadError("The connection dropped.")
+
+    server.streams = [
+        httpx.Response(
+            200, headers={"content-type": "text/event-stream"}, content=finished_then_forgotten()
+        ),
+        stream(READY, STOP),
+    ]
+    result = run(monkeypatch, server)
+    assert result.exit_code == 0, result.output
+    assert len(server.scans) == 2
+    carried = server.scans[1]["run"]
+    assert (carried["id"], carried["kind"], carried["state"]) == ("run-14", "run", "succeeded")
+    assert carried["result"]["outputPath"].startswith("crosswalk/survey-panel/runs/")
+
+
 def test_a_command_it_does_not_know_is_named_and_passed_over(
     folder: Path, monkeypatch, opened: list[str]
 ):
@@ -1355,6 +1397,14 @@ def test_reports_follow_the_command_to_the_session_it_reconnects_with(
     assert len(server.scans) == 2
     # The run still going is not stopped, so the new scan offers nothing to resume.
     assert server.scans[1]["incompleteRun"] is None
+    # The session opened again carries the run going, so a server that forgot it shows it.
+    assert server.scans[0]["run"] is None
+    carried = server.scans[1]["run"]
+    assert (carried["id"], carried["kind"], carried["state"]) == ("run-40", "run", "running")
+    assert carried["step"] == "Making the output columns"
+    assert carried["plan"] == plan_keeping()
+    assert datetime.fromisoformat(carried["createdAt"]).tzinfo is not None
+    assert "runId" not in carried
     session, final = server.reports[-1]
     # The session opened again keeps its id, so the canvas's tab sees the run finish.
     assert (session, final["runId"], final["state"]) == ("s1", "run-40", "succeeded")

@@ -383,10 +383,11 @@ def _read_stata(file: Path) -> tuple[pl.DataFrame, int]:
 
 
 def _typed_first_row(reader: Any, sheet_name: str) -> list[str]:
-    """The cells of a sheet's first row that the workbook stores as something other than text.
+    """The cells of a sheet's first row the workbook stores as a date, a time, or true or false.
 
     The reader would name such a column __UNNAMED__ and hide the cell, so the
-    row is read again as it is, with no header.
+    row is read again as it is, with no header. A number keeps its digits as
+    the column's name, which the header check weighs as it does a CSV's.
     """
     row = reader.load_sheet(sheet_name, header_row=None, n_rows=1).to_polars()
     if row.height == 0:
@@ -394,7 +395,7 @@ def _typed_first_row(reader: Any, sheet_name: str) -> list[str]:
     return [
         str(row.get_column(name)[0])
         for name in row.columns
-        if row.get_column(name).dtype not in (pl.String, pl.Null)
+        if (row.get_column(name).dtype.is_temporal() or row.get_column(name).dtype == pl.Boolean)
         and row.get_column(name)[0] is not None
     ]
 
@@ -431,7 +432,7 @@ def _read_workbook(file: Path, relative: str, kind: str) -> list[Outcome]:
         path = relative if single else f"{relative} / {sheet_name}"
         typed = typed_names.get(sheet_name, [])
         if typed:
-            # Names are text, so a first row holding a date, a number, or true or false is data.
+            # A name is never a date or true or false, so a first row holding one is data.
             outcomes.append(_held(path, HeaderLooksLikeData(typed)))
         else:
             outcomes.append(_checked(path, frame, card))

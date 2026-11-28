@@ -353,7 +353,7 @@ class Connection:
         self.session: Session | None = None
 
     def body(self) -> dict[str, Any]:
-        """What opening the session sends: the scan, and the canvas as it is saved now."""
+        """What opening the session sends: the scan, the canvas as it is saved now, and the work."""
         canvas = None if self.canvas is None else self.canvas.canvas
         marks = compare(canvas, self.scanned.sendable)
         chosen = {card.key for card in self.scanned.fitted.cards}
@@ -369,6 +369,7 @@ class Connection:
             "changedKeys": [key for key in marks.changed if key in chosen],
             "missingKeys": marks.missing,
             "incompleteRun": None if self.canvas is None else incomplete_run(self.canvas.path),
+            "run": self.worker.carried(),
         }
 
     def report(self, body: dict[str, Any]) -> None:

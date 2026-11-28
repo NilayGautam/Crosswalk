@@ -80,6 +80,83 @@ export type NotRead = z.infer<typeof notReadSchema>;
  */
 export const runFolderSchema = z.string().regex(/^\d{4}-\d{2}-\d{2}-\d{6}(-\d+)?$/);
 
+export const RUN_STATES = ["estimating", "estimated", "running", "succeeded", "failed"] as const;
+export type RunState = (typeof RUN_STATES)[number];
+
+/** What a match did, in counts. Never a value. */
+export const matchReportSchema = z.object({
+  matchId: z.string(),
+  nearRows: z.number().int().min(0),
+  matchedRows: z.number().int().min(0),
+  unmatchedRows: z.number().int().min(0),
+  /** Near rows that found more than one partner. */
+  multipleRows: z.number().int().min(0),
+});
+
+export const runResultSchema = z.object({
+  rows: z.number().int().min(0),
+  columns: z.number().int().min(0),
+  matches: z.array(matchReportSchema),
+  /** Rows kept after each row rule, in order. */
+  rowsAfterRules: z.array(z.number().int().min(0)),
+  seconds: z.number().min(0),
+  /** The output file, relative to the data folder, for example crosswalk/firm-panel/runs/2026-11-27-140205/output.csv */
+  outputPath: z.string().max(1000).nullable(),
+});
+export type RunResult = z.infer<typeof runResultSchema>;
+
+/**
+ * Where an estimate or run is, while it works. Counts and times only, never a
+ * value. The step's own name is the report's `step`.
+ */
+export const runProgressSchema = z.object({
+  stepsDone: z.number().int().min(0),
+  stepsTotal: z.number().int().min(0),
+  /** Steps taken from the command's cache instead of being worked out again. */
+  cachedSteps: z.number().int().min(0),
+  /** Rows in the result of the last step that finished, once one has. */
+  rows: z.number().int().min(0).nullable(),
+  /** Time so far. */
+  seconds: z.number().min(0),
+  /** The estimated time left, once the command can tell. */
+  secondsLeft: z.number().min(0).nullable(),
+  /** The size on disk of what a run has written so far; null for an estimate. */
+  outputBytes: z.number().int().min(0).nullable(),
+});
+export type RunProgress = z.infer<typeof runProgressSchema>;
+
+/** What the command reports back, for a run. */
+export const reportBodySchema = z.object({
+  runId: z.string(),
+  state: z.enum(RUN_STATES),
+  /** A short line about the current step, for the canvas. */
+  step: z.string().max(200),
+  /** Where the work is, while it is going. Left out by commands that do not tell. */
+  progress: runProgressSchema.nullable().optional(),
+  /** Filled for estimated, succeeded, and for failed when the failure came from the data. */
+  result: runResultSchema.nullable(),
+  /** A plain sentence when failed. Never contains a cell value. */
+  error: z.string().max(2000).nullable(),
+});
+export type ReportBody = z.infer<typeof reportBodySchema>;
+
+export const RUN_KINDS = ["estimate", "run"] as const;
+export type RunKind = (typeof RUN_KINDS)[number];
+
+/**
+ * The estimate or run a command carries out, or carried out last, as it last
+ * reported it, with the run's kind, plan, and when it was asked for. A command
+ * that opens its session again sends it, so the canvas still shows a run that
+ * was going, or that finished, while the server could not be told.
+ */
+export const carriedRunSchema = reportBodySchema.omit({ runId: true }).extend({
+  id: z.string(),
+  kind: z.enum(RUN_KINDS),
+  plan: planSchema,
+  createdAt: z.string().datetime(),
+});
+export type CarriedRun = z.infer<typeof carriedRunSchema>;
+
 const datasetKey = z.string().min(1).max(1000);
 
 export const openSessionBodySchema = z.object({
@@ -105,6 +182,8 @@ export const openSessionBodySchema = z.object({
    * failed and can be resumed, such as 2026-11-27-140205, or null when there is none.
    */
   incompleteRun: runFolderSchema.nullable().default(null),
+  /** The estimate or run this command carries out, or carried out last, or null for none. */
+  run: carriedRunSchema.nullable().default(null),
 });
 export type OpenSessionBody = z.infer<typeof openSessionBodySchema>;
 
@@ -203,69 +282,6 @@ export const commandSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("stop"), reason: z.string() }),
 ]);
 export type Command = z.infer<typeof commandSchema>;
-
-export const RUN_STATES = ["estimating", "estimated", "running", "succeeded", "failed"] as const;
-export type RunState = (typeof RUN_STATES)[number];
-
-/** What a match did, in counts. Never a value. */
-export const matchReportSchema = z.object({
-  matchId: z.string(),
-  nearRows: z.number().int().min(0),
-  matchedRows: z.number().int().min(0),
-  unmatchedRows: z.number().int().min(0),
-  /** Near rows that found more than one partner. */
-  multipleRows: z.number().int().min(0),
-});
-
-export const runResultSchema = z.object({
-  rows: z.number().int().min(0),
-  columns: z.number().int().min(0),
-  matches: z.array(matchReportSchema),
-  /** Rows kept after each row rule, in order. */
-  rowsAfterRules: z.array(z.number().int().min(0)),
-  seconds: z.number().min(0),
-  /** The output file, relative to the data folder, for example crosswalk/firm-panel/runs/2026-11-27-140205/output.csv */
-  outputPath: z.string().max(1000).nullable(),
-});
-export type RunResult = z.infer<typeof runResultSchema>;
-
-/**
- * Where an estimate or run is, while it works. Counts and times only, never a
- * value. The step's own name is the report's `step`.
- */
-export const runProgressSchema = z.object({
-  stepsDone: z.number().int().min(0),
-  stepsTotal: z.number().int().min(0),
-  /** Steps taken from the command's cache instead of being worked out again. */
-  cachedSteps: z.number().int().min(0),
-  /** Rows in the result of the last step that finished, once one has. */
-  rows: z.number().int().min(0).nullable(),
-  /** Time so far. */
-  seconds: z.number().min(0),
-  /** The estimated time left, once the command can tell. */
-  secondsLeft: z.number().min(0).nullable(),
-  /** The size on disk of what a run has written so far; null for an estimate. */
-  outputBytes: z.number().int().min(0).nullable(),
-});
-export type RunProgress = z.infer<typeof runProgressSchema>;
-
-/** What the command reports back, for a run. */
-export const reportBodySchema = z.object({
-  runId: z.string(),
-  state: z.enum(RUN_STATES),
-  /** A short line about the current step, for the canvas. */
-  step: z.string().max(200),
-  /** Where the work is, while it is going. Left out by commands that do not tell. */
-  progress: runProgressSchema.nullable().optional(),
-  /** Filled for estimated, succeeded, and for failed when the failure came from the data. */
-  result: runResultSchema.nullable(),
-  /** A plain sentence when failed. Never contains a cell value. */
-  error: z.string().max(2000).nullable(),
-});
-export type ReportBody = z.infer<typeof reportBodySchema>;
-
-export const RUN_KINDS = ["estimate", "run"] as const;
-export type RunKind = (typeof RUN_KINDS)[number];
 
 /** Ask the canvas's command to estimate or carry out the plan. */
 export const startRunBodySchema = z

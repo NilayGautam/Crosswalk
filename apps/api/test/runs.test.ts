@@ -5,7 +5,7 @@ import {
   Browser,
   card,
   EventReader,
-  type FakeCommand,
+  FakeCommand,
   openCanvas,
   startTestServer,
   type TestServer,
@@ -272,6 +272,73 @@ describe("reports", () => {
       plan,
     });
     await tab.cancel();
+  });
+
+  it("reach a run going in a session its command opened again, and show how it finished", async () => {
+    const { browser, sessionId, command, datasets, send } = await connected();
+    const plan = completePlan(datasets[0]?.id ?? "");
+    const { run } = (await (await start(browser, sessionId, { kind: "run", plan })).json()) as {
+      run: RunRecord;
+    };
+    const going = {
+      state: "running",
+      step: "Making the output columns",
+      result: null,
+      error: null,
+    };
+    expect((await report(command, { runId: run.id, ...going })).status).toBe(200);
+    await command.disconnect();
+
+    // The server forgot the session, as one that restarted has, so the command opens it again.
+    const { command: again } = await FakeCommand.start(send, {
+      sessionId,
+      datasets: [card("cases.csv", ["case_id", "gvkey"])],
+      canvas: command.canvas,
+      run: { ...going, id: run.id, kind: "run", plan, createdAt: run.createdAt, progress: null },
+    });
+    expect(await latest(browser, sessionId)).toMatchObject({ id: run.id, ...going, plan });
+
+    const result = {
+      rows: 3,
+      columns: 1,
+      matches: [],
+      rowsAfterRules: [],
+      seconds: 0.4,
+      outputPath: "crosswalk/cases/runs/2026-11-27-120000/output.csv",
+    };
+    const body = { runId: run.id, state: "succeeded", step: "", result, error: null };
+    expect((await report(again, body)).status).toBe(200);
+    expect(await latest(browser, sessionId)).toMatchObject({
+      id: run.id,
+      state: "succeeded",
+      result,
+    });
+    await again.disconnect();
+  });
+
+  it("refuse a second run while a run carried into a session opened again is going", async () => {
+    const { browser, sessionId, command, datasets, send } = await connected();
+    const plan = completePlan(datasets[0]?.id ?? "");
+    await command.disconnect();
+    const { command: again } = await FakeCommand.start(send, {
+      sessionId,
+      datasets: [card("cases.csv", ["case_id", "gvkey"])],
+      canvas: command.canvas,
+      run: {
+        id: "run-carried",
+        kind: "run",
+        plan,
+        createdAt: new Date().toISOString(),
+        state: "running",
+        step: "Reading cases.csv",
+        progress: null,
+        result: null,
+        error: null,
+      },
+    });
+    expect((await start(browser, sessionId, { kind: "run", plan })).status).toBe(409);
+    expect(again.commands).toEqual([]);
+    await again.disconnect();
   });
 
   it("carry the run's progress while it goes, in counts only, and drop it once it finishes", async () => {

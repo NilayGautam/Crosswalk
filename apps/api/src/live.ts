@@ -108,7 +108,7 @@ export class LiveSession {
   canvas: CanvasFile | null;
   stage: "approve" | "canvas";
   incompleteRun: string | null;
-  run: StoredRun | null = null;
+  run: StoredRun | null;
   link: CommandLink | null = null;
   /** Set once the session is dropped, so nothing reaches it after. */
   gone = false;
@@ -134,6 +134,10 @@ export class LiveSession {
     };
     this.canvas = body.canvas;
     this.incompleteRun = body.incompleteRun;
+    this.run =
+      body.run === null
+        ? null
+        : { ...body.run, progress: body.run.progress ?? null, updatedAt: new Date() };
     this.stage = body.canvas === null || this.hasMarks() ? "approve" : "canvas";
   }
 
