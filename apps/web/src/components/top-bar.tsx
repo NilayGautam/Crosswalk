@@ -46,7 +46,7 @@ export function TopBar({ account, place, status }: TopBarProps) {
         {account !== null && (
           <nav aria-label="Account" className="flex items-center gap-x-5">
             <Link href="/devices/" className={NAV_LINK}>
-              Linked devices
+              Your computers
             </Link>
             <Link href="/account/" className={NAV_LINK}>
               AI keys

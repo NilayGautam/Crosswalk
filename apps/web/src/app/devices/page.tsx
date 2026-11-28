@@ -34,7 +34,7 @@ export default function DevicesPage() {
   return (
     <Page
       account={account}
-      title="Linked devices"
+      title="Your computers"
       lede={
         <>
           Computers where you ran <code className="font-mono text-ink">crosswalk</code>. A linked
@@ -43,7 +43,7 @@ export default function DevicesPage() {
         </>
       }
     >
-      <h2 className="double-rule pb-2 text-lg font-bold">Your computers</h2>
+      <h2 className="double-rule pb-2 text-lg font-bold">Linked to your account</h2>
       {problem !== null && (
         <div className="mt-4 flex flex-col items-start gap-3">
           <Problem>{problem}</Problem>
@@ -52,7 +52,7 @@ export default function DevicesPage() {
       )}
       {problem === null && devices === null && (
         <div aria-busy="true">
-          <span className="sr-only">Loading linked devices</span>
+          <span className="sr-only">Loading your computers</span>
           {["w-2/5", "w-1/3"].map((width) => (
             <div key={width} className="border-b border-hair py-4">
               <Skeleton className={`h-5 ${width}`} />

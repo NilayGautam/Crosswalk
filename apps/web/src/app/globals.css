@@ -243,10 +243,88 @@
   visibility: hidden;
 }
 
-.react-flow__node:where(:hover, :focus-within) .react-flow__handle.column-handle,
+/* With the Link tool in hand, every card shows its squares; otherwise only linked columns do. */
+:where(.tool-canvas[data-tool="link"]) .react-flow__handle.column-handle,
 .is-connecting .react-flow__handle.column-handle,
 .react-flow__handle.column-handle[data-match] {
   opacity: 1;
+}
+
+/* Where a derivation line meets a card. It is drawn by the line, not as a square. */
+.react-flow__handle.derived-handle {
+  width: 1px;
+  height: 1px;
+  min-width: 0;
+  min-height: 0;
+  border: 0;
+  background: transparent;
+  pointer-events: none;
+}
+
+/*
+ * The tool in hand shows in the cursor: over the paper, over a card, and over
+ * a column row, everywhere a click uses the tool.
+ */
+.tool-canvas:not([data-tool="move"])
+  :is(.react-flow__pane, .react-flow__node, .column-row, .card header button) {
+  cursor: var(--tool-cursor);
+}
+
+.tool-canvas.is-carrying,
+.tool-canvas.is-carrying * {
+  cursor: grabbing;
+}
+
+/* The Output tool's strip above a card's columns, which puts all of them in the file. */
+.output-strip {
+  background: var(--color-wash);
+  color: var(--color-ink);
+  transition:
+    background-color 150ms var(--ease-out-expo),
+    color 150ms var(--ease-out-expo);
+}
+
+.output-strip:hover,
+.output-strip:focus-visible {
+  background: var(--color-ink);
+  color: var(--color-leaf);
+}
+
+/* Square answers: a box that fills with Ink when chosen, as on a printed form. */
+.choice {
+  appearance: none;
+  flex-shrink: 0;
+  width: 14px;
+  height: 14px;
+  border: 1px solid var(--color-ink);
+  background: var(--color-leaf);
+  display: inline-grid;
+  place-content: center;
+  cursor: pointer;
+}
+
+.choice::before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  background: var(--color-ink);
+  transform: scale(0);
+}
+
+.choice[type="checkbox"]::before {
+  width: 10px;
+  height: 10px;
+  background: none;
+  clip-path: polygon(14% 52%, 0 66%, 38% 100%, 100% 20%, 86% 6%, 38% 72%);
+  background-color: var(--color-ink);
+}
+
+.choice:checked::before {
+  transform: scale(1);
+}
+
+.choice:disabled {
+  cursor: not-allowed;
 }
 
 .react-flow__handle.column-handle[data-match] {
@@ -281,7 +359,7 @@
 @media (min-width: 768px) {
   .output-arrow {
     left: -14px;
-    top: 26px;
+    top: 76px;
     margin-left: 0;
     border-width: 9px 0 9px 11px;
     border-color: transparent;

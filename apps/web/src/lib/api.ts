@@ -1,6 +1,13 @@
 import type { Plan, PublicConfig, StoredPlan } from "@crosswalk/contract";
 import type { AiKeySummary, AiProvider, ChatEntry, PutKeyResponse } from "@crosswalk/contract/ai";
-import type { RunKind, RunRecord, SessionSummary, SessionView } from "@crosswalk/contract/folder";
+import type {
+  MeasureAnswer,
+  MeasureRequest,
+  RunKind,
+  RunRecord,
+  SessionSummary,
+  SessionView,
+} from "@crosswalk/contract/folder";
 import type { SaveResult } from "./plan-store";
 
 /** An error whose message is written for the person using the app. */
@@ -133,9 +140,17 @@ export const api = {
   approve: (sessionId: string, name: string | null, confidentialKeys: string[]) =>
     request<unknown>(at(sessionId, "/approve"), "POST", { name, confidentialKeys }),
 
-  moveDataset: (sessionId: string, datasetId: string, x: number, y: number) =>
+  moveCard: (sessionId: string, cardId: string, x: number, y: number) =>
     // A move may be sent as its page goes away, and must outlive it.
-    request<unknown>(at(sessionId, `/datasets/${datasetId}`), "PATCH", { x, y }, true),
+    request<unknown>(
+      at(sessionId, `/cards/${encodeURIComponent(cardId)}`),
+      "PATCH",
+      { x, y },
+      true,
+    ),
+  /** Asks the canvas's command to measure how two cards' rows pair, for each option. Counts only. */
+  measure: async (sessionId: string, body: MeasureRequest & { plan: Plan }) =>
+    (await request<{ answer: MeasureAnswer }>(at(sessionId, "/measure"), "POST", body)).answer,
   removeDataset: (sessionId: string, datasetId: string) =>
     request<unknown>(at(sessionId, `/datasets/${datasetId}`), "DELETE"),
 

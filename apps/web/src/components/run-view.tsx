@@ -1,13 +1,18 @@
 "use client";
 
-import type { Dataset, Plan } from "@crosswalk/contract";
+import {
+  bringOvers,
+  type Plan,
+  type PlanDataset,
+  PlanReader,
+  STEP_LABELS,
+} from "@crosswalk/contract";
 import type { RunProgress, RunRecord, RunResult } from "@crosswalk/contract/folder";
-import { useEffect, useRef } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { formatBytes, formatCount, formatDuration, formatShare, plural } from "@/lib/format";
 import { type RunFlow, staleReason } from "@/lib/run-flow";
-import { columnName, usePlan, useWorkspace } from "@/lib/workspace";
+import { usePlan, useWorkspace } from "@/lib/workspace";
 import { Chip } from "./plan-ui";
-import { RuleText } from "./row-rules";
 import { Button, Leader, Problem, Skeleton } from "./ui";
 
 /** Why the shown estimate no longer describes the plan and its datasets, or null while it does. */
@@ -26,14 +31,14 @@ function useStale(flow: RunFlow, run: RunRecord, reason: string | null): string 
 const HEADINGS: Record<RunRecord["state"], (run: RunRecord) => string> = {
   estimating: () => "Estimating",
   estimated: () => "The estimate",
-  running: () => "Writing the file",
-  succeeded: () => "The file is written",
+  running: () => "Writing the files",
+  succeeded: () => "The files are written",
   failed: (run) => (run.kind === "estimate" ? "The estimate stopped" : "The run stopped"),
 };
 
 /**
- * The estimate or run in the output area, in place of the plan: what the
- * folder's command is doing, then what the file will hold or what it holds.
+ * The estimate or run in the output pane, in place of the files: what the
+ * folder's command is doing, then what the files will hold or what they hold.
  */
 export function RunView({
   flow,
@@ -45,7 +50,7 @@ export function RunView({
   /** Why the plan cannot be estimated now, or null when it can. */
   reason: string | null;
 }) {
-  const { datasets } = useWorkspace();
+  const { planDatasets } = useWorkspace();
   const stale = useStale(flow, run, reason);
   const heading = useRef<HTMLHeadingElement>(null);
   const title = HEADINGS[run.state](run);
@@ -76,7 +81,7 @@ export function RunView({
             <p className="text-sm">
               {run.state === "estimating"
                 ? "The crosswalk command is trying the plan on your files. Nothing is written yet."
-                : "The crosswalk command is building the file in your folder."}
+                : "The crosswalk command is building the files in your folder."}
             </p>
             <p className="text-sm text-mute">{run.step === "" ? "Starting" : run.step}.</p>
           </div>
@@ -95,33 +100,35 @@ export function RunView({
             </div>
           ) : (
             <p className="mt-4 text-sm">
-              Nothing is written yet. Written now, the file would hold:
+              Nothing is written yet. Written now, the files would hold:
             </p>
           )}
-          <Figures result={run.result} plan={run.plan} datasets={datasets} />
+          <Figures result={run.result} plan={run.plan} datasets={planDatasets} />
           <p className="mt-5 text-sm">
-            This run has no AI steps, so no data leaves your computer. The file is written in your
-            folder by the crosswalk command.
+            This run has no AI steps, so no data leaves your computer. The files are written in your
+            folder by the crosswalk command, together in one run folder.
           </p>
         </>
       )}
       {run.state === "succeeded" && run.result !== null && (
         <>
-          <p className="mt-4 text-sm">The file is in the folder where crosswalk is running:</p>
-          <p className="mt-2 border border-ink bg-paper px-3 py-2 font-mono text-sm font-bold break-all">
-            {run.result.outputPath}
-          </p>
+          <p className="mt-4 text-sm">The files are in the folder where crosswalk is running:</p>
+          {run.result.folder !== null && (
+            <p className="mt-2 border border-ink bg-paper px-3 py-2 font-mono text-sm font-bold break-all">
+              {run.result.folder}
+            </p>
+          )}
           <p className="mt-2 text-xs text-mute">
-            The same folder holds the script that made it and a record of the run.
+            The same folder holds the script that made them and a record of the run.
           </p>
-          <Figures result={run.result} plan={run.plan} datasets={datasets} />
+          <Figures result={run.result} plan={run.plan} datasets={planDatasets} />
         </>
       )}
       {run.state === "failed" && (
         <div className="mt-4 flex flex-col gap-2">
           <Problem>{run.error ?? "It stopped without saying why."}</Problem>
           {run.result !== null && (
-            <Figures result={run.result} plan={run.plan} datasets={datasets} />
+            <Figures result={run.result} plan={run.plan} datasets={planDatasets} />
           )}
         </div>
       )}
@@ -175,8 +182,9 @@ function Going({ progress }: { progress: RunProgress }) {
 }
 
 /**
- * The counts of an estimate or a run: the file's size, each match, and each
- * row rule, named from the plan the run was made from.
+ * The counts of an estimate or a run: each file's size, each Bring over's
+ * pairing, and the rows left after each step that removes rows, named from
+ * the plan the run was made from.
  */
 function Figures({
   result,
@@ -185,57 +193,72 @@ function Figures({
 }: {
   result: RunResult;
   plan: Plan;
-  datasets: Dataset[];
+  datasets: PlanDataset[];
 }) {
-  const nameOf = (id: string) =>
-    datasets.find((item) => item.id === id)?.name ?? "a removed dataset";
+  const reader = useMemo(() => new PlanReader(plan, datasets), [plan, datasets]);
+  const brings = useMemo(() => bringOvers(plan), [plan]);
+  const stepLabel = (cardId: string, stepId: string) => {
+    const steps = reader.card(cardId)?.card.steps ?? [];
+    const index = steps.findIndex((step) => step.id === stepId);
+    const step = steps[index];
+    return step === undefined ? "A step" : `Step ${index + 1}, ${STEP_LABELS[step.tool]}`;
+  };
   return (
     <>
-      <dl className="mt-3 flex flex-col gap-1 text-sm" aria-label="The file">
-        <Leader label="Rows">{formatCount(result.rows)}</Leader>
-        <Leader label="Columns">{formatCount(result.columns)}</Leader>
+      <h4 className="double-rule mt-5 pb-1.5 text-sm font-bold">Files</h4>
+      <ul aria-label="Files" className="flex flex-col">
+        {result.files.map((file) => {
+          const name = `${file.fileName}.${file.format}`;
+          return (
+            <li key={file.outputId} className="border-b border-hair py-2.5">
+              <p className="font-mono text-sm font-bold break-all">{name}</p>
+              <dl className="mt-1 flex flex-col gap-0.5 text-sm" aria-label={name}>
+                <Leader label="Made from">{reader.name(file.cardId)}</Leader>
+                <Leader label="Rows">{formatCount(file.rows)}</Leader>
+                <Leader label="Columns">{formatCount(file.columns)}</Leader>
+              </dl>
+              {file.path !== null && (
+                <p className="mt-1.5 font-mono text-xs break-all text-mute">{file.path}</p>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+      <dl className="mt-2 text-sm">
         <Leader label="Took">{formatDuration(result.seconds)}</Leader>
       </dl>
-      {result.matches.length > 0 && (
+      {result.bringOvers.length > 0 && (
         <>
-          <h4 className="double-rule mt-5 pb-1.5 text-sm font-bold">Matches</h4>
-          <ul aria-label="Matches" className="flex flex-col">
-            {result.matches.map((report) => {
-              const match = plan.matches.find((item) => item.id === report.matchId);
-              const label = match === undefined ? "A match" : `Match ${match.number}`;
+          <h4 className="double-rule mt-5 pb-1.5 text-sm font-bold">How rows paired</h4>
+          <ul aria-label="How each Bring over paired rows" className="flex flex-col">
+            {result.bringOvers.map((report) => {
+              const bring = brings.find((item) => item.id === report.stepId);
+              const label =
+                bring === undefined
+                  ? "A Bring over that is no longer in the plan"
+                  : `${reader.name(bring.far)} onto ${reader.name(report.cardId)}`;
               return (
-                <li key={report.matchId} className="border-b border-hair py-2.5">
+                <li key={report.stepId} className="border-b border-hair py-2.5">
                   <div className="flex items-baseline gap-2 text-sm">
-                    {match !== undefined && (
+                    {bring !== undefined && (
                       <Chip
-                        chip={{ kind: "match", number: match.number, color: match.color }}
-                        label={label}
+                        chip={{ kind: "match", number: bring.number, color: bring.color }}
+                        label={`Bring over ${bring.number}`}
                       />
                     )}
-                    <span className="min-w-0 break-words">
-                      {match === undefined ? (
-                        label
-                      ) : (
-                        <>
-                          <span className="font-mono">{columnName(match.left.column)}</span> of{" "}
-                          <span className="font-mono">{nameOf(match.left.datasetId)}</span> with{" "}
-                          <span className="font-mono">{columnName(match.right.column)}</span> of{" "}
-                          <span className="font-mono">{nameOf(match.right.datasetId)}</span>
-                        </>
-                      )}
-                    </span>
+                    <span className="min-w-0 break-words">{label}</span>
                   </div>
                   <dl className="mt-1.5 flex flex-col gap-0.5 text-sm" aria-label={label}>
-                    <Leader label="Matched">{plural(report.matchedRows, "row")}</Leader>
-                    <Leader label="No match">{plural(report.unmatchedRows, "row")}</Leader>
+                    <Leader label="Paired">{plural(report.matchedRows, "row")}</Leader>
+                    <Leader label="Not paired">{plural(report.unmatchedRows, "row")}</Leader>
                     {report.multipleRows > 0 && (
-                      <Leader label="More than one match">
+                      <Leader label="More than one partner">
                         {plural(report.multipleRows, "row")}
                       </Leader>
                     )}
-                    <Leader label="Match rate">
+                    <Leader label="Pairing rate">
                       {report.nearRows === 0
-                        ? "No rows to match"
+                        ? "No rows to pair"
                         : formatShare(report.matchedRows / report.nearRows)}
                     </Leader>
                   </dl>
@@ -245,30 +268,20 @@ function Figures({
           </ul>
         </>
       )}
-      {result.rowsAfterRules.length > 0 && (
+      {result.rowsAfter.length > 0 && (
         <>
           <h4 className="double-rule mt-5 pb-1.5 text-sm font-bold">Rows kept</h4>
-          <ol aria-label="Rows kept by each rule" className="flex flex-col">
-            {result.rowsAfterRules.map((rows, index) => {
-              const rule = plan.output.rows[index];
-              return (
-                // The rules are reported in order, and the order is all that tells them apart.
-                // biome-ignore lint/suspicious/noArrayIndexKey: see above
-                <li key={index} className="border-b border-hair py-2.5 text-sm">
-                  <p className="break-words">
-                    {index + 1}.{" "}
-                    {rule === undefined ? (
-                      "A row rule"
-                    ) : (
-                      <RuleText rule={rule} datasets={datasets} />
-                    )}
-                  </p>
-                  <dl className="mt-1">
-                    <Leader label="Rows left">{formatCount(rows)}</Leader>
-                  </dl>
-                </li>
-              );
-            })}
+          <ol aria-label="Rows left after each step that removes rows" className="flex flex-col">
+            {result.rowsAfter.map((item) => (
+              <li key={item.stepId} className="border-b border-hair py-2.5 text-sm">
+                <p className="break-words">
+                  {reader.name(item.cardId)}: {stepLabel(item.cardId, item.stepId)}
+                </p>
+                <dl className="mt-1">
+                  <Leader label="Rows left">{formatCount(item.rows)}</Leader>
+                </dl>
+              </li>
+            ))}
           </ol>
         </>
       )}
@@ -276,7 +289,7 @@ function Figures({
   );
 }
 
-/** The foot of the output area while an estimate or run is shown. */
+/** The foot of the output pane while an estimate or run is shown. */
 export function RunActions({
   flow,
   run,
@@ -290,7 +303,7 @@ export function RunActions({
   const stale = useStale(flow, run, reason);
   const going = run.state === "estimating" || run.state === "running";
   const fresh = run.state === "estimated" && stale === null;
-  const back = run.state === "estimated" ? "Cancel" : "Back to the plan";
+  const back = run.state === "estimated" ? "Cancel" : "Back to the files";
   const blocked = !fresh && !going && reason !== null;
   return (
     <div className="flex flex-col gap-3">
@@ -298,7 +311,7 @@ export function RunActions({
       <div className="flex flex-wrap items-center gap-2">
         {going ? (
           <Button kind="primary" className="px-6" busy>
-            {run.state === "estimating" ? "Estimating" : "Writing the file"}
+            {run.state === "estimating" ? "Estimating" : "Writing the files"}
           </Button>
         ) : fresh ? (
           <Button
@@ -308,7 +321,7 @@ export function RunActions({
             busyLabel="Starting"
             onClick={flow.write}
           >
-            Write the file
+            Write the files
           </Button>
         ) : (
           <Button

@@ -135,6 +135,7 @@ function CanvasPage() {
         <Canvas
           sessionId={view.id}
           datasets={view.canvas.datasets}
+          cardPositions={view.canvas.cardPositions}
           connected={view.connected}
           incompleteRun={view.incompleteRun}
           onRemoved={reload}

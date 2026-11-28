@@ -1,6 +1,17 @@
 import { emptyPlan, type Plan, type StoredPlan } from "@crosswalk/contract";
 import { describe, expect, it } from "vitest";
-import { setOutput } from "./plan-edit";
+import { addOutputFile } from "./plan-edit";
+
+/** The plan with one file of this name, which these tests use to tell plans apart. */
+function setName(plan: Plan, fileName: string): Plan {
+  return addOutputFile({ ...plan, outputs: [] }, undefined, fileName).plan;
+}
+
+/** The name of the plan's one file, or "output" when it has none. */
+function nameOf(plan: Plan): string {
+  return plan.outputs[0]?.fileName ?? "output";
+}
+
 import { CONFLICT_NOTICE, createPlanStore, type PlanBackend } from "./plan-store";
 
 /** A stand-in for the server that keeps one plan and refuses stale revisions, as the server does. */
@@ -17,7 +28,7 @@ class FakeServer implements PlanBackend {
       this.failNext = false;
       throw new Error("Crosswalk could not be reached.");
     }
-    this.saves.push({ fileName: plan.output.fileName, revision });
+    this.saves.push({ fileName: nameOf(plan), revision });
     if (revision !== this.stored.revision) {
       return { ok: false as const, current: structuredClone(this.stored) };
     }
@@ -28,14 +39,14 @@ class FakeServer implements PlanBackend {
   /** Another window saves a plan. */
   elsewhere(fileName: string) {
     this.stored = {
-      plan: setOutput(this.stored.plan, { fileName }),
+      plan: setName(this.stored.plan, fileName),
       revision: this.stored.revision + 1,
       updatedAt: "",
     };
   }
 }
 
-const named = (fileName: string) => (plan: Plan) => setOutput(plan, { fileName });
+const named = (fileName: string) => (plan: Plan) => setName(plan, fileName);
 
 async function settle(store: ReturnType<typeof createPlanStore>) {
   await store.getState().flush();
@@ -51,7 +62,7 @@ describe("the plan store", () => {
     await store.getState().load();
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(server.saves).toEqual([]);
-    expect(store.getState().plan.output.fileName).toBe("saved");
+    expect(nameOf(store.getState().plan)).toBe("saved");
     expect(store.getState().notice).toBeNull();
   });
 
@@ -61,7 +72,7 @@ describe("the plan store", () => {
     await store.getState().load();
     store.getState().setWritable(false);
     store.getState().change(named("away"));
-    expect(store.getState().plan.output.fileName).toBe("output");
+    expect(nameOf(store.getState().plan)).toBe("output");
     store.getState().setWritable(true);
     store.getState().change(named("back"));
     await settle(store);
@@ -75,7 +86,7 @@ describe("the plan store", () => {
     store.getState().change(named("a"));
     store.getState().change(named("ab"));
     store.getState().change(named("abc"));
-    expect(store.getState().plan.output.fileName).toBe("abc");
+    expect(nameOf(store.getState().plan)).toBe("abc");
     expect(store.getState().dirty).toBe(true);
     await new Promise((resolve) => setTimeout(resolve, 60));
     expect(server.saves).toEqual([{ fileName: "abc", revision: 0 }]);
@@ -95,7 +106,7 @@ describe("the plan store", () => {
       { fileName: "first", revision: 0 },
       { fileName: "second", revision: 1 },
     ]);
-    expect(server.stored.plan.output.fileName).toBe("second");
+    expect(nameOf(server.stored.plan)).toBe("second");
     expect(store.getState().revision).toBe(2);
   });
 
@@ -107,11 +118,11 @@ describe("the plan store", () => {
     store.getState().change(named("mine"));
     await settle(store);
     expect(store.getState()).toMatchObject({ revision: 1, dirty: false, notice: CONFLICT_NOTICE });
-    expect(store.getState().plan.output.fileName).toBe("theirs");
+    expect(nameOf(store.getState().plan)).toBe("theirs");
     store.getState().change(named("again"));
     expect(store.getState().notice).toBeNull();
     await settle(store);
-    expect(server.stored.plan.output.fileName).toBe("again");
+    expect(nameOf(server.stored.plan)).toBe("again");
   });
 
   it("picks up a plan saved elsewhere, but not over a change still waiting", async () => {
@@ -120,12 +131,12 @@ describe("the plan store", () => {
     await store.getState().load();
     server.elsewhere("theirs");
     await store.getState().load();
-    expect(store.getState().plan.output.fileName).toBe("theirs");
+    expect(nameOf(store.getState().plan)).toBe("theirs");
 
     store.getState().change(named("mine"));
     server.elsewhere("later");
     await store.getState().load();
-    expect(store.getState().plan.output.fileName).toBe("mine");
+    expect(nameOf(store.getState().plan)).toBe("mine");
   });
 
   it("never goes back to an older revision when a slow load arrives after a save", async () => {
@@ -147,7 +158,7 @@ describe("the plan store", () => {
     arrive();
     await loading;
     expect(store.getState().revision).toBe(1);
-    expect(store.getState().plan.output.fileName).toBe("mine");
+    expect(nameOf(store.getState().plan)).toBe("mine");
   });
 
   it("keeps a change that could not be sent and sends it on the next try", async () => {
@@ -161,6 +172,6 @@ describe("the plan store", () => {
     expect(store.getState().dirty).toBe(true);
     await settle(store);
     expect(store.getState().error).toBeNull();
-    expect(server.stored.plan.output.fileName).toBe("kept");
+    expect(nameOf(server.stored.plan)).toBe("kept");
   });
 });

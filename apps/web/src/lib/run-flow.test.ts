@@ -1,16 +1,35 @@
-import { emptyPlan, type Plan } from "@crosswalk/contract";
+import { defaultRule, emptyPlan, type Link, type Plan } from "@crosswalk/contract";
+
 import type { RunRecord } from "@crosswalk/contract/folder";
 import { describe, expect, it } from "vitest";
 import { closed, isGoing, NO_RUN, samePlan, staleReason, withLatest } from "./run-flow";
+
+const LINK: Link = {
+  id: "l1",
+  status: "confirmed",
+  createdBy: "user",
+  number: 1,
+  color: 0,
+  left: { cardId: "a", columnId: "x" },
+  right: { cardId: "b", columnId: "x" },
+  rule: defaultRule("exact"),
+  note: "",
+};
 
 describe("samePlan", () => {
   it("compares what a plan says, not the order its keys were written in", () => {
     const a = emptyPlan();
     const b = JSON.parse(
-      JSON.stringify({ output: a.output, matches: a.matches, version: a.version }),
+      JSON.stringify({
+        outputs: a.outputs,
+        marks: a.marks,
+        links: a.links,
+        cards: a.cards,
+        version: a.version,
+      }),
     ) as Plan;
     expect(samePlan(a, b)).toBe(true);
-    expect(samePlan(a, { ...b, output: { ...b.output, fileName: "other" } })).toBe(false);
+    expect(samePlan(a, { ...b, links: [...b.links, LINK] })).toBe(false);
   });
 });
 
@@ -109,9 +128,9 @@ describe("staleReason", () => {
   });
 
   it("names a plan that changed after the estimate", () => {
-    const changed = { ...plan, output: { ...plan.output, fileName: "other" } };
+    const changed = { ...plan, links: [LINK] };
     expect(staleReason({ ...estimate, plan: changed })).toBe(
-      "The plan changed after this estimate. Estimate again before writing the file.",
+      "The plan changed after this estimate. Estimate again before writing the files.",
     );
     expect(staleReason({ ...estimate, estimated: null })).not.toBeNull();
   });
@@ -119,7 +138,7 @@ describe("staleReason", () => {
   it("names a dataset the folder sent again after the estimate, though the plan is the same", () => {
     const datasets = [...estimate.datasets, { updatedAt: "2026-11-20T10:00:01.000Z" }];
     expect(staleReason({ ...estimate, datasets })).toBe(
-      "A dataset changed after this estimate. Estimate again before writing the file.",
+      "A dataset changed after this estimate. Estimate again before writing the files.",
     );
   });
 

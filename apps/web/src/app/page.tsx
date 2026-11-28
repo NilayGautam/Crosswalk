@@ -110,16 +110,16 @@ export default function AccountPage() {
           </Link>
         </div>
         <div>
-          <h3 className="double-rule pb-2 font-bold">Linked devices</h3>
+          <h3 className="double-rule pb-2 font-bold">Your computers</h3>
           <p className="mt-3 text-sm text-mute">
             {overview === null
-              ? "Reading your devices."
+              ? "Reading your computers."
               : overview.devices.length === 0
                 ? "No computer is linked yet. The first run of crosswalk links it."
                 : `${plural(overview.devices.length, "computer")} linked.`}
           </p>
           <Link href="/devices/" className="link mt-2 inline-block text-sm font-medium">
-            Manage linked devices
+            Manage your computers
           </Link>
         </div>
       </section>

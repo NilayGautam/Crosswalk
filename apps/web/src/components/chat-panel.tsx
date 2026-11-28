@@ -25,7 +25,7 @@ function ChatIcon() {
 
 /**
  * The planning chat, at the left edge of the canvas, or above the output
- * area's bar on a phone. The person describes the file in words; what the AI
+ * pane's bar on a phone. The person describes the files in words; what the AI
  * proposes arrives dashed on the canvas, to be accepted or rejected there.
  * The conversation is the canvas's own: the command saves each finished turn
  * in canvas.json, and `signal` counts the server's word that it did.
@@ -288,7 +288,7 @@ export function ChatPanel({
           <h2 id="chat-title" className="text-lg leading-6 font-bold">
             Chat
           </h2>
-          <p className="text-xs text-mute">Describe the file in words.</p>
+          <p className="text-xs text-mute">Describe the files in words.</p>
         </div>
         <SmallButton aria-expanded={true} aria-controls="chat-panel" onClick={() => setOpen(false)}>
           Hide
@@ -301,9 +301,9 @@ export function ChatPanel({
         {entries.length === 0 && !sending && (
           <div className="flex flex-col gap-2 text-sm">
             <p>
-              Say what file you want, the way you would write it in an email. The assistant proposes
-              matches, columns, and rules, and they appear dashed on the canvas until you accept
-              them.
+              Say what files you want, the way you would write it in an email. The assistant
+              proposes links, steps, new cards, and files, and they appear dashed on the canvas
+              until you accept them.
             </p>
             <p className="text-mute">
               It sees dataset names, column names, and column profiles. It never sees a cell value.

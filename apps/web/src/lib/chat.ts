@@ -1,142 +1,126 @@
-import {
-  MATCH_COLOR_COUNT,
-  type OutputColumn,
-  type Plan,
-  type PlanOutput,
-  sameColumns,
-} from "@crosswalk/contract";
+import { MATCH_COLOR_COUNT, type OutputFile, type Plan, sameColumns } from "@crosswalk/contract";
 import type { ChatDone } from "@crosswalk/contract/ai";
-import { reroute } from "./plan-edit";
 
 type Part = { id: string; status: string };
 
 /**
  * The list as it is now, with the parts the AI added since `base` appended,
  * and the parts it withdrew removed while they are still only proposed.
+ * `inner` merges what a part holds that the AI can add to, such as a card's
+ * steps, for a part that was there before.
  */
-function mergeParts<T extends Part>(current: T[], base: T[], proposed: T[]): T[] {
+function mergeParts<T extends Part>(
+  current: T[],
+  base: T[],
+  proposed: T[],
+  inner: (now: T, before: T | undefined, after: T) => T = (now) => now,
+): T[] {
   const known = new Set([...base, ...current].map((part) => part.id));
-  const kept = new Set(proposed.map((part) => part.id));
+  const kept = new Map(proposed.map((part) => [part.id, part]));
   const withdrawn = new Set(
     base.filter((part) => part.status === "proposed" && !kept.has(part.id)).map((part) => part.id),
   );
   return [
-    ...current.filter((part) => !(withdrawn.has(part.id) && part.status === "proposed")),
+    ...current
+      .filter((part) => !(withdrawn.has(part.id) && part.status === "proposed"))
+      .map((part) => {
+        const after = kept.get(part.id);
+        return after === undefined
+          ? part
+          : inner(
+              part,
+              base.find((item) => item.id === part.id),
+              after,
+            );
+      }),
     ...proposed.filter((part) => !known.has(part.id)),
   ];
 }
 
-/** What the chat can only propose: the file's name and format, the main dataset, and what one row is. */
-const PROPOSALS = ["proposedFile", "proposedMainDataset", "proposedRowUnit"] as const;
+/** The same list when nothing in it changed, so a merge that adds nothing changes nothing. */
+function same<T>(next: T[], now: T[]): T[] {
+  return next.length === now.length && next.every((item, index) => item === now[index])
+    ? now
+    : next;
+}
 
 /**
  * Applies what the chat proposed to the plan as it is now, which may have
  * changed while the reply was being written.
  *
  * `base` is the plan the chat was sent and `proposed` the plan it answered
- * with. Parts with new ids are added, and a part the AI withdrew is removed
- * if it is still only proposed. The file's name and format, the main
- * dataset, and what one row is never come from the chat: only its proposals
- * of them do, each only while the person has not accepted or rejected the one
- * there was when the chat started. A proposed main dataset or row unit is
- * left out once the person has chosen one. A new match on two columns that a
- * match of the plan as it is now already joins is left out. A new match whose
- * number was taken in the meantime gets the next free one. Every column
- * brought from a dataset is then pointed at the match it now comes through.
- * Answers `current` itself when nothing changes.
+ * with. Parts with new ids are added: cards, steps on a card, links, output
+ * files, columns on a file, and confidential marks. A part the AI withdrew
+ * is removed if it is still only proposed. A step on a card the person has
+ * removed is left out with its card. A new link on two columns a link of the
+ * plan as it is now already joins is left out, and one whose number was
+ * taken in the meantime gets the next free one. A file's proposed name and
+ * format is taken only while the person has not accepted or rejected the one
+ * there was when the chat started. Answers `current` itself when nothing changes.
  */
 export function mergeChatPlan(current: Plan, base: Plan, proposed: Plan): Plan {
-  // A new match on two columns a match now joins, such as one the person drew
-  // while the reply was written, would join the same dataset twice.
-  const matches = mergeParts(current.matches, base.matches, proposed.matches).filter(
-    (match) =>
-      current.matches.includes(match) ||
-      !current.matches.some((now) => now.id !== match.id && sameColumns(now, match)),
+  const cards = same(
+    mergeParts(current.cards, base.cards, proposed.cards, (now, before, after) => {
+      const steps = same(mergeParts(now.steps, before?.steps ?? [], after.steps), now.steps);
+      return steps === now.steps ? now : { ...now, steps };
+    }),
+    current.cards,
   );
-  const columns = renamedApart(
-    current.output.columns,
-    mergeParts(current.output.columns, base.output.columns, proposed.output.columns),
+  // A dataset's card the chat added a step to is new to the plan, but not to the canvas.
+  const links = mergeParts(current.links, base.links, proposed.links).filter(
+    (link) =>
+      current.links.includes(link) ||
+      !current.links.some((now) => now.id !== link.id && sameColumns(now, link)),
   );
-  const rows = mergeParts(current.output.rows, base.output.rows, proposed.output.rows);
-
-  const kept = matches.filter((match) => current.matches.includes(match));
-  const taken = new Set(kept.map((match) => match.number));
-  const numbered = matches.map((match) => {
-    if (kept.includes(match)) {
-      return match;
-    }
-    if (!taken.has(match.number)) {
-      taken.add(match.number);
-      return match;
-    }
-    const number = Math.max(0, ...taken) + 1;
-    taken.add(number);
-    return { ...match, number, color: (number - 1) % MATCH_COLOR_COUNT };
-  });
-
-  const {
-    proposedFile: _file,
-    proposedMainDataset: _main,
-    proposedRowUnit: _rowUnit,
-    ...settled
-  } = current.output;
-  const output: PlanOutput = { ...settled, columns, rows };
-  let proposalsChanged = false;
-  for (const key of PROPOSALS) {
-    const of = (from: Plan) => JSON.stringify(from.output[key] ?? null);
-    const fresh = of(proposed) !== of(base) && of(current) === of(base);
-    const proposal = fresh ? proposed.output[key] : current.output[key];
-    if (proposal !== undefined) {
-      Object.assign(output, { [key]: proposal });
-    }
-    proposalsChanged ||= fresh;
+  const taken = new Set(current.links.map((link) => link.number));
+  const numbered = same(
+    links.map((link) => {
+      if (current.links.includes(link)) {
+        return link;
+      }
+      if (!taken.has(link.number)) {
+        taken.add(link.number);
+        return link;
+      }
+      const number = Math.max(0, ...taken) + 1;
+      taken.add(number);
+      return { ...link, number, color: (number - 1) % MATCH_COLOR_COUNT };
+    }),
+    current.links,
+  );
+  const outputs = same(
+    mergeParts(current.outputs, base.outputs, proposed.outputs, (now, before, after) => {
+      const columns = same(
+        mergeParts(now.columns, before?.columns ?? [], after.columns),
+        now.columns,
+      );
+      const of = (file: OutputFile | undefined) => JSON.stringify(file?.proposedFile ?? null);
+      const fresh = of(after) !== of(before) && of(now) === of(before);
+      if (columns === now.columns && !fresh) {
+        return now;
+      }
+      const file: OutputFile = { ...now, columns };
+      if (fresh) {
+        if (after.proposedFile === undefined) {
+          delete file.proposedFile;
+        } else {
+          file.proposedFile = after.proposedFile;
+        }
+      }
+      return file;
+    }),
+    current.outputs,
+  );
+  const marks = same(mergeParts(current.marks, base.marks, proposed.marks), current.marks);
+  if (
+    cards === current.cards &&
+    numbered === current.links &&
+    outputs === current.outputs &&
+    marks === current.marks
+  ) {
+    return current;
   }
-  // A proposal for a value the person has chosen meanwhile has nothing left to fill.
-  if (output.mainDatasetId !== null && output.proposedMainDataset !== undefined) {
-    delete output.proposedMainDataset;
-    proposalsChanged = true;
-  }
-  if (output.rowUnit.trim() !== "" && output.proposedRowUnit !== undefined) {
-    delete output.proposedRowUnit;
-    proposalsChanged = true;
-  }
-
-  const changed =
-    proposalsChanged ||
-    !sameItems(numbered, current.matches) ||
-    !sameItems(columns, current.output.columns) ||
-    !sameItems(rows, current.output.rows);
-  // Matches added or withdrawn change the route a column is brought across, as on the canvas.
-  return changed ? reroute({ ...current, matches: numbered, output }) : current;
-}
-
-/**
- * The merged columns, with each new one whose name a column before it has,
- * ignoring case, renamed with a number after it, as the canvas names a
- * column it adds. Output column names are unique, so the plan can still run.
- */
-function renamedApart(current: OutputColumn[], merged: OutputColumn[]): OutputColumn[] {
-  const taken = new Set<string>();
-  const key = (name: string) => name.trim().toLowerCase();
-  return merged.map((column) => {
-    if (current.includes(column) || !taken.has(key(column.name))) {
-      taken.add(key(column.name));
-      return column;
-    }
-    const base = column.name.slice(0, 180);
-    let number = 2;
-    while (taken.has(key(`${base} ${number}`))) {
-      number += 1;
-    }
-    const name = `${base} ${number}`;
-    taken.add(key(name));
-    return { ...column, name };
-  });
-}
-
-/** Whether two lists hold the very same items in the same order. */
-function sameItems<T>(next: T[], now: T[]): boolean {
-  return next.length === now.length && next.every((item, index) => item === now[index]);
+  return { ...current, cards, links: numbered, outputs, marks };
 }
 
 /** What a chat reply's stream can carry, as packages/contract/src/ai.ts describes it. */

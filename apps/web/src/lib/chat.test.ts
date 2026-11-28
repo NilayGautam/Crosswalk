@@ -1,292 +1,192 @@
-import { emptyPlan, type Match, type OutputColumn, type Plan } from "@crosswalk/contract";
+import { defaultRule, emptyPlan, type Link, type Plan, type Step } from "@crosswalk/contract";
 import { describe, expect, it } from "vitest";
 import { type ChatEvent, mergeChatPlan, readEvents } from "./chat";
 
-function match(id: string, number: number, status: Match["status"] = "proposed"): Match {
+function link(
+  id: string,
+  number: number,
+  right = `firms-${id}`,
+  status: Link["status"] = "proposed",
+): Link {
   return {
     id,
     status,
     createdBy: status === "proposed" ? "ai" : "user",
     number,
     color: (number - 1) % 8,
-    left: { datasetId: "cases", column: "gvkey" },
-    right: { datasetId: `firms-${id}`, column: "gvkey" },
-    kind: "exact",
-    normalize: null,
-    confirmWith: null,
+    left: { cardId: "cases", columnId: "gvkey" },
+    right: { cardId: right, columnId: "gvkey" },
+    rule: defaultRule("exact"),
     note: "",
-    unmatched: "keep",
-    multiple: "all",
   };
 }
 
-function column(
-  id: string,
-  name: string,
-  status: OutputColumn["status"] = "proposed",
-): OutputColumn {
+function sample(id: string, status: Step["status"] = "proposed"): Step {
   return {
     id,
     status,
     createdBy: status === "proposed" ? "ai" : "user",
-    name,
-    source: { kind: "formula", expression: "1" },
+    tool: "sample",
+    size: { kind: "rows", rows: 10 },
+    seed: 1,
   };
 }
 
-function plan(change: (plan: Plan) => void): Plan {
-  const made = emptyPlan();
-  change(made);
-  return made;
+/** A plan whose cases card holds these steps. */
+function withSteps(plan: Plan, steps: Step[]): Plan {
+  return {
+    ...plan,
+    cards: [
+      {
+        id: "cases",
+        status: "confirmed",
+        createdBy: "user",
+        name: null,
+        origin: { kind: "dataset", datasetId: "cases" },
+        steps,
+      },
+    ],
+  };
+}
+
+function withFile(plan: Plan, change: Partial<Plan["outputs"][number]> = {}): Plan {
+  return {
+    ...plan,
+    outputs: [
+      {
+        id: "f1",
+        status: "confirmed",
+        createdBy: "user",
+        fileName: "out",
+        format: "csv",
+        cardId: "cases",
+        columns: [],
+        order: [],
+        ...change,
+      },
+    ],
+  };
 }
 
 describe("mergeChatPlan", () => {
-  it("adds the parts the AI made and keeps what the person did meanwhile", () => {
-    const base = plan((p) => {
-      p.output.columns.push(column("c1", "case_id", "confirmed"));
-    });
-    const proposed = plan((p) => {
-      p.output.columns.push(column("c1", "case_id", "confirmed"), column("c2", "firm"));
-      p.matches.push(match("m1", 1));
-      p.output.rows.push({
-        id: "r1",
-        status: "proposed",
-        createdBy: "ai",
-        kind: "where",
-        expression: "1 = 1",
-      });
-    });
-    // While the reply was written, the person renamed a column and added one of their own.
-    const current = plan((p) => {
-      p.output.columns.push(
-        column("c1", "the case", "confirmed"),
-        column("u1", "mine", "confirmed"),
-      );
-    });
-
+  it("adds the steps and links the AI made, and keeps the steps the person added meanwhile", () => {
+    const base = withSteps(emptyPlan(), [sample("mine", "confirmed")]);
+    const current = withSteps(base, [sample("mine", "confirmed"), sample("later", "confirmed")]);
+    const proposed = {
+      ...withSteps(base, [sample("mine", "confirmed"), sample("ai")]),
+      links: [link("l1", 1)],
+    };
     const merged = mergeChatPlan(current, base, proposed);
-    expect(merged.output.columns.map((item) => [item.id, item.name, item.status])).toEqual([
-      ["c1", "the case", "confirmed"],
-      ["u1", "mine", "confirmed"],
-      ["c2", "firm", "proposed"],
-    ]);
-    expect(merged.matches.map((item) => item.id)).toEqual(["m1"]);
-    expect(merged.output.rows.map((item) => item.id)).toEqual(["r1"]);
+    expect(merged.cards[0]?.steps.map((step) => step.id)).toEqual(["mine", "later", "ai"]);
+    expect(merged.links.map((item) => item.id)).toEqual(["l1"]);
   });
 
-  it("brings a main dataset and row unit from the chat only as proposals", () => {
-    const base = emptyPlan();
-    const proposed = plan((p) => {
-      // Even a reply that sets them outright cannot write over the person's choice.
-      p.output.mainDatasetId = "firms";
-      p.output.rowUnit = "overwritten";
-      p.output.proposedMainDataset = { status: "proposed", createdBy: "ai", datasetId: "cases" };
-      p.output.proposedRowUnit = { status: "proposed", createdBy: "ai", rowUnit: "one case" };
-    });
-    const merged = mergeChatPlan(structuredClone(base), base, proposed);
-    expect(merged.output).toMatchObject({
-      mainDatasetId: null,
-      rowUnit: "",
-      proposedMainDataset: { datasetId: "cases" },
-      proposedRowUnit: { rowUnit: "one case" },
-    });
+  it("adds a step to a dataset's card that had no entry in the plan", () => {
+    const proposed = withSteps(emptyPlan(), [sample("ai")]);
+    const merged = mergeChatPlan(emptyPlan(), emptyPlan(), proposed);
+    expect(merged.cards.map((card) => card.id)).toEqual(["cases"]);
   });
 
-  it("drops a proposed main dataset or row unit once the person chose one meanwhile", () => {
-    const base = emptyPlan();
-    const proposed = plan((p) => {
-      p.output.proposedMainDataset = { status: "proposed", createdBy: "ai", datasetId: "cases" };
-      p.output.proposedRowUnit = { status: "proposed", createdBy: "ai", rowUnit: "one case" };
-    });
-    const current = plan((p) => {
-      p.output.mainDatasetId = "firms";
-      p.output.rowUnit = "one firm";
-    });
-    const merged = mergeChatPlan(current, base, proposed);
-    expect(merged.output).toMatchObject({ mainDatasetId: "firms", rowUnit: "one firm" });
-    expect(merged.output.proposedMainDataset).toBeUndefined();
-    expect(merged.output.proposedRowUnit).toBeUndefined();
-
-    // And keeps how the person settled a proposal that was there when the chat started.
-    const pending = plan((p) => {
-      p.output.proposedMainDataset = { status: "proposed", createdBy: "ai", datasetId: "cases" };
-    });
-    const rejected = mergeChatPlan(emptyPlan(), pending, structuredClone(pending));
-    expect(rejected.output.proposedMainDataset).toBeUndefined();
+  it("leaves out a step on a card the person removed while the reply was written", () => {
+    const base: Plan = {
+      ...emptyPlan(),
+      cards: [
+        {
+          id: "count",
+          status: "confirmed",
+          createdBy: "user",
+          name: "count",
+          origin: {
+            kind: "count",
+            from: { cardId: "cases", afterStep: null },
+            groupBy: [],
+            summaries: [{ id: "n", kind: "rows", column: null, name: "n" }],
+          },
+          steps: [],
+        },
+      ],
+    };
+    const proposed: Plan = {
+      ...base,
+      cards: base.cards.map((card) => ({ ...card, steps: [sample("ai")] })),
+    };
+    expect(mergeChatPlan(emptyPlan(), base, proposed).cards).toEqual([]);
   });
 
-  it("brings a file name and format from the chat only as a proposal", () => {
-    const base = plan((p) => {
-      p.output.fileName = "mine";
-    });
+  it("brings a file name and format from the chat only as a proposal, while the person has not settled one", () => {
+    const base = withFile(emptyPlan());
     const proposal = {
-      status: "proposed",
-      createdBy: "ai",
-      fileName: "cases_panel",
-      format: "xlsx",
-    } as const;
-    const proposed = plan((p) => {
-      // Even a reply that names the file outright cannot write over the person's choice.
-      p.output.fileName = "overwritten";
-      p.output.format = "dta";
-      p.output.proposedFile = proposal;
+      status: "proposed" as const,
+      createdBy: "ai" as const,
+      fileName: "panel",
+      format: "xlsx" as const,
+    };
+    const proposed = withFile(emptyPlan(), { proposedFile: proposal });
+    const merged = mergeChatPlan(base, base, proposed);
+    expect(merged.outputs[0]?.fileName).toBe("out");
+    expect(merged.outputs[0]?.proposedFile).toEqual(proposal);
+    // The person accepted another proposal meanwhile, so this one is not taken.
+    const settled = withFile(emptyPlan(), { fileName: "theirs" });
+    const before = withFile(emptyPlan(), {
+      proposedFile: { ...proposal, fileName: "earlier" },
     });
-
-    const merged = mergeChatPlan(structuredClone(base), base, proposed);
-    expect(merged.output).toMatchObject({ fileName: "mine", format: "csv" });
-    expect(merged.output.proposedFile).toEqual(proposal);
+    const after = mergeChatPlan(settled, before, proposed);
+    expect(after.outputs[0]?.proposedFile).toBeUndefined();
   });
 
-  it("keeps how the person settled a file proposal while the reply was written", () => {
-    const pending = {
+  it("adds files and columns on a file the AI proposed", () => {
+    const base = withFile(emptyPlan());
+    const proposed = {
+      ...withFile(emptyPlan(), {
+        columns: [{ id: "c1", status: "proposed", createdBy: "ai", columnId: "gvkey", name: null }],
+      }),
+    };
+    proposed.outputs.push({
+      ...(proposed.outputs[0] as Plan["outputs"][number]),
+      id: "f2",
       status: "proposed",
       createdBy: "ai",
-      fileName: "first",
-      format: "csv",
-    } as const;
-    const base = plan((p) => {
-      p.output.proposedFile = pending;
+      columns: [],
     });
-    // The reply leaves the proposal as it was sent, and the person rejected it meanwhile.
-    const merged = mergeChatPlan(emptyPlan(), base, structuredClone(base));
-    expect(merged.output.proposedFile).toBeUndefined();
+    const merged = mergeChatPlan(base, base, proposed);
+    expect(merged.outputs.map((file) => [file.id, file.columns.length])).toEqual([
+      ["f1", 1],
+      ["f2", 0],
+    ]);
   });
 
-  it("gives a new match the next free number when the person took its number meanwhile", () => {
-    const base = emptyPlan();
-    const proposed = plan((p) => {
-      p.matches.push(match("ai", 1));
-    });
-    const current = plan((p) => {
-      p.matches.push(match("mine", 1, "confirmed"));
-    });
-    const merged = mergeChatPlan(current, base, proposed);
-    expect(merged.matches.map((item) => [item.id, item.number, item.color])).toEqual([
+  it("gives a new link the next free number when the person took its number meanwhile", () => {
+    const current = { ...emptyPlan(), links: [link("mine", 1, "a", "confirmed")] };
+    const proposed = { ...emptyPlan(), links: [link("ai", 1, "b")] };
+    const merged = mergeChatPlan(current, emptyPlan(), proposed);
+    expect(merged.links.map((item) => [item.id, item.number, item.color])).toEqual([
       ["mine", 1, 0],
       ["ai", 2, 1],
     ]);
   });
 
-  it("leaves out a new match on two columns the person matched meanwhile, in either direction", () => {
-    const mine = { ...match("mine", 1, "confirmed"), right: { datasetId: "firms", column: "id" } };
-    const theirs = { ...match("ai", 1), left: mine.right, right: mine.left };
-    const other = match("other", 2);
-    const brought: OutputColumn = {
-      id: "c1",
-      status: "proposed",
-      createdBy: "ai",
-      name: "firm",
-      source: { kind: "column", from: { datasetId: "firms", column: "name" }, viaMatch: "ai" },
-    };
-    const base = plan((p) => {
-      p.output.mainDatasetId = "cases";
-    });
-    const proposed = plan((p) => {
-      p.output.mainDatasetId = "cases";
-      p.matches.push(theirs, other);
-      p.output.columns.push(brought);
-    });
-    // While the reply streamed, the person drew the same line on the canvas.
-    const current = plan((p) => {
-      p.output.mainDatasetId = "cases";
-      p.matches.push(mine);
-    });
-    const merged = mergeChatPlan(current, base, proposed);
-    expect(merged.matches.map((item) => item.id)).toEqual(["mine", "other"]);
-    // A column the chat brought across its own match comes across the person's instead.
-    expect(merged.output.columns[0]?.source).toMatchObject({ viaMatch: "mine" });
+  it("leaves out a new link on two columns the person linked meanwhile, in either direction", () => {
+    const mine = link("mine", 1, "firms", "confirmed");
+    const reversed = { ...link("ai", 2, "firms"), left: mine.right, right: mine.left };
+    const current = { ...emptyPlan(), links: [mine] };
+    expect(mergeChatPlan(current, emptyPlan(), { ...emptyPlan(), links: [reversed] })).toBe(
+      current,
+    );
   });
 
   it("removes what the AI withdrew unless the person accepted it", () => {
-    const base = plan((p) => {
-      p.output.columns.push(column("a", "first"), column("b", "second"));
-    });
-    const proposed = emptyPlan();
-    const current = plan((p) => {
-      p.output.columns.push(column("a", "first"), column("b", "second", "confirmed"));
-    });
-    const merged = mergeChatPlan(current, base, proposed);
-    expect(merged.output.columns.map((item) => item.id)).toEqual(["b"]);
-  });
-
-  it("shows a part the AI proposed in place of one it withdrew", () => {
-    const rule = (id: string, expression: string): Plan["output"]["rows"][number] => ({
-      id,
-      status: "proposed",
-      createdBy: "ai",
-      kind: "where",
-      expression,
-    });
-    const base = plan((p) => {
-      p.output.columns.push(column("x", "old"));
-      p.output.rows.push(rule("rx", "1 = 1"));
-    });
-    const proposed = plan((p) => {
-      p.output.columns.push(column("y", "new"));
-      p.output.rows.push(rule("ry", "2 = 2"));
-    });
-    const merged = mergeChatPlan(structuredClone(base), base, proposed);
-    expect(merged.output.columns.map((item) => item.id)).toEqual(["y"]);
-    expect(merged.output.rows.map((item) => item.id)).toEqual(["ry"]);
-  });
-
-  it("points a column at the match that is left when the AI withdraws the one it came through", () => {
-    const brought = (viaMatch: string | null): OutputColumn => ({
-      id: "c1",
-      status: "confirmed",
-      createdBy: "user",
-      name: "firm name",
-      source: { kind: "column", from: { datasetId: "firms-old", column: "name" }, viaMatch },
-    });
-    const replacement = { ...match("new", 2), right: { datasetId: "firms-old", column: "id" } };
-    const base = plan((p) => {
-      p.output.mainDatasetId = "cases";
-      p.matches.push(match("old", 1));
-      p.output.columns.push(brought("old"));
-    });
-    // The AI withdrew its first match and proposed another way to the same dataset.
-    const proposed = plan((p) => {
-      p.output.mainDatasetId = "cases";
-      p.matches.push(replacement);
-      p.output.columns.push(brought("old"));
-    });
-    const merged = mergeChatPlan(structuredClone(base), base, proposed);
-    expect(merged.matches.map((item) => item.id)).toEqual(["new"]);
-    expect(merged.output.columns[0]?.source).toMatchObject({ viaMatch: "new" });
-
-    // With no way left to the dataset, the column comes through no match, and planProblems says so.
-    const alone = plan((p) => {
-      p.output.mainDatasetId = "cases";
-      p.output.columns.push(brought("old"));
-    });
-    const dropped = mergeChatPlan(structuredClone(base), base, alone);
-    expect(dropped.matches).toEqual([]);
-    expect(dropped.output.columns[0]?.source).toMatchObject({ viaMatch: null });
+    const base = { ...emptyPlan(), links: [link("a", 1), link("b", 2)] };
+    const current = {
+      ...emptyPlan(),
+      links: [link("a", 1), { ...link("b", 2), status: "confirmed" as const }],
+    };
+    const merged = mergeChatPlan(current, base, emptyPlan());
+    expect(merged.links.map((item) => item.id)).toEqual(["b"]);
   });
 
   it("answers the plan itself when the chat changed nothing", () => {
-    const current = plan((p) => {
-      p.output.columns.push(column("c1", "case_id", "confirmed"));
-    });
-    expect(mergeChatPlan(current, current, structuredClone(current))).toBe(current);
-  });
-
-  it("gives a proposed column a name of its own when the person added one by that name meanwhile", () => {
-    const base = plan(() => {});
-    const proposed = plan((p) => {
-      p.output.columns.push(column("ai", "name"));
-    });
-    // While the reply was written, the person added a column called Name.
-    const current = plan((p) => {
-      p.output.columns.push(column("mine", "Name", "confirmed"));
-    });
-    const merged = mergeChatPlan(current, base, proposed);
-    expect(merged.output.columns.map((item) => [item.id, item.name])).toEqual([
-      ["mine", "Name"],
-      ["ai", "name 2"],
-    ]);
-    // A column the chat proposed before, already in the plan, keeps its name.
-    expect(mergeChatPlan(merged, base, proposed).output.columns).toEqual(merged.output.columns);
+    const plan = withFile(withSteps(emptyPlan(), [sample("s", "confirmed")]));
+    expect(mergeChatPlan(plan, plan, plan)).toBe(plan);
   });
 });
 

@@ -65,3 +65,47 @@ export function routeLine(
   ].join(" ");
   return { path, label: { x: (out + back) / 2, y: over } };
 }
+
+/**
+ * A derivation line's path. From the source's side it runs a short way into
+ * the gap beside the card, straight down or up that gap, and across into the
+ * new card, with square corners, so it reads as a rule rather than a match.
+ * A new card that sits to the left of its source falls back to a curve.
+ */
+export function derivationPath(from: Point, to: Point, obstacles: Box[]): RoutedLine {
+  if (to.x - from.x < 48) {
+    return routeLine(from, to, 1, -1, obstacles);
+  }
+  const turn = from.x + 24;
+  const crosses = (y: number, left: number, right: number) =>
+    obstacles.some(
+      (box) => box.y < y && box.y + box.height > y && box.x < right && box.x + box.width > left,
+    );
+  const blockedDown = obstacles.some(
+    (box) =>
+      box.x < turn &&
+      box.x + box.width > turn &&
+      box.y < Math.max(from.y, to.y) &&
+      box.y + box.height > Math.min(from.y, to.y),
+  );
+  if (!crosses(to.y, turn, to.x) && !blockedDown) {
+    if (Math.abs(to.y - from.y) < 1) {
+      return {
+        path: `M ${from.x} ${from.y} H ${to.x}`,
+        label: { x: (from.x + to.x) / 2, y: from.y },
+      };
+    }
+    return {
+      path: `M ${from.x} ${from.y} H ${turn} V ${to.y} H ${to.x}`,
+      label: { x: (turn + to.x) / 2, y: to.y },
+    };
+  }
+  // A card in the way: up the gap beside the source, over every card between, and down beside the new card.
+  const between = obstacles.filter((box) => box.x < to.x && box.x + box.width > turn);
+  const over = Math.min(from.y, to.y, ...between.map((box) => box.y)) - 32;
+  const land = to.x - 24;
+  return {
+    path: `M ${from.x} ${from.y} H ${turn} V ${over} H ${land} V ${to.y} H ${to.x}`,
+    label: { x: (turn + land) / 2, y: over },
+  };
+}

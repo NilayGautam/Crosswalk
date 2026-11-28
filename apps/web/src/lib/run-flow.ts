@@ -27,7 +27,7 @@ export function samePlan(a: Plan, b: Plan): boolean {
 }
 
 /**
- * Why the shown estimate no longer says what writing the file would give, or
+ * Why the shown estimate no longer says what writing the files would give, or
  * null while it does. It goes stale when the plan on the canvas is not the
  * one estimated, when a dataset was sent again after the estimate was asked
  * for, since its columns may have changed under the same plan, and when the
@@ -43,11 +43,11 @@ export function staleReason(input: {
 }): string | null {
   const { estimated, estimatedAt, plan, reason, datasets } = input;
   if (estimated === null || !samePlan(estimated, plan)) {
-    return "The plan changed after this estimate. Estimate again before writing the file.";
+    return "The plan changed after this estimate. Estimate again before writing the files.";
   }
   const asked = Date.parse(estimatedAt);
   if (datasets.some((dataset) => Date.parse(dataset.updatedAt) > asked)) {
-    return "A dataset changed after this estimate. Estimate again before writing the file.";
+    return "A dataset changed after this estimate. Estimate again before writing the files.";
   }
   if (reason !== null) {
     return "The plan cannot run as it is now. Fix it, then estimate again.";
@@ -60,7 +60,7 @@ export function isGoing(run: RunRecord | null): boolean {
   return run !== null && (run.state === "estimating" || run.state === "running");
 }
 
-/** The latest run this window knows of, which run the output area shows, and which was closed. */
+/** The latest run this window knows of, which run the output pane shows, and which was closed. */
 export interface RunView {
   latest: RunRecord | null;
   shownId: string | null;
@@ -91,7 +91,7 @@ export function closed(view: RunView): RunView {
 }
 
 export interface RunFlow {
-  /** The estimate or run the output area shows, or null while it shows the plan. */
+  /** The estimate or run the output pane shows, or null while it shows the plan. */
   shown: RunRecord | null;
   /** The plan the shown estimate was made from, whichever window asked for it, or null. */
   estimated: Plan | null;
@@ -103,7 +103,7 @@ export interface RunFlow {
   problem: string | null;
   /** Asks for an estimate of the plan as it is now. */
   estimate: () => void;
-  /** Writes the file from the plan that was estimated. */
+  /** Writes the files from the plan that was estimated. */
   write: () => void;
   /** Goes back to the plan. */
   close: () => void;
@@ -114,7 +114,7 @@ export interface RunFlow {
 }
 
 /**
- * The estimate and run of a canvas's plan, as the output area shows them.
+ * The estimate and run of a canvas's plan, as the output pane shows them.
  * The server tells an open canvas when the canvas's command reports, and
  * `signal` counts those messages; each one reads the latest run again.
  * `offered` is the run the canvas's folder can resume, as the session says.
