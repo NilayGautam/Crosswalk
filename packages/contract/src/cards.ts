@@ -1,4 +1,4 @@
-import { checkFormula, columnsUsed } from "./formula";
+import { checkFormula, columnsUsed, isDatePattern } from "./formula";
 import {
   type BringSettings,
   bringOvers,
@@ -356,6 +356,9 @@ export class PlanReader {
         break;
       }
       case "spread": {
+        if (!isDatePattern(origin.pattern)) {
+          this.say(`${label} reads dates with a pattern that must use YYYY, MM, and DD once each.`);
+        }
         const start = need(source, origin.start, "a start date");
         const end = need(source, origin.end, "an end date");
         const base = carried(source);
@@ -457,7 +460,7 @@ export class PlanReader {
             redirects: before.redirects,
           };
         }
-        if (step.ops.parseDate !== null && !isPattern(step.ops.parseDate)) {
+        if (step.ops.parseDate !== null && !isDatePattern(step.ops.parseDate)) {
           this.say(`${label} reads dates with a pattern that must use YYYY, MM, and DD once each.`);
         }
         const keepOld = step.restored.includes(target.id);
@@ -727,10 +730,6 @@ function insertAfter(
     redirects.set(from, to);
   }
   return { columns, redirects };
-}
-
-function isPattern(pattern: string): boolean {
-  return ["YYYY", "MM", "DD"].every((part) => pattern.split(part).length === 2);
 }
 
 /** What is wrong with a match rule by itself. */

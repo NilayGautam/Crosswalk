@@ -38,6 +38,8 @@ A step sees a card's columns as they stand after the steps before it.
 - A derived card keeps the ids of the columns it carries from its source, except Stack, whose columns are `<card id>:0`, `<card id>:1`, and so on in the order their names first appear, and `<card id>:source`.
 - A column a derived card makes has the card's id with a suffix: Spread over years makes `<card id>:year` and `<card id>:open`, a Bring over that makes a card numbers its brought columns as a step does, and a Count's summaries have their own ids.
 - Names on a card are compared trimmed and ignoring case, and two columns of one card with the same name are a problem, except for one going away beside its new column.
+- A derived card carries only its source's columns that are not going away, and none of the source's redirects, so a step on the derived card names a changed column by its new id.
+- `[card].[column]` names a derived card by its name, or by the name of its tool followed by `card` when it has none.
 
 ## The same Plan gives the same files
 
@@ -121,6 +123,7 @@ Two cells agree through a link by the link's kind:
     - `any_agrees`: a pair of rows is a partner when the names agree or any identifier pair agrees.
     - `name_no_conflict`, the default: a pair of rows is a partner when the names agree and no identifier pair disagrees; among a near row's partners, only those that agree on the most identifier pairs are kept, which breaks ties.
     - `identifiers_only`: names are not compared, and a pair of rows is a partner when every identifier pair agrees.
+  - With no identifiers, every mode is the same: the names agree.
   - The several-partners choice of the Bring over applies to the partners left after these rules.
   - In a later phase, a name that finds no partner by these rules may be given to an AI that chooses only among close candidates, using the identifier columns too; that never changes the rules above for rows they pair.
 - **time_aware**: the keys agree, exactly or, when `normalize` is set, after that cleaning, and a date on the card the columns come from falls within a window around a date on the card that receives them, with both ends of the window and whether they are included given as settings.
@@ -143,6 +146,7 @@ The card the columns come from is the **far** card.
   - `first` brings the first partner's cells.
   - `count` adds one column holding the number of partners, `0` for none, instead of the partners' cells, named `partners in <far card>`.
   - `list` puts every partner's cell in one cell, in the far card's order, separated by line feeds, so every brought column has the same number of slots.
+    A blank partner cell is an empty slot, and a near row with no partner is blank.
   - `all` keeps one row per partner: one row per near row and partner, in near order and then far order, and a near row with no partner keeps one row with blanks.
     The user chooses, each time, where those rows go, in the setting `allRows`:
     - `new_card` makes a derived card beside the near card, and the near card is unchanged.
@@ -160,8 +164,8 @@ These keep the card's rows, or only remove some of them.
   Stripping punctuation keeps letters, digits, and spaces.
   Stripping legal suffixes removes, at the end of the text and ignoring case, one or more of Inc, Incorporated, Corp, Corporation, Co, Company, Ltd, Limited, LLC, LLP, LP, PLC, and SA, each with or without a full stop and after a space or a comma.
   Standardizing names cleans as the name match does with every cleaning chosen: upper case, punctuation stripped, legal suffixes stripped, and extra spaces collapsed.
-  Taking the year of a value that is not a date gives the year of its text read as `YYYY-MM-DD`, or blank.
-  A blank cell stays blank.
+  Taking the year of a value that is not a date gives the year of its text read as `YYYY-MM-DD`, with or without a time after it, or blank.
+  A blank cell stays blank, padding never fills a blank, and a cleaning that leaves nothing gives a blank.
   A Clean whose only operation is rename changes the column's name in place, without the old column beside it.
 - **Formula** adds one column, named by the user, whose value on each row is its formula, written as `text()` writes it.
 - **Classify** is switched off until AI steps arrive in v3, so a Plan holding a Classify step cannot be run before then.
@@ -185,6 +189,7 @@ These change what one row is, so each makes a new card.
 
 - **Split** turns each row into one row per value of the chosen column, whose values are separated by line feeds unless another separator is given.
   Each value is trimmed, and a value that is empty after trimming is blank.
+  A blank per-value cell is blank on every new row of its row, rather than a misalignment.
   Other columns chosen as per-value columns are split with it, slot by slot.
   A row whose per-value columns have different numbers of slots stops the run with an error naming the card and the row number, since they cannot be aligned.
   Columns not chosen are repeated on every new row.
@@ -195,6 +200,7 @@ These change what one row is, so each makes a new card.
   A summary with no number to work from is blank, and every value is written as `text()` writes it.
 - **Spread over years** turns each row into one row per calendar year from the year of its start date to the year of its end date, both included, and adds a `year` column.
   Both dates are read with the step's pattern, as a Clean parses a date.
+  A start or end that does not read with the pattern gives no rows, as a blank start does, and so does an open row whose `openEndYear` is before its start.
   A blank end date runs to a year given as a setting, and a `still open` column says `true` on those rows and `false` on the rest.
   A row whose end is before its start, or whose start date is blank, gives no rows and is counted in the run record.
 - **Stack** puts the rows of two or more cards one after another, in the order the cards are listed.

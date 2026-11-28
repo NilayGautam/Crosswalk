@@ -357,6 +357,24 @@ describe("planProblems", () => {
     ]);
   });
 
+  it("names a date pattern that cannot work, in a Clean and in a Spread over years", () => {
+    const made = plan([
+      datasetCard("cases", [clean("s1", "filed", { parseDate: "YYYY-MM" })]),
+      derived("years", {
+        kind: "spread",
+        from: { cardId: "cases", afterStep: null },
+        start: "filed",
+        end: "closed",
+        pattern: "DD/MM/YY",
+        openEndYear: 2025,
+      }),
+    ]);
+    expect(planProblems(made, datasets)).toEqual([
+      "Step 1 on cases.csv (Clean) reads dates with a pattern that must use YYYY, MM, and DD once each.",
+      "The Spread over years card years reads dates with a pattern that must use YYYY, MM, and DD once each.",
+    ]);
+  });
+
   it("says Classify is not switched on yet", () => {
     const made = plan([
       datasetCard("cases", [
