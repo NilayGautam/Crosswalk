@@ -135,6 +135,50 @@ describe("restoring keeps what was made on the new column", () => {
     const restored = toggleRestore(made.plan, datasets, made.cardId, made.cardId, "gvkey");
     expect(names(restored, made.cardId)).toEqual(["case_id", "gvkey", "gvkey (brought over)"]);
   });
+  it("keeps the parts on a Stack card made from the cleaned gvkey on it after the old gvkey is restored", () => {
+    const cleaned = addStep(emptyPlan(), "cases", {
+      tool: "clean",
+      column: "gvkey",
+      ops: TRIM,
+      restored: [],
+    });
+    const stack = addDerivedCard(
+      cleaned.plan,
+      {
+        kind: "stack",
+        from: [
+          { cardId: "cases", afterStep: cleaned.id },
+          { cardId: "firms", afterStep: null },
+        ],
+      },
+      "cases and firms",
+    );
+    const gvkeyOn = (plan: Plan) =>
+      liveColumns(new PlanReader(plan, datasets).final(stack.id)).find(
+        (column) => column.name === "gvkey",
+      )?.id ?? "";
+    const deduped = addStep(stack.plan, stack.id, {
+      tool: "dedupe",
+      columns: [gvkeyOn(stack.plan)],
+    });
+    const file = addOutputFile(deduped.plan);
+    const plan = addOutputColumns(file.plan, datasets, file.id, stack.id, [
+      gvkeyOn(deduped.plan),
+    ]).plan;
+    const restored = toggleRestore(plan, datasets, "cases", cleaned.id, "gvkey");
+    const state = new PlanReader(restored, datasets).at(stack.id, 0);
+    const nameOf = (columnId: string | undefined) =>
+      state.columns.find((column) => column.id === columnId)?.name;
+    const dedupe = restored.cards.find((card) => card.id === stack.id)?.steps[0];
+    expect(nameOf(dedupe?.tool === "dedupe" ? dedupe.columns[0] : undefined)).toBe(
+      "gvkey (cleaned)",
+    );
+    expect(nameOf(restored.outputs[0]?.columns[0]?.columnId)).toBe("gvkey (cleaned)");
+    expect(planProblems(restored, datasets)).toEqual([]);
+    const back = toggleRestore(restored, datasets, "cases", cleaned.id, "gvkey");
+    expect(back.cards).toEqual(plan.cards);
+    expect(back.outputs).toEqual(plan.outputs);
+  });
 });
 
 describe("removing what other parts are on", () => {

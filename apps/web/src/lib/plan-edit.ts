@@ -138,7 +138,8 @@ export function undoStep(plan: Plan, cardId: string): Plan {
 /**
  * Brings back, or lets go again, a column that a step, or the Bring over that
  * made the card, replaced. Its new column may be named apart from it then, so
- * each formula after it that names the new column is rewritten to keep using it.
+ * each formula after it that names the new column is rewritten to keep using it,
+ * and each part on a Stack card made from it moves to the Stack column of the new name.
  */
 export function toggleRestore(
   plan: Plan,
@@ -198,10 +199,12 @@ function keepFormulasOn(
     );
   const was = madeNames(before);
   const renames = new Map<string, string>();
+  const exact = new Map<string, string>();
   for (const [id, name] of madeNames(next)) {
     const old = was.get(id);
     if (old !== undefined && nameKey(old) !== nameKey(name)) {
       renames.set(nameKey(old), name);
+      exact.set(old, name);
     }
   }
   if (renames.size === 0) {
@@ -230,6 +233,14 @@ function keepFormulasOn(
       }
     }
   }
+  const stackIds = new Map<string, string>();
+  for (const other of next.cards) {
+    if (other.id !== cardId && reach.has(other.id) && other.origin.kind === "stack") {
+      for (const [old, name] of exact) {
+        stackIds.set(`${other.id}:name:${old}`, `${other.id}:name:${name}`);
+      }
+    }
+  }
   const reader = new PlanReader(next, datasets);
   const rewrite = (expression: string, name: string) =>
     rewriteReferences(expression, (named, column) => {
@@ -239,34 +250,57 @@ function keepFormulasOn(
       }
       return named === null ? bracketed(renamed) : `${bracketed(named)}.${bracketed(renamed)}`;
     });
-  return {
-    ...next,
-    cards: next.cards.map((item) => {
-      const from = reach.get(item.id);
-      if (from === undefined) {
-        return item;
-      }
-      const name = reader.name(item.id);
-      return {
-        ...item,
-        steps: item.steps.map((step, index) => {
-          if (index < from) {
+  return remapIds(
+    {
+      ...next,
+      cards: next.cards.map((item) => {
+        const from = reach.get(item.id);
+        if (from === undefined) {
+          return item;
+        }
+        const name = reader.name(item.id);
+        return {
+          ...item,
+          steps: item.steps.map((step, index) => {
+            if (index < from) {
+              return step;
+            }
+            if (step.tool === "formula") {
+              return { ...step, expression: rewrite(step.expression, name) };
+            }
+            if (step.tool === "keep" && step.rule.kind === "where") {
+              return {
+                ...step,
+                rule: { ...step.rule, expression: rewrite(step.rule.expression, name) },
+              };
+            }
             return step;
-          }
-          if (step.tool === "formula") {
-            return { ...step, expression: rewrite(step.expression, name) };
-          }
-          if (step.tool === "keep" && step.rule.kind === "where") {
-            return {
-              ...step,
-              rule: { ...step.rule, expression: rewrite(step.rule.expression, name) },
-            };
-          }
-          return step;
-        }),
-      };
-    }),
+          }),
+        };
+      }),
+    },
+    stackIds,
+  );
+}
+
+/** `value` with every string that is a key of `ids` swapped for its value. */
+function remapIds<T>(value: T, ids: ReadonlyMap<string, string>): T {
+  if (ids.size === 0) {
+    return value;
+  }
+  const walk = (item: unknown): unknown => {
+    if (typeof item === "string") {
+      return ids.get(item) ?? item;
+    }
+    if (Array.isArray(item)) {
+      return item.map(walk);
+    }
+    if (item !== null && typeof item === "object") {
+      return Object.fromEntries(Object.entries(item).map(([field, inner]) => [field, walk(inner)]));
+    }
+    return item;
   };
+  return walk(value) as T;
 }
 
 /** The id of a card's last step, where a card made from it now starts. */
