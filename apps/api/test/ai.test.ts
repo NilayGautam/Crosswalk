@@ -176,152 +176,196 @@ describe("KeyStore", () => {
   });
 });
 
+const EXACT = {
+  kind: "exact",
+  normalize: null,
+  confirmWith: null,
+  nameMatch: null,
+  window: null,
+} as const;
+
+/** A plan with one confirmed file of cases.csv, made by the user. */
+function withFile(plan: Plan): void {
+  plan.outputs.push({
+    id: "file1",
+    status: "confirmed",
+    createdBy: "user",
+    fileName: "my_panel",
+    format: "dta",
+    cardId: "cases",
+    columns: [
+      { id: "col1", status: "confirmed", createdBy: "user", columnId: "case_id", name: null },
+    ],
+    order: [],
+  });
+}
+
 describe("PlanEditor", () => {
-  it("adds proposed parts made by the AI, numbered after existing matches", () => {
-    const edit = editor();
-    edit.setMainDataset("cases");
-    edit.addMatch({
-      left: { datasetId: "cases", column: "gvkey" },
-      right: { datasetId: "firms", column: "gvkey" },
-      kind: "normalized_id",
-      normalize: { trim: true, stripPunctuation: false, case: "keep", padZerosTo: 6 },
-      confirmWith: null,
+  it("adds every part as proposed by the AI, numbered after existing links", () => {
+    const edit = editor(withFile);
+    edit.addLink({
+      left: { cardId: "cases", columnId: "gvkey" },
+      right: { cardId: "firms", columnId: "gvkey" },
+      rule: {
+        ...EXACT,
+        kind: "normalized_id",
+        normalize: { trim: true, stripPunctuation: false, case: "keep", padZerosTo: 6 },
+      },
       note: "",
-      unmatched: "keep",
+    });
+    const [link] = edit.plan.links;
+    expect(link).toMatchObject({ number: 1, status: "proposed", createdBy: "ai" });
+    edit.addStep("cases", {
+      tool: "bring_over",
+      far: "firms",
+      columns: ["name"],
+      pairing: { kind: "link", linkId: link?.id ?? "" },
       multiple: "first",
+      allRows: null,
     });
-    edit.addOutputColumn({
-      name: "firm",
-      from: { datasetId: "firms", column: "name" },
-      formula: null,
-    });
-    const [match] = edit.plan.matches;
-    expect(match).toMatchObject({ number: 1, status: "proposed", createdBy: "ai" });
-    expect(edit.plan.output.columns[0]).toMatchObject({
+    const step = edit.plan.cards.find((card) => card.id === "cases")?.steps[0];
+    expect(step).toMatchObject({
+      tool: "bring_over",
       status: "proposed",
-      source: { kind: "column", viaMatch: match?.id },
+      createdBy: "ai",
+      number: 1,
+      pairing: { kind: "link" },
     });
+    // The brought column goes on the file, under the step's id.
+    edit.addOutputColumn({
+      outputId: "file1",
+      cardId: "cases",
+      columnId: `${step?.id}:0`,
+      name: "firm",
+    });
+    expect(edit.plan.outputs[0]?.columns[1]).toMatchObject({ status: "proposed", name: "firm" });
     expect(edit.changed).toBe(true);
   });
 
-  it("refuses confirming columns that are not on the two datasets the match joins", () => {
+  it("asks where every partner's rows go, and makes a new card when told to", () => {
     const edit = editor();
-    const attempt = (confirmWith: Plan["matches"][number]["confirmWith"]) =>
-      edit.addMatch({
-        left: { datasetId: "cases", column: "gvkey" },
-        right: { datasetId: "firms", column: "gvkey" },
-        kind: "normalized_id",
-        normalize: { trim: true, stripPunctuation: false, case: "keep", padZerosTo: 6 },
-        confirmWith,
-        note: "",
-        unmatched: "keep",
-        multiple: "all",
-      });
-    const refused =
-      "The confirming columns must be on the two datasets the match joins: confirmWith.left on the left key's dataset and confirmWith.right on the right key's.";
-    expect(() =>
-      attempt({
-        left: { datasetId: "firms", column: "name" },
-        right: { datasetId: "cases", column: "case_id" },
-      }),
-    ).toThrow(refused);
-    expect(() =>
-      attempt({
-        left: { datasetId: "cases", column: "case_id" },
-        right: { datasetId: "cases", column: "gvkey" },
-      }),
-    ).toThrow(refused);
-    expect(edit.changed).toBe(false);
-    attempt({
-      left: { datasetId: "cases", column: "case_id" },
-      right: { datasetId: "firms", column: "name" },
+    const bring = {
+      tool: "bring_over" as const,
+      far: "firms",
+      columns: ["name"],
+      pairing: { kind: "columns" as const, left: "gvkey", right: "gvkey", rule: EXACT },
+      multiple: "all" as const,
+      allRows: null,
+    };
+    expect(() => edit.addStep("cases", bring)).toThrow(/in_place.*new_card/);
+    edit.addStep("cases", { ...bring, allRows: "new_card" });
+    const made = edit.plan.cards.find((card) => card.origin.kind === "bring_over");
+    expect(made).toMatchObject({
+      status: "proposed",
+      createdBy: "ai",
+      origin: { from: { cardId: "cases", afterStep: null }, multiple: "all", number: 1 },
     });
-    expect(edit.plan.matches).toHaveLength(1);
+    // The near card itself is unchanged.
+    expect(edit.plan.cards.find((card) => card.id === "cases")).toBeUndefined();
+    edit.addStep("cases", { ...bring, allRows: "in_place" });
+    expect(edit.plan.cards.find((card) => card.id === "cases")?.steps).toHaveLength(1);
   });
 
-  it("refuses names that are not on the canvas exactly", () => {
+  it("makes derived cards that start after their source's last step", () => {
     const edit = editor();
+    edit.addStep("cases", { tool: "dedupe", columns: ["case_id"] });
+    const dedupe = edit.plan.cards[0]?.steps[0]?.id;
+    edit.addDerivedCard("cases by firm", {
+      tool: "count",
+      from: "cases",
+      groupBy: ["gvkey"],
+      summaries: [{ kind: "rows", column: null, name: "cases" }],
+    });
+    edit.addDerivedCard("both", { tool: "stack", from: ["cases", "firms"] });
+    const [, count, stack] = edit.plan.cards;
+    expect(count).toMatchObject({
+      name: "cases by firm",
+      status: "proposed",
+      origin: { kind: "count", from: { cardId: "cases", afterStep: dedupe } },
+    });
+    expect(stack?.origin).toMatchObject({
+      kind: "stack",
+      from: [
+        { cardId: "cases", afterStep: dedupe },
+        { cardId: "firms", afterStep: null },
+      ],
+    });
+    expect(() => edit.addDerivedCard("one", { tool: "stack", from: ["cases"] })).toThrow(
+      /two or more/,
+    );
+  });
+
+  it("names a new card's columns with their ids, so later calls in the turn can use them", () => {
+    const edit = editor();
+    const said = edit.addDerivedCard("cases by firm", {
+      tool: "count",
+      from: "cases",
+      groupBy: ["gvkey"],
+      summaries: [{ kind: "rows", column: null, name: "cases" }],
+    });
+    const count = edit.plan.cards.find((card) => card.name === "cases by firm");
+    const summary = count?.origin.kind === "count" ? count.origin.summaries[0]?.id : undefined;
+    expect(said).toContain('Its columns: "gvkey" (column id gvkey)');
+    expect(said).toContain(`"cases" (column id ${summary})`);
+  });
+
+  it("refuses cards and columns that are not on the canvas, and changes nothing", () => {
+    const edit = editor();
+    expect(() => edit.addStep("nowhere", { tool: "dedupe", columns: ["case_id"] })).toThrow(
+      /no card with the id nowhere/,
+    );
+    expect(() => edit.addStep("cases", { tool: "dedupe", columns: ["Case_ID"] })).toThrow(
+      /has no column with the id "Case_ID"/,
+    );
     expect(() =>
-      edit.addOutputColumn({
-        name: "x",
-        from: { datasetId: "firms", column: "Name" },
-        formula: null,
+      edit.addDerivedCard("x", {
+        tool: "split",
+        from: "firms",
+        column: "gone",
+        alongWith: [],
+        separator: null,
       }),
     ).toThrow(EditRefused);
-    expect(() => edit.setMainDataset("nowhere")).toThrow(EditRefused);
     expect(edit.changed).toBe(false);
+    expect(edit.plan).toEqual(emptyPlan());
   });
 
-  it("never changes what the user confirmed", () => {
-    const edit = editor((plan) => {
-      plan.output.mainDatasetId = "firms";
-      plan.output.rowUnit = "one firm";
-      plan.output.columns.push({
-        id: "c1",
-        status: "confirmed",
-        createdBy: "user",
-        name: "name",
-        source: { kind: "column", from: { datasetId: "firms", column: "name" }, viaMatch: null },
-      });
-    });
-    expect(() => edit.setMainDataset("cases")).toThrow(/Ask them/);
-    expect(() => edit.setRowUnit("one case")).toThrow(EditRefused);
-    expect(() => edit.withdraw("c1")).toThrow(/Only the user/);
-    expect(() => edit.addOutputColumn({ name: "NAME", from: null, formula: "1" })).toThrow(
-      /already has/,
-    );
-  });
-
-  it("only proposes a main dataset and a row unit, and only while none is chosen", () => {
+  it("refuses an edit that would leave the plan with a new problem", () => {
     const edit = editor();
-    expect(edit.setMainDataset("cases")).toBe(
-      "Proposed starting the output from every row of cases.csv. Nothing starts from it until the researcher accepts.",
-    );
-    expect(edit.setRowUnit("  one case  ")).toBe(
-      'Proposed "one case" as what one row of the output is. It is not set until the researcher accepts.',
-    );
-    expect(edit.plan.output).toMatchObject({
-      mainDatasetId: null,
-      rowUnit: "",
-      proposedMainDataset: { status: "proposed", createdBy: "ai", datasetId: "cases" },
-      proposedRowUnit: { status: "proposed", createdBy: "ai", rowUnit: "one case" },
-    });
-    // A later proposal replaces the earlier one.
-    edit.setMainDataset("firms");
-    expect(edit.plan.output.proposedMainDataset).toMatchObject({ datasetId: "firms" });
-    expect(() => edit.setRowUnit("   ")).toThrow(EditRefused);
+    expect(() =>
+      edit.addStep("cases", { tool: "formula", name: "gvkey", expression: "1" }),
+    ).toThrow(/That would leave the plan with problems: .*already has/);
+    expect(edit.plan.cards).toEqual([]);
+  });
 
-    // A column the chat brings across a proposed match is routed from the proposed main dataset.
-    edit.setMainDataset("cases");
-    edit.addMatch({
-      left: { datasetId: "cases", column: "gvkey" },
-      right: { datasetId: "firms", column: "gvkey" },
-      kind: "exact",
-      normalize: null,
-      confirmWith: null,
-      note: "",
-      unmatched: "keep",
-      multiple: "all",
-    });
-    edit.addOutputColumn({
-      name: "firm",
-      from: { datasetId: "firms", column: "name" },
-      formula: null,
-    });
-    expect(edit.plan.output.columns[0]?.source).toMatchObject({
-      viaMatch: edit.plan.matches[0]?.id,
-    });
+  it("refuses Classify, which comes with AI steps in v3", () => {
+    expect(() =>
+      editor().addStep("cases", {
+        tool: "classify",
+        name: "kind",
+        categories: ["a"],
+        columns: ["case_id"],
+      }),
+    ).toThrow(/Classify comes with AI steps in v3/);
+  });
+
+  it("never changes or removes what the user confirmed", () => {
+    const edit = editor(withFile);
+    expect(() => edit.withdraw("col1")).toThrow(/Only the researcher/);
+    expect(() =>
+      edit.addOutputColumn({ outputId: "file1", cardId: "firms", columnId: "name", name: null }),
+    ).toThrow(/Bring the column over onto cases.csv first/);
+    expect(() =>
+      edit.addOutputColumn({ outputId: "file1", cardId: "cases", columnId: "case_id", name: null }),
+    ).toThrow(/already has that column/);
   });
 
   it("only proposes a file name and format, and never writes over the ones chosen", () => {
-    const edit = editor((plan) => {
-      plan.output.fileName = "my_panel";
-      plan.output.format = "dta";
-    });
-    expect(edit.setFile("cases_panel", "xlsx")).toBe(
-      "Proposed writing the output as cases_panel.xlsx. It stays my_panel.dta until the researcher accepts.",
+    const edit = editor(withFile);
+    expect(edit.setOutputFile({ outputId: "file1", fileName: "cases_panel", format: "xlsx" })).toBe(
+      "Proposed writing it as cases_panel.xlsx. It stays my_panel.dta until the researcher accepts.",
     );
-    expect(edit.plan.output).toMatchObject({
+    expect(edit.plan.outputs[0]).toMatchObject({
       fileName: "my_panel",
       format: "dta",
       proposedFile: {
@@ -331,65 +375,111 @@ describe("PlanEditor", () => {
         format: "xlsx",
       },
     });
-    edit.setFile("firms", "csv");
-    expect(edit.plan.output.proposedFile).toMatchObject({ fileName: "firms", format: "csv" });
-    expect(() => edit.setFile("my_panel", "dta")).toThrow(/already written as my_panel.dta/);
-    expect(() => edit.setFile("a/b", "csv")).toThrow(EditRefused);
+    expect(() =>
+      edit.setOutputFile({ outputId: "file1", fileName: "my_panel", format: "dta" }),
+    ).toThrow(/already written as my_panel.dta/);
+    expect(() => edit.setOutputFile({ outputId: "file1", fileName: "a/b", format: "csv" })).toThrow(
+      EditRefused,
+    );
   });
 
-  it("refuses an exact match that cleans keys, and a duplicate match", () => {
+  it("makes new files, with names of their own, filled from one card", () => {
+    const edit = editor(withFile);
+    expect(() => edit.addOutputFile({ fileName: "MY_PANEL", format: "csv", cardId: null })).toThrow(
+      /already a file called MY_PANEL/,
+    );
+    edit.addOutputFile({ fileName: "firms_out", format: "csv", cardId: null });
+    const file = edit.plan.outputs[1];
+    expect(file).toMatchObject({ status: "proposed", cardId: null, columns: [] });
+    // The first column sets the file's card.
+    edit.addOutputColumn({
+      outputId: file?.id ?? "",
+      cardId: "firms",
+      columnId: "name",
+      name: null,
+    });
+    expect(edit.plan.outputs[1]?.cardId).toBe("firms");
+  });
+
+  it("marks a column or a card confidential, and can never take a mark away", () => {
     const edit = editor();
-    const match = {
-      left: { datasetId: "cases", column: "gvkey" },
-      right: { datasetId: "firms", column: "gvkey" },
-      kind: "exact" as const,
-      normalize: null,
-      confirmWith: null,
+    edit.markConfidential("firms", "name");
+    edit.markConfidential("cases", null);
+    expect(edit.plan.marks.map((mark) => [mark.cardId, mark.columnId, mark.status])).toEqual([
+      ["firms", "name", "proposed"],
+      ["cases", null, "proposed"],
+    ]);
+    expect(() => edit.markConfidential("firms", "name")).toThrow(/already marked/);
+    const confirmed = editor((plan) => {
+      plan.marks.push({
+        id: "m1",
+        status: "confirmed",
+        createdBy: "user",
+        cardId: "cases",
+        columnId: null,
+      });
+    });
+    expect(() => confirmed.withdraw("m1")).toThrow(/Only the researcher/);
+  });
+
+  it("refuses an exact link that cleans keys, and a duplicate link", () => {
+    const edit = editor();
+    const link = {
+      left: { cardId: "cases", columnId: "gvkey" },
+      right: { cardId: "firms", columnId: "gvkey" },
+      rule: EXACT,
       note: "",
-      unmatched: "keep" as const,
-      multiple: "all" as const,
     };
     expect(() =>
-      edit.addMatch({
-        ...match,
-        normalize: { trim: true, stripPunctuation: true, case: "keep", padZerosTo: null },
+      edit.addLink({
+        ...link,
+        rule: {
+          ...EXACT,
+          normalize: { trim: true, stripPunctuation: true, case: "keep", padZerosTo: null },
+        },
       }),
-    ).toThrow(/normalized_id/);
-    edit.addMatch(match);
-    expect(() => edit.addMatch({ ...match, left: match.right, right: match.left })).toThrow(
-      /already links/,
+    ).toThrow(/is exact/);
+    edit.addLink(link);
+    expect(() => edit.addLink({ ...link, left: link.right, right: link.left })).toThrow(
+      /already joins/,
     );
   });
 
-  it("passes formula problems back in plain words", () => {
-    const edit = new PlanEditor(emptyPlan(), DATASETS, () => ["Unknown function launch."]);
-    expect(() => edit.addOutputColumn({ name: "x", from: null, formula: "launch(1)" })).toThrow(
-      "The formula has problems: Unknown function launch.",
-    );
-  });
-
-  it("checks a row rule's formula as a row rule, and a new column's as an output column", () => {
-    const uses: string[] = [];
-    const edit = new PlanEditor(emptyPlan(), DATASETS, (_expression, _plan, use) => {
-      uses.push(use);
-      return [];
+  it("checks formulas against the card's columns and their profiles", () => {
+    const seen: string[][] = [];
+    const edit = new PlanEditor(emptyPlan(), DATASETS, (_expression, card) => {
+      seen.push([card.name, ...card.columns.map((column) => `${column.name}:${column.shape}`)]);
+      return card.name === "firms.xlsx" ? ["Unknown function launch."] : [];
     });
-    edit.addRowRule({ formula: "1 = 1", column: null, listedIn: null, negate: false });
-    edit.addOutputColumn({ name: "one", from: null, formula: "1" });
-    expect(uses).toEqual(["row rule", "output column"]);
+    edit.addStep("cases", { tool: "keep", rule: { kind: "where", expression: "1 = 1" } });
+    expect(() =>
+      edit.addStep("firms", { tool: "formula", name: "x", expression: "launch(1)" }),
+    ).toThrow("The formula has problems: Unknown function launch.");
+    expect(seen[0]).toEqual([
+      "cases.csv",
+      "case_id:text",
+      "gvkey:6 digits, some with leading zeros",
+    ]);
   });
 
   it("withdraws its own proposals", () => {
     const edit = editor();
-    edit.addRowRule({ formula: '[gvkey] <> ""', column: null, listedIn: null, negate: false });
-    const id = edit.plan.output.rows[0]?.id ?? "";
+    edit.addStep("cases", { tool: "sample", size: { kind: "rows", rows: 10 }, seed: 7 });
+    const id = edit.plan.cards[0]?.steps[0]?.id ?? "";
     expect(edit.withdraw(id)).toBe("Withdrawn.");
-    expect(edit.plan.output.rows).toEqual([]);
+    expect(edit.plan.cards[0]?.steps).toEqual([]);
   });
 
-  it("describes datasets by shape, never by value", () => {
-    const description = JSON.parse(editor().describe()) as { datasets: { columns: object[] }[] };
-    expect(description.datasets[0]?.columns[1]).toEqual({
+  it("describes cards by their columns' ids and shapes, never by value", () => {
+    const description = JSON.parse(editor().describe()) as {
+      cards: { id: string; name: string; columns: object[] }[];
+    };
+    expect(description.cards.map((item) => [item.id, item.name])).toEqual([
+      ["cases", "cases.csv"],
+      ["firms", "firms.xlsx"],
+    ]);
+    expect(description.cards[0]?.columns[1]).toEqual({
+      id: "gvkey",
       name: "gvkey",
       type: "text",
       looks_like: "6 digits, some with leading zeros",
@@ -408,13 +498,13 @@ describe("runChat", () => {
           {
             type: "tool_use",
             id: "toolu_1",
-            name: "set_main_dataset",
-            input: { datasetId: "cases" },
+            name: "add_output_file",
+            input: { fileName: "cases_out", format: "csv", cardId: "cases" },
           },
         ],
         "tool_use",
       ),
-      sse([{ type: "text", text: "I started the output from cases.csv." }], "end_turn"),
+      sse([{ type: "text", text: "I proposed a file of cases.csv." }], "end_turn"),
     ];
     const client = new Anthropic({
       apiKey: "sk-ant-test",
@@ -448,12 +538,13 @@ describe("runChat", () => {
       onPlan: (plan) => plans.push(structuredClone(plan)),
     });
 
-    expect(result.reply).toBe("I started the output from cases.csv.");
+    expect(result.reply).toBe("I proposed a file of cases.csv.");
     expect(streamed).toBe(result.reply);
     expect(result.changed).toBe(true);
-    expect(result.plan.output.mainDatasetId).toBeNull();
-    expect(result.plan.output.proposedMainDataset).toMatchObject({ datasetId: "cases" });
-    expect(original.output.proposedMainDataset).toBeUndefined();
+    expect(result.plan.outputs).toMatchObject([
+      { fileName: "cases_out", cardId: "cases", status: "proposed", createdBy: "ai" },
+    ]);
+    expect(original.outputs).toEqual([]);
     expect(plans).toHaveLength(1);
 
     const first = requests[0] as { model: string; messages: { role: string; content: unknown }[] };
@@ -464,7 +555,20 @@ describe("runChat", () => {
     };
     const toolResult = second.messages.at(-1)?.content[0];
     expect(toolResult).toMatchObject({ type: "tool_result" });
-    expect(JSON.stringify(toolResult)).toContain("every row of cases.csv");
+    expect(JSON.stringify(toolResult)).toContain("Proposed the file cases_out.csv");
+    const tools = (first as unknown as { tools: { name: string }[] }).tools.map(
+      (tool) => tool.name,
+    );
+    expect(tools).toEqual([
+      "add_link",
+      "add_step",
+      "add_derived_card",
+      "mark_confidential",
+      "add_output_file",
+      "add_output_column",
+      "set_output_file",
+      "withdraw",
+    ]);
   });
 
   /** A stream that sends these events, then breaks off with malformed data, as a dropped stream can. */
@@ -561,8 +665,8 @@ describe("runChat", () => {
             {
               type: "tool_use",
               id: "toolu_1",
-              name: "set_main_dataset",
-              input: { datasetId: "cases" },
+              name: "add_output_file",
+              input: { fileName: "x", format: "csv", cardId: null },
             },
           ],
           "refusal",

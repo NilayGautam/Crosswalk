@@ -373,7 +373,7 @@ describe("the chat", () => {
   }
 
   /** The canvas JSON the model was shown with the newest message. */
-  function canvasOf(call: Call | undefined): { datasets: { id: string; name: string }[] } {
+  function canvasOf(call: Call | undefined): { cards: { id: string; name: string }[] } {
     const messages = call?.body?.messages as { content: { type: string; text?: string }[] }[];
     const text = messages.at(-1)?.content[0]?.text ?? "";
     return JSON.parse(text.replace(/^<canvas>\n/, "").replace(/\n<\/canvas>$/, ""));
@@ -383,14 +383,14 @@ describe("the chat", () => {
     let datasetId = "";
     const fake = scripted([
       (call) => {
-        datasetId = canvasOf(call).datasets.find((item) => item.name === "cases.csv")?.id ?? "";
+        datasetId = canvasOf(call).cards.find((item) => item.name === "cases.csv")?.id ?? "";
         return sse(
           [
             {
               type: "tool_use",
               id: "toolu_1",
-              name: "add_output_column",
-              input: { name: "case_id", from: { datasetId, column: "case_id" }, formula: null },
+              name: "add_output_file",
+              input: { fileName: "case_ids", format: "csv", cardId: datasetId },
             },
           ],
           "tool_use",
@@ -412,19 +412,19 @@ describe("the chat", () => {
     const seen = await events(await chat(browser, projectId, {}));
     expect(datasetId).toBe(cases);
     expect(seen.map((item) => item.event)).toEqual(["plan", "text", "done"]);
-    const proposed = (seen[0]?.data as { plan: Plan } | undefined)?.plan.output.columns;
+    const proposed = (seen[0]?.data as { plan: Plan } | undefined)?.plan.outputs;
     expect(proposed).toEqual([
       expect.objectContaining({
-        name: "case_id",
+        fileName: "case_ids",
         status: "proposed",
         createdBy: "ai",
-        source: { kind: "column", from: { datasetId: cases, column: "case_id" }, viaMatch: null },
+        cardId: cases,
       }),
     ]);
     expect(seen[1]?.data).toEqual({ delta: "I added the case ids." });
     const done = seen[2]?.data as ChatDone;
     expect(done).toMatchObject({ changed: true, refused: false, reply: "I added the case ids." });
-    expect(done.plan.output.columns).toEqual(proposed);
+    expect(done.plan.outputs).toEqual(proposed);
 
     // The user's own key went to Anthropic, and the saved chat came before the new message.
     const messageCalls = fake.calls.filter((call) => call.url.includes("/v1/messages"));
@@ -458,86 +458,80 @@ describe("the chat", () => {
       .toEqual(turn.entries);
   });
 
-  it("checks the AI's formulas by the canvas's rules before adding them", async () => {
+  /** A tool call that adds a step to the card with this name, as the model was shown it. */
+  function stepOn(call: Call, cardName: string, id: string, step: Record<string, unknown>) {
+    const cardId = canvasOf(call).cards.find((item) => item.name === cardName)?.id ?? "";
+    return { type: "tool_use", id, name: "add_step", input: { cardId, step } };
+  }
+
+  /** The names of the Formula steps on a card of the plan. */
+  function formulaNames(plan: Plan, cardId: string): string[] {
+    const steps = plan.cards.find((item) => item.id === cardId)?.steps ?? [];
+    return steps.flatMap((step) => (step.tool === "formula" ? [step.name] : []));
+  }
+
+  it("checks the AI's formulas by the canvas's rules, against the card's own columns", async () => {
     const fake = scripted([
-      () =>
+      (call) =>
         sse(
           [
-            {
-              type: "tool_use",
-              id: "toolu_1",
-              name: "add_row_rule",
-              input: { formula: '[gvkey] <> ""', column: null, listedIn: null, negate: false },
-            },
-            {
-              type: "tool_use",
-              id: "toolu_2",
-              name: "add_output_column",
-              input: { name: "firm", from: null, formula: "upper([firms.csv].[firm_name])" },
-            },
-            {
-              type: "tool_use",
-              id: "toolu_3",
-              name: "add_output_column",
-              input: { name: "firm_length", from: null, formula: "len([firm])" },
-            },
+            stepOn(call, "cases.csv", "toolu_1", {
+              tool: "formula",
+              name: "firm",
+              expression: "upper([firms.csv].[firm_name])",
+            }),
+            stepOn(call, "cases.csv", "toolu_2", {
+              tool: "formula",
+              name: "id",
+              expression: "upper([case_id])",
+            }),
+            stepOn(call, "cases.csv", "toolu_3", {
+              tool: "formula",
+              name: "id_length",
+              expression: "len([id])",
+            }),
           ],
           "tool_use",
         ),
       () => sse([{ type: "text", text: "Done." }], "end_turn"),
     ]);
     server = await startTestServer({ anthropicFetch: fake.fetch });
-    const { browser, projectId } = await project();
+    const { browser, projectId, cases } = await project();
     const seen = await events(await chat(browser, projectId, {}));
     const done = seen.at(-1)?.data as ChatDone;
-    expect(done.plan.output.rows).toEqual([]);
-    expect(done.plan.output.columns.map((column) => column.name)).toEqual(["firm", "firm_length"]);
+    expect(formulaNames(done.plan, cases)).toEqual(["id", "id_length"]);
     const results = JSON.stringify(
       (fake.calls.at(-1)?.body?.messages as { content: unknown }[] | undefined)?.at(-1)?.content,
     );
     expect(results).toContain(
-      "Not done: The formula has problems: A row rule can only use dataset columns, because rows are kept before output columns are made. For the column of cases.csv, write [cases.csv].[gvkey].",
+      "Not done: The formula has problems: [firms.csv].[firm_name] names another card. Bring its column over onto this card first, then write [firm_name].",
     );
   });
 
   it("refuses year, month, or day on text dates in another order, and says how to read them", async () => {
     const fake = scripted([
-      () =>
+      (call) =>
         sse(
           [
-            {
-              type: "tool_use",
-              id: "toolu_1",
-              name: "add_row_rule",
-              input: {
-                formula: "year([dockets.csv].[filed_on]) >= 2015",
-                column: null,
-                listedIn: null,
-                negate: false,
-              },
-            },
-            {
-              type: "tool_use",
-              id: "toolu_2",
-              name: "add_output_column",
-              input: { name: "month", from: null, formula: "month([dockets.csv].[heard_on])" },
-            },
-            {
-              type: "tool_use",
-              id: "toolu_3",
-              name: "add_output_column",
-              input: {
-                name: "filed_year",
-                from: null,
-                formula: 'year(date([dockets.csv].[filed_on], "MM-DD-YYYY"))',
-              },
-            },
-            {
-              type: "tool_use",
-              id: "toolu_4",
-              name: "add_output_column",
-              input: { name: "closed_day", from: null, formula: "day([dockets.csv].[closed_on])" },
-            },
+            stepOn(call, "dockets.csv", "toolu_1", {
+              tool: "keep",
+              rule: { kind: "where", expression: "year([filed_on]) >= 2015" },
+            }),
+            stepOn(call, "dockets.csv", "toolu_2", {
+              tool: "formula",
+              name: "month",
+              expression: "month([heard_on])",
+            }),
+            stepOn(call, "dockets.csv", "toolu_3", {
+              tool: "formula",
+              name: "filed_year",
+              expression: 'year(date([filed_on], "MM-DD-YYYY"))',
+            }),
+            stepOn(call, "dockets.csv", "toolu_4", {
+              tool: "formula",
+              name: "closed_day",
+              expression: "day([closed_on])",
+            }),
           ],
           "tool_use",
         ),
@@ -555,23 +549,22 @@ describe("the chat", () => {
       type: "date",
       shape: shapes[at] ?? "",
     }));
-    const { browser, projectId } = await project({ more: [dated] });
+    const { browser, projectId, command } = await project({ more: [dated] });
+    const dockets = command.canvas?.datasets.find((item) => item.name === "dockets.csv")?.id ?? "";
 
     const seen = await events(await chat(browser, projectId, {}));
     const done = seen.at(-1)?.data as ChatDone;
-    expect(done.plan.output.rows).toEqual([]);
-    expect(done.plan.output.columns.map((column) => column.name)).toEqual([
-      "filed_year",
-      "closed_day",
-    ]);
+    const steps = done.plan.cards.find((item) => item.id === dockets)?.steps ?? [];
+    expect(steps.map((step) => step.tool)).toEqual(["formula", "formula"]);
+    expect(formulaNames(done.plan, dockets)).toEqual(["filed_year", "closed_day"]);
     const results = JSON.stringify(
       (fake.calls.at(-1)?.body?.messages as { content: unknown }[] | undefined)?.at(-1)?.content,
     );
     expect(results).toContain(
-      'Not done: The formula has problems: year([dockets.csv].[filed_on]) is blank on every row: [dockets.csv].[filed_on] holds dates like MM-DD-YYYY, and year reads text as YYYY-MM-DD. Read it with its pattern first: year(date([dockets.csv].[filed_on], \\"MM-DD-YYYY\\")).',
+      'Not done: The formula has problems: year([filed_on]) is blank on every row: [filed_on] holds dates like MM-DD-YYYY, and year reads text as YYYY-MM-DD. Read it with its pattern first: year(date([filed_on], \\"MM-DD-YYYY\\")).',
     );
     expect(results).toContain(
-      "so ask the researcher which of MM/DD/YYYY and DD/MM/YYYY it is, then write month(date([dockets.csv].[heard_on], pattern)).",
+      "so ask the researcher which of MM/DD/YYYY and DD/MM/YYYY it is, then write month(date([heard_on], pattern)).",
     );
   });
 

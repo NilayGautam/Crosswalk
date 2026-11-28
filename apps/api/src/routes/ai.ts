@@ -1,5 +1,6 @@
 import Anthropic from "@anthropic-ai/sdk";
 import {
+  bracketed,
   checkFormula,
   type Formula,
   FormulaError,
@@ -25,7 +26,7 @@ import { streamSSE } from "hono/streaming";
 import { type AnthropicCredentials, needsWorkspace } from "../ai/anthropic";
 import { runChat } from "../ai/chat";
 import type { KeyStore } from "../ai/keys";
-import type { ChatDataset, FormulaChecker } from "../ai/plan-editor";
+import type { ChatDataset, FormulaCard, FormulaChecker } from "../ai/plan-editor";
 import type { Database } from "../db/client";
 import { type AppEnv, firstIssue, logError, readJson } from "../http";
 import type { LiveSession, SessionHub } from "../live";
@@ -127,11 +128,11 @@ const DATE_SHAPE = /^dates like (.+)$/;
 const DATE_PART_FUNCTIONS = new Set(["year", "month", "day"]);
 
 /**
- * year, month, and day read text as YYYY-MM-DD, so one given a source column
- * of text dates in another order would be blank on every row. The profile's
+ * year, month, and day read text as YYYY-MM-DD, so one given a column of
+ * text dates in another order would be blank on every row. The profile's
  * shape says the order, so the chat is told to read the column with it.
  */
-function textDateProblems(expression: string, datasets: ChatDataset[]): string[] {
+function textDateProblems(expression: string, card: FormulaCard): string[] {
   let formula: Formula;
   try {
     formula = parseFormula(expression);
@@ -144,23 +145,25 @@ function textDateProblems(expression: string, datasets: ChatDataset[]): string[]
   const problems: string[] = [];
   for (const part of formulaParts(formula)) {
     const [argument] = part.kind === "call" ? part.args : [];
-    if (
-      part.kind !== "call" ||
-      !DATE_PART_FUNCTIONS.has(part.name) ||
-      argument?.kind !== "source"
-    ) {
+    if (part.kind !== "call" || !DATE_PART_FUNCTIONS.has(part.name)) {
       continue;
     }
-    const named = datasets.filter((item) => item.name === argument.dataset);
-    const shape =
-      named.length === 1
-        ? named[0]?.columns.find((column) => column.name === argument.column)?.shape
-        : undefined;
-    const pattern = shape === undefined ? undefined : DATE_SHAPE.exec(shape)?.[1];
+    const name =
+      argument?.kind === "column"
+        ? argument.name
+        : argument?.kind === "source" && argument.dataset === card.name
+          ? argument.column
+          : null;
+    if (name === null) {
+      continue;
+    }
+    const wanted = name.trim().toLowerCase();
+    const shape = card.columns.find((column) => column.name.trim().toLowerCase() === wanted)?.shape;
+    const pattern = shape == null ? undefined : DATE_SHAPE.exec(shape)?.[1];
     if (pattern === undefined || pattern === "YYYY-MM-DD") {
       continue;
     }
-    const source = `[${argument.dataset}].[${argument.column}]`;
+    const source = bracketed(name);
     const said = `${part.name}(${source}) is blank on every row: ${source} holds ${shape}, and ${part.name} reads text as YYYY-MM-DD.`;
     const orders = pattern.split(" or ");
     problems.push(
@@ -174,24 +177,15 @@ function textDateProblems(expression: string, datasets: ChatDataset[]): string[]
 
 /**
  * The checker the chat's edits go through: the same formula rules the canvas
- * uses, against the project's datasets by the names the canvas shows, and
- * text dates read in the order their profile shows.
+ * uses, against the card's columns, and text dates read in the order their
+ * profile shows.
  */
-function formulaChecker(datasets: ChatDataset[]): FormulaChecker {
-  const named = datasets.map((item) => ({
-    name: item.name,
-    columns: item.columns.map((column) => column.name),
-  }));
-  return (expression, plan, use) => {
-    const problems = checkFormula(expression, {
-      use,
-      outputColumns:
-        use === "output column" ? plan.output.columns.map((column) => column.name) : [],
-      datasets: named,
-    });
-    return problems.length > 0 ? problems : textDateProblems(expression, datasets);
-  };
-}
+const formulaChecker: FormulaChecker = (expression, card) => {
+  const problems = checkFormula(expression, {
+    card: { name: card.name, columns: card.columns.map((column) => column.name) },
+  });
+  return problems.length > 0 ? problems : textDateProblems(expression, card);
+};
 
 /**
  * AI keys and the planning chat. Mounted inside the signed-in API. Both are
@@ -370,7 +364,7 @@ export function aiRoutes(deps: AiRouteDeps) {
           datasets,
           history,
           message: body.message,
-          checkFormula: formulaChecker(datasets),
+          checkFormula: formulaChecker,
           onText: (delta) => {
             text += delta;
             send("text", { delta });
