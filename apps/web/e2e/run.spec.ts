@@ -262,10 +262,16 @@ test.describe("running the plan", () => {
     await expect(outputArea(page)).not.toContainText("Northwind");
     await expectNoAccessibilityViolations(page);
 
-    // Fixed on the canvas, the same button tries again.
-    await savePlan(page, folder.projectId, panelPlan(folder.cases, folder.firms, "first"));
+    // Fixed on the canvas, the same button tries again. The new name in the output area's
+    // header shows the canvas holds the fixed plan before it is tried.
+    const fixed = panelPlan(folder.cases, folder.firms, "first");
+    fixed.output.fileName = "panel_first";
+    await savePlan(page, folder.projectId, fixed);
+    await expect(outputArea(page).getByText("panel_first.csv")).toBeVisible();
     await button(page, "Try again").click();
-    await expect(outputArea(page).getByRole("heading", { name: "The estimate" })).toBeVisible();
+    await expect(
+      outputArea(page).getByRole("heading", { name: "The estimate", exact: true }),
+    ).toBeVisible();
     await expect(button(page, "Write the file")).toBeEnabled();
   });
 
