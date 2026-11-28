@@ -155,9 +155,11 @@ def test_32_bit_numbers_read_as_the_number_the_file_holds(tmp_path: Path) -> Non
     pd.DataFrame({"p": stored, "wide": stored.astype(np.float64)}).to_stata(
         tmp_path / "single.dta", write_index=False
     )
-    pl.DataFrame({"p": pl.Series(stored, dtype=pl.Float32)}).write_parquet(
-        tmp_path / "single.parquet"
-    )
+    # The largest 32-bit number fits Parquet's Float32, though not Stata's float.
+    largest = np.array([np.finfo(np.float32).max], dtype=np.float32)
+    pl.DataFrame(
+        {"p": pl.Series(np.concatenate([stored, largest]), dtype=pl.Float32)}
+    ).write_parquet(tmp_path / "single.parquet")
     written = [("0.1",), ("2.5",), ("1234.56",), ("3e-7",), ("16777216",)]
     dta = read_dataset(tmp_path, ds("single.dta", "dta"))
     assert rows(dta.select("p")) == written
@@ -168,7 +170,23 @@ def test_32_bit_numbers_read_as_the_number_the_file_holds(tmp_path: Path) -> Non
         ("3.000000106112566e-7",),
         ("16777216",),
     ]
-    assert rows(read_dataset(tmp_path, ds("single.parquet", "parquet"))) == written
+    parquet = read_dataset(tmp_path, ds("single.parquet", "parquet"))
+    assert rows(parquet) == [*written, ("3.4028235e+38",)]
+
+
+def test_a_stata_date_stored_as_a_32_bit_number_reads_as_a_date(tmp_path: Path) -> None:
+    import numpy as np
+    import pandas as pd
+
+    # Stata counts days from 1960-01-01: 21609 is 2019-03-01 and 21915 is 2020-01-01.
+    days = np.array([21609, 21915], dtype=np.float32)
+    pd.DataFrame({"filed": days}).to_stata(tmp_path / "plain.dta", write_index=False)
+    # Stata's default storage type is float, so a %td date is often a float variable.
+    written = (tmp_path / "plain.dta").read_bytes()
+    assert written.count(b"%9.0g") == 1
+    (tmp_path / "dates.dta").write_bytes(written.replace(b"%9.0g", b"%td\x00\x00"))
+    frame = read_dataset(tmp_path, ds("dates.dta", "dta"))
+    assert rows(frame) == [("2019-03-01",), ("2020-01-01",)]
 
 
 def cell_value(cell: dict) -> object:

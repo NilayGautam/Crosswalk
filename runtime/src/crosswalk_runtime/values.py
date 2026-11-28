@@ -64,7 +64,11 @@ def float32_text(number: float) -> str:
     stored = struct.pack("<f", number)
     for digits in range(1, 10):
         text = f"{number:.{digits}g}"
-        if struct.pack("<f", float(text)) == stored:
+        try:
+            same = struct.pack("<f", float(text)) == stored
+        except OverflowError:
+            continue
+        if same:
             return decimal_text(Decimal(text))
     return number_text(number)
 

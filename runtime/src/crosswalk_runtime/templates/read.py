@@ -71,8 +71,13 @@ def _read(file: Path, dataset: Dataset) -> pl.DataFrame:
     import pyreadstat
 
     frame, meta = pyreadstat.read_dta(str(file))
-    singles = [name for name, kind in meta.readstat_variable_types.items() if kind == "float"]
-    return pl.from_pandas(frame).with_columns(pl.col(singles).cast(pl.Float32))
+    table = pl.from_pandas(frame)
+    singles = [
+        name
+        for name, kind in meta.readstat_variable_types.items()
+        if kind == "float" and table.schema[name].is_float()
+    ]
+    return table.with_columns(pl.col(singles).cast(pl.Float32))
 
 
 def _read_sheet(file: Path, dataset: Dataset) -> pl.DataFrame:
