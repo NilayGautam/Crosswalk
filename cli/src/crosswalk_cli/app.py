@@ -3,8 +3,10 @@
 It is the only thing a person types. It links the computer when it needs to,
 scans the folder, lets the person choose which files to send, opens the
 browser where the person approves what is sent, and then waits for the
-server's commands until it is stopped. Choosing the files is the only thing
-it asks in the terminal, and only when a person is there to press keys.
+server's commands until it is stopped. Choosing the files, and saying whether
+a table's first row is column names when only the person can tell, are the
+only things it asks in the terminal, and only when a person is there to press
+keys.
 """
 
 from __future__ import annotations
@@ -12,6 +14,7 @@ from __future__ import annotations
 import json
 import time
 import webbrowser
+from contextlib import closing
 from pathlib import Path
 from typing import Annotated, Any
 
@@ -35,7 +38,7 @@ from crosswalk_cli.api import (
     SessionGone,
     parse_command,
 )
-from crosswalk_cli.datasets import LIMITS, DatasetCard, NotRead, find_files, scan
+from crosswalk_cli.datasets import LIMITS, DatasetCard, NotRead, Unsure, find_files, scan
 from crosswalk_cli.runs import PlainWatch, PlanWorker, Watch
 
 app = typer.Typer(
@@ -109,7 +112,10 @@ def crosswalk(
     folder = Path.cwd()
     try:
         fitted, unticked = _scan_folder(
-            folder, follow_links, choose=not all_files and picker.interactive()
+            folder,
+            follow_links,
+            choose=not all_files and picker.interactive(),
+            ask=picker.interactive(),
         )
     except (KeyboardInterrupt, EOFError):
         errors.print("Stopped. Nothing was sent.")
@@ -381,16 +387,20 @@ def _folder_name(folder: Path) -> str:
     return limits.shorten(folder.name or "Folder", MAX_FOLDER_NAME_LENGTH)
 
 
-def _scan_folder(folder: Path, follow_links: bool, *, choose: bool) -> tuple[limits.Fitted, int]:
+def _scan_folder(
+    folder: Path, follow_links: bool, *, choose: bool, ask: bool = False
+) -> tuple[limits.Fitted, int]:
     """Read the folder, let the person choose what to send when `choose`, and fit it to a request.
 
-    A card the server would refuse whatever else is sent cannot be chosen;
-    it is listed as not read. Files the person unticks are left out entirely,
-    and only their number is given back, beside what is sent.
+    A table whose first row may be data is asked about when `ask`, and held
+    back otherwise. A card the server would refuse whatever else is sent
+    cannot be chosen; it is listed as not read. Files the person unticks are
+    left out entirely, and only their number is given back, beside what is sent.
     """
     found = find_files(folder, follow_links=follow_links)
     cards: list[DatasetCard] = []
     not_read: list[NotRead] = list(found.not_read)
+    unsure: list[Unsure] = []
     if found.files:
         progress = Progress(
             TextColumn("Reading"),
@@ -407,8 +417,14 @@ def _scan_folder(folder: Path, follow_links: bool, *, choose: bool) -> tuple[lim
                 for item in outcome:
                     if isinstance(item, NotRead):
                         not_read.append(item)
+                    elif isinstance(item, Unsure):
+                        unsure.append(item)
                     else:
                         cards.append(item)
+    # Asked once the files are read, so the question is not drawn over the progress bar.
+    for item in unsure:
+        settled = item.settle(_ask_header(item) if ask else None)
+        (not_read if isinstance(settled, NotRead) else cards).append(settled)
     sendable: list[DatasetCard] = []
     for card in cards:
         reason = limits.problem(card.to_json())
@@ -422,6 +438,12 @@ def _scan_folder(folder: Path, follow_links: bool, *, choose: bool) -> tuple[lim
             picker.file_choices(sendable, not_read), picker.terminal_keys(), console
         )
     return limits.fit(chosen, not_read), len(sendable) - len(chosen)
+
+
+def _ask_header(item: Unsure) -> bool:
+    # Closed after the answer, so the terminal is put back before anything else is drawn.
+    with closing(picker.terminal_keys()) as keys:
+        return picker.ask_header(item.label, item.suspects, keys, console)
 
 
 def _print_summary(fitted: limits.Fitted, unticked: int) -> None:

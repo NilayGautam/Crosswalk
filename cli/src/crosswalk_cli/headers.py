@@ -9,11 +9,17 @@ A name is taken for a value when:
 - it is a whole number or a date, and the values beneath it have its very
   shape, while a year over counts, as in a wide panel, is a name;
 - it is an email address over email addresses;
-- it holds a digit, and the values beneath it have its shape once each run
-  of letters, digits, or one sign is counted as one, as codes such as A-001
-  do, while names made only of words, such as "first name", are never
-  compared by shape; or
+- it holds a digit, and the values beneath it have its very shape, as codes
+  such as A-001 over A-002 do, while names made only of words, such as
+  "first name", are never compared by shape; or
 - it appears again, exactly, among the values beneath it.
+
+A name that holds a digit and has only the outline of the values beneath it,
+the same runs of letters, digits, or one sign each counted once, may be a
+name or a value: icd10 over E11 and J45 is a name, and A-1 over B-22 may be
+a code. When every other name of the table looks like a name, the row is
+taken for a header. Otherwise only the person can tell, so the table is
+asked about rather than read or held back here.
 
 A name over a column with no values is taken for a value when it is an email
 address, a whole number, or a date. A table with no rows beneath its first row
@@ -62,6 +68,23 @@ class HeaderLooksLikeData(Exception):
         self.suspects = suspects
 
 
+class HeaderMayBeData(Exception):
+    """The first row of a table may be data: only the person can say whether it is names.
+
+    Some names have the outline of the values beneath them, though not their
+    exact shape, and no other name shows the row is a header. The names are
+    kept in `suspects`, to be shown on this machine only.
+    """
+
+    def __init__(self, suspects: list[str]) -> None:
+        super().__init__("Its first row may be data rather than column names.")
+        self.suspects = suspects
+
+
+# How a name compares with the values beneath it.
+_VALUE = "value"
+_OUTLINE = "outline"
+
 # A table with nothing beneath its first row gives no values to tell names by.
 NO_ROWS = (
     "It has no rows beneath its first row, so Crosswalk cannot tell whether that row is "
@@ -71,32 +94,46 @@ NO_ROWS = (
 
 
 def check_header(frame: pl.DataFrame) -> None:
-    """Raise HeaderLooksLikeData when the column names look like cell values."""
+    """Raise HeaderLooksLikeData when the column names look like cell values.
+
+    Raise HeaderMayBeData when some names only have the outline of their
+    values and no other name shows the first row is a header.
+    """
     if frame.height == 0:
         raise HeaderLooksLikeData([], NO_ROWS)
-    suspects = [name for name in frame.columns if _looks_like_value(name, frame.get_column(name))]
-    if suspects:
-        raise HeaderLooksLikeData(suspects)
+    kinds = {name: _compare(name, frame.get_column(name)) for name in frame.columns}
+    values = [name for name, kind in kinds.items() if kind == _VALUE]
+    if values:
+        raise HeaderLooksLikeData(values)
+    outlines = [name for name, kind in kinds.items() if kind == _OUTLINE]
+    # One such name among names that all look like names is a name, as icd10 is.
+    if outlines and (len(outlines) > 1 or len(kinds) == 1):
+        raise HeaderMayBeData(outlines)
 
 
-def _looks_like_value(name: str, values: pl.Series) -> bool:
+def _compare(name: str, values: pl.Series) -> str | None:
+    """Whether the name looks like a value, may be one by its outline, or is a name (None)."""
     name = name.strip()
     if _DECIMAL.match(name):
-        return True
+        return _VALUE
     texts = _texts(values)
     if not texts:
         # With no values to compare it with, a name with the shape of a value is taken for one.
-        return bool(_EMAIL.match(name) or _DIGITS.match(name) or _DATE.match(name))
+        shaped = _EMAIL.match(name) or _DIGITS.match(name) or _DATE.match(name)
+        return _VALUE if shaped else None
     if _DIGITS.match(name) or _DATE.match(name):
         # A number or a date can be a real name, such as a year in a wide panel.
-        return _share_shaped(name, texts, mask)
+        return _VALUE if _share_shaped(name, texts, mask) else None
     if name in texts:
-        return True
+        return _VALUE
     if _EMAIL.match(name):
-        return _share_shaped(name, texts, _email_or_not)
+        return _VALUE if _share_shaped(name, texts, _email_or_not) else None
     if any(character.isdigit() for character in name):
-        return _share_shaped(name, texts, _outline)
-    return False
+        if _share_shaped(name, texts, mask):
+            return _VALUE
+        if _share_shaped(name, texts, _outline):
+            return _OUTLINE
+    return None
 
 
 def _share_shaped(name: str, texts: list[str], shape: Callable[[str], str]) -> bool:

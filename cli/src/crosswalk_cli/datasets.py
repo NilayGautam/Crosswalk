@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 import os
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
 import polars as pl
 
-from crosswalk_cli.headers import HeaderLooksLikeData, check_header
+from crosswalk_cli.headers import HeaderLooksLikeData, HeaderMayBeData, check_header
 from crosswalk_cli.profile import ColumnProfile, profile_frame
 from crosswalk_cli.store import STATE_FOLDER
 
@@ -104,6 +104,41 @@ class NotRead:
 
     def to_json(self) -> dict[str, object]:
         return {"path": self.path, "reason": self.reason, "detail": self.detail}
+
+
+# Why a table the person was not asked about is held back. It is sent, so it never quotes the row.
+UNASKED = (
+    "Its first row may be data rather than column names, and column names are sent. "
+    "Run crosswalk in a terminal, where it asks whether that row is column names, to include it."
+)
+
+
+@dataclass(frozen=True)
+class Unsure:
+    """A table whose first row may be data, read only once the person says it is column names.
+
+    `card` is what is sent when they do. `suspects`, the names that might be
+    values, are shown on this machine only.
+    """
+
+    card: DatasetCard
+    suspects: list[str]
+
+    @property
+    def label(self) -> str:
+        return self.card.label
+
+    def settle(self, header: bool | None) -> DatasetCard | NotRead:
+        """The card when the first row is column names, else what is listed as not read.
+
+        None means nobody could be asked, as when the terminal is not interactive.
+        """
+        if header:
+            return self.card
+        shown = _shown(self.suspects)
+        if header is None:
+            return NotRead(self.label, HEADER, UNASKED, f"These names may be values: {shown}.")
+        return _held(self.label, HeaderLooksLikeData(self.suspects))
 
 
 @dataclass(frozen=True)
@@ -219,7 +254,10 @@ def _format_detail(suffix: str) -> str:
     return f"Crosswalk does not read {suffix} files."
 
 
-def scan(root: Path, files: list[Path]) -> Iterator[tuple[Path, list[DatasetCard | NotRead]]]:
+type Outcome = DatasetCard | NotRead | Unsure
+
+
+def scan(root: Path, files: list[Path]) -> Iterator[tuple[Path, list[Outcome]]]:
     """Read each file in turn. A file that cannot be read is reported, not fatal."""
     for file in files:
         relative = file.relative_to(root).as_posix()
@@ -239,32 +277,51 @@ def _reason(error: Exception) -> str:
     return text if len(text) <= 160 else f"{text[:157]}..."
 
 
+def _shown(suspects: list[str]) -> str:
+    return ", ".join(suspects[:3]) + (", ..." if len(suspects) > 3 else "")
+
+
 def _held(path: str, held: HeaderLooksLikeData) -> NotRead:
     if not held.suspects:
         return NotRead(path, HEADER, str(held))
-    shown = ", ".join(held.suspects[:3]) + (", ..." if len(held.suspects) > 3 else "")
-    return NotRead(path, HEADER, str(held), f"These names look like values: {shown}.")
+    return NotRead(
+        path, HEADER, str(held), f"These names look like values: {_shown(held.suspects)}."
+    )
 
 
-def read_cards(file: Path, relative: str) -> list[DatasetCard | NotRead]:
+def _checked(path: str, frame: pl.DataFrame, card: Callable[[], DatasetCard]) -> Outcome:
+    """The table's card, held back when its first row looks like data, or unsure when it may be."""
+    try:
+        check_header(frame)
+    except HeaderLooksLikeData as held:
+        return _held(path, held)
+    except HeaderMayBeData as unsure:
+        return Unsure(card(), unsure.suspects)
+    return card()
+
+
+def read_cards(file: Path, relative: str) -> list[Outcome]:
     """One card per table: one for a flat file, one per sheet for a workbook.
 
-    A table whose first row looks like data is held back in its card's place.
+    A table whose first row looks like data is held back in its card's place,
+    and one whose first row may be data is left for the person to settle.
     """
     kind = FORMATS[file.suffix.lower()]
+    name = Path(relative).name
     if kind in ("xlsx", "xls"):
         return _read_workbook(file, relative, kind)
     if kind in ("csv", "tsv"):
         frame, rows = _read_delimited(file, "\t" if kind == "tsv" else ",")
-        try:
-            check_header(frame)
-        except HeaderLooksLikeData as held:
-            return [_held(relative, held)]
-    elif kind == "parquet":
+        return [
+            _checked(
+                relative, frame, lambda: _card(relative, relative, name, None, kind, frame, rows)
+            )
+        ]
+    if kind == "parquet":
         frame, rows = _read_parquet(file)
     else:
         frame, rows = _read_stata(file)
-    return [_card(relative, relative, Path(relative).name, None, kind, frame, rows)]
+    return [_card(relative, relative, name, None, kind, frame, rows)]
 
 
 def _card(
@@ -324,7 +381,7 @@ def _read_stata(file: Path) -> tuple[pl.DataFrame, int]:
     return pl.from_pandas(frame), int(rows)
 
 
-def _read_workbook(file: Path, relative: str, kind: str) -> list[DatasetCard | NotRead]:
+def _read_workbook(file: Path, relative: str, kind: str) -> list[Outcome]:
     import fastexcel
 
     reader = fastexcel.read_excel(file)
@@ -337,15 +394,11 @@ def _read_workbook(file: Path, relative: str, kind: str) -> list[DatasetCard | N
     file_name = Path(relative).name
     # A workbook with one table is known by its file name alone.
     single = len(tables) == 1
-    outcomes: list[DatasetCard | NotRead] = []
+    outcomes: list[Outcome] = []
     for sheet_name, frame, rows in tables:
-        try:
-            check_header(frame)
-        except HeaderLooksLikeData as held:
-            outcomes.append(_held(relative if single else f"{relative} / {sheet_name}", held))
-            continue
-        outcomes.append(
-            _card(
+
+        def card(sheet_name: str = sheet_name, frame: pl.DataFrame = frame, rows: int = rows):
+            return _card(
                 key=f"{relative}#{sheet_name}",
                 path=relative,
                 name=file_name if single else f"{file_name} / {sheet_name}",
@@ -354,5 +407,7 @@ def _read_workbook(file: Path, relative: str, kind: str) -> list[DatasetCard | N
                 frame=frame,
                 rows=rows,
             )
-        )
+
+        path = relative if single else f"{relative} / {sheet_name}"
+        outcomes.append(_checked(path, frame, card))
     return outcomes

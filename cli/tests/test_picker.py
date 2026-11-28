@@ -137,6 +137,23 @@ def test_the_terminal_keys_are_read_from_what_it_sends():
     assert picker.decode_keys(b"\x1b[Cxq\x1b[1;5Aj") == ["down"]
 
 
+def test_the_header_question_waits_for_yes_or_no(capsys):
+    from rich.console import Console
+
+    console = Console(width=200, highlight=False)
+    keys = picker.decode_keys(b" \rxN")
+    assert keys == ["space", "enter", "no"]
+    assert picker.ask_header("book.xlsx / Codes", ["A1"], iter(keys), console) is False
+    assert picker.ask_header("codes.csv", ["A1"], iter(picker.decode_keys(b"y")), console)
+    printed = capsys.readouterr().out
+    assert "Is the first row of book.xlsx / Codes column names?" in printed
+    assert "These names in it may be values instead: A1." in printed
+    import pytest
+
+    with pytest.raises(EOFError):
+        picker.ask_header("codes.csv", ["A1"], iter(["enter"]), console)
+
+
 def test_the_scan_lists_hidden_and_lock_files_so_the_list_can_show_them(tmp_path: Path):
     (tmp_path / "firms.csv").write_text("a,b\n1,2\n", encoding="utf-8")
     (tmp_path / ".secret.csv").write_text("a,b\n1,2\n", encoding="utf-8")

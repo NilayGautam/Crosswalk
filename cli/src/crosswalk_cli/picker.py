@@ -1,4 +1,5 @@
-"""The one choice made in the terminal: which of the files found are sent.
+"""The choices made in the terminal: which of the files found are sent, and
+whether a table's first row is column names when only the person can tell.
 
 Every file the scan found is listed. A file that can be sent starts ticked,
 so Enter at once sends them all; one that cannot is listed with its reason
@@ -18,7 +19,7 @@ import select
 import sys
 import termios
 import tty
-from collections.abc import Iterable, Iterator, Sequence
+from collections.abc import Generator, Iterable, Sequence
 from dataclasses import dataclass
 
 from rich.cells import cell_len
@@ -49,7 +50,17 @@ _SEQUENCES = {
     b"\x1bOF": "end",
     b"\x1b[4~": "end",
 }
-_PLAIN = {b" ": "space", b"\r": "enter", b"\n": "enter", b"k": "up", b"j": "down"}
+_PLAIN = {
+    b" ": "space",
+    b"\r": "enter",
+    b"\n": "enter",
+    b"k": "up",
+    b"j": "down",
+    b"y": "yes",
+    b"Y": "yes",
+    b"n": "no",
+    b"N": "no",
+}
 
 
 @dataclass(frozen=True)
@@ -187,6 +198,28 @@ def choose(choices: Sequence[Choice], keys: Iterable[str], console: Console) -> 
     raise EOFError("The terminal closed before the files were chosen.")
 
 
+def ask_header(label: str, suspects: Sequence[str], keys: Iterable[str], console: Console) -> bool:
+    """Ask whether a table's first row is column names, and follow the answer, Y or N.
+
+    The names that may be values are shown, since this terminal is on the
+    person's own machine. Raises EOFError when the keys end before an answer.
+    """
+    shown = ", ".join(suspects[:3]) + (", ..." if len(suspects) > 3 else "")
+    question = Text.assemble(
+        ("Is the first row of ", "bold"),
+        (label, "bold"),
+        (" column names?", "bold"),
+        f" These names in it may be values instead: {shown}. Column names are sent, "
+        "so press Y only if that row is names. Y for yes, N for no.",
+    )
+    console.print(question, soft_wrap=True)
+    for key in keys:
+        if key in ("yes", "no"):
+            console.print("Yes, it is column names." if key == "yes" else "No, it is data.")
+            return key == "yes"
+    raise EOFError("The terminal closed before the question was answered.")
+
+
 def decode_keys(data: bytes) -> list[str]:
     """The keys in what the terminal sent. Keys this list has no use for are left out."""
     keys: list[str] = []
@@ -225,7 +258,7 @@ def _unfinished(data: bytes) -> bool:
     return rest.startswith(b"[") and not any(0x40 <= byte <= 0x7E for byte in rest[1:])
 
 
-def terminal_keys() -> Iterator[str]:
+def terminal_keys() -> Generator[str]:
     """The keys pressed in this terminal, until it closes. The terminal is put back after."""
     descriptor = sys.stdin.fileno()
     saved = termios.tcgetattr(descriptor)

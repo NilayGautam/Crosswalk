@@ -1127,3 +1127,78 @@ def test_a_scan_sent_again_during_an_estimate_still_offers_the_stopped_run(
     assert [scan["incompleteRun"] for scan in server.scans] == [stopped.name, stopped.name]
     assert server.reports[-1][1]["state"] == "estimated"
     assert (stopped / "cache").is_dir()
+
+
+# A table whose names only have the outline of their values, with no plain name to settle it.
+UNSURE_CODES = "E11,AB12\nJ4599,CD345\nK210,EF3\n"
+
+
+def answering(monkeypatch, keys: list[str]) -> list[str]:
+    """Make the terminal interactive, with these keys pressed. Gives the keys not yet read."""
+    from crosswalk_cli import picker
+
+    left = list(keys)
+
+    def terminal_keys():
+        while left:
+            yield left.pop(0)
+
+    monkeypatch.setattr(picker, "interactive", lambda: True)
+    monkeypatch.setattr(picker, "terminal_keys", terminal_keys)
+    return left
+
+
+def test_a_table_whose_first_row_may_be_data_is_sent_when_the_person_says_it_is_names(
+    folder: Path, monkeypatch
+):
+    link()
+    (folder / "codes.csv").write_text(UNSURE_CODES, encoding="utf-8")
+    left = answering(monkeypatch, ["yes", "enter"])
+    server = Server([stream(READY, STOP)])
+    result = run(monkeypatch, server)
+    assert result.exit_code == 0, result.output
+    assert left == []
+    assert "Is the first row of codes.csv column names?" in result.output
+    [scan] = server.scans
+    assert [item["key"] for item in scan["datasets"]] == ["codes.csv"]
+    assert [column["name"] for column in scan["datasets"][0]["columns"]] == ["E11", "AB12"]
+
+
+def test_a_table_the_person_says_has_no_header_row_is_held_back(folder: Path, monkeypatch):
+    link()
+    (folder / "codes.csv").write_text(UNSURE_CODES, encoding="utf-8")
+    (folder / "firms.csv").write_text("firm_id,firm_name\nA1,Northwind\n", encoding="utf-8")
+    answering(monkeypatch, ["no", "enter"])
+    server = Server([stream(READY, STOP)])
+    result = run(monkeypatch, server)
+    assert result.exit_code == 0, result.output
+    [scan] = server.scans
+    assert [item["key"] for item in scan["datasets"]] == ["firms.csv"]
+    assert scan["notRead"] == [
+        {
+            "path": "codes.csv",
+            "reason": "header",
+            "detail": "Its first row looks like data rather than column names. "
+            "Column names are sent, so add a header row and run crosswalk again.",
+        }
+    ]
+    assert "E11" not in json.dumps(scan)
+
+
+def test_with_no_terminal_a_table_whose_first_row_may_be_data_is_held_back(
+    folder: Path, monkeypatch
+):
+    link()
+    (folder / "codes.csv").write_text(UNSURE_CODES, encoding="utf-8")
+    server = Server([stream(READY, STOP)])
+    result = run(monkeypatch, server)
+    assert result.exit_code == 0, result.output
+    [scan] = server.scans
+    assert scan["datasets"] == []
+    [held] = scan["notRead"]
+    assert held["path"] == "codes.csv"
+    assert held["reason"] == "header"
+    assert "Run crosswalk in a terminal" in held["detail"]
+    assert "E11" not in json.dumps(scan)
+    # The names that might be values are shown on this machine only.
+    assert "These names may be values: E11, AB12." in result.output

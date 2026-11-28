@@ -84,6 +84,10 @@ Everything it does not read is listed on the approval page with the reason:
 The other sheets of a workbook are still read.
 Add a header row to what was held back and run `crosswalk` again.
 
+A name with a digit that has only the outline of the values beneath it, such as `icd10` over ICD-10 codes like `E11`, is read as a name when every other name of the file looks like one.
+When no other name settles it, `crosswalk` asks in the terminal whether that file's first row is column names, and holds the file back if you say no.
+Without a terminal to ask in, as when its input is piped, the file is held back, and running `crosswalk` in a terminal lets you include it.
+
 The folder's own key is kept in `.crosswalk/folder.json` inside the folder, so renaming or moving the folder keeps its project.
 
 ## Describe the output file

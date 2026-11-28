@@ -182,3 +182,53 @@ def test_a_value_shaped_name_over_a_blank_column_is_held_back(
 def test_an_ordinary_name_over_a_blank_column_is_read(tmp_path: Path):
     text = "q1,firm_name,notes\n,Northwind,\n,Contoso,\n"
     assert held_names(tmp_path, "survey.csv", text) is None
+
+
+def test_a_code_name_over_codes_of_its_outline_is_read_when_the_other_names_are_names(
+    tmp_path: Path,
+):
+    # icd10 has the outline of E11 and J45 (letters then digits), though not their exact shape.
+    text = (
+        "patient_id,icd10,visit_date\nP-1,E11,2020-01-05\nP-2,J45,2020-02-09\nP-3,I10,2021-03-01\n"
+    )
+    assert held_names(tmp_path, "visits.csv", text) is None
+
+
+def test_an_outline_match_with_no_other_plain_name_is_asked_about(tmp_path: Path):
+    from crosswalk_cli.datasets import Unsure
+
+    (tmp_path / "codes.csv").write_text("E11,AB12\nJ4599,CD345\nK210,EF3\n", encoding="utf-8")
+    unsure = outcome(tmp_path, "codes.csv")
+    assert isinstance(unsure, Unsure)
+    assert unsure.label == "codes.csv"
+    assert unsure.suspects == ["E11", "AB12"]
+    # A one-column table has no other names to show its first row is a header.
+    (tmp_path / "single.csv").write_text("icd10\nE11\nJ45\n", encoding="utf-8")
+    assert isinstance(outcome(tmp_path, "single.csv"), Unsure)
+
+
+def test_an_exact_shape_match_is_still_held_back_without_asking(tmp_path: Path):
+    text = "E11,Northwind\nJ45,Contoso\nI10,Fabrikam\n"
+    assert held_names(tmp_path, "codes.csv", text) == "These names look like values: E11."
+
+
+def test_an_unsure_table_is_read_when_the_person_says_its_first_row_is_names(tmp_path: Path):
+    from crosswalk_cli.datasets import DatasetCard
+
+    (tmp_path / "codes.csv").write_text("E11,AB12\nJ4599,CD345\nK210,EF3\n", encoding="utf-8")
+    unsure = outcome(tmp_path, "codes.csv")
+    card = unsure.settle(True)
+    assert isinstance(card, DatasetCard)
+    assert [column.name for column in card.columns] == ["E11", "AB12"]
+
+    said_no = unsure.settle(False)
+    assert isinstance(said_no, NotRead)
+    assert said_no.reason == "header"
+    assert said_no.detail == str(HeaderLooksLikeData([]))
+    assert said_no.local == "These names look like values: E11, AB12."
+
+    unasked = unsure.settle(None)
+    assert isinstance(unasked, NotRead)
+    assert unasked.reason == "header"
+    assert "Run crosswalk in a terminal" in unasked.detail
+    assert "E11" not in json.dumps(unasked.to_json())

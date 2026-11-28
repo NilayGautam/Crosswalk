@@ -268,7 +268,7 @@ Prices are updated from the providers' published pricing, never guessed.
   - A file that cannot be sent (an unreadable format, a link, a held-back header, an Office lock file) is shown with its reason and cannot be ticked.
   - An Office lock file (`~$name.xlsx`) means the workbook is open in Excel; the list says so and suggests closing it and starting again.
   - Hidden files are listed too, at the end, so nothing is skipped without the user seeing it.
-  - This is the only choice made in the terminal; everything else happens in the browser.
+  - This, and saying whether a file's first row is column names when the header check cannot tell, are the only choices made in the terminal; everything else happens in the browser.
   - With `--all`, or when the terminal is not interactive (its input or output is not a terminal), the choice is skipped and every readable file is sent.
   - The list is drawn one row per line, each cut to the terminal's width, and scrolls when it is longer than the terminal; the reasons cut short there are printed in full once the choice is made.
   - The keys are read from the terminal with Python's standard library and the list is drawn with Rich, so the choice needs no further library.
@@ -311,8 +311,10 @@ Every reader treats the first row of a file as its column names, and column name
 A file whose first row is really data would leak cell values that way.
 
 - The command checks each file's first row before offering it.
-  Names that look like values mark the file as suspect: a decimal number, a whole number or a date with the very shape of the values beneath it, an email address over email addresses, a name holding a digit with the same outline as the values beneath it (a code such as `A-001`), or a name that appears again among its own column's values.
+  Names that look like values mark the file as suspect: a decimal number, a whole number or a date with the very shape of the values beneath it, an email address over email addresses, a name holding a digit with the exact pattern of the values beneath it (a code such as `A-001` over `A-002`), or a name that appears again among its own column's values.
   A year over counts, as in a wide panel, and names made only of words are kept as names.
+  A name holding a digit with only the outline of the values beneath it, the same runs of letters, digits, and signs but not the same lengths (`icd10` over `E11` and `J45`), is kept as a name when every other name of the file looks like a name.
+  Otherwise, in an interactive terminal, the command asks whether that file's first row is column names, naming the file, and follows the answer; without one, it holds the file back and says that running `crosswalk` in a terminal includes it.
   Over a column with no values, an email address, a whole number, or a date is taken for a value, since nothing shows it is a name.
   A file with no rows beneath its first row is suspect whatever its names are.
 - A suspect file is held back and shown on the approval page with the reason.
