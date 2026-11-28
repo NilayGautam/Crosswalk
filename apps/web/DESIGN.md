@@ -253,7 +253,7 @@ The pairing reads as a typeset report with typed inserts, which is what a codebo
 
 - **Headline** (700, 1.75rem, 1.333, tracking -0.025em): the one page title on list and form pages.
 - **Title** (700, 1.375rem, 1.4): the heading of a bordered panel, such as the log in form and the link steps.
-- **Subtitle** (700, 1.0625rem, 1.556): section headings above a double rule, the wordmark, and project names in a list.
+- **Subtitle** (700, 1.0625rem, 1.556): section headings above a double rule, the wordmark, and canvas names in a list.
 - **Body** (400, 0.9375rem, 1.5): running text, capped at 62ch.
 - **Label** (600, 0.8125rem): buttons and field labels, and at weight 400 or 500 for hints, metadata, and navigation links.
 - **Caption** (400, 0.75rem): the row and column counts under a card name, footnotes on the canvas, and the italic type label at the end of a column row.
@@ -265,7 +265,7 @@ The pairing reads as a typeset report with typed inserts, which is what a codebo
 ### Named Rules
 
 **The Verbatim Rule.** Courier Prime means "copied exactly from the user's files or terminal": dataset names, column names, commands, the device code, and device host names.
-Everything else is Libre Franklin, including the wordmark and project names.
+Everything else is Libre Franklin, including the wordmark and canvas names.
 
 **The Untouched Name Rule.** Column and dataset names are never uppercased, title-cased, or otherwise altered.
 A name too long for its row is truncated with an ellipsis and shown whole in its entry.
@@ -322,7 +322,7 @@ The dotted leader is a 1px dotted Mute line that fills the space between a label
 **The Double Rule Rule.** A card header, a panel heading, and a section heading that opens a list all end in the same 3px double Ink rule.
 A single Hair rule is for divisions inside what the double rule opened.
 
-**The Leader Rule.** Wherever a label meets a value on one line they are joined by a dotted leader: column name to type, measure to figure, project to its count and date.
+**The Leader Rule.** Wherever a label meets a value on one line they are joined by a dotted leader: column name to type, measure to figure, canvas to its data folder.
 
 ## Components
 
@@ -374,7 +374,7 @@ A confirmation for a destructive action uses the same box with Ink text and a Da
 ### Navigation
 
 The top bar is a Leaf strip at least 56px high, closed by a 2px Ink rule.
-It holds the wordmark in Subtitle type with tight tracking, then a Mute slash and the project name in bold Body type, then the live status, then the account links in Label size at weight 500.
+It holds the wordmark in Subtitle type with tight tracking, then a Mute slash and the canvas name in bold Body type, then the live status, then the account links in Label size at weight 500.
 It wraps onto a second line on narrow windows.
 
 ### Dataset card
@@ -466,6 +466,15 @@ A reply that stopped after proposing changes keeps its turn and says, in Mute Ca
 
 A part someone else proposed is dashed until it is accepted: a 7 5 dash on its line, a dashed chip rule, and a dashed Ink border around its output row, row rule, or proposed file name, with Accept and Reject beside the word "Proposed".
 A proposed file name sits under the file name and format, which keep what the user chose until the proposal is accepted.
+A proposed main dataset or row unit sits in a dashed Ink box under its field, read as a sentence that ends "(recommended)", such as "Start from every row of cases.csv (recommended)." or "One row is one case (recommended).", with Accept and Reject below.
+While a main dataset is proposed, its field takes a dashed border, and the proposed dataset's option reads "cases.csv (recommended)".
+Choosing a value in the field settles the proposal, as accepting it does.
+
+### Read-only canvas
+
+While the canvas's command is not connected, a Leaf notice with a 1px Ink border sits at the top of the canvas and says that nothing can be changed until crosswalk is started again.
+Cards cannot be dragged or removed, and the chat's foot says what it waits for instead of showing the message box.
+The top bar's status reads "Command not connected" in Mute.
 
 ### Command
 
@@ -501,7 +510,7 @@ A Hair bar the height of the line it stands in for, pulsing, and still under red
 - **Don't** use Rubric for anything except the active column, an error, or a destructive action.
 - **Don't** use green for anything except the live status dot.
 - **Don't** uppercase, title-case, or otherwise alter a column or dataset name.
-- **Don't** set the wordmark, project names, or interface text in Courier Prime.
+- **Don't** set the wordmark, canvas names, or interface text in Courier Prime.
 - **Don't** round a corner.
   The live status dot is the only round shape.
 - **Don't** put a shadow on a static panel, form, list, or message.

@@ -1,9 +1,9 @@
 import { join } from "node:path";
 import AxeBuilder from "@axe-core/playwright";
-import type { DatasetCard } from "@crosswalk/contract";
-import { expect, type Page, request } from "@playwright/test";
+import type { Plan } from "@crosswalk/contract";
+import { expect, type Page } from "@playwright/test";
 import { SERVER_URL } from "../playwright.config";
-import { type Running, type Terminal, waitForOutput } from "./cli";
+import { type Running, Terminal, waitForOutput } from "./cli";
 
 /** Where the tests save the screenshots a person reviews. */
 export const SCREENS = join(import.meta.dirname, "..", "test-results", "screens");
@@ -22,23 +22,17 @@ export async function signUp(page: Page, email = newEmail()): Promise<string> {
   await page.getByLabel("Email").fill(email);
   await page.getByLabel("Password").fill(PASSWORD);
   await page.getByRole("button", { name: "Create account" }).click();
-  await expect(page.getByRole("heading", { name: "Projects", level: 1 })).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "Your account", exact: true, level: 1 }),
+  ).toBeVisible();
   return email;
 }
 
-export async function createProject(page: Page, name: string): Promise<string> {
-  await page.getByLabel("New project").fill(name);
-  await page.getByRole("button", { name: "Create project" }).click();
-  const link = page.getByRole("link", { name });
-  await expect(link).toBeVisible();
-  const href = await link.getAttribute("href");
-  const id = new URL(href ?? "", SERVER_URL).searchParams.get("id");
-  expect(id).toBeTruthy();
-  return id as string;
-}
-
 export const LINK_LINE = /Confirm the code (\S+) in the browser to link it: (http\S+)/;
-export const APPROVAL_LINE = /send the datasets in the browser: (http\S+)/;
+/** What the command prints once its session is open: the page for the browser. */
+export const SESSION_LINE =
+  /(?:Name the canvas and send the datasets|Send them onto the canvas|The canvas is open) in the browser: (http\S+)/;
+export const NAME_LINE = /Name the canvas and send the datasets in the browser: (http\S+)/;
 export const CONNECTED_LINE = /Connected\. Keep this running/;
 
 /**
@@ -46,8 +40,12 @@ export const CONNECTED_LINE = /Connected\. Keep this running/;
  * browser, like a person would. The command opens no browser itself here, so
  * the test opens the pages it prints.
  */
-export async function startAndLink(page: Page, terminal: Terminal): Promise<Running> {
-  const running = terminal.start(["--no-browser"]);
+export async function startAndLink(
+  page: Page,
+  terminal: Terminal,
+  args: string[] = [],
+): Promise<Running> {
+  const running = terminal.start(["--no-browser", ...args]);
   const [, shown, url] = await waitForOutput(running.output, LINK_LINE);
   await page.goto(url as string);
   await expect(page.getByText(shown as string, { exact: true })).toBeVisible();
@@ -57,13 +55,23 @@ export async function startAndLink(page: Page, terminal: Terminal): Promise<Runn
   return running;
 }
 
-/** Waits for the approval page the command printed, once it is connected, and opens it. */
-export async function openApproval(page: Page, running: Running, from = 0): Promise<string> {
-  const [, url] = await waitForOutput(running.output, APPROVAL_LINE, from);
+/** Waits for the page the command printed, once it is connected, and opens it. Gives its address. */
+export async function openSessionPage(page: Page, running: Running, from = 0): Promise<string> {
+  const [, url] = await waitForOutput(running.output, SESSION_LINE, from);
   await waitForOutput(running.output, CONNECTED_LINE, from);
   await page.goto(url as string);
-  await expect(page.getByRole("heading", { name: "Send datasets to a project" })).toBeVisible();
   return url as string;
+}
+
+/** Opens the page where a new canvas is named, once the command is connected. */
+export async function openApproval(page: Page, running: Running, from = 0): Promise<string> {
+  const url = await openSessionPage(page, running, from);
+  await expect(page.getByRole("heading", { name: "Name the canvas", level: 1 })).toBeVisible();
+  return url;
+}
+
+export function sessionOf(url: string): string {
+  return new URL(url).searchParams.get("session") ?? "";
 }
 
 export async function expectNoAccessibilityViolations(page: Page): Promise<void> {
@@ -73,92 +81,78 @@ export async function expectNoAccessibilityViolations(page: Page): Promise<void>
   expect(results.violations.map((violation) => `${violation.id}: ${violation.help}`)).toEqual([]);
 }
 
-export function card(name: string, columns: string[]): DatasetCard {
-  return {
-    key: name,
-    name,
-    path: name,
-    sheet: null,
-    format: "csv",
-    rowCount: 40,
-    profiledRows: 40,
-    columns: columns.map((column) => ({
-      name: column,
-      type: "text",
-      nullRate: 0,
-      distinctCount: 40,
-      uniqueRate: 1,
-      shape: "text, 4 to 9 characters",
-    })),
+/** A small made-up CSV file with these columns and forty rows of made-up values. */
+export function csv(columns: string[], rows = 40): string {
+  const value = (column: string, row: number) => {
+    if (column === "gvkey") {
+      return String(1000 + (row % 7)).padStart(6, "0");
+    }
+    if (column.endsWith("year")) {
+      return String(2005 + (row % 15));
+    }
+    return `${column.slice(0, 3).toUpperCase()}-${row}`;
   };
+  const lines = Array.from({ length: rows }, (_, row) =>
+    columns.map((column) => value(column, row)).join(","),
+  );
+  return [columns.join(","), ...lines, ""].join("\n");
 }
 
-const CLI = { "user-agent": "crosswalk-cli/0.1.0 (Test Laptop; macOS)" };
+export const DEFAULT_FILES: Record<string, string[]> = {
+  "cases.csv": ["case_id", "gvkey", "filed_year"],
+  "firms.csv": ["gvkey", "firm_name", "sic"],
+  "sp500.csv": ["gvkey", "ticker"],
+};
+
+/** Every command a test started, so each is stopped when its test ends. */
+const started: Running[] = [];
+
+export async function stopCommands(): Promise<void> {
+  for (const running of started.splice(0)) {
+    if (running.process.exitCode === null) {
+      await running.stop();
+    }
+  }
+}
 
 /**
- * Puts made-up datasets on the project's canvas the way the command line tool
- * does: it links a device, opens a folder session, and the browser approves it.
- * Returns the datasets' ids by name.
+ * Opens a new canvas the way a person does: made-up files in a folder, the
+ * real `crosswalk` command, the computer linked in the browser, the canvas
+ * named, and the files sent. Leaves the page on the canvas, and gives its
+ * session, the datasets' ids by name, and the running command.
  */
-export async function seedDatasets(
+export async function openCanvas(
   page: Page,
-  projectId: string,
-  datasets: DatasetCard[] = [
-    card("cases.csv", ["case_id", "gvkey", "filed_year"]),
-    card("firms.csv", ["gvkey", "firm_name", "sic"]),
-    card("sp500.csv", ["gvkey", "ticker"]),
-  ],
-): Promise<Record<string, string>> {
-  // The command line tool has no browser cookies, so it gets a context of its own.
-  const cli = await request.newContext({ baseURL: SERVER_URL, extraHTTPHeaders: CLI });
-  const code = (await (
-    await cli.post("/api/auth/device/code", {
-      data: { client_id: "crosswalk-cli" },
-    })
-  ).json()) as { device_code: string; user_code: string };
-  // The signed-in page confirms the code, as a person would on the device page.
-  await page.evaluate(async (userCode) => {
-    await fetch(`/api/auth/device?user_code=${userCode}`);
-    await fetch("/api/auth/device/approve", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ userCode }),
-    });
-  }, code.user_code);
-  const token = (await (
-    await cli.post("/api/auth/device/token", {
-      data: {
-        grant_type: "urn:ietf:params:oauth:grant-type:device_code",
-        device_code: code.device_code,
-        client_id: "crosswalk-cli",
-      },
-    })
-  ).json()) as { access_token: string };
-  const opened = await cli.post("/api/folder-sessions", {
-    headers: { authorization: `Bearer ${token.access_token}` },
-    data: {
-      folderKey: crypto.randomUUID(),
-      folderName: "data",
-      datasets,
-      notRead: [],
-    },
+  name = "Panel",
+  files: Record<string, string> = Object.fromEntries(
+    Object.entries(DEFAULT_FILES).map(([file, columns]) => [file, csv(columns)]),
+  ),
+) {
+  const terminal = new Terminal(SERVER_URL);
+  for (const [file, content] of Object.entries(files)) {
+    terminal.write(file, content);
+  }
+  const running = await startAndLink(page, terminal);
+  started.push(running);
+  const url = await openApproval(page, running);
+  await page.getByLabel("Name of this canvas").fill(name);
+  await page.getByRole("button", { name: "Send" }).click();
+  await expect(page.getByRole("heading", { name, level: 1 })).toBeVisible();
+  await expect(page.getByText("Folder connected:")).toBeVisible();
+  const sessionId = sessionOf(url);
+  const view = (await (await page.request.get(`/api/sessions/${sessionId}`)).json()) as {
+    canvas: { datasets: { id: string; name: string }[] };
+  };
+  const ids = Object.fromEntries(view.canvas.datasets.map((item) => [item.name, item.id]));
+  return { sessionId, url, ids, terminal, running };
+}
+
+/** Saves a plan the way the canvas does, on the revision the canvas holds now. */
+export async function savePlan(page: Page, sessionId: string, plan: Plan): Promise<void> {
+  const current = await page.request.get(`/api/sessions/${sessionId}/plan`);
+  const { revision } = (await current.json()) as { revision: number };
+  const saved = await page.request.put(`/api/sessions/${sessionId}/plan`, {
+    data: { plan, revision },
   });
-  expect(opened.status()).toBe(201);
-  const { sessionId } = (await opened.json()) as { sessionId: string };
-  await cli.dispose();
-  const approved = await page.evaluate(
-    async ([session, project]) =>
-      (
-        await fetch(`/api/folder-sessions/${session}/approve`, {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ projectId: project, confidentialKeys: [] }),
-        })
-      ).ok,
-    [sessionId, projectId] as const,
-  );
-  expect(approved).toBe(true);
-  const listed = await page.request.get(`/api/projects/${projectId}/datasets`);
-  const stored = (await listed.json()) as { datasets: { id: string; name: string }[] };
-  return Object.fromEntries(stored.datasets.map((dataset) => [dataset.name, dataset.id]));
+  expect(saved.ok()).toBe(true);
 }

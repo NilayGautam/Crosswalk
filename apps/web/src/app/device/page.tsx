@@ -133,7 +133,7 @@ function DeviceFlow() {
             </p>
             <p className="text-mute">
               Link it only if you just ran <code className="font-mono text-ink">crosswalk</code>{" "}
-              yourself and the code matches. A linked computer can add datasets to your projects
+              yourself and the code matches. A linked computer can open canvases
               {account !== null && (
                 <>
                   {" "}
@@ -176,7 +176,7 @@ function DeviceFlow() {
             </p>
             <p>
               <Link href="/" className="link font-medium">
-                Go to your projects
+                Go to your account
               </Link>
             </p>
           </div>
@@ -188,7 +188,7 @@ function DeviceFlow() {
             <p className="text-mute">Nothing was linked, and the code no longer works.</p>
             <p>
               <Link href="/" className="link font-medium">
-                Go to your projects
+                Go to your account
               </Link>
             </p>
           </div>

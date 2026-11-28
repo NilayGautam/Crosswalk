@@ -4,7 +4,7 @@ import { createStore, type StoreApi } from "zustand/vanilla";
 /** What saving a plan can come back with. */
 export type SaveResult = { ok: true; stored: StoredPlan } | { ok: false; current: StoredPlan };
 
-/** Where the plan lives: the server, or a stand-in for it. */
+/** Where the plan is saved: through the server, by the canvas's command, or a stand-in for it. */
 export interface PlanBackend {
   load: () => Promise<StoredPlan>;
   save: (plan: Plan, revision: number) => Promise<SaveResult>;
@@ -24,10 +24,17 @@ export interface PlanState {
   notice: string | null;
   /** Why the last save or load failed, until one works. */
   error: string | null;
+  /** False while nothing can be saved, as when the canvas's command is not connected. */
+  writable: boolean;
   /** Reads the plan from the backend, keeping a change that is still waiting to be saved. */
   load: () => Promise<void>;
-  /** Applies a change on screen at once and saves it shortly after. */
+  /**
+   * Applies a change on screen at once and saves it shortly after. A change
+   * before the saved plan has loaded, or while the canvas is read-only, is
+   * not taken, since it could not be saved.
+   */
   change: (edit: (plan: Plan) => Plan) => void;
+  setWritable: (writable: boolean) => void;
   /** Sends a waiting change now. */
   flush: () => Promise<void>;
   dismissNotice: () => void;
@@ -104,6 +111,7 @@ export function createPlanStore(backend: PlanBackend, delayMs = SAVE_DELAY_MS): 
       dirty: false,
       notice: null,
       error: null,
+      writable: true,
       load: async () => {
         try {
           const stored = await backend.load();
@@ -126,6 +134,10 @@ export function createPlanStore(backend: PlanBackend, delayMs = SAVE_DELAY_MS): 
         }
       },
       change: (edit) => {
+        const { status, writable } = get();
+        if (status !== "ready" || !writable) {
+          return;
+        }
         const before = get().plan;
         const after = edit(before);
         if (after === before) {
@@ -141,6 +153,7 @@ export function createPlanStore(backend: PlanBackend, delayMs = SAVE_DELAY_MS): 
         }
         await send();
       },
+      setWritable: (writable) => set({ writable }),
       dismissNotice: () => set({ notice: null }),
     };
   });

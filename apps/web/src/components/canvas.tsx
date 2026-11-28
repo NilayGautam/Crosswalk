@@ -20,7 +20,7 @@ import { api } from "@/lib/api";
 import { plural } from "@/lib/format";
 import { createPlanStore } from "@/lib/plan-store";
 import { type RunFlow, useRunFlow } from "@/lib/run-flow";
-import type { ProjectSignals } from "@/lib/use-datasets";
+import type { SessionSignals } from "@/lib/use-session";
 import { columnName, useCanvasUi, usePlan, useWorkspace, WorkspaceProvider } from "@/lib/workspace";
 import { ChatPanel } from "./chat-panel";
 import { DatasetCard, type DatasetNode, handleId, handleIndex } from "./dataset-card";
@@ -38,29 +38,43 @@ const FIRST_CARD_MARGIN = 16;
 const FIT_OPTIONS = { padding: 0.12, minZoom: 0.9, maxZoom: 1, duration: 300 };
 
 interface CanvasProps {
-  projectId: string;
+  sessionId: string;
   datasets: Dataset[];
+  /** True while the canvas's command is connected. The canvas is read-only otherwise. */
+  connected: boolean;
+  /** The run the canvas can resume, as the session says, or null. */
+  incompleteRun: string | null;
   onRemoved: () => Promise<void>;
-  /** What the server has said changed: the plan is read again on each dataset signal, the run on each run signal. */
-  signals: ProjectSignals;
+  /** What the server has said changed: the plan is read again on each plan signal, the run on each run signal. */
+  signals: SessionSignals;
 }
 
-export function Canvas({ projectId, datasets, onRemoved, signals }: CanvasProps) {
+export function Canvas({
+  sessionId,
+  datasets,
+  connected,
+  incompleteRun,
+  onRemoved,
+  signals,
+}: CanvasProps) {
   const store = useMemo(
     () =>
       createPlanStore({
-        load: () => api.plan(projectId),
-        save: (plan, revision) => api.savePlan(projectId, plan, revision),
+        load: () => api.plan(sessionId),
+        save: (plan, revision) => api.savePlan(sessionId, plan, revision),
       }),
-    [projectId],
+    [sessionId],
   );
 
-  const changes = signals.datasets;
+  const changes = signals.plan;
   // biome-ignore lint/correctness/useExhaustiveDependencies: every change the server announces is a reason to read the plan again
   useEffect(() => {
     void store.getState().load();
   }, [store, changes]);
-  const run = useRunFlow(projectId, signals.runs, store, signals.folder);
+  useEffect(() => {
+    store.getState().setWritable(connected);
+  }, [store, connected]);
+  const run = useRunFlow(sessionId, signals.runs, store, incompleteRun);
 
   // A change still waiting to be saved is sent when the page goes away.
   useEffect(() => {
@@ -72,7 +86,7 @@ export function Canvas({ projectId, datasets, onRemoved, signals }: CanvasProps)
     };
   }, [store]);
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: another project starts with nothing open
+  // biome-ignore lint/correctness/useExhaustiveDependencies: another canvas starts with nothing open
   useEffect(() => {
     useCanvasUi.setState({
       openMatchId: null,
@@ -80,32 +94,57 @@ export function Canvas({ projectId, datasets, onRemoved, signals }: CanvasProps)
       selectedColumnId: null,
       announcement: "",
     });
-  }, [projectId]);
+  }, [sessionId]);
 
   return (
     <WorkspaceProvider store={store} datasets={datasets}>
       <ReactFlowProvider>
-        <Workspace projectId={projectId} datasets={datasets} onRemoved={onRemoved} run={run} />
+        <Workspace
+          sessionId={sessionId}
+          datasets={datasets}
+          connected={connected}
+          onRemoved={onRemoved}
+          run={run}
+          chatSignal={signals.chat}
+        />
       </ReactFlowProvider>
     </WorkspaceProvider>
   );
 }
 
 function Workspace({
-  projectId,
+  sessionId,
   datasets,
+  connected,
   onRemoved,
   run,
-}: Omit<CanvasProps, "signals"> & { run: RunFlow }) {
+  chatSignal,
+}: Pick<CanvasProps, "sessionId" | "datasets" | "connected" | "onRemoved"> & {
+  run: RunFlow;
+  chatSignal: number;
+}) {
   const root = useRef<HTMLDivElement>(null);
   const announcement = useCanvasUi((state) => state.announcement);
   return (
     <div ref={root} className="relative flex h-full w-full flex-col md:flex-row">
-      <div className="relative min-h-0 min-w-0 flex-1">
-        <CardsCanvas projectId={projectId} datasets={datasets} onRemoved={onRemoved} />
-        <MatchPanel />
+      <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
+        {!connected && (
+          <p role="status" className="border-b border-ink bg-leaf px-4 py-2 text-sm">
+            The crosswalk command for this canvas is not connected, so nothing can be changed. Start
+            crosswalk in its folder again to carry on.
+          </p>
+        )}
+        <div className="relative min-h-0 flex-1">
+          <CardsCanvas
+            sessionId={sessionId}
+            datasets={datasets}
+            connected={connected}
+            onRemoved={onRemoved}
+          />
+          <MatchPanel />
+        </div>
       </div>
-      <ChatPanel projectId={projectId} />
+      <ChatPanel sessionId={sessionId} signal={chatSignal} connected={connected} />
       <OutputArea run={run} />
       <OutputLine root={root} />
       <p className="sr-only" aria-live="polite">
@@ -116,10 +155,11 @@ function Workspace({
 }
 
 function CardsCanvas({
-  projectId,
+  sessionId,
   datasets,
+  connected,
   onRemoved,
-}: Pick<CanvasProps, "projectId" | "datasets" | "onRemoved">) {
+}: Pick<CanvasProps, "sessionId" | "datasets" | "connected" | "onRemoved">) {
   const [nodes, setNodes, applyChanges] = useNodesState<DatasetNode>([]);
   const [arrivals, setArrivals] = useState<string[]>([]);
   const [saveFailed, setSaveFailed] = useState(false);
@@ -139,10 +179,10 @@ function CardsCanvas({
 
   const remove = useCallback(
     async (datasetId: string) => {
-      await api.removeDataset(projectId, datasetId);
+      await api.removeDataset(sessionId, datasetId);
       await onRemoved();
     },
-    [projectId, onRemoved],
+    [sessionId, onRemoved],
   );
 
   // The server's list decides which cards exist. Where a card sits is decided
@@ -168,11 +208,12 @@ function CardsCanvas({
             dataset: item,
             arrived: existing?.data.arrived ?? fresh.includes(item),
             onRemove: remove,
+            readOnly: !connected,
           },
         };
       });
     });
-  }, [datasets, remove, setNodes]);
+  }, [datasets, remove, setNodes, connected]);
 
   // A match line runs between the facing sides of its two cards.
   const edges = useMemo(() => {
@@ -288,14 +329,14 @@ function CardsCanvas({
       }
       const send = () => {
         moves.delete(id);
-        api.moveDataset(projectId, id, x, y).then(
+        api.moveDataset(sessionId, id, x, y).then(
           () => setSaveFailed(false),
           () => setSaveFailed(true),
         );
       };
       moves.set(id, { timer: setTimeout(send, SAVE_DELAY_MS), send });
     },
-    [projectId],
+    [sessionId],
   );
 
   const onNodesChange = useCallback(
@@ -323,6 +364,8 @@ function CardsCanvas({
         nodes={nodes}
         edges={edges}
         onNodesChange={onNodesChange}
+        nodesDraggable={connected}
+        nodesConnectable={connected}
         nodeTypes={NODE_TYPES}
         edgeTypes={EDGE_TYPES}
         connectionMode={ConnectionMode.Loose}

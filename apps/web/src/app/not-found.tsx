@@ -12,7 +12,7 @@ export default function NotFound() {
         <p className="mt-2 text-mute">The address may be mistyped, or the page may have moved.</p>
         <p className="mt-6">
           <Link href="/" className="link font-medium">
-            Go to your projects
+            Go to your account
           </Link>
         </p>
       </main>

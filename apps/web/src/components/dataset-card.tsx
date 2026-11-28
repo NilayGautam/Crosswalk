@@ -37,6 +37,8 @@ export type DatasetNodeData = {
   /** True for a card that arrived while the canvas was open. */
   arrived: boolean;
   onRemove: (datasetId: string) => Promise<void>;
+  /** True while the canvas's command is not connected, so nothing can be changed. */
+  readOnly: boolean;
 };
 export type DatasetNode = Node<DatasetNodeData, "dataset">;
 
@@ -61,7 +63,7 @@ const SMALL_BUTTON =
   "nodrag inline-flex h-6 items-center border px-2.5 text-xs font-semibold transition-colors duration-150";
 
 export function DatasetCard({ id, data, dragging }: NodeProps<DatasetNode>) {
-  const { dataset, arrived, onRemove } = data;
+  const { dataset, arrived, onRemove, readOnly } = data;
   const { addToOutput } = useWorkspace();
   const matches = usePlan((state) => state.plan.matches);
   const shownId = useShownColumnId();
@@ -228,14 +230,16 @@ export function DatasetCard({ id, data, dragging }: NodeProps<DatasetNode>) {
                 {formatLabel(dataset.format)}
               </p>
             </div>
-            <button
-              type="button"
-              className="nodrag -mr-1.5 grid size-7 shrink-0 place-items-center text-mute transition-colors duration-150 hover:bg-wash hover:text-ink"
-              aria-label={`Remove ${dataset.name} from the canvas`}
-              onClick={() => setRemoving("ask")}
-            >
-              <CloseIcon />
-            </button>
+            {!readOnly && (
+              <button
+                type="button"
+                className="nodrag -mr-1.5 grid size-7 shrink-0 place-items-center text-mute transition-colors duration-150 hover:bg-wash hover:text-ink"
+                aria-label={`Remove ${dataset.name} from the canvas`}
+                onClick={() => setRemoving("ask")}
+              >
+                <CloseIcon />
+              </button>
+            )}
           </>
         ) : (
           <div className="flex min-w-0 flex-1 flex-col gap-1.5">

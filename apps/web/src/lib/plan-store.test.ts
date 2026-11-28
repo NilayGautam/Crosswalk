@@ -42,6 +42,32 @@ async function settle(store: ReturnType<typeof createPlanStore>) {
 }
 
 describe("the plan store", () => {
+  it("takes no change before the saved plan has loaded, so none is lost to the load", async () => {
+    const server = new FakeServer();
+    server.elsewhere("saved");
+    const store = createPlanStore(server, 5);
+    store.getState().change(named("too soon"));
+    expect(store.getState()).toMatchObject({ dirty: false, status: "loading" });
+    await store.getState().load();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(server.saves).toEqual([]);
+    expect(store.getState().plan.output.fileName).toBe("saved");
+    expect(store.getState().notice).toBeNull();
+  });
+
+  it("takes no change while the canvas is read-only, and takes them again once it is not", async () => {
+    const server = new FakeServer();
+    const store = createPlanStore(server, 5);
+    await store.getState().load();
+    store.getState().setWritable(false);
+    store.getState().change(named("away"));
+    expect(store.getState().plan.output.fileName).toBe("output");
+    store.getState().setWritable(true);
+    store.getState().change(named("back"));
+    await settle(store);
+    expect(server.saves).toEqual([{ fileName: "back", revision: 0 }]);
+  });
+
   it("shows a change at once and saves a burst of changes as one", async () => {
     const server = new FakeServer();
     const store = createPlanStore(server, 20);

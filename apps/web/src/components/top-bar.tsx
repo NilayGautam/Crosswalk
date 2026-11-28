@@ -8,7 +8,7 @@ import { useSession } from "@/lib/session";
 
 interface TopBarProps {
   account: Account | null;
-  /** What sits after the wordmark: the page or project the visitor is in. */
+  /** What sits after the wordmark: the canvas the visitor is on. */
   place?: ReactNode;
   /** Status shown before the account links, such as the canvas's live state. */
   status?: ReactNode;
@@ -45,9 +45,6 @@ export function TopBar({ account, place, status }: TopBarProps) {
         {status}
         {account !== null && (
           <nav aria-label="Account" className="flex items-center gap-x-5">
-            <Link href="/" className={NAV_LINK}>
-              Projects
-            </Link>
             <Link href="/devices/" className={NAV_LINK}>
               Linked devices
             </Link>

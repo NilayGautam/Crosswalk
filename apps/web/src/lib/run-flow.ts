@@ -107,70 +107,57 @@ export interface RunFlow {
   write: () => void;
   /** Goes back to the plan. */
   close: () => void;
-  /** The run the connected folder can resume, as its folder in crosswalk_out, or null. */
+  /** The run the canvas can resume, as its folder in the canvas's runs, or null. */
   incompleteRun: string | null;
   /** Resumes that run with the plan as it is now, reusing what it worked out. */
   resume: () => void;
 }
 
 /**
- * The estimate and run of a project's plan, as the output area shows them.
- * The server tells an open canvas when the folder's command reports, and
+ * The estimate and run of a canvas's plan, as the output area shows them.
+ * The server tells an open canvas when the canvas's command reports, and
  * `signal` counts those messages; each one reads the latest run again.
+ * `offered` is the run the canvas's folder can resume, as the session says.
  */
 export function useRunFlow(
-  projectId: string,
+  sessionId: string,
   signal: number,
   store: PlanStore,
-  folderSignal: number,
+  offered: string | null,
 ): RunFlow {
   const [view, setView] = useState<RunView>(NO_RUN);
   const [starting, setStarting] = useState<RunKind | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
-  const [incompleteRun, setIncompleteRun] = useState<string | null>(null);
+  const [incompleteRun, setIncompleteRun] = useState<string | null>(offered);
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: each folder signal is a reason to read the folder again
   useEffect(() => {
-    let current = true;
-    api
-      .projectFolder(projectId)
-      .then((folder) => {
-        if (current) {
-          setIncompleteRun(folder.incompleteRun);
-        }
-      })
-      .catch(() => {
-        // The next signal tries again; a project that is gone is reported by the canvas.
-      });
-    return () => {
-      current = false;
-    };
-  }, [projectId, folderSignal]);
+    setIncompleteRun(offered);
+  }, [offered]);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: each signal is a reason to read the latest run again
   useEffect(() => {
     let current = true;
     api
-      .latestRun(projectId)
+      .latestRun(sessionId)
       .then((run) => {
         if (current) {
           setView((known) => withLatest(known, run));
         }
       })
       .catch(() => {
-        // The next signal tries again; a project that is gone is reported by the canvas.
+        // The next signal tries again; a session that is gone is reported by the page.
       });
     return () => {
       current = false;
     };
-  }, [projectId, signal]);
+  }, [sessionId, signal]);
 
   const start = useCallback(
     async (kind: RunKind, plan: Plan, resume: string | null = null) => {
       setStarting(kind);
       setProblem(null);
       try {
-        const run = await api.startRun(projectId, kind, plan, resume);
+        const run = await api.startRun(sessionId, kind, plan, resume);
         if (kind === "run") {
           setIncompleteRun(null);
         }
@@ -181,7 +168,7 @@ export function useRunFlow(
         setStarting(null);
       }
     },
-    [projectId],
+    [sessionId],
   );
 
   const { latest, shownId } = view;

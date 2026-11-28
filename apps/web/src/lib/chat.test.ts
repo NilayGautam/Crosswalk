@@ -1,6 +1,6 @@
 import { emptyPlan, type Match, type OutputColumn, type Plan } from "@crosswalk/contract";
 import { describe, expect, it } from "vitest";
-import { type ChatEvent, historyFor, mergeChatPlan, readEvents } from "./chat";
+import { type ChatEvent, mergeChatPlan, readEvents } from "./chat";
 
 function match(id: string, number: number, status: Match["status"] = "proposed"): Match {
   return {
@@ -270,36 +270,23 @@ describe("mergeChatPlan", () => {
     });
     expect(mergeChatPlan(current, current, structuredClone(current))).toBe(current);
   });
-});
 
-describe("historyFor", () => {
-  it("sends whole exchanges that got a reply, and leaves out declined ones", () => {
-    expect(
-      historyFor([
-        { role: "user", text: "Start from cases." },
-        { role: "assistant", text: "Done." },
-        { role: "user", text: "Something it declines." },
-        { role: "assistant", text: "", refused: true },
-        { role: "user", text: "Add the firm." },
-        { role: "assistant", text: "Added, then stopped.", stopped: true },
-      ]),
-    ).toEqual([
-      { role: "user", text: "Start from cases." },
-      { role: "assistant", text: "Done." },
-      { role: "user", text: "Add the firm." },
-      { role: "assistant", text: "Added, then stopped." },
+  it("gives a proposed column a name of its own when the person added one by that name meanwhile", () => {
+    const base = plan(() => {});
+    const proposed = plan((p) => {
+      p.output.columns.push(column("ai", "name"));
+    });
+    // While the reply was written, the person added a column called Name.
+    const current = plan((p) => {
+      p.output.columns.push(column("mine", "Name", "confirmed"));
+    });
+    const merged = mergeChatPlan(current, base, proposed);
+    expect(merged.output.columns.map((item) => [item.id, item.name])).toEqual([
+      ["mine", "Name"],
+      ["ai", "name 2"],
     ]);
-  });
-
-  it("keeps the newest forty turns, starting with the person", () => {
-    const entries = Array.from({ length: 30 }, (_, index) => [
-      { role: "user" as const, text: `question ${index}` },
-      { role: "assistant" as const, text: `answer ${index}` },
-    ]).flat();
-    const history = historyFor(entries);
-    expect(history).toHaveLength(40);
-    expect(history[0]).toEqual({ role: "user", text: "question 10" });
-    expect(history.at(-1)).toEqual({ role: "assistant", text: "answer 29" });
+    // A column the chat proposed before, already in the plan, keeps its name.
+    expect(mergeChatPlan(merged, base, proposed).output.columns).toEqual(merged.output.columns);
   });
 });
 

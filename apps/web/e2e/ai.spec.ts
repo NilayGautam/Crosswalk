@@ -2,11 +2,11 @@ import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
 import { canvasOf, FakeAnthropic } from "./fake-anthropic";
 import {
-  createProject,
   expectNoAccessibilityViolations,
+  openCanvas,
   SCREENS,
-  seedDatasets,
   signUp,
+  stopCommands,
 } from "./helpers";
 
 const KEY = "sk-ant-api03-made-up-key-for-the-e2e-tests-WXYZ";
@@ -27,6 +27,7 @@ test.beforeEach(async () => {
 });
 
 test.afterEach(async () => {
+  await stopCommands();
   await fake.close();
 });
 
@@ -154,10 +155,7 @@ test.describe("a key for the whole organization", () => {
 
     // The chat calls Anthropic in that workspace too.
     await page.setViewportSize({ width: 1440, height: 900 });
-    await page.goto("/");
-    const projectId = await createProject(page, "Workspace panel");
-    await seedDatasets(page, projectId);
-    await page.goto(`/project/?id=${projectId}`);
+    await openCanvas(page, "Workspace panel");
     await page.getByRole("button", { name: "Open the chat" }).click();
     fake.reply(() => ({
       content: [{ type: "text", text: "Which datasets should the file start from?" }],
@@ -180,9 +178,7 @@ test.describe("the chat", () => {
   test("describe the file in words, then accept what the AI proposed", async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await signUp(page);
-    const projectId = await createProject(page, "Typed panel");
-    const ids = await seedDatasets(page, projectId);
-    await page.goto(`/project/?id=${projectId}`);
+    const { sessionId, ids } = await openCanvas(page, "Typed panel");
     await expect(page.getByRole("article", { name: "Dataset cases.csv" })).toBeVisible();
 
     // Without a key the chat says where to add one.
@@ -297,10 +293,10 @@ test.describe("the chat", () => {
     await expect(message).toBeEnabled();
     await expect.poll(() => fake.cutOff).toBe(1);
 
-    // The conversation stays with the project while the tab is open.
+    // The conversation is saved with the canvas, by the command, so it is there after a reload.
     await expect
       .poll(async () => {
-        const stored = await page.request.get(`/api/projects/${projectId}/plan`);
+        const stored = await page.request.get(`/api/sessions/${sessionId}/plan`);
         const { plan } = (await stored.json()) as {
           plan: { output: { columns: { status: string }[] } };
         };
@@ -320,12 +316,10 @@ test.describe("stopping the chat", () => {
   test("after it proposed a change keeps the turn and says what was proposed", async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await signUp(page);
-    const projectId = await createProject(page, "Stopped panel");
-    await seedDatasets(page, projectId);
     expect((await page.request.put("/api/ai-keys/anthropic", { data: { key: KEY } })).ok()).toBe(
       true,
     );
-    await page.goto(`/project/?id=${projectId}`);
+    await openCanvas(page, "Stopped panel");
     await expect(page.getByRole("article", { name: "Dataset cases.csv" })).toBeVisible();
     await page.getByRole("button", { name: "Open the chat" }).click();
 
@@ -381,12 +375,10 @@ test.describe("a file name from the chat", () => {
   test("is a dashed suggestion that changes nothing until it is accepted", async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await signUp(page);
-    const projectId = await createProject(page, "Named panel");
-    await seedDatasets(page, projectId);
     expect((await page.request.put("/api/ai-keys/anthropic", { data: { key: KEY } })).ok()).toBe(
       true,
     );
-    await page.goto(`/project/?id=${projectId}`);
+    const { sessionId } = await openCanvas(page, "Named panel");
     await expect(page.getByRole("article", { name: "Dataset cases.csv" })).toBeVisible();
 
     // The person names the file first.
@@ -446,14 +438,14 @@ test.describe("a file name from the chat", () => {
     await expect(outputArea(page).getByRole("combobox", { name: "Format" })).toHaveValue("dta");
     await expect
       .poll(async () => {
-        const stored = await page.request.get(`/api/projects/${projectId}/plan`);
+        const stored = await page.request.get(`/api/sessions/${sessionId}/plan`);
         const { plan } = (await stored.json()) as {
           plan: { output: { fileName: string; format: string; proposedFile?: object } };
         };
         return plan.output;
       })
       .toMatchObject({ fileName: "firm_panel", format: "dta" });
-    const stored = await page.request.get(`/api/projects/${projectId}/plan`);
+    const stored = await page.request.get(`/api/sessions/${sessionId}/plan`);
     expect(((await stored.json()) as { plan: { output: object } }).plan.output).not.toHaveProperty(
       "proposedFile",
     );

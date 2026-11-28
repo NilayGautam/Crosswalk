@@ -1,49 +1,12 @@
-import { MATCH_COLOR_COUNT, type Plan, type PlanOutput, sameColumns } from "@crosswalk/contract";
 import {
-  CHAT_HISTORY_MAX,
-  CHAT_TEXT_MAX,
-  type ChatDone,
-  type ChatTurn,
-} from "@crosswalk/contract/ai";
+  MATCH_COLOR_COUNT,
+  type OutputColumn,
+  type Plan,
+  type PlanOutput,
+  sameColumns,
+} from "@crosswalk/contract";
+import type { ChatDone } from "@crosswalk/contract/ai";
 import { reroute } from "./plan-edit";
-
-/** One message of the conversation as the chat panel shows it. */
-export interface ChatEntry {
-  role: "user" | "assistant";
-  text: string;
-  /** The model declined to help with the message before it. */
-  refused?: boolean;
-  /** The reply stopped before it finished: the person stopped it, or it broke off. */
-  stopped?: boolean;
-  /** How many changes a reply that stopped had proposed by then. They stay dashed on the canvas. */
-  proposed?: number;
-}
-
-/**
- * The turns sent with a new message: each message that got a full reply, with
- * that reply, newest last. A declined or failed exchange is left out, so the
- * model sees only the conversation that worked.
- */
-export function historyFor(entries: ChatEntry[]): ChatTurn[] {
-  const turns: ChatTurn[] = [];
-  entries.forEach((entry, index) => {
-    const reply = entries[index + 1];
-    if (
-      entry.role === "user" &&
-      reply?.role === "assistant" &&
-      reply.refused !== true &&
-      entry.text.trim() !== "" &&
-      reply.text.trim() !== ""
-    ) {
-      turns.push(
-        { role: "user", text: entry.text.slice(0, CHAT_TEXT_MAX) },
-        { role: "assistant", text: reply.text.slice(0, CHAT_TEXT_MAX) },
-      );
-    }
-  });
-  // The limit is even, so the newest turns are whole exchanges that start with the person.
-  return turns.slice(-CHAT_HISTORY_MAX);
-}
 
 type Part = { id: string; status: string };
 
@@ -90,7 +53,10 @@ export function mergeChatPlan(current: Plan, base: Plan, proposed: Plan): Plan {
       current.matches.includes(match) ||
       !current.matches.some((now) => now.id !== match.id && sameColumns(now, match)),
   );
-  const columns = mergeParts(current.output.columns, base.output.columns, proposed.output.columns);
+  const columns = renamedApart(
+    current.output.columns,
+    mergeParts(current.output.columns, base.output.columns, proposed.output.columns),
+  );
   const rows = mergeParts(current.output.rows, base.output.rows, proposed.output.rows);
 
   const kept = matches.filter((match) => current.matches.includes(match));
@@ -144,6 +110,30 @@ export function mergeChatPlan(current: Plan, base: Plan, proposed: Plan): Plan {
   return changed ? reroute({ ...current, matches: numbered, output }) : current;
 }
 
+/**
+ * The merged columns, with each new one whose name a column before it has,
+ * ignoring case, renamed with a number after it, as the canvas names a
+ * column it adds. Output column names are unique, so the plan can still run.
+ */
+function renamedApart(current: OutputColumn[], merged: OutputColumn[]): OutputColumn[] {
+  const taken = new Set<string>();
+  const key = (name: string) => name.trim().toLowerCase();
+  return merged.map((column) => {
+    if (current.includes(column) || !taken.has(key(column.name))) {
+      taken.add(key(column.name));
+      return column;
+    }
+    const base = column.name.slice(0, 180);
+    let number = 2;
+    while (taken.has(key(`${base} ${number}`))) {
+      number += 1;
+    }
+    const name = `${base} ${number}`;
+    taken.add(key(name));
+    return { ...column, name };
+  });
+}
+
 /** Whether two lists hold the very same items in the same order. */
 function sameItems<T>(next: T[], now: T[]): boolean {
   return next.length === now.length && next.every((item, index) => item === now[index]);
@@ -194,30 +184,22 @@ export async function readEvents(
   }
 }
 
-/** What the chat panel keeps for a project while the browser tab is open. */
-export interface SavedChat {
-  open: boolean;
-  entries: ChatEntry[];
-}
+const storageKey = (sessionId: string) => `crosswalk.chat-open.${sessionId}`;
 
-const storageKey = (projectId: string) => `crosswalk.chat.${projectId}`;
-
-export function loadChat(projectId: string): SavedChat {
+/** Whether the chat panel was open on this canvas, in this browser tab. */
+export function loadChatOpen(sessionId: string): boolean {
   try {
-    const saved = JSON.parse(sessionStorage.getItem(storageKey(projectId)) ?? "null") as SavedChat;
-    if (saved !== null && Array.isArray(saved.entries)) {
-      return { open: saved.open === true, entries: saved.entries };
-    }
+    return sessionStorage.getItem(storageKey(sessionId)) === "true";
   } catch {
-    // Storage that is off or holds something else starts the chat fresh.
+    // Storage that is off starts with the chat folded away.
+    return false;
   }
-  return { open: false, entries: [] };
 }
 
-export function saveChat(projectId: string, chat: SavedChat): void {
+export function saveChatOpen(sessionId: string, open: boolean): void {
   try {
-    sessionStorage.setItem(storageKey(projectId), JSON.stringify(chat));
+    sessionStorage.setItem(storageKey(sessionId), String(open));
   } catch {
-    // Without storage the conversation lasts as long as the page.
+    // Without storage the panel stays as it is for as long as the page.
   }
 }

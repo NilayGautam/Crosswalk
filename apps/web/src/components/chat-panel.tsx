@@ -1,18 +1,11 @@
 "use client";
 
-import type { Plan } from "@crosswalk/contract";
-import { CHAT_TEXT_MAX, type ChatDone } from "@crosswalk/contract/ai";
+import { newProposals, type Plan } from "@crosswalk/contract";
+import { CHAT_TEXT_MAX, type ChatDone, type ChatEntry } from "@crosswalk/contract/ai";
 import Link from "next/link";
 import { type FormEvent, type KeyboardEvent, useEffect, useRef, useState } from "react";
-import { ApiError, api, postStream } from "@/lib/api";
-import {
-  type ChatEntry,
-  historyFor,
-  loadChat,
-  mergeChatPlan,
-  readEvents,
-  saveChat,
-} from "@/lib/chat";
+import { ApiError, api, at, postStream } from "@/lib/api";
+import { loadChatOpen, mergeChatPlan, readEvents, saveChatOpen } from "@/lib/chat";
 import { plural } from "@/lib/format";
 import { useWorkspace } from "@/lib/workspace";
 import { SmallButton } from "./plan-ui";
@@ -34,9 +27,19 @@ function ChatIcon() {
  * The planning chat, at the left edge of the canvas, or above the output
  * area's bar on a phone. The person describes the file in words; what the AI
  * proposes arrives dashed on the canvas, to be accepted or rejected there.
- * The conversation is kept for the project while the browser tab is open.
+ * The conversation is the canvas's own: the command saves each finished turn
+ * in canvas.json, and `signal` counts the server's word that it did.
  */
-export function ChatPanel({ projectId }: { projectId: string }) {
+export function ChatPanel({
+  sessionId,
+  signal,
+  connected,
+}: {
+  sessionId: string;
+  signal: number;
+  /** False while the canvas's command is not connected, so no turn could be saved. */
+  connected: boolean;
+}) {
   const { store } = useWorkspace();
   const [open, setOpen] = useState(false);
   const [entries, setEntries] = useState<ChatEntry[]>([]);
@@ -49,21 +52,40 @@ export function ChatPanel({ projectId }: { projectId: string }) {
   const [problem, setProblem] = useState<string | null>(null);
   const [said, setSaid] = useState("");
   const abort = useRef<AbortController | null>(null);
+  const sendingRef = useRef(false);
   const field = useRef<HTMLTextAreaElement>(null);
   const end = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    const saved = loadChat(projectId);
-    setOpen(saved.open);
-    setEntries(saved.entries);
+    setOpen(loadChatOpen(sessionId));
     setRestored(true);
-  }, [projectId]);
+  }, [sessionId]);
 
   useEffect(() => {
     if (restored) {
-      saveChat(projectId, { open, entries });
+      saveChatOpen(sessionId, open);
     }
-  }, [projectId, open, entries, restored]);
+  }, [sessionId, open, restored]);
+
+  // The saved conversation is read when the canvas opens and each time a turn is saved. A
+  // turn this tab already shows is kept as it is shown.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: each signal is a reason to read it again
+  useEffect(() => {
+    let current = true;
+    api
+      .chat(sessionId)
+      .then((saved) => {
+        if (current && !sendingRef.current) {
+          setEntries((shown) => (shown.length === saved.length ? shown : saved));
+        }
+      })
+      .catch(() => {
+        // The next signal tries again; a session that is gone is reported by the page.
+      });
+    return () => {
+      current = false;
+    };
+  }, [sessionId, signal]);
 
   // Whether the chat can be used is known from the account's keys, read each time it opens.
   useEffect(() => {
@@ -102,13 +124,13 @@ export function ChatPanel({ projectId }: { projectId: string }) {
     }
     setProblem(null);
     setSending(true);
+    sendingRef.current = true;
     setReply("");
     setChanges(0);
     setSaid("Crosswalk is writing a reply.");
     // The chat works on the saved plan, so a change still waiting is saved first.
     await store.getState().flush();
     const { plan: base, revision } = store.getState();
-    const history = historyFor(entries);
     const before = entries;
     setEntries([...before, { role: "user", text: message }]);
     setDraft("");
@@ -117,7 +139,6 @@ export function ChatPanel({ projectId }: { projectId: string }) {
     abort.current = controller;
     let text = "";
     let latest: Plan | null = null;
-    let proposals = 0;
     let done: ChatDone | null = null;
     let failure: string | null = null;
     const apply = (proposed: Plan) =>
@@ -140,6 +161,9 @@ export function ChatPanel({ projectId }: { projectId: string }) {
       if (latest !== null) {
         apply(latest);
       }
+      // What it proposed and the canvas still shows dashed: not what it withdrew, and not a
+      // part the merge left out.
+      const proposals = newProposals(base, store.getState().plan);
       if (latest === null && (!stopped || text.trim() === "")) {
         putBack(
           stopped
@@ -166,8 +190,8 @@ export function ChatPanel({ projectId }: { projectId: string }) {
 
     try {
       const response = await postStream(
-        `/api/projects/${projectId}/chat`,
-        { history, message, plan: base, revision },
+        at(sessionId, "/chat"),
+        { message, plan: base, revision },
         controller.signal,
       );
       if (response.body === null) {
@@ -179,8 +203,7 @@ export function ChatPanel({ projectId }: { projectId: string }) {
           setReply(text);
         } else if (item.event === "plan") {
           latest = item.data.plan;
-          proposals += 1;
-          setChanges(proposals);
+          setChanges(newProposals(base, item.data.plan));
         } else if (item.event === "done") {
           done = item.data;
         } else {
@@ -223,6 +246,7 @@ export function ChatPanel({ projectId }: { projectId: string }) {
       }
     } finally {
       abort.current = null;
+      sendingRef.current = false;
       setSending(false);
       setReply("");
       requestAnimationFrame(() => field.current?.focus());
@@ -313,7 +337,12 @@ export function ChatPanel({ projectId }: { projectId: string }) {
       </p>
 
       <div className="border-t-[3px] border-double border-ink px-4 pt-3 pb-3.5">
-        {hasKey === false ? (
+        {!connected ? (
+          <p className="text-sm text-mute">
+            The chat waits for the crosswalk command, which saves the conversation in the canvas's
+            folder. Start crosswalk in the folder again to carry on.
+          </p>
+        ) : hasKey === false ? (
           <p className="text-sm">
             The chat uses your own Anthropic key, and none is added yet.{" "}
             <Link href="/account/" className="link font-medium">

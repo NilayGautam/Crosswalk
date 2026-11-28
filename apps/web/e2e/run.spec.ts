@@ -2,15 +2,14 @@ import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { emptyPlan, type Match, type Plan } from "@crosswalk/contract";
 import { expect, type Page, test } from "@playwright/test";
-import { SERVER_URL } from "../playwright.config";
-import { type Running, Terminal, waitForOutput } from "./cli";
+import { type Running, waitForOutput } from "./cli";
 import {
-  createProject,
   expectNoAccessibilityViolations,
-  openApproval,
+  openCanvas,
+  openSessionPage,
   SCREENS,
+  savePlan,
   signUp,
-  startAndLink,
 } from "./helpers";
 
 const CASES = [
@@ -39,25 +38,13 @@ const FIRMS_TWICE = [
  */
 async function connectedFolder(page: Page, firms = FIRMS, cases = CASES) {
   await signUp(page);
-  const projectId = await createProject(page, "Firm panel");
-  const terminal = new Terminal(SERVER_URL);
-  terminal.write("cases.csv", cases);
-  terminal.write("firms.csv", firms);
-  const running = await startAndLink(page, terminal);
-  await openApproval(page, running);
-  await page.getByRole("radio", { name: /^Firm panel/ }).check();
-  await page.getByRole("button", { name: "Send" }).click();
-  await expect(page).toHaveURL(new RegExp(`/project/\\?id=${projectId}$`));
-  await expect(page.getByText("Folder connected:")).toBeVisible();
-  const listed = await page.request.get(`/api/projects/${projectId}/datasets`);
-  const { datasets } = (await listed.json()) as { datasets: { id: string; name: string }[] };
-  const ids = Object.fromEntries(datasets.map((item) => [item.name, item.id]));
+  const opened = await openCanvas(page, "Firm panel", { "cases.csv": cases, "firms.csv": firms });
   return {
-    projectId,
-    terminal,
-    running,
-    cases: ids["cases.csv"] ?? "",
-    firms: ids["firms.csv"] ?? "",
+    ...opened,
+    /** The canvas's own folder, inside the data folder. */
+    canvasFolder: join(opened.terminal.folder, "crosswalk", "firm-panel"),
+    cases: opened.ids["cases.csv"] ?? "",
+    firms: opened.ids["firms.csv"] ?? "",
   };
 }
 
@@ -108,15 +95,6 @@ function panelPlan(cases: string, firms: string, multiple: Match["multiple"] = "
   return plan;
 }
 
-async function savePlan(page: Page, projectId: string, plan: Plan): Promise<void> {
-  const current = await page.request.get(`/api/projects/${projectId}/plan`);
-  const { revision } = (await current.json()) as { revision: number };
-  const saved = await page.request.put(`/api/projects/${projectId}/plan`, {
-    data: { plan, revision },
-  });
-  expect(saved.ok()).toBe(true);
-}
-
 const outputArea = (page: Page) => page.getByRole("complementary", { name: "The output file" });
 const button = (page: Page, name: string) =>
   outputArea(page).getByRole("button", { name, exact: true });
@@ -141,7 +119,7 @@ test.describe("running the plan", () => {
     await page.setViewportSize({ width: 1440, height: 900 });
     const folder = await connectedFolder(page);
     running = folder.running;
-    await savePlan(page, folder.projectId, panelPlan(folder.cases, folder.firms));
+    await savePlan(page, folder.sessionId, panelPlan(folder.cases, folder.firms));
     await expect(button(page, "Run")).toBeEnabled();
 
     // Run asks for an estimate first, and writes nothing.
@@ -165,8 +143,12 @@ test.describe("running the plan", () => {
     );
     await expect(button(page, "Run")).toHaveCount(0);
     await expect(button(page, "Write the file")).toBeEnabled();
-    // Only the cache of its steps is kept, inside crosswalk_out; no run folder is made.
-    expect(readdirSync(join(folder.terminal.folder, "crosswalk_out"))).toEqual(["estimate-cache"]);
+    // Only the cache of its steps is kept, in the canvas's folder; no run folder is made.
+    expect(readdirSync(folder.canvasFolder).sort()).toEqual([
+      "canvas.json",
+      "canvas.lock",
+      "estimate-cache",
+    ]);
     await page.screenshot({ path: join(SCREENS, "estimate-1440.png") });
     await expectNoAccessibilityViolations(page);
 
@@ -175,14 +157,15 @@ test.describe("running the plan", () => {
     await expect(
       outputArea(page).getByRole("heading", { name: "The file is written" }),
     ).toBeVisible();
-    const path = outputArea(page).getByText(/^crosswalk_out\//);
-    await expect(path).toHaveText(/^crosswalk_out\/\d{4}-\d{2}-\d{2}-\d{6}\/panel\.csv$/);
+    const path = outputArea(page).getByText(/^crosswalk\//);
+    await expect(path).toHaveText(
+      /^crosswalk\/firm-panel\/runs\/\d{4}-\d{2}-\d{2}-\d{6}\/panel\.csv$/,
+    );
     const relative = (await path.textContent()) ?? "";
     const written = readFileSync(join(folder.terminal.folder, relative), "utf8");
     // Once the file is written, no cache is left: neither the run's nor the estimate's.
-    expect(readdirSync(join(folder.terminal.folder, "crosswalk_out"))).toEqual([
-      relative.split("/")[1],
-    ]);
+    expect(readdirSync(join(folder.canvasFolder, "runs"))).toEqual([relative.split("/")[3]]);
+    expect(readdirSync(folder.canvasFolder)).not.toContain("estimate-cache");
     expect(readdirSync(join(folder.terminal.folder, dirname(relative))).sort()).toEqual([
       "log.txt",
       "panel.csv",
@@ -216,7 +199,7 @@ test.describe("running the plan", () => {
     await page.setViewportSize({ width: 1440, height: 900 });
     const folder = await connectedFolder(page);
     running = folder.running;
-    await savePlan(page, folder.projectId, panelPlan(folder.cases, folder.firms));
+    await savePlan(page, folder.sessionId, panelPlan(folder.cases, folder.firms));
     await button(page, "Run").click();
     await expect(button(page, "Write the file")).toBeEnabled();
 
@@ -240,10 +223,13 @@ test.describe("running the plan", () => {
     await button(page, "Cancel").click();
     await folder.running.stop();
     running = null;
-    await expect(page.getByText("No folder connected")).toBeVisible();
+    await expect(page.getByText("Command not connected")).toBeVisible();
+    await expect(
+      page.getByRole("status").filter({ hasText: /is not connected, so nothing can be changed/ }),
+    ).toBeVisible();
     await button(page, "Run").click();
     await expect(outputArea(page).getByRole("alert")).toHaveText(
-      "No folder is connected to this project. Open a terminal in the folder with your files and run crosswalk.",
+      "The crosswalk command for this canvas is not connected, so nothing can be changed. Start crosswalk in its folder again.",
     );
   });
 
@@ -251,7 +237,7 @@ test.describe("running the plan", () => {
     await page.setViewportSize({ width: 1440, height: 900 });
     const folder = await connectedFolder(page, FIRMS_TWICE);
     running = folder.running;
-    await savePlan(page, folder.projectId, panelPlan(folder.cases, folder.firms, "refuse"));
+    await savePlan(page, folder.sessionId, panelPlan(folder.cases, folder.firms, "refuse"));
     await button(page, "Run").click();
     await expect(
       outputArea(page).getByRole("heading", { name: "The estimate stopped" }),
@@ -266,7 +252,7 @@ test.describe("running the plan", () => {
     // header shows the canvas holds the fixed plan before it is tried.
     const fixed = panelPlan(folder.cases, folder.firms, "first");
     fixed.output.fileName = "panel_first";
-    await savePlan(page, folder.projectId, fixed);
+    await savePlan(page, folder.sessionId, fixed);
     await expect(outputArea(page).getByText("panel_first.csv")).toBeVisible();
     await button(page, "Try again").click();
     await expect(
@@ -279,14 +265,14 @@ test.describe("running the plan", () => {
     await page.setViewportSize({ width: 1440, height: 900 });
     const folder = await connectedFolder(page);
     running = folder.running;
-    await savePlan(page, folder.projectId, panelPlan(folder.cases, folder.firms));
+    await savePlan(page, folder.sessionId, panelPlan(folder.cases, folder.firms));
     await button(page, "Run").click();
     await expect(button(page, "Write the file")).toBeEnabled();
 
     // A second window on the same project starts its own estimate.
     const other = await context.newPage();
     await other.setViewportSize({ width: 1440, height: 900 });
-    await other.goto(`/project/?id=${folder.projectId}`);
+    await other.goto(folder.url);
     await button(other, "Run").click();
     await expect(outputArea(other).getByRole("heading", { name: "The estimate" })).toBeVisible();
 
@@ -307,7 +293,7 @@ test.describe("running the plan", () => {
     await page.setViewportSize({ width: 1440, height: 900 });
     const folder = await connectedFolder(page);
     running = folder.running;
-    await savePlan(page, folder.projectId, panelPlan(folder.cases, folder.firms));
+    await savePlan(page, folder.sessionId, panelPlan(folder.cases, folder.firms));
     await button(page, "Run").click();
     await button(page, "Write the file").click();
     await expect(
@@ -324,7 +310,7 @@ test.describe("running the plan", () => {
       kind: "where",
       expression: "[cases.csv].[filed_year] >= 2021",
     };
-    await savePlan(page, folder.projectId, changed);
+    await savePlan(page, folder.sessionId, changed);
     await expect(page.getByRole("button", { name: /^Match 7/ })).toBeVisible();
 
     // The figures still sit under the match and the rule that made them.
@@ -343,7 +329,7 @@ test.describe("running the plan", () => {
     }
     const folder = await connectedFolder(page, FIRMS, `${many.join("\n")}\n`);
     running = folder.running;
-    await savePlan(page, folder.projectId, panelPlan(folder.cases, folder.firms));
+    await savePlan(page, folder.sessionId, panelPlan(folder.cases, folder.firms));
     await button(page, "Run").click();
     await expect(button(page, "Write the file")).toBeEnabled({ timeout: 30_000 });
 
@@ -396,7 +382,7 @@ test.describe("running the plan", () => {
     // A workbook takes long enough to write that Ctrl+C lands while it is written.
     const plan = panelPlan(folder.cases, folder.firms);
     plan.output.format = "xlsx";
-    await savePlan(page, folder.projectId, plan);
+    await savePlan(page, folder.sessionId, plan);
     await button(page, "Run").click();
     await expect(button(page, "Write the file")).toBeEnabled({ timeout: 30_000 });
 
@@ -408,11 +394,11 @@ test.describe("running the plan", () => {
     const { output } = await ended;
     running = null;
     expect(output).toContain("Stopping the run before its next step.");
-    expect(output).not.toMatch(/Wrote crosswalk_out/);
+    expect(output).not.toMatch(/Wrote crosswalk/);
     await expect(outputArea(page).getByRole("heading", { name: "The run stopped" })).toBeVisible();
     await expect(outputArea(page)).toContainText("Stopped in the terminal.");
-    const [stopped] = readdirSync(join(folder.terminal.folder, "crosswalk_out"));
-    const left = join(folder.terminal.folder, "crosswalk_out", stopped ?? "");
+    const [stopped] = readdirSync(join(folder.canvasFolder, "runs"));
+    const left = join(folder.canvasFolder, "runs", stopped ?? "");
     const record = JSON.parse(readFileSync(join(left, "run.json"), "utf8")) as {
       state: string;
       error: string;
@@ -420,15 +406,16 @@ test.describe("running the plan", () => {
     expect(record).toMatchObject({ state: "stopped", error: "Stopped in the terminal." });
     expect(readdirSync(left)).toContain("cache");
 
-    // Starting the command again says the run did not finish, and the canvas offers it.
+    // Starting the command again resumes the canvas, says the run did not finish, and the
+    // canvas offers it.
     running = folder.terminal.start(["--no-browser"]);
     await waitForOutput(
       running.output,
-      new RegExp(`The run in crosswalk_out/${stopped} did not finish\\.`),
+      new RegExp(`The run in crosswalk/firm-panel/runs/${stopped} did not finish\\.`),
     );
-    await button(page, "Back to the plan").click();
+    await openSessionPage(page, running);
     await expect(outputArea(page)).toContainText(
-      `The run in crosswalk_out/${stopped} did not finish.`,
+      `The run in runs/${stopped}, in the canvas's folder, did not finish.`,
     );
     await page.screenshot({ path: join(SCREENS, "resume-offer-1440.png") });
     await expectNoAccessibilityViolations(page);
@@ -436,8 +423,8 @@ test.describe("running the plan", () => {
     await expect(
       outputArea(page).getByRole("heading", { name: "The file is written" }),
     ).toBeVisible({ timeout: 30_000 });
-    await expect(outputArea(page).getByText(/^crosswalk_out\//)).toHaveText(
-      `crosswalk_out/${stopped}/panel.xlsx`,
+    await expect(outputArea(page).getByText(/^crosswalk\//)).toHaveText(
+      `crosswalk/firm-panel/runs/${stopped}/panel.xlsx`,
     );
     await expect(figure(page, "The file", "Rows")).toHaveText("400,000");
     expect(readdirSync(left).sort()).toEqual(["log.txt", "panel.xlsx", "run.json", "script.py"]);

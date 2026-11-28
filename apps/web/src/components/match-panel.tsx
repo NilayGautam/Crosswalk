@@ -92,6 +92,8 @@ function MatchSettingsForm({
   const { datasets } = useWorkspace();
   const change = usePlanChange();
   const [deleting, setDeleting] = useState(false);
+  // The left confirming column, chosen before its partner on the right is.
+  const [pendingLeft, setPendingLeft] = useState<string | null>(null);
   const formId = useId();
   const set = (settings: MatchSettings) => change((plan) => updateMatch(plan, match.id, settings));
   const dataset = (id: string) => datasets.find((item) => item.id === id);
@@ -223,38 +225,44 @@ function MatchSettingsForm({
               <ConfirmPicker
                 label={`Column of ${left?.name ?? "the first dataset"}`}
                 columns={left?.columns.map((column) => column.name) ?? []}
-                value={match.confirmWith?.left.column ?? ""}
-                onChange={(column) =>
+                value={match.confirmWith?.left.column ?? pendingLeft}
+                none="No second check"
+                onChange={(column) => {
+                  if (column === null || match.confirmWith === null) {
+                    // Nothing is checked until the column it agrees with is chosen too.
+                    setPendingLeft(column);
+                    if (column === null && match.confirmWith !== null) {
+                      set({ confirmWith: null });
+                    }
+                    return;
+                  }
                   set({
-                    confirmWith:
-                      column === null
-                        ? null
-                        : {
-                            left: { datasetId: match.left.datasetId, column },
-                            right: match.confirmWith?.right ?? {
-                              datasetId: match.right.datasetId,
-                              column: right?.columns[0]?.name ?? "",
-                            },
-                          },
-                  })
-                }
+                    confirmWith: {
+                      left: { datasetId: match.left.datasetId, column },
+                      right: match.confirmWith.right,
+                    },
+                  });
+                }}
               />
-              {match.confirmWith !== null && (
+              {(match.confirmWith !== null || pendingLeft !== null) && (
                 <ConfirmPicker
                   label={`agrees with this column of ${right?.name ?? "the second dataset"}`}
                   columns={right?.columns.map((column) => column.name) ?? []}
-                  value={match.confirmWith.right.column}
-                  onChange={(column) =>
+                  value={match.confirmWith?.right.column ?? null}
+                  none={match.confirmWith === null ? "Choose a column" : "No second check"}
+                  onChange={(column) => {
+                    const leftColumn = match.confirmWith?.left.column ?? pendingLeft;
+                    setPendingLeft(null);
                     set({
                       confirmWith:
-                        column === null || match.confirmWith === null
+                        column === null || leftColumn === null
                           ? null
                           : {
-                              left: match.confirmWith.left,
+                              left: { datasetId: match.left.datasetId, column: leftColumn },
                               right: { datasetId: match.right.datasetId, column },
                             },
-                    })
-                  }
+                    });
+                  }}
                 />
               )}
             </div>
@@ -384,15 +392,23 @@ function Check({
   );
 }
 
+/** The value a picker's "none" choice has: no column name is written with this prefix. */
+const COLUMN = "column:";
+const NONE = "none";
+
 function ConfirmPicker({
   label,
   columns,
   value,
+  none,
   onChange,
 }: {
   label: string;
   columns: string[];
-  value: string;
+  /** The chosen column, or null for none. A column may be named "", as a saved index column is. */
+  value: string | null;
+  /** What choosing no column is called. */
+  none: string;
   onChange: (column: string | null) => void;
 }) {
   return (
@@ -400,12 +416,14 @@ function ConfirmPicker({
       <span className="text-xs text-mute">{label}</span>
       <select
         className="h-8 border border-ink bg-leaf px-2 font-mono text-sm"
-        value={value}
-        onChange={(event) => onChange(event.target.value === "" ? null : event.target.value)}
+        value={value === null ? NONE : `${COLUMN}${value}`}
+        onChange={(event) =>
+          onChange(event.target.value === NONE ? null : event.target.value.slice(COLUMN.length))
+        }
       >
-        <option value="">No second check</option>
+        <option value={NONE}>{none}</option>
         {[...new Set(columns)].map((column) => (
-          <option key={column} value={column}>
+          <option key={column} value={`${COLUMN}${column}`}>
             {columnName(column)}
           </option>
         ))}

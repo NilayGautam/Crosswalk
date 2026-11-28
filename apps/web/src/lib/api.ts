@@ -1,6 +1,6 @@
-import type { Dataset, Plan, Project, PublicConfig, StoredPlan } from "@crosswalk/contract";
-import type { AiKeySummary, AiProvider, PutKeyResponse } from "@crosswalk/contract/ai";
-import type { FolderSession, ProjectFolder, RunKind, RunRecord } from "@crosswalk/contract/folder";
+import type { Plan, PublicConfig, StoredPlan } from "@crosswalk/contract";
+import type { AiKeySummary, AiProvider, ChatEntry, PutKeyResponse } from "@crosswalk/contract/ai";
+import type { RunKind, RunRecord, SessionSummary, SessionView } from "@crosswalk/contract/folder";
 import type { SaveResult } from "./plan-store";
 
 /** An error whose message is written for the person using the app. */
@@ -88,6 +88,11 @@ export function postStream(path: string, body: unknown, signal: AbortSignal): Pr
   return call(path, "POST", body, { signal });
 }
 
+/** The address of a live session, or of one of its parts. */
+export function at(sessionId: string, part = ""): string {
+  return `/api/sessions/${encodeURIComponent(sessionId)}${part}`;
+}
+
 export interface Account {
   id: string;
   name: string;
@@ -123,59 +128,40 @@ export const api = {
     return result.url;
   },
 
-  projects: async () => (await request<{ projects: Project[] }>("/api/projects")).projects,
-  project: async (id: string) =>
-    (await request<{ project: { id: string; name: string } }>(`/api/projects/${id}`)).project,
-  createProject: async (name: string) =>
-    (await request<{ project: Project }>("/api/projects", "POST", { name })).project,
-  renameProject: (id: string, name: string) =>
-    request<unknown>(`/api/projects/${id}`, "PATCH", { name }),
-  deleteProject: (id: string) => request<unknown>(`/api/projects/${id}`, "DELETE"),
+  sessions: async () => (await request<{ sessions: SessionSummary[] }>("/api/sessions")).sessions,
+  session: (sessionId: string) => request<SessionView>(at(sessionId)),
+  approve: (sessionId: string, name: string | null, confidentialKeys: string[]) =>
+    request<unknown>(at(sessionId, "/approve"), "POST", { name, confidentialKeys }),
 
-  datasets: async (projectId: string) =>
-    (await request<{ datasets: Dataset[] }>(`/api/projects/${projectId}/datasets`)).datasets,
-  moveDataset: (projectId: string, datasetId: string, x: number, y: number) =>
+  moveDataset: (sessionId: string, datasetId: string, x: number, y: number) =>
     // A move may be sent as its page goes away, and must outlive it.
-    request<unknown>(`/api/projects/${projectId}/datasets/${datasetId}`, "PATCH", { x, y }, true),
-  removeDataset: (projectId: string, datasetId: string) =>
-    request<unknown>(`/api/projects/${projectId}/datasets/${datasetId}`, "DELETE"),
+    request<unknown>(at(sessionId, `/datasets/${datasetId}`), "PATCH", { x, y }, true),
+  removeDataset: (sessionId: string, datasetId: string) =>
+    request<unknown>(at(sessionId, `/datasets/${datasetId}`), "DELETE"),
 
-  projectFolder: (projectId: string) => request<ProjectFolder>(`/api/projects/${projectId}/folder`),
-
-  folderSession: (sessionId: string) =>
-    request<FolderSession>(`/api/folder-sessions/${encodeURIComponent(sessionId)}`),
-  approveFolderSession: (sessionId: string, projectId: string, confidentialKeys: string[]) =>
-    request<unknown>(`/api/folder-sessions/${encodeURIComponent(sessionId)}/approve`, "POST", {
-      projectId,
-      confidentialKeys,
-    }),
-
-  plan: (projectId: string) => request<StoredPlan>(`/api/projects/${projectId}/plan`),
-  savePlan: async (projectId: string, plan: Plan, revision: number): Promise<SaveResult> => {
+  plan: (sessionId: string) => request<StoredPlan>(at(sessionId, "/plan")),
+  savePlan: async (sessionId: string, plan: Plan, revision: number): Promise<SaveResult> => {
     try {
-      const stored = await request<StoredPlan>(`/api/projects/${projectId}/plan`, "PUT", {
-        plan,
-        revision,
-      });
+      const stored = await request<StoredPlan>(at(sessionId, "/plan"), "PUT", { plan, revision });
       return { ok: true, stored };
     } catch (error) {
       if (error instanceof ApiError && error.status === 409) {
-        return { ok: false, current: (error.body as { current: StoredPlan }).current };
+        const current = (error.body as { current?: StoredPlan } | null)?.current;
+        if (current !== undefined) {
+          return { ok: false, current };
+        }
       }
       throw error;
     }
   },
 
-  latestRun: async (projectId: string) =>
-    (await request<{ run: RunRecord | null }>(`/api/projects/${projectId}/runs/latest`)).run,
-  startRun: async (projectId: string, kind: RunKind, plan: Plan, resume: string | null = null) =>
-    (
-      await request<{ run: RunRecord }>(`/api/projects/${projectId}/runs`, "POST", {
-        kind,
-        plan,
-        resume,
-      })
-    ).run,
+  chat: async (sessionId: string) =>
+    (await request<{ entries: ChatEntry[] }>(at(sessionId, "/chat"))).entries,
+
+  latestRun: async (sessionId: string) =>
+    (await request<{ run: RunRecord | null }>(at(sessionId, "/runs/latest"))).run,
+  startRun: async (sessionId: string, kind: RunKind, plan: Plan, resume: string | null = null) =>
+    (await request<{ run: RunRecord }>(at(sessionId, "/runs"), "POST", { kind, plan, resume })).run,
 
   aiKeys: async () => (await request<{ keys: AiKeySummary[] }>("/api/ai-keys")).keys,
   putAiKey: (provider: AiProvider, key: string, workspaceId: string | null) =>

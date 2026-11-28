@@ -3,16 +3,19 @@ import type { Plan } from "@crosswalk/contract";
 import { emptyPlan } from "@crosswalk/contract";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import {
-  createProject,
   expectNoAccessibilityViolations,
+  openCanvas,
   SCREENS,
-  seedDatasets,
   signUp,
+  stopCommands,
 } from "./helpers";
 
-async function signUpWithProject(page: Page, name: string): Promise<string> {
+test.afterEach(stopCommands);
+
+/** A new account with a canvas of the made-up datasets, open in the browser. */
+async function signUpWithCanvas(page: Page, name: string) {
   await signUp(page);
-  return createProject(page, name);
+  return openCanvas(page, name);
 }
 
 function cardOf(page: Page, name: string): Locator {
@@ -55,9 +58,7 @@ const runButton = (page: Page) =>
 test.describe("the plan", () => {
   test("draw a match, describe the file, and get it back after a reload", async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
-    const projectId = await signUpWithProject(page, "Panel of cases");
-    const ids = await seedDatasets(page, projectId);
-    await page.goto(`/project/?id=${projectId}`);
+    const { sessionId, ids } = await signUpWithCanvas(page, "Panel of cases");
     await expect(cardOf(page, "sp500.csv")).toBeVisible();
 
     // An empty plan cannot run, and says why.
@@ -191,7 +192,7 @@ test.describe("the plan", () => {
     // Everything is still there after a reload, once the last change is saved.
     await expect
       .poll(async () => {
-        const stored = await page.request.get(`/api/projects/${projectId}/plan`);
+        const stored = await page.request.get(`/api/sessions/${sessionId}/plan`);
         const { plan } = (await stored.json()) as { plan: Plan };
         return [plan.output.rowUnit, plan.output.columns.length, plan.output.rows.length];
       })
@@ -222,8 +223,7 @@ test.describe("the plan", () => {
     page,
   }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
-    const projectId = await signUpWithProject(page, "Proposals");
-    const ids = await seedDatasets(page, projectId);
+    const { sessionId, ids } = await signUpWithCanvas(page, "Proposals");
     const cases = ids["cases.csv"] ?? "";
     const firms = ids["firms.csv"] ?? "";
     const sp500 = ids["sp500.csv"] ?? "";
@@ -289,12 +289,12 @@ test.describe("the plan", () => {
       kind: "where",
       expression: "[cases.csv].[gvkey] <> blank",
     });
-    const saved = await page.request.put(`/api/projects/${projectId}/plan`, {
+    const saved = await page.request.put(`/api/sessions/${sessionId}/plan`, {
       data: { plan, revision: 0 },
     });
     expect(saved.ok()).toBe(true);
 
-    await page.goto(`/project/?id=${projectId}`);
+    await page.reload();
     const proposedLabel = page.getByRole("button", { name: /^Match 2: .*, proposed\./ });
     await expect(proposedLabel).toBeVisible();
     await expect(
@@ -344,8 +344,7 @@ test.describe("the plan", () => {
 
   test("a row rule cannot be added on a column its picker no longer lists", async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
-    const projectId = await signUpWithProject(page, "Row rules");
-    const ids = await seedDatasets(page, projectId);
+    const { sessionId, ids } = await signUpWithCanvas(page, "Row rules");
     const cases = ids["cases.csv"] ?? "";
     const firms = ids["firms.csv"] ?? "";
     const plan: Plan = emptyPlan();
@@ -365,12 +364,12 @@ test.describe("the plan", () => {
       unmatched: "keep",
       multiple: "all",
     });
-    const saved = await page.request.put(`/api/projects/${projectId}/plan`, {
+    const saved = await page.request.put(`/api/sessions/${sessionId}/plan`, {
       data: { plan, revision: 0 },
     });
     expect(saved.ok()).toBe(true);
 
-    await page.goto(`/project/?id=${projectId}`);
+    await page.reload();
     const form = outputArea(page).getByRole("form", {
       name: "Keep rows listed in another dataset",
     });
@@ -392,9 +391,7 @@ test.describe("the plan", () => {
 
   test("on a phone the output area sits along the bottom and opens", async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
-    const projectId = await signUpWithProject(page, "Phone");
-    await seedDatasets(page, projectId);
-    await page.goto(`/project/?id=${projectId}`);
+    await signUpWithCanvas(page, "Phone");
     await expect(cardOf(page, "cases.csv")).toBeVisible();
     const area = outputArea(page);
     await expect(area.getByRole("heading", { name: "The output file" })).toBeVisible();

@@ -38,7 +38,8 @@ export default function DevicesPage() {
       lede={
         <>
           Computers where you ran <code className="font-mono text-ink">crosswalk</code>. A linked
-          computer can offer datasets to your projects until you unlink it.
+          computer can open canvases in your account until you unlink it, which also stops its
+          running command.
         </>
       }
     >

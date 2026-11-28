@@ -86,6 +86,7 @@ export function OutputArea({ run }: { run: RunFlow }) {
   const [open, setOpen] = useState(false);
   const shown = run.shown;
   const shownId = shown?.id ?? null;
+  const writable = usePlan((state) => state.writable);
 
   // On a narrow window the body is folded away; an estimate or run opens it.
   useEffect(() => {
@@ -123,9 +124,11 @@ export function OutputArea({ run }: { run: RunFlow }) {
         </SmallButton>
       </header>
 
+      {/* Focusable while read-only, when it holds no enabled control, so it can still be scrolled by keys. */}
       <div
         id="output-body"
-        className={`min-h-0 flex-1 overflow-y-auto pb-5 ${open ? "" : "max-md:hidden"}`}
+        tabIndex={writable ? undefined : 0}
+        className={`min-h-0 flex-1 overflow-y-auto pb-5 outline-offset-[-2px] ${open ? "" : "max-md:hidden"}`}
         onScroll={relayout}
       >
         {status === "loading" ? (
@@ -145,13 +148,14 @@ export function OutputArea({ run }: { run: RunFlow }) {
         ) : shown !== null ? (
           <ShownRun run={run} shown={shown} />
         ) : (
-          <>
+          // While the canvas's command is away nothing can be saved, so nothing can be edited.
+          <fieldset disabled={!writable} className="contents">
             <PlainReading />
             <FileSection />
             <OutputColumns />
             <RowRules />
             <SortOrder />
-          </>
+          </fieldset>
         )}
       </div>
 
@@ -437,8 +441,8 @@ function RunFooter({ run, bodyShown }: { run: RunFlow; bodyShown: boolean }) {
         <div className="mb-3 flex flex-col items-start gap-2 border-l-2 border-ink pl-2.5">
           <p className="text-sm">
             The run in{" "}
-            <span className="font-mono font-bold break-all">crosswalk_out/{run.incompleteRun}</span>{" "}
-            did not finish. Resuming it reuses the steps it worked out.
+            <span className="font-mono font-bold break-all">runs/{run.incompleteRun}</span>, in the
+            canvas's folder, did not finish. Resuming it reuses the steps it worked out.
           </p>
           <SmallButton
             disabled={reason !== null}

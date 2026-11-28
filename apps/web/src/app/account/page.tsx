@@ -77,7 +77,7 @@ export default function AccountPage() {
     <Page
       account={account}
       title="AI keys"
-      lede="Add your own key for each AI provider once, and it works in every project. A key is stored sealed and is never shown again after you save it, only its last four characters."
+      lede="Add your own key for each AI provider once, and it works on every canvas. A key is stored sealed and is never shown again after you save it, only its last four characters."
     >
       <h2 className="double-rule pb-2 text-lg font-bold">Your keys</h2>
       {problem !== null && (
