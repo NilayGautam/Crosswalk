@@ -58,9 +58,9 @@ def script_text(plan: Mapping[str, Any], datasets: Sequence[Mapping[str, Any]]) 
         "#\n"
         "# It carries out the Plan below with the Crosswalk runtime's tested templates.\n"
         "# The same Plan and runtime version always compile to this same file.\n"
-        f"# To run it again, install crosswalk-runtime {VERSION} and, from the linked\n"
+        f"# To run it again, install crosswalk-runtime {VERSION} and, from the data\n"
         "# folder, run: python <path to this file>\n"
-        "# The output goes to a new folder inside crosswalk_out.\n"
+        "# The output goes to a new folder beside this one, in its canvas's runs folder.\n"
         "\n"
         "from crosswalk_runtime import run_script\n"
         "\n"
@@ -69,5 +69,5 @@ def script_text(plan: Mapping[str, Any], datasets: Sequence[Mapping[str, Any]]) 
         f"DATASETS = {literal(list(datasets))}\n"
         "\n"
         'if __name__ == "__main__":\n'
-        f"    run_script(PLAN, DATASETS, made_with={VERSION!r})\n"
+        f"    run_script(PLAN, DATASETS, made_with={VERSION!r}, script=__file__)\n"
     )

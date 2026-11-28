@@ -26,7 +26,7 @@ A Plan with any problem from `planProblems` cannot be run.
 - A cell a file stores as a number, a date, or true or false is read as the text `text()` would write: `2019`, `12.5`, `1e+21`, `2019-03-01`, `true`.
   This holds in every format, and in a workbook it holds for each cell by what that cell holds, since one workbook column can mix numbers, dates, and text.
   A decimal a Parquet file stores exactly keeps its digits, written by the same rules: `12.50` reads as `12.5` and `3.00` as `3`.
-  A number a file stores in 32 bits, such as a Stata `float` or a Parquet Float32, is written with the fewest digits that read back as that 32-bit number, so a stored `0.1` reads as `0.1`.
+  A number a file stores in 32 or 16 bits, such as a Stata `float` or a Parquet Float32 or Float16, is written with the fewest digits that read back as that number at its own width, so a stored `0.1` reads as `0.1`.
 - A date with a time is read as `2019-03-01 13:05:00`, to the second.
   A column's dates are all written the same way: as dates alone when every one of them is at midnight, and otherwise all with their times, so `2019-03-02` beside `2019-03-01 13:05:00` reads as `2019-03-02 00:00:00`.
 - A cell a file stores as text is read as it is written, even when it looks like a number or a date: `007`, `1e5`, and `2019-03-01 00:00:00` stay as they are.
@@ -108,7 +108,8 @@ The same Plan and the same input files give byte-identical output with or withou
 
 - The steps are: reading each dataset, each join or check, each row rule, and making the output columns, which also removes duplicates and sorts.
   Writing the file is never cached, since every run writes a new folder.
-- A step's key is the SHA-256 of the runtime's version, the part of the Plan the step carries out, and its inputs, as canonical JSON (keys sorted, no spaces).
+- A step's key is the SHA-256 of the runtime's fingerprint, the part of the Plan the step carries out, and its inputs, as canonical JSON (keys sorted, no spaces).
+  The fingerprint covers the runtime's version, every one of its source files, and the versions of the libraries that read the files, so a step cached by other code is never reused.
 - A read's inputs are the SHA-256 of the dataset's file, and its part is the file's path, sheet, and format.
 - Every later step's inputs are the keys of the steps it starts from, and of the reads of any dataset it brings in, so a key covers everything upstream of it.
   A join's part is the match as it is applied, with which side is near; a row rule's part is its formula in canonical form or its `in_dataset` settings, with every dataset's name, which formulas use; the columns' part is every output column, the dataset names, `removeDuplicates`, and `order`.
@@ -120,7 +121,7 @@ The same Plan and the same input files give byte-identical output with or withou
   A new run starts it from the estimates' cache, which it takes over, and deletes the cache of every run before it.
   It is deleted once the output file is written, and kept when the run stops or fails, so that run can be resumed.
 - Resuming a run carries it out again in its own folder, with the Plan as it is now, reusing its cache.
-  Only the most recent run that did not finish and still holds its cache can be resumed.
+  Only the most recent run that did not finish and still holds its cache can be resumed, and not while a command is carrying it out: a run holds a lock file in its folder while it works, which the operating system lets go of if the command dies.
 - A run asked to stop stays stopped: when its last step finishes anyway, `run.json` has state `stopped` and the error "Stopped in the terminal.", and no result is reported.
 - The cache holds only what was read from the user's own files, and it is never sent anywhere.
   Deleting a cache folder removes it, and the step is worked out again.

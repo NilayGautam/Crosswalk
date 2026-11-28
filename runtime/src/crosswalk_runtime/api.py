@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import contextlib
 import datetime as dt
+import fcntl
 import json
 import os
 import re
 import shutil
+import sys
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -17,7 +19,7 @@ import polars as pl
 
 from crosswalk_runtime.cache import Cache
 from crosswalk_runtime.compile import VERSION, check_plan, script_text
-from crosswalk_runtime.engine import carry_out, prepare, result
+from crosswalk_runtime.engine import Prepared, carry_out, prepare, result
 from crosswalk_runtime.errors import PlanError, Stopped
 from crosswalk_runtime.plan import Dataset, load_plan
 from crosswalk_runtime.progress import Progress
@@ -27,10 +29,13 @@ from crosswalk_runtime.templates.read import file_hash, locate, read_dataset
 from crosswalk_runtime.templates.write import write_output
 from crosswalk_runtime.work import Work
 
-OUT_FOLDER = "crosswalk_out"
+# Inside a canvas's folder, crosswalk/<canvas>/: one folder per run.
+RUNS = "runs"
 # A run's own cache, inside its folder. It is deleted once the run has written its file.
 RUN_CACHE = "cache"
-# The cache of the estimates since the last run, inside crosswalk_out. The next run takes it.
+# Held by a run while it works, so it is never offered to resume, or resumed, meanwhile.
+RUNNING = "running.lock"
+# The cache of the estimates since the last run, inside the canvas's folder. The next run takes it.
 ESTIMATE_CACHE = "estimate-cache"
 # An estimate's cache not used for this long is deleted instead of reused.
 ESTIMATE_CACHE_SECONDS = 24 * 60 * 60
@@ -64,9 +69,9 @@ class _Files:
         return Work(progress, kept, self.fingerprint, self.size)
 
 
-def _estimate_cache(out_root: Path) -> Path:
+def _estimate_cache(work: Path) -> Path:
     """The estimates' cache, emptied first when it has not been used for a day."""
-    folder = out_root / ESTIMATE_CACHE
+    folder = work / ESTIMATE_CACHE
     with contextlib.suppress(OSError):
         if time.time() - folder.stat().st_mtime > ESTIMATE_CACHE_SECONDS:
             shutil.rmtree(folder, ignore_errors=True)
@@ -75,10 +80,10 @@ def _estimate_cache(out_root: Path) -> Path:
     return folder
 
 
-def _runs(out_root: Path) -> list[Path]:
-    """The run folders in `out_root`, oldest first."""
+def _runs(runs: Path) -> list[Path]:
+    """The run folders in `runs`, oldest first."""
     try:
-        children = list(out_root.iterdir())
+        children = list(runs.iterdir())
     except OSError:
         return []
     named = [(_RUN_NAME.fullmatch(path.name), path) for path in children if path.is_dir()]
@@ -99,16 +104,52 @@ def _succeeded(run_folder: Path) -> bool:
     return isinstance(record, dict) and record.get("state") == "succeeded"
 
 
-def incomplete_run(folder: Path) -> str | None:
-    """The name of the most recent run in `folder/crosswalk_out/` that can be resumed, if any.
+def _running(run_folder: Path) -> bool:
+    """Whether a run is working in this folder now, in this process or another."""
+    try:
+        handle = os.open(run_folder / RUNNING, os.O_RDONLY)
+    except OSError:
+        return False
+    try:
+        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return True
+    finally:
+        os.close(handle)
+    return False
 
-    That is a run that stopped or failed, or was ended at once, and still
-    holds its cache. Starting a run that is not a resume deletes the cache of
-    every run before it, so at most one run can be resumed.
+
+@contextlib.contextmanager
+def _hold_running(run_folder: Path) -> Iterator[None]:
+    """Marks the run folder as in use until the run ends. A run that dies lets go at once."""
+    handle = os.open(run_folder / RUNNING, os.O_RDWR | os.O_CREAT, 0o644)
+    try:
+        try:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise PlanError(
+                "That run is being carried out right now, by another crosswalk command."
+            ) from None
+        try:
+            yield
+        finally:
+            (run_folder / RUNNING).unlink(missing_ok=True)
+    finally:
+        os.close(handle)
+
+
+def incomplete_run(work: Path) -> str | None:
+    """The name of the most recent run in `work/runs/` that can be resumed, if any.
+
+    `work` is a canvas's folder, crosswalk/<canvas>/. A run that can be
+    resumed stopped or failed, or was ended at once, still holds its cache,
+    and is not being carried out right now. Starting a run that is not a
+    resume deletes the cache of every run before it, so at most one run can
+    be resumed.
     """
-    for run_folder in reversed(_runs(folder.resolve() / OUT_FOLDER)):
+    for run_folder in reversed(_runs(work.resolve() / RUNS)):
         if (run_folder / RUN_CACHE).is_dir() and not _succeeded(run_folder):
-            return run_folder.name
+            return None if _running(run_folder) else run_folder.name
     return None
 
 
@@ -116,22 +157,24 @@ def estimate(
     plan: Mapping[str, Any],
     datasets: Sequence[Mapping[str, Any]],
     folder: Path,
+    work: Path,
     *,
     progress: Progress | None = None,
     cache: bool = True,
 ) -> dict[str, object]:
-    """Every step of the plan on the real files, writing nothing but the cache.
+    """Every step of the plan on the real files in `folder`, writing nothing but the cache.
 
     Gives the RunResult (runResultSchema in folder.ts) with `outputPath` null.
     Match reports are in the order the matches were applied. Each step is
     told to `progress`, which can stop the estimate before any step with
     Stopped. With `cache`, every step is kept in and reused from
-    `folder/crosswalk_out/estimate-cache/`, which the next run takes over.
+    `work/estimate-cache/`, where `work` is the canvas's folder; the next
+    run takes it over.
     """
     started = time.perf_counter()
     prepared = check_plan(plan, datasets)
     files = _Files(folder)
-    kept = _estimate_cache(files.root / OUT_FOLDER) if cache else None
+    kept = _estimate_cache(work) if cache else None
     outcome = carry_out(prepared, files.read, RunLog(), files.work(progress, kept))
     if progress is not None:
         progress.finish()
@@ -157,15 +200,18 @@ def _json(value: object) -> str:
     return json.dumps(value, indent=2, sort_keys=True, ensure_ascii=False) + "\n"
 
 
-def _start_cache(root: Path, out_root: Path, run_folder: Path) -> Path:
-    """A new run's cache: the estimates' cache, taken over. Every earlier run's cache is deleted."""
+def _start_cache(work: Path, run_folder: Path) -> Path:
+    """A new run's cache: the estimates' cache, taken over. Every earlier run's cache is deleted.
+
+    A run another command is carrying out keeps its cache.
+    """
     kept = run_folder / RUN_CACHE
-    for earlier in {*_runs(out_root), *_runs(root / OUT_FOLDER)}:
-        if earlier != run_folder:
+    for earlier in _runs(work / RUNS):
+        if earlier != run_folder and not _running(earlier):
             shutil.rmtree(earlier / RUN_CACHE, ignore_errors=True)
     # When there is no estimate to take over, the run starts with an empty cache.
     with contextlib.suppress(OSError):
-        _estimate_cache(root / OUT_FOLDER).rename(kept)
+        _estimate_cache(work).rename(kept)
     kept.mkdir(exist_ok=True)
     return kept
 
@@ -174,17 +220,19 @@ def run(
     plan: Mapping[str, Any],
     datasets: Sequence[Mapping[str, Any]],
     folder: Path,
-    out_root: Path,
+    work: Path,
     now: dt.datetime,
     *,
     progress: Progress | None = None,
     cache: bool = True,
     resume: str | None = None,
 ) -> dict[str, object]:
-    """Carry out the plan and write a new folder `out_root/<YYYY-MM-DD-HHMMSS>[-n]/`.
+    """Carry out the plan and write a new folder `work/runs/<YYYY-MM-DD-HHMMSS>[-n]/`.
 
-    The folder holds the output file, `script.py`, `run.json`, and `log.txt`.
-    `out_root` must be inside `folder`. Inputs are only read. Gives the
+    `folder` is the data folder and `work` the canvas's folder in it,
+    crosswalk/<canvas>/. The run's folder holds the output file, `script.py`,
+    `run.json`, and `log.txt`, and is marked as in use while the run works.
+    `work` must be inside `folder`. Inputs are only read. Gives the
     RunResult with `outputPath` relative to `folder`. When the plan stops on
     the data, or `progress` is asked to stop, `run.json` and `log.txt` are
     still written, and PlanError or Stopped is raised. A run asked to stop
@@ -199,23 +247,42 @@ def run(
     started = time.perf_counter()
     prepared = check_plan(plan, datasets)
     root = folder.resolve()
-    out = out_root.resolve()
-    if not out.is_relative_to(root):
-        raise PlanError("The output folder must be inside the linked folder.")
+    canvas = work.resolve()
+    if not canvas.is_relative_to(root):
+        raise PlanError("The canvas's folder must be inside the data folder.")
     if resume is None:
-        run_folder = _new_folder(out, now)
-        kept = _start_cache(root, out, run_folder) if cache else None
+        run_folder = _new_folder(canvas / RUNS, now)
+    elif resume != incomplete_run(canvas):
+        raise PlanError("That run can no longer be resumed. Press Run to carry out the plan again.")
     else:
-        if out != root / OUT_FOLDER or resume != incomplete_run(root):
-            raise PlanError(
-                "That run can no longer be resumed. Press Run to carry out the plan again."
-            )
-        run_folder = out / resume
-        # What the run wrote before it stopped is written again, so only its cache is kept.
-        for path in run_folder.iterdir():
-            if path.name != RUN_CACHE and not path.is_dir():
-                path.unlink()
-        kept = run_folder / RUN_CACHE if cache else None
+        run_folder = canvas / RUNS / resume
+    with _hold_running(run_folder):
+        if resume is None:
+            kept = _start_cache(canvas, run_folder) if cache else None
+        else:
+            # What the run wrote before it stopped is written again, so only its cache is kept.
+            for path in run_folder.iterdir():
+                if path.name not in (RUN_CACHE, RUNNING) and not path.is_dir():
+                    path.unlink()
+            kept = run_folder / RUN_CACHE if cache else None
+        return _carry_out_run(
+            plan, datasets, prepared, root, run_folder, kept, now, progress, resume, started
+        )
+
+
+def _carry_out_run(
+    plan: Mapping[str, Any],
+    datasets: Sequence[Mapping[str, Any]],
+    prepared: Prepared,
+    root: Path,
+    run_folder: Path,
+    kept: Path | None,
+    now: dt.datetime,
+    progress: Progress | None,
+    resume: str | None,
+    started: float,
+) -> dict[str, object]:
+    """The run itself, in its folder, once that folder is held."""
     (run_folder / "script.py").write_text(script_text(plan, datasets), encoding="utf-8")
     log = RunLog()
     begun = "resumed" if resume is not None else "started"
@@ -284,16 +351,31 @@ def run(
 
 
 def run_script(
-    plan: Mapping[str, Any], datasets: Sequence[Mapping[str, Any]], *, made_with: str
+    plan: Mapping[str, Any],
+    datasets: Sequence[Mapping[str, Any]],
+    *,
+    made_with: str,
+    script: str | None = None,
 ) -> dict[str, object]:
-    """What a compiled script calls: run the plan from the current folder."""
+    """What a compiled script calls: run the plan again from the current folder.
+
+    The script sits where Crosswalk saved it, in crosswalk/<canvas>/runs/<run>/,
+    and the new run goes beside it, in that canvas's runs/. The current
+    folder is the data folder its datasets are read from.
+    """
     if made_with != VERSION:
         raise PlanError(
             f"This script was compiled by crosswalk-runtime {made_with}, but {VERSION} is "
             f"installed. Install {made_with} to run it as it was compiled."
         )
+    where = Path(script if script is not None else sys.argv[0]).resolve()
+    if len(where.parents) < 3 or where.parents[1].name != RUNS:
+        raise PlanError(
+            "Run this script where Crosswalk saved it, in its canvas's runs folder, "
+            "from the data folder."
+        )
     folder = Path.cwd()
-    outcome = run(plan, datasets, folder, folder / OUT_FOLDER, dt.datetime.now().astimezone())
+    outcome = run(plan, datasets, folder, where.parents[2], dt.datetime.now().astimezone())
     print(outcome["outputPath"])
     return outcome
 

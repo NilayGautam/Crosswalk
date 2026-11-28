@@ -126,7 +126,7 @@ def test_compile_is_byte_identical_and_embeds_the_plan_as_data() -> None:
     assert [(node.module, [alias.name for alias in node.names]) for node in imports] == [
         ("crosswalk_runtime", ["run_script"])
     ]
-    assert f"run_script(PLAN, DATASETS, made_with={__version__!r})" in first
+    assert f"run_script(PLAN, DATASETS, made_with={__version__!r}, script=__file__)" in first
 
 
 def test_compile_sorts_keys_so_key_order_does_not_matter() -> None:
@@ -179,9 +179,9 @@ def test_synthetic_check_reports_a_formula_nested_too_deeply() -> None:
 def test_estimate_counts_everything_and_writes_nothing_but_the_cache(tmp_path: Path) -> None:
     folder = make_folder(tmp_path)
     before = sorted(path.relative_to(folder) for path in folder.rglob("*"))
-    result = estimate(full_plan(), DATASETS, folder)
-    assert [path.name for path in (folder / "crosswalk_out").iterdir()] == ["estimate-cache"]
-    shutil.rmtree(folder / "crosswalk_out")
+    result = estimate(full_plan(), DATASETS, folder, folder / "crosswalk" / "panel")
+    assert [path.name for path in (folder / "crosswalk" / "panel").iterdir()] == ["estimate-cache"]
+    shutil.rmtree(folder / "crosswalk")
     assert {key: value for key, value in result.items() if key != "seconds"} == {
         **EXPECTED_RESULT,
         "outputPath": None,
@@ -193,13 +193,13 @@ def test_estimate_counts_everything_and_writes_nothing_but_the_cache(tmp_path: P
 def test_run_writes_a_new_folder_with_every_file(tmp_path: Path) -> None:
     folder = make_folder(tmp_path)
     inputs = {path: (digest(path), path.stat().st_mtime_ns) for path in folder.rglob("*.csv")}
-    result = run(full_plan(), DATASETS, folder, folder / "crosswalk_out", NOW)
+    result = run(full_plan(), DATASETS, folder, folder / "crosswalk" / "panel", NOW)
 
-    assert result["outputPath"] == "crosswalk_out/2026-11-27-140205/output.csv"
+    assert result["outputPath"] == "crosswalk/panel/runs/2026-11-27-140205/output.csv"
     assert {
         key: value for key, value in result.items() if key not in ("seconds", "outputPath")
     } == (EXPECTED_RESULT)
-    out = folder / "crosswalk_out" / "2026-11-27-140205"
+    out = folder / "crosswalk" / "panel" / "runs" / "2026-11-27-140205"
     assert sorted(path.name for path in out.iterdir()) == [
         "log.txt",
         "output.csv",
@@ -246,12 +246,13 @@ def test_run_writes_a_new_folder_with_every_file(tmp_path: Path) -> None:
 
 def test_run_twice_gives_identical_script_and_output(tmp_path: Path) -> None:
     folder = make_folder(tmp_path)
-    first = run(full_plan(), DATASETS, folder, folder / "crosswalk_out", NOW)
-    second = run(full_plan(), DATASETS, folder, folder / "crosswalk_out", NOW)
-    assert first["outputPath"] == "crosswalk_out/2026-11-27-140205/output.csv"
-    assert second["outputPath"] == "crosswalk_out/2026-11-27-140205-2/output.csv"
+    first = run(full_plan(), DATASETS, folder, folder / "crosswalk" / "panel", NOW)
+    second = run(full_plan(), DATASETS, folder, folder / "crosswalk" / "panel", NOW)
+    assert first["outputPath"] == "crosswalk/panel/runs/2026-11-27-140205/output.csv"
+    assert second["outputPath"] == "crosswalk/panel/runs/2026-11-27-140205-2/output.csv"
     one, two = (
-        folder / "crosswalk_out" / name for name in ("2026-11-27-140205", "2026-11-27-140205-2")
+        folder / "crosswalk" / "panel" / "runs" / name
+        for name in ("2026-11-27-140205", "2026-11-27-140205-2")
     )
     assert (one / "output.csv").read_bytes() == (two / "output.csv").read_bytes()
     assert (one / "script.py").read_bytes() == (two / "script.py").read_bytes()
@@ -268,14 +269,14 @@ def test_run_refusing_several_partners_keeps_the_key_in_the_log_only(tmp_path: P
     raw = full_plan()
     raw["matches"][0]["multiple"] = "refuse"
     with pytest.raises(PlanError) as refused:
-        run(raw, DATASETS, folder, folder / "crosswalk_out", NOW)
+        run(raw, DATASETS, folder, folder / "crosswalk" / "panel", NOW)
     message = str(refused.value)
     assert message == (
         "Match 1 found more than one partner in firms.csv for row 1 of cases.csv, and it is set "
         "to refuse that."
     )
     assert "1004" not in message
-    out = folder / "crosswalk_out" / "2026-11-27-140205"
+    out = folder / "crosswalk" / "panel" / "runs" / "2026-11-27-140205"
     # A run that failed keeps the cache of what it worked out, so it can be resumed.
     assert sorted(path.name for path in out.iterdir()) == [
         "cache",
@@ -301,8 +302,8 @@ def test_an_internal_error_is_logged_but_not_recorded_with_its_message(
 
     monkeypatch.setattr("crosswalk_runtime.api.write_output", broken)
     with pytest.raises(RuntimeError):
-        run(full_plan(), DATASETS, folder, folder / "crosswalk_out", NOW)
-    out = folder / "crosswalk_out" / "2026-11-27-140205"
+        run(full_plan(), DATASETS, folder, folder / "crosswalk" / "panel", NOW)
+    out = folder / "crosswalk" / "panel" / "runs" / "2026-11-27-140205"
     record = json.loads((out / "run.json").read_text(encoding="utf-8"))
     assert record["error"] == "The run stopped with an internal error (RuntimeError)."
     assert "cell-value-xyz" in (out / "log.txt").read_text(encoding="utf-8")
@@ -314,10 +315,10 @@ def test_run_writes_xlsx(tmp_path: Path) -> None:
         full_plan(format="xlsx", file_name="firms by case"),
         DATASETS,
         folder,
-        folder / "crosswalk_out",
+        folder / "crosswalk" / "panel",
         NOW,
     )
-    assert result["outputPath"] == "crosswalk_out/2026-11-27-140205/firms by case.xlsx"
+    assert result["outputPath"] == "crosswalk/panel/runs/2026-11-27-140205/firms by case.xlsx"
     sheet = fastexcel.read_excel(folder / result["outputPath"]).load_sheet(0)
     assert sheet.to_polars().rows() == [
         ("C5", "Gamma", "2022", "Gamma 2022"),
@@ -328,7 +329,7 @@ def test_run_writes_xlsx(tmp_path: Path) -> None:
 
 def test_run_writes_dta_with_stata_names_recorded(tmp_path: Path) -> None:
     folder = make_folder(tmp_path)
-    result = run(full_plan(format="dta"), DATASETS, folder, folder / "crosswalk_out", NOW)
+    result = run(full_plan(format="dta"), DATASETS, folder, folder / "crosswalk" / "panel", NOW)
     output = folder / str(result["outputPath"])
     back, meta = pyreadstat.read_dta(str(output))
     assert list(back.columns) == ["case_id", "firm", "year", "label"]
@@ -356,10 +357,23 @@ def test_run_script_runs_from_the_current_folder(
 ) -> None:
     folder = make_folder(tmp_path)
     monkeypatch.chdir(folder)
-    result = run_script(full_plan(), DATASETS, made_with=__version__)
+    script = folder / "crosswalk" / "panel" / "runs" / "2026-11-27-140205" / "script.py"
+    script.parent.mkdir(parents=True)
+    result = run_script(full_plan(), DATASETS, made_with=__version__, script=str(script))
+    # The new run goes beside the one that saved the script, in the same canvas.
+    assert str(result["outputPath"]).startswith("crosswalk/panel/runs/")
     output = folder / str(result["outputPath"])
     assert output.read_text(encoding="utf-8") == EXPECTED_CSV
     assert capsys.readouterr().out == f"{result['outputPath']}\n"
+
+
+def test_run_script_refuses_a_script_moved_out_of_its_canvas(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    folder = make_folder(tmp_path)
+    monkeypatch.chdir(folder)
+    with pytest.raises(PlanError, match="where Crosswalk saved it"):
+        run_script(full_plan(), DATASETS, made_with=__version__, script=str(folder / "script.py"))
 
 
 CARDS = [

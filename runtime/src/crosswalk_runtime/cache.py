@@ -12,12 +12,14 @@ ever sent anywhere.
 
 from __future__ import annotations
 
+import functools
 import hashlib
 import json
 import shutil
 import time
 import uuid
 from collections.abc import Mapping
+from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from typing import Any
 
@@ -38,18 +40,47 @@ def canonical(value: object) -> str:
     return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
 
 
+# The libraries that read the files and carry out the steps. A new release of
+# any of them can change what a step gives, so their versions are in every key.
+READERS = ("polars", "fastexcel", "pyarrow", "pandas", "pyreadstat")
+
+
+@functools.cache
+def runtime_fingerprint() -> str:
+    """What every cached result depends on besides its inputs: this code and its readers.
+
+    It is the runtime's version, the SHA-256 of every source file of the
+    runtime, and the versions of the reader libraries, so a step cached by
+    other code is never reused, even when the version number was not bumped.
+    """
+    digest = hashlib.sha256(VERSION.encode("utf-8"))
+    package = Path(__file__).resolve().parent
+    for source in sorted(package.rglob("*.py")):
+        digest.update(source.relative_to(package).as_posix().encode("utf-8"))
+        digest.update(source.read_bytes())
+    for name in READERS:
+        try:
+            found = version(name)
+        except PackageNotFoundError:
+            found = "absent"
+        digest.update(f"{name}={found}".encode())
+    return digest.hexdigest()
+
+
 def step_key(kind: str, part: Mapping[str, Any], inputs: list[str]) -> str:
-    """The key of a step: the runtime's version, the plan part it carries out, and its inputs.
+    """The key of a step: the runtime's code and readers, the plan part, and its inputs.
 
     `inputs` are the SHA-256 of each file the step reads and the keys of the
     steps whose results it starts from.
     """
-    text = canonical({"runtime": VERSION, "kind": kind, "part": part, "inputs": inputs})
+    text = canonical(
+        {"runtime": runtime_fingerprint(), "kind": kind, "part": part, "inputs": inputs}
+    )
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
 class Cache:
-    """The entries in one folder: a run's `cache/`, or `crosswalk_out/estimate-cache/`."""
+    """The entries in one folder: a run's `cache/`, or a canvas's `estimate-cache/`."""
 
     def __init__(self, folder: Path) -> None:
         self.folder = folder
