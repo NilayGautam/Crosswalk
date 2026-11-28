@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import Anthropic from "@anthropic-ai/sdk";
 import { emptyPlan, type Plan } from "@crosswalk/contract";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { anthropicClient, needsWorkspace } from "../src/ai/anthropic";
 import { CHAT_MODEL, runChat } from "../src/ai/chat";
 import { KeySealer, KeyStore } from "../src/ai/keys";
 import { type ChatDataset, EditRefused, PlanEditor } from "../src/ai/plan-editor";
@@ -89,6 +90,54 @@ describe("KeySealer", () => {
   });
 });
 
+describe("needsWorkspace", () => {
+  const ASKED =
+    "This API key is not scoped to a workspace, so this request must include the anthropic-workspace-id header with the ID of the workspace to use. Add the header, or use an API key that is scoped to a workspace.";
+  const refusal = (status: number, type: string, message: string) =>
+    Anthropic.APIError.generate(
+      status,
+      { type: "error", error: { type, message } },
+      undefined,
+      new Headers(),
+    );
+
+  it("knows Anthropic's refusal of a request without a workspace, by type, status, and body", () => {
+    expect(needsWorkspace(refusal(400, "invalid_request_error", ASKED))).toBe(true);
+    expect(needsWorkspace(refusal(401, "authentication_error", ASKED))).toBe(true);
+    expect(needsWorkspace(refusal(403, "permission_error", ASKED))).toBe(true);
+  });
+
+  it("takes nothing else for it", () => {
+    expect(needsWorkspace(refusal(401, "authentication_error", "invalid x-api-key"))).toBe(false);
+    expect(needsWorkspace(refusal(400, "invalid_request_error", "max_tokens is too large"))).toBe(
+      false,
+    );
+    expect(needsWorkspace(refusal(500, "api_error", ASKED))).toBe(false);
+    expect(needsWorkspace(refusal(429, "rate_limit_error", ASKED))).toBe(false);
+    expect(needsWorkspace(Anthropic.APIError.generate(400, undefined, ASKED, new Headers()))).toBe(
+      false,
+    );
+    expect(needsWorkspace(new Error(ASKED))).toBe(false);
+  });
+});
+
+describe("anthropicClient", () => {
+  it("names the workspace on every request when there is one, and only then", async () => {
+    const seen: (string | null)[] = [];
+    const fetch = async (_url: string | URL | Request, init?: RequestInit) => {
+      seen.push(new Headers(init?.headers).get("anthropic-workspace-id"));
+      return new Response(JSON.stringify({ data: [], has_more: false }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    };
+    for (const workspaceId of ["wrkspc_01AbC", null]) {
+      await anthropicClient({ apiKey: "sk-ant-made-up", workspaceId }, { fetch }).models.list();
+    }
+    expect(seen).toEqual(["wrkspc_01AbC", null]);
+  });
+});
+
 describe("KeyStore", () => {
   let database: Awaited<ReturnType<typeof openDatabase>>;
   let store: KeyStore;
@@ -106,17 +155,23 @@ describe("KeyStore", () => {
   });
 
   it("stores, replaces, lists, and removes a key per user and provider", async () => {
-    await store.put("u1", "anthropic", "sk-ant-first-AAAA");
-    await store.put("u1", "anthropic", "sk-ant-second-BBBB");
-    await store.put("u2", "anthropic", "sk-ant-other-CCCC");
-    expect(await store.get("u1", "anthropic")).toBe("sk-ant-second-BBBB");
-    expect((await store.list("u1")).map((item) => [item.provider, item.last4])).toEqual([
-      ["anthropic", "BBBB"],
-    ]);
+    await store.put("u1", "anthropic", { apiKey: "sk-ant-first-AAAA", workspaceId: "wrkspc_01a" });
+    await store.put("u1", "anthropic", { apiKey: "sk-ant-second-BBBB", workspaceId: null });
+    await store.put("u2", "anthropic", { apiKey: "sk-ant-other-CCCC", workspaceId: "wrkspc_02b" });
+    expect(await store.get("u1", "anthropic")).toEqual({
+      apiKey: "sk-ant-second-BBBB",
+      workspaceId: null,
+    });
+    expect(
+      (await store.list("u1")).map((item) => [item.provider, item.last4, item.workspaceId]),
+    ).toEqual([["anthropic", "BBBB", null]]);
     expect(await store.get("u1", "openai")).toBeNull();
     expect(await store.remove("u1", "anthropic")).toBe(true);
     expect(await store.get("u1", "anthropic")).toBeNull();
-    expect(await store.get("u2", "anthropic")).toBe("sk-ant-other-CCCC");
+    expect(await store.get("u2", "anthropic")).toEqual({
+      apiKey: "sk-ant-other-CCCC",
+      workspaceId: "wrkspc_02b",
+    });
     expect(await store.remove("u1", "anthropic")).toBe(false);
   });
 });

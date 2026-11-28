@@ -89,6 +89,8 @@ There are three parts.
   The sealing key lives in the server's data folder, and each sealed key is bound to its user and provider.
 - A key is never sent to a browser after it is saved, and never logged.
   The AI keys page shows only the provider, the last four characters, and when it was added.
+- An Anthropic key that belongs to the whole organization rather than one workspace is kept with the ID of the workspace to use.
+  The ID is not a secret, so the page shows it, and every call made with the key sends it in the `anthropic-workspace-id` header.
 - A key is trimmed and checked for its form before it is kept.
   An Anthropic key is also checked with the cheapest call the API has, listing one model, and refused in a plain sentence if Anthropic rejects it.
   Keys for the other providers are checked on first use.

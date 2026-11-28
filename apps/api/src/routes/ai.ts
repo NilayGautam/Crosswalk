@@ -11,6 +11,7 @@ import {
   type ChatRefusalCode,
   chatBodySchema,
   isProvider,
+  type KeyRefusalCode,
   type PutKeyResponse,
   putKeyBodySchema,
 } from "@crosswalk/contract/ai";
@@ -18,6 +19,7 @@ import { asc, eq } from "drizzle-orm";
 import type { Context } from "hono";
 import { Hono } from "hono";
 import { streamSSE } from "hono/streaming";
+import { type AnthropicCredentials, needsWorkspace } from "../ai/anthropic";
 import { runChat } from "../ai/chat";
 import type { KeyStore } from "../ai/keys";
 import type { ChatDataset, FormulaChecker } from "../ai/plan-editor";
@@ -27,8 +29,8 @@ import { dataset, projectPlan } from "../db/schema";
 import { type AppEnv, firstIssue, readJson } from "../http";
 import { fromCli } from "../sessions";
 
-/** Makes an Anthropic client that calls the API with the user's own key. */
-export type AnthropicFactory = (apiKey: string) => Anthropic;
+/** Makes an Anthropic client that calls the API with the user's own key, in its workspace. */
+export type AnthropicFactory = (credentials: AnthropicCredentials) => Anthropic;
 
 export interface AiRouteDeps {
   db: Database;
@@ -45,16 +47,35 @@ const PROVIDER_NAMES: Record<AiProvider, string> = {
 const NO_KEY = "The chat uses your own Anthropic key. Add one on the AI keys page to start.";
 
 /**
+ * What a key that belongs to the whole organization needs, in plain words,
+ * with the two ways to give it. `where` says where the second one is done.
+ */
+function workspaceNeeded(where: string): string {
+  return `This key belongs to your whole Anthropic organization rather than to one workspace, so Anthropic needs to be told which workspace to use. Either create a key inside a workspace in the Claude Console and use that instead, or enter the workspace ID ${where}. You find it in the Console's workspace settings, and it starts with wrkspc_.`;
+}
+
+/**
  * Whether the key works, checked with the cheapest call there is. Answers null
  * when it does, or the status and sentence to refuse it with.
  */
 async function checkAnthropicKey(
   client: Anthropic,
-): Promise<{ status: 400 | 502; error: string } | null> {
+  workspaceId: string | null,
+): Promise<{ status: 400 | 502; error: string; code?: KeyRefusalCode } | null> {
   try {
     await client.models.list({ limit: 1 });
     return null;
   } catch (error) {
+    if (needsWorkspace(error)) {
+      return {
+        status: 400,
+        code: "workspace_required",
+        error:
+          workspaceId === null
+            ? workspaceNeeded("along with the key")
+            : `Anthropic did not accept the workspace ID ${workspaceId} for this key. Check that you copied it from the workspace's settings in the Claude Console, and that the workspace belongs to the same organization as the key.`,
+      };
+    }
     if (
       error instanceof Anthropic.AuthenticationError ||
       error instanceof Anthropic.PermissionDeniedError
@@ -77,6 +98,9 @@ async function checkAnthropicKey(
 
 /** A plain sentence for what stopped a chat reply. */
 function chatErrorMessage(error: unknown): string {
+  if (needsWorkspace(error)) {
+    return `${workspaceNeeded("with the key on the AI keys page")} Then send your message again.`;
+  }
   if (
     error instanceof Anthropic.AuthenticationError ||
     error instanceof Anthropic.PermissionDeniedError
@@ -200,17 +224,25 @@ export function aiRoutes(deps: AiRouteDeps) {
     if (!parsed.success) {
       return c.json({ error: parsed.error.issues[0]?.message ?? "Paste the key." }, 400);
     }
-    const key = parsed.data.key;
+    const credentials: AnthropicCredentials = {
+      apiKey: parsed.data.key,
+      workspaceId: parsed.data.workspaceId,
+    };
     let note: string | null = null;
     if (provider === "anthropic") {
-      const problem = await checkAnthropicKey(deps.anthropic(key));
+      const problem = await checkAnthropicKey(deps.anthropic(credentials), credentials.workspaceId);
       if (problem !== null) {
-        return c.json({ error: problem.error }, problem.status);
+        return c.json({ error: problem.error, code: problem.code }, problem.status);
       }
+    } else if (credentials.workspaceId !== null) {
+      return c.json({ error: "Only an Anthropic key is used in a workspace." }, 400);
     } else {
       note = `Saved. ${PROVIDER_NAMES[provider]} keys are checked the first time Crosswalk uses them.`;
     }
-    const answer: PutKeyResponse = { key: await keys.put(c.get("userId"), provider, key), note };
+    const answer: PutKeyResponse = {
+      key: await keys.put(c.get("userId"), provider, credentials),
+      note,
+    };
     return c.json(answer);
   });
 
@@ -255,16 +287,16 @@ export function aiRoutes(deps: AiRouteDeps) {
       );
     }
 
-    let apiKey: string | null;
+    let credentials: AnthropicCredentials | null;
     try {
-      apiKey = await keys.get(userId, "anthropic");
+      credentials = await keys.get(userId, "anthropic");
     } catch {
       return refuse(
         "Your Anthropic key could not be read. Add it again on the AI keys page.",
         "no_key",
       );
     }
-    if (apiKey === null) {
+    if (credentials === null) {
       return refuse(NO_KEY, "no_key");
     }
 
@@ -288,7 +320,7 @@ export function aiRoutes(deps: AiRouteDeps) {
         uniqueRate: column.uniqueRate,
       })),
     }));
-    const client = deps.anthropic(apiKey);
+    const client = deps.anthropic(credentials);
 
     c.header("Cache-Control", "no-cache, no-transform");
     c.header("X-Accel-Buffering", "no");

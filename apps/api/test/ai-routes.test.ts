@@ -31,6 +31,8 @@ afterEach(async () => {
 interface Call {
   url: string;
   key: string | null;
+  /** The workspace the request named in the anthropic-workspace-id header, if any. */
+  workspace: string | null;
   body: Record<string, unknown> | null;
   signal: AbortSignal | null;
 }
@@ -44,6 +46,7 @@ function fakeAnthropic(answer: (call: Call) => Response | Promise<Response>) {
       url,
       key:
         headers.get("x-api-key") ?? headers.get("authorization")?.replace(/^Bearer /, "") ?? null,
+      workspace: headers.get("anthropic-workspace-id"),
       body:
         typeof init.body === "string" ? (JSON.parse(init.body) as Record<string, unknown>) : null,
       signal: init.signal ?? null,
@@ -63,6 +66,25 @@ function apiError(status: number, type: string): Response {
     },
   );
 }
+
+const WORKSPACE = "wrkspc_01AbCdEf23";
+
+/** Anthropic's refusal of a key that belongs to the whole organization, sent without a workspace. */
+const NO_WORKSPACE = () =>
+  new Response(
+    JSON.stringify({
+      type: "error",
+      error: {
+        type: "invalid_request_error",
+        message:
+          "This API key is not scoped to a workspace, so this request must include the anthropic-workspace-id header with the ID of the workspace to use. Add the header, or use an API key that is scoped to a workspace.",
+      },
+    }),
+    { status: 400, headers: { "content-type": "application/json" } },
+  );
+
+const WORKSPACE_EXPLAINED =
+  "This key belongs to your whole Anthropic organization rather than to one workspace, so Anthropic needs to be told which workspace to use. Either create a key inside a workspace in the Claude Console and use that instead, or enter the workspace ID along with the key. You find it in the Console's workspace settings, and it starts with wrkspc_.";
 
 const MODELS = () =>
   new Response(
@@ -131,6 +153,46 @@ describe("AI keys", () => {
       "Anthropic did not accept this key. Check that you copied all of it and that it has not been turned off.",
     );
     expect(await listKeys(browser)).toEqual([]);
+  });
+
+  it("explains a key that needs a workspace, then takes it with the workspace ID", async () => {
+    const fake = fakeAnthropic((call) =>
+      call.workspace === WORKSPACE ? MODELS() : NO_WORKSPACE(),
+    );
+    server = await startTestServer({ anthropicFetch: fake.fetch });
+    const browser = await signedIn();
+
+    const refused = await browser.json("/api/ai-keys/anthropic", "PUT", { key: KEY });
+    expect(refused.status).toBe(400);
+    expect(await refused.json()).toEqual({
+      error: WORKSPACE_EXPLAINED,
+      code: "workspace_required",
+    });
+    expect(fake.calls.map((call) => call.workspace)).toEqual([null]);
+    expect(await listKeys(browser)).toEqual([]);
+
+    const malformed = await browser.json("/api/ai-keys/anthropic", "PUT", {
+      key: KEY,
+      workspaceId: "workspace 1",
+    });
+    expect(malformed.status).toBe(400);
+    expect(((await malformed.json()) as { error: string }).error).toBe(
+      "A workspace ID starts with wrkspc_ followed by letters and digits. Copy it from the workspace's settings in the Claude Console.",
+    );
+    expect(fake.calls).toHaveLength(1);
+
+    const saved = await browser.json("/api/ai-keys/anthropic", "PUT", {
+      key: KEY,
+      workspaceId: ` ${WORKSPACE} `,
+    });
+    expect(saved.status).toBe(200);
+    expect(((await saved.json()) as PutKeyResponse).key).toMatchObject({
+      last4: "WXYZ",
+      workspaceId: WORKSPACE,
+    });
+    expect(fake.calls.at(-1)?.workspace).toBe(WORKSPACE);
+    expect(fake.calls.at(-1)?.key).toBe(KEY);
+    expect((await listKeys(browser)).map((item) => item.workspaceId)).toEqual([WORKSPACE]);
   });
 
   it("says so when Anthropic cannot check the key, and stores nothing", async () => {
@@ -243,7 +305,9 @@ describe("AI keys", () => {
 
 describe("the chat", () => {
   /** A person with a project holding two datasets, and their Anthropic key added. */
-  async function project(options: { key?: boolean; more?: DatasetCard[] } = {}) {
+  async function project(
+    options: { key?: boolean; workspaceId?: string; more?: DatasetCard[] } = {},
+  ) {
     const browser = await signedIn();
     const projectId = await browser.createProject("Cases");
     const send = cliFetch(server, await linkCli(server, browser));
@@ -253,7 +317,10 @@ describe("the chat", () => {
       ...(options.more ?? []),
     ]);
     if (options.key !== false) {
-      const saved = await browser.json("/api/ai-keys/anthropic", "PUT", { key: KEY });
+      const saved = await browser.json("/api/ai-keys/anthropic", "PUT", {
+        key: KEY,
+        workspaceId: options.workspaceId,
+      });
       expect(saved.status).toBe(200);
     }
     const listed = await browser.fetch(`/api/projects/${projectId}/datasets`);
@@ -513,6 +580,28 @@ describe("the chat", () => {
       const seen = await events(await chat(browser, projectId, {}));
       expect(seen).toEqual([{ event: "error", data: { message } }]);
     }
+  });
+
+  it("calls Anthropic in the key's workspace, and explains a key that needs one", async () => {
+    const fake = scripted([
+      () => sse([{ type: "text", text: "Done." }], "end_turn"),
+      () => NO_WORKSPACE(),
+    ]);
+    server = await startTestServer({ anthropicFetch: fake.fetch });
+    const { browser, projectId } = await project({ workspaceId: WORKSPACE });
+    const seen = await events(await chat(browser, projectId, {}));
+    expect(seen.at(-1)?.event).toBe("done");
+    expect(fake.calls.map((call) => call.workspace)).toEqual([WORKSPACE, WORKSPACE]);
+
+    // Should the workspace stop being asked for, the chat says what to do in the same words.
+    expect(await events(await chat(browser, projectId, {}))).toEqual([
+      {
+        event: "error",
+        data: {
+          message: `${WORKSPACE_EXPLAINED.replace("along with the key", "with the key on the AI keys page")} Then send your message again.`,
+        },
+      },
+    ]);
   });
 
   it("answers 409 with a way to the AI keys page when no Anthropic key is added", async () => {

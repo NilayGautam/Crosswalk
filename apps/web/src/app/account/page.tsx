@@ -1,10 +1,24 @@
 "use client";
 
-import { AI_PROVIDERS, type AiKeySummary, type AiProvider } from "@crosswalk/contract/ai";
-import { type FormEvent, useCallback, useEffect, useId, useRef, useState } from "react";
+import {
+  AI_PROVIDERS,
+  type AiKeySummary,
+  type AiProvider,
+  type KeyRefusalCode,
+  WORKSPACE_ID_PATTERN,
+} from "@crosswalk/contract/ai";
+import {
+  type FormEvent,
+  type KeyboardEvent,
+  useCallback,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from "react";
 import { Page } from "@/components/top-bar";
 import { Button, Problem, Skeleton } from "@/components/ui";
-import { api } from "@/lib/api";
+import { ApiError, api } from "@/lib/api";
 import { timeAgo } from "@/lib/format";
 import { useAccount } from "@/lib/session";
 
@@ -25,6 +39,18 @@ const PROVIDERS: Record<AiProvider, { name: string; use: string }> = {
 
 function message(error: unknown): string {
   return error instanceof Error ? error.message : "Something went wrong. Try again.";
+}
+
+const WORKSPACE_FORMAT =
+  "A workspace ID starts with wrkspc_ followed by letters and digits. Copy it from the workspace's settings in the Claude Console.";
+
+/** True when the server refused a key because it needs a workspace ID. */
+function needsWorkspace(error: unknown): boolean {
+  if (!(error instanceof ApiError) || typeof error.body !== "object" || error.body === null) {
+    return false;
+  }
+  const code: KeyRefusalCode = "workspace_required";
+  return (error.body as { code?: unknown }).code === code;
 }
 
 export default function AccountPage() {
@@ -141,6 +167,14 @@ function KeyRow({
             <>
               Added {timeAgo(saved.addedAt)}, ending in{" "}
               <span className="font-mono font-bold text-ink">{saved.last4}</span>
+              {saved.workspaceId !== null && (
+                <>
+                  , in workspace{" "}
+                  <span className="font-mono font-bold break-all text-ink">
+                    {saved.workspaceId}
+                  </span>
+                </>
+              )}
             </>
           )}
         </p>
@@ -180,6 +214,7 @@ function KeyRow({
         <KeyForm
           provider={provider}
           replacing={saved !== null}
+          workspaceId={saved?.workspaceId ?? null}
           onSaved={(key, savedNote) => {
             onChanged(key);
             setNote(savedNote ?? `Saved. The key ending in ${key.last4} is in use.`);
@@ -214,20 +249,26 @@ function KeyRow({
 function KeyForm({
   provider,
   replacing,
+  workspaceId,
   onSaved,
   onCancel,
 }: {
   provider: AiProvider;
   replacing: boolean;
+  /** The workspace the saved key is used in, which a replacement starts from. */
+  workspaceId: string | null;
   onSaved: (key: AiKeySummary, note: string | null) => void;
   onCancel: () => void;
 }) {
   const { name } = PROVIDERS[provider];
   const id = useId();
   const [value, setValue] = useState("");
+  const [workspace, setWorkspace] = useState(workspaceId ?? "");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [workspaceError, setWorkspaceError] = useState<string | null>(null);
   const field = useRef<HTMLInputElement>(null);
+  const workspaceField = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     field.current?.focus();
@@ -240,18 +281,54 @@ function KeyForm({
       field.current?.focus();
       return;
     }
+    const trimmed = workspace.trim();
+    if (trimmed !== "" && !WORKSPACE_ID_PATTERN.test(trimmed)) {
+      setError(null);
+      setWorkspaceError(WORKSPACE_FORMAT);
+      workspaceField.current?.focus();
+      return;
+    }
     setBusy(true);
     setError(null);
+    setWorkspaceError(null);
     try {
-      const saved = await api.putAiKey(provider, value);
+      const saved = await api.putAiKey(provider, value, trimmed === "" ? null : trimmed);
       setValue("");
       onSaved(saved.key, saved.note);
     } catch (caught) {
-      setError(message(caught));
       setBusy(false);
-      field.current?.focus();
+      if (needsWorkspace(caught)) {
+        setWorkspaceError(message(caught));
+        workspaceField.current?.focus();
+      } else {
+        setError(message(caught));
+        field.current?.focus();
+      }
     }
   }
+
+  const cancelOnEscape = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.key === "Escape") {
+      onCancel();
+    }
+  };
+
+  const buttons = (
+    <div className="flex gap-2">
+      <Button
+        type="submit"
+        kind="primary"
+        className="min-h-11"
+        busy={busy}
+        busyLabel={provider === "anthropic" ? "Checking" : "Saving"}
+      >
+        Save
+      </Button>
+      <Button className="min-h-11" onClick={onCancel} disabled={busy}>
+        Cancel
+      </Button>
+    </div>
+  );
 
   return (
     <form
@@ -271,31 +348,14 @@ function KeyForm({
           spellCheck={false}
           value={value}
           onChange={(event) => setValue(event.target.value)}
-          onKeyDown={(event) => {
-            if (event.key === "Escape") {
-              onCancel();
-            }
-          }}
+          onKeyDown={cancelOnEscape}
           aria-invalid={error !== null || undefined}
           aria-describedby={`${id}-hint`}
           className={`min-h-11 min-w-0 flex-1 border bg-leaf px-3 font-mono ${
             error !== null ? "border-rubric" : "border-ink"
           }`}
         />
-        <div className="flex gap-2">
-          <Button
-            type="submit"
-            kind="primary"
-            className="min-h-11"
-            busy={busy}
-            busyLabel={provider === "anthropic" ? "Checking" : "Saving"}
-          >
-            Save
-          </Button>
-          <Button className="min-h-11" onClick={onCancel} disabled={busy}>
-            Cancel
-          </Button>
-        </div>
+        {provider !== "anthropic" && buttons}
       </div>
       <p
         id={`${id}-hint`}
@@ -306,6 +366,39 @@ function KeyForm({
             ? "Crosswalk checks the key with Anthropic before saving it."
             : "Saved as it is. It is checked the first time Crosswalk uses it.")}
       </p>
+      {provider === "anthropic" && (
+        <div className="mt-2 flex flex-col gap-2">
+          <label htmlFor={`${id}-workspace`} className="text-sm font-semibold">
+            Workspace ID, if the key needs one
+          </label>
+          <input
+            ref={workspaceField}
+            id={`${id}-workspace`}
+            type="text"
+            autoComplete="off"
+            spellCheck={false}
+            placeholder="wrkspc_"
+            value={workspace}
+            onChange={(event) => setWorkspace(event.target.value)}
+            onKeyDown={cancelOnEscape}
+            aria-invalid={workspaceError !== null || undefined}
+            aria-describedby={`${id}-workspace-hint`}
+            className={`min-h-11 min-w-0 border bg-leaf px-3 font-mono sm:max-w-sm ${
+              workspaceError !== null ? "border-rubric" : "border-ink"
+            }`}
+          />
+          <p
+            id={`${id}-workspace-hint`}
+            className={`max-w-[62ch] text-sm ${
+              workspaceError !== null ? "font-medium text-rubric-deep" : "text-mute"
+            }`}
+          >
+            {workspaceError ??
+              "Leave it empty for a key made inside a workspace. A key that belongs to the whole organization needs the ID of the workspace to use, from the workspace's settings in the Claude Console."}
+          </p>
+        </div>
+      )}
+      {provider === "anthropic" && <div className="mt-2">{buttons}</div>}
     </form>
   );
 }

@@ -1,5 +1,5 @@
-import Anthropic from "@anthropic-ai/sdk";
 import { type ServerType, serve } from "@hono/node-server";
+import { anthropicClient } from "./ai/anthropic";
 import { KeySealer, KeyStore } from "./ai/keys";
 import { createApp } from "./app";
 import { createAuth } from "./auth";
@@ -24,7 +24,8 @@ export async function startServer(config: Config, dataDir?: string): Promise<Run
     events,
     hub: new FolderHub(events),
     keys: new KeyStore(database.db, new KeySealer(config.aiKeySecret)),
-    anthropic: (apiKey) => new Anthropic({ apiKey, baseURL: config.anthropicBaseUrl ?? undefined }),
+    anthropic: (credentials) =>
+      anthropicClient(credentials, { baseURL: config.anthropicBaseUrl ?? undefined }),
     trustedOrigins: config.trustedOrigins,
     googleSignIn: config.google !== null,
     publicUrl: config.publicUrl,

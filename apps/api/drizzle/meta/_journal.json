@@ -15,6 +15,13 @@
       "when": 1795812764447,
       "tag": "0001_steep_triathlon",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1795823646382,
+      "tag": "0002_easy_phalanx",
+      "breakpoints": true
     }
   ]
 }

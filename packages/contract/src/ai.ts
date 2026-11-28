@@ -22,8 +22,17 @@ export interface AiKeySummary {
   provider: AiProvider;
   /** The last four characters, so the user can tell keys apart. */
   last4: string;
+  /**
+   * The Anthropic workspace a key that belongs to the whole organization is
+   * used in, or null. It is not a secret, so it is shown whole.
+   */
+  workspaceId: string | null;
   addedAt: string;
 }
+
+/** An Anthropic workspace ID as the Claude Console shows it. */
+export const WORKSPACE_ID_PATTERN = /^wrkspc_[A-Za-z0-9]+$/;
+export const WORKSPACE_ID_MAX_LENGTH = 100;
 
 /** Shortest and longest key accepted. Real keys are far inside these bounds. */
 export const KEY_MIN_LENGTH = 20;
@@ -48,7 +57,28 @@ export const putKeyBodySchema = z.object({
           "A key has only letters, digits, and punctuation, with no spaces. Check what you pasted.",
         ),
     ),
+  /**
+   * The workspace to use a key in that belongs to the whole Anthropic
+   * organization. Left out, or left empty, for a key made inside a workspace.
+   */
+  workspaceId: z
+    .string()
+    .optional()
+    .transform((value) => value?.trim() ?? "")
+    .pipe(
+      z
+        .string()
+        .max(WORKSPACE_ID_MAX_LENGTH, "That is too long to be a workspace ID.")
+        .refine(
+          (value) => value === "" || WORKSPACE_ID_PATTERN.test(value),
+          "A workspace ID starts with wrkspc_ followed by letters and digits. Copy it from the workspace's settings in the Claude Console.",
+        ),
+    )
+    .transform((value) => (value === "" ? null : value)),
 });
+
+/** Why a key was refused, beyond the sentence in `error`. */
+export type KeyRefusalCode = "workspace_required";
 
 /** What saving a key answers: the summary, and a note when the key could not be checked yet. */
 export interface PutKeyResponse {

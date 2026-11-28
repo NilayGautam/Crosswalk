@@ -119,6 +119,11 @@ The chat uses your own Anthropic key.
 1. Open AI keys in the top bar, press Add a key on the Anthropic row, paste the key, and save.
    Crosswalk checks the key with Anthropic before it keeps it.
    The key is stored sealed and is never shown again: the page shows only its last four characters, and you can replace or remove it there.
+   A key made inside a workspace in the Claude Console needs nothing more.
+   A key that belongs to the whole organization rather than one workspace also needs the ID of the workspace to use.
+   Anthropic refuses such a key without one, and the page then says so and offers both fixes: create a key inside a workspace instead, or enter the workspace ID in the field below the key.
+   The ID is in the workspace's settings in the Console and starts with `wrkspc_`.
+   It is not a secret, so the page shows it beside the key, and every call Crosswalk makes with the key, the check and the chat alike, names that workspace in the `anthropic-workspace-id` header.
 2. On the canvas, open the chat at the left edge, or above the output area on a phone.
 3. Describe the file the way you would in an email, for example "one row per case, with the firm's name from firms.csv".
    The reply streams in, and Stop ends it early.

@@ -3,6 +3,7 @@ import type { AiKeySummary, AiProvider } from "@crosswalk/contract/ai";
 import { and, asc, eq } from "drizzle-orm";
 import type { Database } from "../db/client";
 import { aiKey } from "../db/schema";
+import type { AnthropicCredentials } from "./anthropic";
 
 const ALGORITHM = "aes-256-gcm";
 const IV_BYTES = 12;
@@ -58,29 +59,40 @@ export class KeyStore {
 
   async list(userId: string): Promise<AiKeySummary[]> {
     const rows = await this.db
-      .select({ provider: aiKey.provider, last4: aiKey.last4, updatedAt: aiKey.updatedAt })
+      .select({
+        provider: aiKey.provider,
+        last4: aiKey.last4,
+        workspaceId: aiKey.workspaceId,
+        updatedAt: aiKey.updatedAt,
+      })
       .from(aiKey)
       .where(eq(aiKey.userId, userId))
       .orderBy(asc(aiKey.provider));
     return rows.map((row) => ({
       provider: row.provider,
       last4: row.last4,
+      workspaceId: row.workspaceId,
       addedAt: row.updatedAt.toISOString(),
     }));
   }
 
-  async put(userId: string, provider: AiProvider, key: string): Promise<AiKeySummary> {
+  /** Keeps a key, sealed, with the workspace it is used in, which is kept beside it in the clear. */
+  async put(
+    userId: string,
+    provider: AiProvider,
+    { apiKey, workspaceId }: AnthropicCredentials,
+  ): Promise<AiKeySummary> {
     const now = new Date();
-    const sealed = this.sealer.seal(key, userId, provider);
-    const last4 = key.slice(-4);
+    const sealed = this.sealer.seal(apiKey, userId, provider);
+    const last4 = apiKey.slice(-4);
     await this.db
       .insert(aiKey)
-      .values({ userId, provider, sealed, last4, createdAt: now, updatedAt: now })
+      .values({ userId, provider, sealed, last4, workspaceId, createdAt: now, updatedAt: now })
       .onConflictDoUpdate({
         target: [aiKey.userId, aiKey.provider],
-        set: { sealed, last4, updatedAt: now },
+        set: { sealed, last4, workspaceId, updatedAt: now },
       });
-    return { provider, last4, addedAt: now.toISOString() };
+    return { provider, last4, workspaceId, addedAt: now.toISOString() };
   }
 
   async remove(userId: string, provider: AiProvider): Promise<boolean> {
@@ -91,14 +103,16 @@ export class KeyStore {
     return deleted.length > 0;
   }
 
-  /** The plain key, for a call made on the user's behalf. Never sent to a browser. */
-  async get(userId: string, provider: AiProvider): Promise<string | null> {
+  /** The plain key and its workspace, for a call made on the user's behalf. Never sent to a browser. */
+  async get(userId: string, provider: AiProvider): Promise<AnthropicCredentials | null> {
     const rows = await this.db
-      .select({ sealed: aiKey.sealed })
+      .select({ sealed: aiKey.sealed, workspaceId: aiKey.workspaceId })
       .from(aiKey)
       .where(and(eq(aiKey.userId, userId), eq(aiKey.provider, provider)))
       .limit(1);
     const row = rows[0];
-    return row === undefined ? null : this.sealer.open(row.sealed, userId, provider);
+    return row === undefined
+      ? null
+      : { apiKey: this.sealer.open(row.sealed, userId, provider), workspaceId: row.workspaceId };
   }
 }

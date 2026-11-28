@@ -4,6 +4,8 @@ import { FAKE_ANTHROPIC_PORT } from "../playwright.config";
 /** A Messages API request as the fake received it. */
 export interface FakeRequest {
   key: string | null;
+  /** The workspace named in the anthropic-workspace-id header, if any. */
+  workspace: string | null;
   body: {
     model: string;
     messages: { role: string; content: string | { type: string; text?: string }[] }[];
@@ -22,10 +24,14 @@ export interface FakeReply {
  * A stand-in for the Anthropic API, for the server under test to call through
  * CROSSWALK_ANTHROPIC_BASE_URL. It accepts only the keys it is told are valid,
  * answers the key check, and answers each Messages request with the next
- * scripted reply, streamed in the documented event order.
+ * scripted reply, streamed in the documented event order. A key that belongs
+ * to a whole organization is refused, as Anthropic refuses it, unless the
+ * request names its workspace.
  */
 export class FakeAnthropic {
   readonly validKeys = new Set<string>();
+  /** Keys that are not scoped to a workspace, with the workspace each must be used in. */
+  readonly organizationKeys = new Map<string, string>();
   readonly requests: FakeRequest[] = [];
   /** How many held replies were cut off by the caller going away. */
   cutOff = 0;
@@ -69,6 +75,18 @@ export class FakeAnthropic {
         error: { type: "authentication_error", message: "invalid x-api-key" },
       });
     }
+    const workspace = header("anthropic-workspace-id");
+    const required = this.organizationKeys.get(key);
+    if (required !== undefined && workspace !== required) {
+      return json(response, 400, {
+        type: "error",
+        error: {
+          type: "invalid_request_error",
+          message:
+            "This API key is not scoped to a workspace, so this request must include the anthropic-workspace-id header with the ID of the workspace to use. Add the header, or use an API key that is scoped to a workspace.",
+        },
+      });
+    }
     if (request.method === "GET" && path === "/v1/models") {
       return json(response, 200, {
         data: [
@@ -87,6 +105,7 @@ export class FakeAnthropic {
     if (request.method === "POST" && path === "/v1/messages") {
       const received: FakeRequest = {
         key,
+        workspace,
         body: JSON.parse(Buffer.concat(chunks).toString("utf8")) as FakeRequest["body"],
       };
       this.requests.push(received);

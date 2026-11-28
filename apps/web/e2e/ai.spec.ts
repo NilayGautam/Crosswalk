@@ -12,6 +12,9 @@ import {
 const KEY = "sk-ant-api03-made-up-key-for-the-e2e-tests-WXYZ";
 const SECOND_KEY = "sk-ant-api03-another-made-up-key-for-e2e-LMNO";
 const REJECTED_KEY = "sk-ant-api03-a-key-the-fake-does-not-know-0000";
+/** A key that belongs to the whole organization, and the workspace it must be used in. */
+const ORGANIZATION_KEY = "sk-ant-api03-a-made-up-organization-key-QRST";
+const WORKSPACE = "wrkspc_01MadeUpWorkspace42";
 
 let fake: FakeAnthropic;
 
@@ -19,6 +22,8 @@ test.beforeEach(async () => {
   fake = await FakeAnthropic.start();
   fake.validKeys.add(KEY);
   fake.validKeys.add(SECOND_KEY);
+  fake.validKeys.add(ORGANIZATION_KEY);
+  fake.organizationKeys.set(ORGANIZATION_KEY, WORKSPACE);
 });
 
 test.afterEach(async () => {
@@ -105,6 +110,66 @@ test.describe("AI keys", () => {
     await page.setViewportSize({ width: 390, height: 844 });
     await page.screenshot({ path: join(SCREENS, "ai-keys-390.png"), fullPage: true });
     await expectNoAccessibilityViolations(page);
+  });
+});
+
+test.describe("a key for the whole organization", () => {
+  test("is explained, then works in the workspace it is given", async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await signUp(page);
+    await page.goto("/account/");
+    const anthropic = row(page, "Anthropic");
+    await anthropic.getByRole("button", { name: "Add a key for Anthropic" }).click();
+    await anthropic.getByRole("textbox", { name: "Anthropic key" }).fill(ORGANIZATION_KEY);
+    await anthropic.getByRole("button", { name: "Save" }).click();
+
+    // Anthropic asks which workspace to use, and the page says what that means and what to do.
+    const workspace = anthropic.getByRole("textbox", {
+      name: "Workspace ID, if the key needs one",
+    });
+    await expect(workspace).toBeFocused();
+    await expect(workspace).toHaveAttribute("aria-invalid", "true");
+    await expect(anthropic).toContainText(
+      "This key belongs to your whole Anthropic organization rather than to one workspace, so Anthropic needs to be told which workspace to use. Either create a key inside a workspace in the Claude Console and use that instead, or enter the workspace ID along with the key. You find it in the Console's workspace settings, and it starts with wrkspc_.",
+    );
+    await expect(anthropic).toContainText("Not added");
+    await page.screenshot({ path: join(SCREENS, "ai-keys-workspace-1440.png") });
+    await expectNoAccessibilityViolations(page);
+
+    await workspace.fill("my workspace");
+    await anthropic.getByRole("button", { name: "Save" }).click();
+    await expect(anthropic).toContainText(
+      "A workspace ID starts with wrkspc_ followed by letters and digits.",
+    );
+
+    await workspace.fill(WORKSPACE);
+    await anthropic.getByRole("button", { name: "Save" }).click();
+    await expect(anthropic).toContainText(
+      new RegExp(`ending in\\s*QRST, in workspace\\s*${WORKSPACE}`),
+    );
+    await page.reload();
+    await expect(row(page, "Anthropic")).toContainText(WORKSPACE);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.screenshot({ path: join(SCREENS, "ai-keys-workspace-390.png"), fullPage: true });
+
+    // The chat calls Anthropic in that workspace too.
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/");
+    const projectId = await createProject(page, "Workspace panel");
+    await seedDatasets(page, projectId);
+    await page.goto(`/project/?id=${projectId}`);
+    await page.getByRole("button", { name: "Open the chat" }).click();
+    fake.reply(() => ({
+      content: [{ type: "text", text: "Which datasets should the file start from?" }],
+      stopReason: "end_turn",
+    }));
+    const message = chat(page).getByLabel("Message");
+    await message.fill("Make me a panel.");
+    await message.press("Enter");
+    await expect(chat(page)).toContainText("Which datasets should the file start from?");
+    expect(fake.requests.map((request) => [request.key, request.workspace])).toEqual([
+      [ORGANIZATION_KEY, WORKSPACE],
+    ]);
   });
 });
 

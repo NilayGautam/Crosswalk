@@ -173,8 +173,11 @@ export const api = {
       .run,
 
   aiKeys: async () => (await request<{ keys: AiKeySummary[] }>("/api/ai-keys")).keys,
-  putAiKey: (provider: AiProvider, key: string) =>
-    request<PutKeyResponse>(`/api/ai-keys/${provider}`, "PUT", { key }),
+  putAiKey: (provider: AiProvider, key: string, workspaceId: string | null) =>
+    request<PutKeyResponse>(`/api/ai-keys/${provider}`, "PUT", {
+      key,
+      ...(workspaceId === null ? {} : { workspaceId }),
+    }),
   removeAiKey: (provider: AiProvider) => request<unknown>(`/api/ai-keys/${provider}`, "DELETE"),
 
   devices: async () => (await request<{ devices: Device[] }>("/api/devices")).devices,

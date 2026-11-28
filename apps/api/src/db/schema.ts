@@ -147,6 +147,8 @@ export const aiKey = pgTable(
     provider: text("provider").$type<"anthropic" | "openai" | "typesafe">().notNull(),
     sealed: text("sealed").notNull(),
     last4: text("last4").notNull(),
+    /** The Anthropic workspace an organization-wide key is used in. Not a secret, so kept plain. */
+    workspaceId: text("workspace_id"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },

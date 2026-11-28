@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
-import Anthropic from "@anthropic-ai/sdk";
 import { CLI_CLIENT_ID, type DatasetCard } from "@crosswalk/contract";
 import type { NotRead, OpenSessionResponse } from "@crosswalk/contract/folder";
+import { anthropicClient } from "../src/ai/anthropic";
 import { KeySealer, KeyStore } from "../src/ai/keys";
 import { createApp } from "../src/app";
 import { createAuth } from "../src/auth";
@@ -49,10 +49,9 @@ export async function startTestServer(
     events,
     hub,
     keys: new KeyStore(database.db, new KeySealer(randomBytes(32).toString("base64url"))),
-    anthropic: (apiKey) => {
-      anthropicKeys.push(apiKey);
-      return new Anthropic({
-        apiKey,
+    anthropic: (credentials) => {
+      anthropicKeys.push(credentials.apiKey);
+      return anthropicClient(credentials, {
         maxRetries: 0,
         fetch: (url, init) => anthropicFetch(String(url), init ?? {}),
       });
