@@ -604,6 +604,27 @@ describe("the chat", () => {
     ]);
   });
 
+  it("sends the same system prompt with every message, so it can be cached", async () => {
+    const fake = scripted([
+      () => sse([{ type: "text", text: "Which one?" }], "end_turn"),
+      () => sse([{ type: "text", text: "Done." }], "end_turn"),
+    ]);
+    server = await startTestServer({ anthropicFetch: fake.fetch });
+    const { browser, projectId } = await project({ more: [card("parents.csv", ["company"])] });
+    await events(await chat(browser, projectId, {}));
+    await events(
+      await chat(browser, projectId, { message: "Add each case's company name from parents.csv." }),
+    );
+    const systems = fake.calls
+      .filter((call) => new URL(call.url).pathname === "/v1/messages")
+      .map((call) => JSON.stringify(call.body?.system));
+    expect(systems).toHaveLength(2);
+    expect(systems[0]).toBe(systems[1]);
+    for (const named of ["firms.csv", "firm_name", "parents.csv"]) {
+      expect(systems[0]).not.toContain(named);
+    }
+  });
+
   it("answers 409 with a way to the AI keys page when no Anthropic key is added", async () => {
     server = await startTestServer();
     const { browser, projectId } = await project({ key: false });
