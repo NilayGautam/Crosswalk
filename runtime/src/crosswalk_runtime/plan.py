@@ -318,6 +318,17 @@ def static_problems(
 ) -> list[str]:
     """What is wrong with the plan before any file is read."""
     problems: list[str] = []
+    # Joins are ordered by number and reports name each match by it, so a tie has no one meaning.
+    numbers = [match.number for match in plan.matches]
+    if len(set(numbers)) != len(numbers):
+        problems.append("Two matches have the same number.")
+    # Each match that repeats an earlier one's columns is named once, beside the first of them.
+    for index, later in enumerate(plan.matches):
+        first = next((match for match in plan.matches[:index] if _same_columns(match, later)), None)
+        if first is not None:
+            problems.append(
+                f"Match {first.number} and match {later.number} join the same two columns."
+            )
     if not plan.columns:
         problems.append("Add at least one column to the output.")
     names: set[str] = set()
@@ -346,6 +357,11 @@ def static_problems(
                 f'The output is sorted by "{sort.column}", which is not an output column.'
             )
     return problems
+
+
+def _same_columns(a: Match, b: Match) -> bool:
+    """Whether two matches join the same pair of columns, in either direction."""
+    return (a.left, a.right) in ((b.left, b.right), (b.right, b.left))
 
 
 def _reach(ref: Ref, joined: Sequence[str], where: str) -> list[str]:

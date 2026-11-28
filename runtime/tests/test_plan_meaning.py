@@ -570,3 +570,35 @@ def test_a_formula_using_an_unconnected_dataset_is_refused() -> None:
 def test_a_formula_without_columns_gives_a_value_on_every_row() -> None:
     outcome, _ = carry(plan("cases", [formula("one", "1 + 1")]), {"cases": CASES})
     assert rows_of(outcome) == [("2",)] * 4
+
+
+def test_two_matches_with_one_number_are_refused() -> None:
+    with pytest.raises(PlanError) as refused:
+        carry(
+            plan(
+                "cases",
+                [column("case", "cases", "case_id")],
+                matches=[
+                    match(1, ("cases", "gvkey"), ("firms", "gvkey")),
+                    {**match(1, ("cases", "judge"), ("firms", "name")), "id": "m1b"},
+                ],
+            ),
+            {"cases": CASES, "firms": FIRMS},
+        )
+    assert "Two matches have the same number." in refused.value.problems
+
+
+def test_two_matches_on_the_same_columns_are_refused_in_either_direction() -> None:
+    with pytest.raises(PlanError) as refused:
+        carry(
+            plan(
+                "cases",
+                [column("case", "cases", "case_id")],
+                matches=[
+                    match(1, ("cases", "gvkey"), ("firms", "gvkey")),
+                    match(2, ("firms", "gvkey"), ("cases", "gvkey")),
+                ],
+            ),
+            {"cases": CASES, "firms": FIRMS},
+        )
+    assert "Match 1 and match 2 join the same two columns." in refused.value.problems
