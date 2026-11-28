@@ -276,6 +276,7 @@ class Connection:
         while True:
             try:
                 client = self._linked_client()
+                self.body["incompleteRun"] = incomplete_run(self.folder)
                 session = client.open_session(self.body)
                 self.client, self.session = client, session
                 self._announce(session, first)

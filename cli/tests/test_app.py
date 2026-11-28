@@ -1025,6 +1025,40 @@ def test_a_second_ctrl_c_ends_the_command_at_once(folder: Path, monkeypatch, ope
         server.release.set()
 
 
+def test_a_scan_sent_again_offers_only_a_run_that_can_still_be_resumed(
+    folder: Path, monkeypatch, opened: list[str], sleeps: list[float]
+):
+    link()
+    (folder / "cases.csv").write_text(CASES_CSV, encoding="utf-8")
+    # A run ended at once: its folder holds its cache and no record of finishing.
+    ended = folder / "crosswalk_out" / "2026-11-27-140205"
+    (ended / "cache").mkdir(parents=True)
+    server = Server([])
+
+    def resumed_then_dropped() -> Iterator[bytes]:
+        command = run_command("run-41", resume=ended.name)[1]
+        yield f"event: ready\ndata: \n\nevent: command\ndata: {command}\n\n".encode()
+        pause = threading.Event()
+        for _ in range(1000):
+            if any(body["state"] == "succeeded" for _, body in server.reports):
+                break
+            pause.wait(0.01)
+        # The server forgets the scan after the resumed run finished, so a new one is opened.
+        server.gone.add("s1")
+        raise httpx.ReadError("The connection dropped.")
+
+    server.streams = [
+        httpx.Response(
+            200, headers={"content-type": "text/event-stream"}, content=resumed_then_dropped()
+        ),
+        stream(READY, STOP),
+    ]
+    result = run(monkeypatch, server)
+    assert result.exit_code == 0, result.output
+    assert [scan["incompleteRun"] for scan in server.scans] == [ended.name, None]
+    assert not (ended / "cache").exists()
+
+
 def test_reports_follow_the_command_to_the_session_it_reconnects_with(
     folder: Path, monkeypatch, opened: list[str], sleeps: list[float]
 ):
