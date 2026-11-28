@@ -271,6 +271,22 @@ describe("starting a run", () => {
     });
     expect(broken.status).toBe(409);
     expect(((await broken.json()) as { error: string }).error).toContain("Choose the main dataset");
+
+    // A formula on a column the folder no longer sends is refused too, before the folder fails on it.
+    const formula = structuredClone(plan);
+    formula.output.columns.push({
+      id: "c2",
+      status: "confirmed",
+      createdBy: "user",
+      name: "gone",
+      source: { kind: "formula", expression: "[cases.csv].[filed_on]" },
+    });
+    const missing = await browser.json(`/api/projects/${projectId}/runs`, "POST", {
+      kind: "run",
+      plan: formula,
+    });
+    expect(missing.status).toBe(409);
+    expect(((await missing.json()) as { error: string }).error).toContain("filed_on");
     expect(await latest(browser, projectId)).toBeNull();
     await commands.cancel();
   });

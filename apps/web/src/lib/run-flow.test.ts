@@ -1,7 +1,7 @@
 import { emptyPlan, type Plan } from "@crosswalk/contract";
 import type { RunRecord } from "@crosswalk/contract/folder";
 import { describe, expect, it } from "vitest";
-import { closed, isGoing, NO_RUN, samePlan, withLatest } from "./run-flow";
+import { closed, isGoing, NO_RUN, samePlan, staleReason, withLatest } from "./run-flow";
 
 describe("samePlan", () => {
   it("compares what a plan says, not the order its keys were written in", () => {
@@ -91,5 +91,41 @@ describe("withLatest", () => {
       latest: done,
       shownId: null,
     });
+  });
+});
+
+describe("staleReason", () => {
+  const plan = emptyPlan();
+  const estimate = {
+    estimated: plan,
+    estimatedAt: "2026-11-20T10:00:00.000Z",
+    plan: structuredClone(plan),
+    reason: null,
+    datasets: [{ updatedAt: "2026-11-20T09:00:00.000Z" }],
+  };
+
+  it("is null while the estimate still describes the plan and its datasets", () => {
+    expect(staleReason(estimate)).toBeNull();
+  });
+
+  it("names a plan that changed after the estimate", () => {
+    const changed = { ...plan, output: { ...plan.output, fileName: "other" } };
+    expect(staleReason({ ...estimate, plan: changed })).toBe(
+      "The plan changed after this estimate. Estimate again before writing the file.",
+    );
+    expect(staleReason({ ...estimate, estimated: null })).not.toBeNull();
+  });
+
+  it("names a dataset the folder sent again after the estimate, though the plan is the same", () => {
+    const datasets = [...estimate.datasets, { updatedAt: "2026-11-20T10:00:01.000Z" }];
+    expect(staleReason({ ...estimate, datasets })).toBe(
+      "A dataset changed after this estimate. Estimate again before writing the file.",
+    );
+  });
+
+  it("names a plan that can no longer run, such as a formula whose column is gone", () => {
+    expect(staleReason({ ...estimate, reason: "Fix the problem above first." })).toBe(
+      "The plan cannot run as it is now. Fix it, then estimate again.",
+    );
   });
 });

@@ -4,16 +4,23 @@ import type { Dataset, Plan } from "@crosswalk/contract";
 import type { RunProgress, RunRecord, RunResult } from "@crosswalk/contract/folder";
 import { useEffect, useRef } from "react";
 import { formatBytes, formatCount, formatDuration, formatShare, plural } from "@/lib/format";
-import { type RunFlow, samePlan } from "@/lib/run-flow";
+import { type RunFlow, staleReason } from "@/lib/run-flow";
 import { columnName, usePlan, useWorkspace } from "@/lib/workspace";
 import { Chip } from "./plan-ui";
 import { RuleText } from "./row-rules";
 import { Button, Leader, Problem, Skeleton } from "./ui";
 
-/** True when the plan on the canvas is no longer the one the shown estimate was made from. */
-function useStale(flow: RunFlow): boolean {
+/** Why the shown estimate no longer describes the plan and its datasets, or null while it does. */
+function useStale(flow: RunFlow, run: RunRecord, reason: string | null): string | null {
   const plan = usePlan((state) => state.plan);
-  return flow.estimated === null || !samePlan(flow.estimated, plan);
+  const { datasets } = useWorkspace();
+  return staleReason({
+    estimated: flow.estimated,
+    estimatedAt: run.createdAt,
+    plan,
+    reason,
+    datasets,
+  });
 }
 
 const HEADINGS: Record<RunRecord["state"], (run: RunRecord) => string> = {
@@ -28,9 +35,18 @@ const HEADINGS: Record<RunRecord["state"], (run: RunRecord) => string> = {
  * The estimate or run in the output area, in place of the plan: what the
  * folder's command is doing, then what the file will hold or what it holds.
  */
-export function RunView({ flow, run }: { flow: RunFlow; run: RunRecord }) {
+export function RunView({
+  flow,
+  run,
+  reason,
+}: {
+  flow: RunFlow;
+  run: RunRecord;
+  /** Why the plan cannot be estimated now, or null when it can. */
+  reason: string | null;
+}) {
   const { datasets } = useWorkspace();
-  const stale = useStale(flow);
+  const stale = useStale(flow, run, reason);
   const heading = useRef<HTMLHeadingElement>(null);
   const title = HEADINGS[run.state](run);
 
@@ -73,11 +89,9 @@ export function RunView({ flow, run }: { flow: RunFlow; run: RunRecord }) {
       )}
       {run.state === "estimated" && run.result !== null && (
         <>
-          {stale ? (
+          {stale !== null ? (
             <div className="mt-4">
-              <Problem>
-                The plan changed after this estimate. Estimate again before writing the file.
-              </Problem>
+              <Problem>{stale}</Problem>
             </div>
           ) : (
             <p className="mt-4 text-sm">
@@ -273,9 +287,9 @@ export function RunActions({
   /** Why the plan cannot be estimated now, or null when it can. */
   reason: string | null;
 }) {
-  const stale = useStale(flow);
+  const stale = useStale(flow, run, reason);
   const going = run.state === "estimating" || run.state === "running";
-  const fresh = run.state === "estimated" && !stale;
+  const fresh = run.state === "estimated" && stale === null;
   const back = run.state === "estimated" ? "Cancel" : "Back to the plan";
   const blocked = !fresh && !going && reason !== null;
   return (

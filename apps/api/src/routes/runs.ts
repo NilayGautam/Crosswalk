@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { planProblems, proposedCount } from "@crosswalk/contract";
+import { planFormulaProblems, planProblems, proposedCount } from "@crosswalk/contract";
 import {
   type ReportBody,
   type RunDataset,
@@ -125,10 +125,22 @@ export function runRoutes(deps: RunRouteDeps) {
     if (proposedCount(plan) > 0) {
       return c.json({ error: "Accept or reject the dashed suggestions before running." }, 409);
     }
-    const problems = planProblems(
-      plan,
-      rows.map((row) => ({ id: row.id, columns: row.columns.map((column) => column.name) })),
-    );
+    // The formulas are checked as the canvas checks them, so a column the folder no longer
+    // sends is refused here rather than failing in the folder.
+    const problems = [
+      ...planProblems(
+        plan,
+        rows.map((row) => ({ id: row.id, columns: row.columns.map((column) => column.name) })),
+      ),
+      ...planFormulaProblems(
+        plan,
+        rows.map((row) => ({
+          id: row.id,
+          name: row.name,
+          columns: row.columns.map((column) => column.name),
+        })),
+      ),
+    ];
     if (problems.length > 0) {
       return c.json({ error: problems.join(" ") }, 409);
     }

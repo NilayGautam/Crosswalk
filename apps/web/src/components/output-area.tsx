@@ -8,6 +8,7 @@ import {
   planProblems,
   proposedCount,
 } from "@crosswalk/contract";
+import type { RunRecord } from "@crosswalk/contract/folder";
 import { useEffect, useMemo, useState } from "react";
 import { plural } from "@/lib/format";
 import { acceptFile, rejectFile, removeMatch, setMainDataset, setOutput } from "@/lib/plan-edit";
@@ -132,7 +133,7 @@ export function OutputArea({ run }: { run: RunFlow }) {
             <PlanError />
           </div>
         ) : shown !== null ? (
-          <RunView flow={run} run={shown} />
+          <ShownRun run={run} shown={shown} />
         ) : (
           <>
             <PlainReading />
@@ -147,6 +148,11 @@ export function OutputArea({ run }: { run: RunFlow }) {
       {status === "ready" && <RunFooter run={run} bodyShown={open} />}
     </aside>
   );
+}
+
+function ShownRun({ run, shown }: { run: RunFlow; shown: RunRecord }) {
+  const { reason } = useRunBlockers();
+  return <RunView flow={run} run={shown} reason={reason} />;
 }
 
 function PlanError() {

@@ -26,6 +26,35 @@ export function samePlan(a: Plan, b: Plan): boolean {
   return a === b || JSON.stringify(sorted(a)) === JSON.stringify(sorted(b));
 }
 
+/**
+ * Why the shown estimate no longer says what writing the file would give, or
+ * null while it does. It goes stale when the plan on the canvas is not the
+ * one estimated, when a dataset was sent again after the estimate was asked
+ * for, since its columns may have changed under the same plan, and when the
+ * plan has a reason not to run, such as a formula whose column is gone.
+ */
+export function staleReason(input: {
+  estimated: Plan | null;
+  /** When the estimate was asked for. */
+  estimatedAt: string;
+  plan: Plan;
+  reason: string | null;
+  datasets: readonly { updatedAt: string }[];
+}): string | null {
+  const { estimated, estimatedAt, plan, reason, datasets } = input;
+  if (estimated === null || !samePlan(estimated, plan)) {
+    return "The plan changed after this estimate. Estimate again before writing the file.";
+  }
+  const asked = Date.parse(estimatedAt);
+  if (datasets.some((dataset) => Date.parse(dataset.updatedAt) > asked)) {
+    return "A dataset changed after this estimate. Estimate again before writing the file.";
+  }
+  if (reason !== null) {
+    return "The plan cannot run as it is now. Fix it, then estimate again.";
+  }
+  return null;
+}
+
 /** True while the folder's command is working on it. */
 export function isGoing(run: RunRecord | null): boolean {
   return run !== null && (run.state === "estimating" || run.state === "running");
