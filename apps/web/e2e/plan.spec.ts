@@ -342,6 +342,54 @@ test.describe("the plan", () => {
     await expect(runButton(page)).toBeEnabled();
   });
 
+  test("a row rule cannot be added on a column its picker no longer lists", async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const projectId = await signUpWithProject(page, "Row rules");
+    const ids = await seedDatasets(page, projectId);
+    const cases = ids["cases.csv"] ?? "";
+    const firms = ids["firms.csv"] ?? "";
+    const plan: Plan = emptyPlan();
+    plan.output.mainDatasetId = cases;
+    plan.matches.push({
+      id: "m1",
+      status: "confirmed",
+      createdBy: "user",
+      number: 1,
+      color: 0,
+      left: { datasetId: cases, column: "gvkey" },
+      right: { datasetId: firms, column: "gvkey" },
+      kind: "exact",
+      normalize: null,
+      confirmWith: null,
+      note: "",
+      unmatched: "keep",
+      multiple: "all",
+    });
+    const saved = await page.request.put(`/api/projects/${projectId}/plan`, {
+      data: { plan, revision: 0 },
+    });
+    expect(saved.ok()).toBe(true);
+
+    await page.goto(`/project/?id=${projectId}`);
+    const form = outputArea(page).getByRole("form", {
+      name: "Keep rows listed in another dataset",
+    });
+    const rowsColumn = form.getByLabel("When this column of the rows");
+    await rowsColumn.selectOption({ label: "firm_name" });
+    await form.getByLabel("is listed in").selectOption({ label: "ticker" });
+    const add = form.getByRole("button", { name: "Add the rule" });
+    await expect(add).toBeEnabled();
+
+    // Deleting the match leaves firms.csv out of the rows, so its column is no longer chosen.
+    await page.getByRole("button", { name: /^Match 1: / }).click();
+    await page.getByRole("button", { name: "Delete this match" }).click();
+    await page.getByRole("button", { name: "Delete", exact: true }).click();
+    await expect(page.getByRole("button", { name: /^Match 1: / })).toHaveCount(0);
+    await expect(rowsColumn).toHaveValue("");
+    await expect(add).toBeDisabled();
+    await expect(outputArea(page).getByRole("list", { name: "Row rules" })).toHaveCount(0);
+  });
+
   test("on a phone the output area sits along the bottom and opens", async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     const projectId = await signUpWithProject(page, "Phone");

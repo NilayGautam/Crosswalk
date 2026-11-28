@@ -28,6 +28,12 @@ function refLabel(ref: ColumnRef, datasets: Dataset[]): string {
   return `${columnName(ref.column)} of ${dataset?.name ?? "a removed dataset"}`;
 }
 
+/** The chosen column, or null when the picker no longer lists it. */
+function listed(ref: ColumnRef | null, datasets: Dataset[]): ColumnRef | null {
+  const dataset = datasets.find((item) => item.id === ref?.datasetId);
+  return ref !== null && dataset?.columns.some((item) => item.name === ref.column) ? ref : null;
+}
+
 /** A column picker over some datasets. Its values are "dataset index:column index". */
 function ColumnSelect({
   label,
@@ -107,6 +113,8 @@ export function RowRules() {
       : checkFormula(where, { use: "row rule", outputColumns: [], datasets: formulaDatasets });
   const reached = reachableDatasets(output.mainDatasetId, matches);
   const rowDatasets = datasets.filter((dataset) => reached.has(dataset.id));
+  const rowColumn = listed(column, rowDatasets);
+  const listColumn = listed(listedIn, datasets);
 
   return (
     <Section
@@ -160,10 +168,18 @@ export function RowRules() {
         aria-label="Keep rows listed in another dataset"
         onSubmit={(event) => {
           event.preventDefault();
-          if (column === null || listedIn === null) {
+          if (rowColumn === null || listColumn === null) {
             return;
           }
-          change((plan) => addRowRule(plan, { kind: "in_dataset", column, listedIn, negate }).plan);
+          change(
+            (plan) =>
+              addRowRule(plan, {
+                kind: "in_dataset",
+                column: rowColumn,
+                listedIn: listColumn,
+                negate,
+              }).plan,
+          );
           announce("Added a row rule.");
           setColumn(null);
           setListedIn(null);
@@ -174,13 +190,13 @@ export function RowRules() {
         <ColumnSelect
           label="When this column of the rows"
           datasets={rowDatasets}
-          value={column}
+          value={rowColumn}
           onChange={setColumn}
         />
         <ColumnSelect
           label="is listed in"
           datasets={datasets}
-          value={listedIn}
+          value={listColumn}
           onChange={setListedIn}
         />
         <label className="flex items-center gap-2 text-sm">
@@ -195,7 +211,7 @@ export function RowRules() {
         <SmallButton
           className="self-start"
           type="submit"
-          disabled={column === null || listedIn === null}
+          disabled={rowColumn === null || listColumn === null}
         >
           Add the rule
         </SmallButton>

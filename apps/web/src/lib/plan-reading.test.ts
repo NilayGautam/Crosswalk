@@ -89,6 +89,21 @@ describe("readPlan", () => {
     ]);
   });
 
+  it("reads a proposed column as proposed", () => {
+    let plan = setMainDataset(emptyPlan(), "firms");
+    const proposed = { status: "proposed", createdBy: "ai" } as const;
+    plan = addSourceColumn(
+      plan,
+      { datasetId: "firms", column: "name" },
+      "firms.csv",
+      proposed,
+    ).plan;
+    plan = addFormulaColumn(plan, "late", "[firms.csv].[year] > 2015", proposed).plan;
+    expect(readPlan(plan, DATASETS)).toContain(
+      "The file has 2 columns: name (name of firms.csv, proposed and not yet accepted) and late (the formula [firms.csv].[year] > 2015, proposed and not yet accepted).",
+    );
+  });
+
   it("reads a match that closes a loop as a check, and one that reaches nothing", () => {
     let plan = setMainDataset(emptyPlan(), "cases");
     const ref = (datasetId: string, column: string) => ({ datasetId, column });

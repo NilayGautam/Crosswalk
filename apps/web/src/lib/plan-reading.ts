@@ -82,12 +82,13 @@ export function readPlan(plan: Plan, datasets: NamedDataset[]): string[] {
 
   const columns = plan.output.columns.map((column) => {
     const source = column.source;
+    const proposed = column.status === "proposed" ? ", proposed and not yet accepted" : "";
     if (source.kind === "formula") {
-      return `${column.name} (the formula ${source.expression})`;
+      return `${column.name} (the formula ${source.expression}${proposed})`;
     }
     const match = plan.matches.find((item) => item.id === source.viaMatch);
     const from = `${source.from.column || "(no name)"} of ${nameOf(source.from.datasetId)}`;
-    return `${column.name} (${from}${match === undefined ? "" : `, through match ${match.number}`})`;
+    return `${column.name} (${from}${match === undefined ? "" : `, through match ${match.number}`}${proposed})`;
   });
   sentences.push(
     columns.length === 0

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import warnings
 from pathlib import Path
 
 import fastexcel
@@ -211,6 +212,28 @@ def test_write_dta_records_the_new_names(tmp_path: Path) -> None:
         ["010", "http://example.com", "y", "a"],
     ]
     assert meta.column_names_to_labels["firm_id"] == "firm id"
+
+
+# The words pandas 3 refuses as Stata variable names (pandas.io.stata.StataWriter), and the
+# name it writes instead when we do not rename them first.
+PANDAS_RESERVED = ["case", "class", "do", "end", "for", "function", "global", "local", "short"]
+PANDAS_RESERVED += ["array", "default", "delete", "_se", "NULL", "aggregate", "virtual"]
+
+
+def test_write_dta_records_every_rename_of_a_reserved_word(tmp_path: Path) -> None:
+    names = [*PANDAS_RESERVED, "_case"]
+    out = tmp_path / "out.dta"
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        renamed = write_output(
+            frame(names, [[f"v{i}" for i in range(len(names))]]), out, "dta", NOW
+        )
+    back, meta = pyreadstat.read_dta(str(out))
+    assert renamed == {word: f"{word}_" for word in PANDAS_RESERVED}
+    assert list(back.columns) == [renamed.get(name, name) for name in names]
+    assert back.values.tolist() == [[f"v{i}" for i in range(len(names))]]
+    for word in PANDAS_RESERVED:
+        assert meta.column_names_to_labels[f"{word}_"] == word
 
 
 def test_write_dta_with_long_text_and_an_empty_column(tmp_path: Path) -> None:
