@@ -542,8 +542,8 @@ projects/Crosswalk/
     web/               # Next.js canvas, chat, and output area, static export
     api/               # Hono server: accounts, linked devices, AI keys, live session relay, AI planning
   packages/
-    contract/          # dataset card types and card geometry, shared by web and api
-    plan/              # Zod schema for the Plan, shared by web and api
+    contract/          # shared by web, api, and cli: dataset cards, card geometry, the Plan
+                       # and its formula parser, canvas.json and the live session protocol
   cli/                 # Python CLI: link, canvas folder, scan, profile, compile, run
   runtime/             # Python runtime library: templates, formulas, AI client, auditor
   registry/            # model registry

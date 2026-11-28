@@ -112,29 +112,30 @@ v2 has no AI matching: every match is exact or a normalized ID.
 The work moves off the server and into the data folder, before the v2 pull request.
 The account keeps only sign-in, linked devices, and AI keys.
 
-- [ ] The database holds only users, sign-in sessions, linked devices, and sealed AI keys; projects, datasets, Plans, folder sessions, and runs are removed from it.
-- [ ] Signing in with no command running shows the account, with its AI keys and linked devices, and says to run `crosswalk` in a data folder; the project list page is removed.
-- [ ] The `crosswalk/` folder in the data folder, with one subfolder per canvas, replacing `.crosswalk/folder.json` and `crosswalk_out/`.
-- [ ] Only the top-level `crosswalk/` is Crosswalk's, recognised by a marker file; it is never scanned and is not shown in the not read list.
-- [ ] A subfolder named `crosswalk` deeper down is scanned as ordinary data, and a top-level `crosswalk/` without the marker stops the command with a request to rename it.
-- [ ] The token key is kept once per data folder in `crosswalk/`, so a value gets the same token in every canvas of the folder.
-- [ ] `canvas.json` holds the display name, created and updated times, the cards with their column names and profiles, confidential marks, card positions, the Plan with its revision, and the chat history.
-- [ ] `canvas.json` is written atomically, validated against the contract on read, and carries a schema version.
-- [ ] Runs, their records, scripts, and caches are written in `crosswalk/<canvas-name>/runs/<timestamp>/`, and the resume offer comes from the canvas folder.
-- [ ] The terminal lists saved canvases by name, most recent first and chosen, plus "Start a new canvas", and Enter resumes the chosen one.
-- [ ] Without a terminal, the command resumes the most recent canvas or starts a new one when there is none, and `--new` starts a new one.
-- [ ] The file list marks files that changed or vanished since a resumed canvas was saved.
-- [ ] A new canvas is named in the browser, with the folder's name filled in, and names are unique within the folder; the canvas's folder name is a filesystem-safe form of it, with a numeric suffix such as `name-2` on a collision.
-- [ ] A resumed canvas whose files are unchanged opens without approval.
-- [ ] The command sends the canvas state when it connects, and the server holds the session in memory only.
-- [ ] Every change from the browser is written to `canvas.json` by the command and confirmed only once it answers with the new revision; a change on an older revision is refused with the current state.
-- [ ] The server streams a chat reply to the browser and sends the finished turn to the command, which saves it in `canvas.json`, so a closed tab never loses a turn; the server stores none of it.
-- [ ] When the command disconnects, the canvas says so and is read-only; the server keeps the session for 5 minutes, then drops it.
-- [ ] After that window or a server restart, an open tab says the command has gone and how to start it again, and the canvas comes back when the command reconnects.
-- [ ] A lock file in the canvas folder, so a second command for the same canvas is refused with a plain message, while two commands on different canvases of one folder work at once.
+- [x] The database holds only users, sign-in sessions, linked devices, and sealed AI keys; projects, datasets, Plans, folder sessions, and runs are removed from it.
+- [x] Signing in with no command running shows the account, with its AI keys and linked devices, and says to run `crosswalk` in a data folder; the project list page is removed.
+- [x] The `crosswalk/` folder in the data folder, with one subfolder per canvas, replacing `.crosswalk/folder.json` and `crosswalk_out/`.
+- [x] Only the top-level `crosswalk/` is Crosswalk's, recognised by a marker file; it is never scanned and is not shown in the not read list.
+- [x] A subfolder named `crosswalk` deeper down is scanned as ordinary data, and a top-level `crosswalk/` without the marker stops the command with a request to rename it.
+- [x] The token key is kept once per data folder in `crosswalk/`, so a value gets the same token in every canvas of the folder.
+- [x] `canvas.json` holds the display name, created and updated times, the cards with their column names and profiles, confidential marks, card positions, the Plan with its revision, and the chat history.
+- [x] `canvas.json` is written atomically, validated against the contract on read, and carries a schema version.
+- [x] Runs, their records, scripts, and caches are written in `crosswalk/<canvas-name>/runs/<timestamp>/`, and the resume offer comes from the canvas folder.
+- [x] The terminal lists saved canvases by name, most recent first and chosen, plus "Start a new canvas", and Enter resumes the chosen one.
+- [x] Without a terminal, the command resumes the most recent canvas or starts a new one when there is none, and `--new` starts a new one.
+- [x] The file list marks files that changed or vanished since a resumed canvas was saved.
+- [x] A new canvas is named in the browser, with the folder's name filled in, and names are unique within the folder; the canvas's folder name is a filesystem-safe form of it, with a numeric suffix such as `name-2` on a collision.
+- [x] A resumed canvas whose files are unchanged opens without approval.
+- [x] The command sends the canvas state when it connects, and the server holds the session in memory only.
+- [x] Every change from the browser is written to `canvas.json` by the command and confirmed only once it answers with the new revision; a change on an older revision is refused with the current state.
+- [x] The server streams a chat reply to the browser and sends the finished turn to the command, which saves it in `canvas.json`, so a closed tab never loses a turn; the server stores none of it.
+- [x] When the command disconnects, the canvas says so and is read-only; the server keeps the session for 5 minutes, then drops it.
+- [x] After that window or a server restart, an open tab says the command has gone and how to start it again, and the canvas comes back when the command reconnects.
+- [x] A lock file in the canvas folder, so a second command for the same canvas is refused with a plain message, while two commands on different canvases of one folder work at once.
 - [ ] Template requests are recorded in the canvas folder, and nothing about them goes to the server.
-- [ ] A test that nothing about a canvas reaches the server's database or logs.
-- [ ] The end-to-end test starts a canvas, names it, stops the command, and resumes it.
+      canvas.json has a `templateRequests` list ready for them, but nothing records one until the Phase 6 item for a message when no template fits is built.
+- [x] A test that nothing about a canvas reaches the server's database or logs.
+- [x] The end-to-end test starts a canvas, names it, stops the command, and resumes it.
 - [ ] **Replace-me check:** I stop `crosswalk` halfway through a canvas, run it again in the same folder the next day, and pick up exactly where I left off.
 - [ ] **v2 gate:** my professor types a request the way they would email it to me, accepts the proposed lines, and gets the right file.
 
@@ -174,7 +175,8 @@ The account keeps only sign-in, linked devices, and AI keys.
 - [ ] Regressions with pyfixest and statsmodels, with a results table.
 - [ ] Windows before and after a date.
 - [ ] Charts with matplotlib.
-- [ ] Export to `.dta` so work can continue in Stata.
+- [x] Export to `.dta` so work can continue in Stata.
+      Built in v2: the output file can be written as `.dta`, with the renamed columns listed in the run record.
 - [ ] **Replace-me check, and the goal:** my professor completes a real request end to end without contacting me.
 
 ## v5: other people
