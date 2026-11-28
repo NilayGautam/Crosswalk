@@ -250,7 +250,8 @@ export function createApp(deps: AppDeps) {
       events,
       hub: deps.hub,
       publicUrl: deps.publicUrl,
-      onReport: (projectId, report) => recordReport({ db, events }, projectId, report),
+      onReport: (projectId, report) =>
+        recordReport({ db, events, hub: deps.hub }, projectId, report),
     }),
   );
 

@@ -276,7 +276,11 @@ class Connection:
         while True:
             try:
                 client = self._linked_client()
-                self.body["incompleteRun"] = incomplete_run(self.folder)
+                # The run the worker is carrying out is not stopped, so it is
+                # never offered as one to resume, even though its cache exists.
+                self.body["incompleteRun"] = (
+                    None if self.worker.busy else incomplete_run(self.folder)
+                )
                 session = client.open_session(self.body)
                 self.client, self.session = client, session
                 self._announce(session, first)

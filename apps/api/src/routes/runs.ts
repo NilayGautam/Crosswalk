@@ -48,8 +48,25 @@ function toRecord(row: typeof run.$inferSelect, now = Date.now()): RunRecord {
  * Stores a report from a folder's command. A report for a run of another
  * project, or one after the run finished, is ignored.
  */
+/**
+ * Withdraws the folder's offer to resume a stopped run, on the connection and
+ * on its stored session, once a run has been started or has succeeded.
+ */
+async function withdrawResumeOffer(
+  deps: Pick<RunRouteDeps, "db" | "hub">,
+  projectId: string,
+): Promise<void> {
+  const resumable = deps.hub.ranOnce(projectId);
+  if (resumable !== null) {
+    await deps.db
+      .update(folderSession)
+      .set({ incompleteRun: null })
+      .where(eq(folderSession.id, resumable));
+  }
+}
+
 export async function recordReport(
-  deps: Pick<RunRouteDeps, "db" | "events">,
+  deps: Pick<RunRouteDeps, "db" | "events" | "hub">,
   projectId: string,
   report: ReportBody,
 ): Promise<void> {
@@ -70,8 +87,12 @@ export async function recordReport(
         notInArray(run.state, [...FINISHED_STATES]),
       ),
     )
-    .returning({ id: run.id });
+    .returning({ id: run.id, kind: run.kind });
   if (updated.length > 0) {
+    if (report.state === "succeeded" && updated[0]?.kind === "run") {
+      // Whatever the folder offered to resume is done or replaced now.
+      await withdrawResumeOffer(deps, projectId);
+    }
     deps.events.publish(projectId, "runs");
   }
 }
@@ -154,13 +175,7 @@ export function runRoutes(deps: RunRouteDeps) {
       );
     }
     if (kind === "run") {
-      const resumable = hub.ranOnce(owned.id);
-      if (resumable !== null) {
-        await db
-          .update(folderSession)
-          .set({ incompleteRun: null })
-          .where(eq(folderSession.id, resumable));
-      }
+      await withdrawResumeOffer({ db, hub }, owned.id);
     }
     events.publish(owned.id, "runs");
     return c.json({ run: toRecord(created) }, 201);

@@ -1087,5 +1087,7 @@ def test_reports_follow_the_command_to_the_session_it_reconnects_with(
     result = run(monkeypatch, server)
     assert result.exit_code == 0, result.output
     assert len(server.scans) == 2
+    # The run still going is not stopped, so the new scan offers nothing to resume.
+    assert server.scans[1]["incompleteRun"] is None
     session, final = server.reports[-1]
     assert (session, final["runId"], final["state"]) == ("s2", "run-40", "succeeded")

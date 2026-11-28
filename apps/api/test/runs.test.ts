@@ -133,6 +133,49 @@ describe("resuming a run that did not finish", () => {
     await commands.cancel();
   });
 
+  it("drops an offer a reconnected command made, once the run it was carrying out succeeds", async () => {
+    const { browser, projectId, send, commands, datasets } = await connected();
+    const plan = completePlan(datasets[0]?.id ?? "");
+    const started = await browser.json(`/api/projects/${projectId}/runs`, "POST", {
+      kind: "run",
+      plan,
+    });
+    const { run } = (await started.json()) as { run: RunRecord };
+    await commands.cancel();
+    // The command reconnects mid-run and, with a stale view of its folder, offers a run to resume.
+    const reopened = await openSession(
+      send,
+      [card("cases.csv", ["case_id", "gvkey"])],
+      FOLDER_KEY,
+      [],
+      "survey data",
+      STOPPED,
+    );
+    const again = new EventReader(
+      await send(`/api/folder-sessions/${reopened.sessionId}/commands`, "GET"),
+    );
+    await again.until("ready");
+    expect(await incompleteRunOf(browser, projectId)).toBe(STOPPED);
+
+    const done = {
+      runId: run.id,
+      state: "succeeded",
+      step: "",
+      result: {
+        rows: 1,
+        columns: 1,
+        matches: [],
+        rowsAfterRules: [],
+        seconds: 0.1,
+        outputPath: "crosswalk_out/2026-11-28-120000/output.csv",
+      },
+      error: null,
+    };
+    expect((await report(send, reopened.sessionId, done)).status).toBe(200);
+    expect(await incompleteRunOf(browser, projectId)).toBeNull();
+    await again.cancel();
+  });
+
   it("refuses to resume an estimate, or a run the folder does not offer", async () => {
     const { browser, projectId, commands, datasets } = await connected();
     const plan = completePlan(datasets[0]?.id ?? "");
