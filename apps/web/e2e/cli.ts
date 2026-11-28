@@ -17,6 +17,12 @@ export interface Running {
   output: () => string;
   /** Presses Ctrl+C and waits for the command to end. */
   stop: () => Promise<CliResult>;
+  /**
+   * Freezes the command and everything it started the moment it prints
+   * something that matches, until `resume`. Resolves once it is frozen.
+   */
+  pauseAt: (pattern: RegExp) => Promise<void>;
+  resume: () => void;
 }
 
 /** One person's terminal: its own token store and its own folder of datasets. */
@@ -37,7 +43,11 @@ export class Terminal {
 
   /**
    * Starts `crosswalk` with the given arguments, in the dataset folder. Nothing
-   * is ever typed into it: it takes no input.
+   * is ever typed into it: its input is not a terminal, so it sends every
+   * readable file without asking which, as it does with --all.
+   *
+   * It runs as its own process group, so `pause` can freeze `uv` and the
+   * Python it starts together.
    */
   start(args: string[]): Running {
     const child = spawn(
@@ -54,8 +64,14 @@ export class Terminal {
           TERM: "dumb",
         },
         stdio: ["ignore", "pipe", "pipe"],
+        detached: true,
       },
     );
+    const group = (signal: NodeJS.Signals) => {
+      if (child.pid !== undefined) {
+        process.kill(-child.pid, signal);
+      }
+    };
     let output = "";
     child.stdout?.on("data", (chunk: Buffer) => {
       output += chunk.toString();
@@ -75,6 +91,20 @@ export class Terminal {
         child.kill("SIGINT");
         return done;
       },
+      pauseAt: (pattern) =>
+        new Promise((resolve) => {
+          let seen = "";
+          const watch = (chunk: Buffer) => {
+            seen += chunk.toString();
+            if (pattern.test(seen)) {
+              group("SIGSTOP");
+              child.stdout?.off("data", watch);
+              resolve();
+            }
+          };
+          child.stdout?.on("data", watch);
+        }),
+      resume: () => group("SIGCONT"),
     };
   }
 

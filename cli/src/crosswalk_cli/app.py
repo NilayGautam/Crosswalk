@@ -232,7 +232,9 @@ class Connection:
     def __init__(self, server: str, folder: Path, body: dict[str, Any], *, browser: bool) -> None:
         self.server = server
         self.folder = folder
-        watch: Watch = LiveWatch() if console.is_terminal else PlainWatch(_say)
+        # A display that redraws itself needs a terminal that can move the cursor back.
+        redraws = console.is_terminal and not console.is_dumb_terminal
+        watch: Watch = LiveWatch() if redraws else PlainWatch(_say)
         self.worker = PlanWorker(folder, say=_say, watch=watch)
         self.body = body
         self.browser = browser

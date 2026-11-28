@@ -143,6 +143,9 @@ test.describe("the command line tool and the canvas", () => {
     terminal.write("nested/cases.tsv", CASES);
     terminal.write("notes.txt", "not a dataset");
     terminal.write("raw.csv", "001001,Northwind,2019\n001002,Contoso,2020\n");
+    // Excel keeps a lock file beside a workbook it has open, and macOS a hidden file in a folder.
+    terminal.write("~$firms.xlsx", "lock");
+    terminal.write(".DS_Store", "hidden");
 
     // --show prints what would be sent and sends nothing, even before linking.
     const preview = await terminal.run(["--show"]);
@@ -155,7 +158,9 @@ test.describe("the command line tool and the canvas", () => {
     expect(body.folderName).toBe("data");
     expect(body.datasets.map((dataset) => dataset.key)).toEqual(["firms.csv", "nested/cases.tsv"]);
     expect(body.notRead.map((item) => [item.path, item.reason])).toEqual([
+      [".DS_Store", "hidden"],
       ["notes.txt", "format"],
+      ["~$firms.xlsx", "locked"],
       ["raw.csv", "header"],
     ]);
     for (const value of ["Northwind", "Contoso", "001001", "AB-1001", "2020-01-05"]) {
@@ -189,6 +194,14 @@ test.describe("the command line tool and the canvas", () => {
     await expect(notRead.getByText("Not a data file")).toBeVisible();
     await expect(notRead.getByText("raw.csv")).toBeVisible();
     await expect(notRead.getByText("Held back")).toBeVisible();
+    // Nothing is passed over quietly: the lock file says to close the workbook.
+    await expect(notRead.getByText("~$firms.xlsx")).toBeVisible();
+    await expect(notRead.getByText("Open in Office")).toBeVisible();
+    await expect(
+      notRead.getByText(/Close it in Excel, then start crosswalk again\./),
+    ).toBeVisible();
+    await expect(notRead.getByText(".DS_Store")).toBeVisible();
+    await expect(notRead.getByText("Hidden", { exact: true })).toBeVisible();
     await expect(page.getByText("Northwind")).toHaveCount(0);
     // A folder with no project yet starts a new one, named after the folder, unless told otherwise.
     await expect(page.getByRole("radio", { name: "A new project" })).toBeChecked();

@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { emptyPlan, type Match, type Plan } from "@crosswalk/contract";
 import { expect, type Page, test } from "@playwright/test";
@@ -37,11 +37,11 @@ const FIRMS_TWICE = [
  * A person with a running `crosswalk` in a folder of made-up files, whose
  * datasets are on the project's canvas. Returns the datasets' ids by name.
  */
-async function connectedFolder(page: Page, firms = FIRMS) {
+async function connectedFolder(page: Page, firms = FIRMS, cases = CASES) {
   await signUp(page);
   const projectId = await createProject(page, "Firm panel");
   const terminal = new Terminal(SERVER_URL);
-  terminal.write("cases.csv", CASES);
+  terminal.write("cases.csv", cases);
   terminal.write("firms.csv", firms);
   const running = await startAndLink(page, terminal);
   await openApproval(page, running);
@@ -165,7 +165,8 @@ test.describe("running the plan", () => {
     );
     await expect(button(page, "Run")).toHaveCount(0);
     await expect(button(page, "Write the file")).toBeEnabled();
-    expect(() => readFileSync(join(folder.terminal.folder, "crosswalk_out"))).toThrow();
+    // Only the cache of its steps is kept, inside crosswalk_out; no run folder is made.
+    expect(readdirSync(join(folder.terminal.folder, "crosswalk_out"))).toEqual([".cache"]);
     await page.screenshot({ path: join(SCREENS, "estimate-1440.png") });
     await expectNoAccessibilityViolations(page);
 
@@ -316,5 +317,52 @@ test.describe("running the plan", () => {
     await expect(
       outputArea(page).getByRole("list", { name: "Rows kept by each rule" }),
     ).toContainText("Keep rows where [cases.csv].[filed_year] >= 2020");
+  });
+  test("a run shows its progress on the canvas while it works", async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    // Enough made-up cases that writing the file takes a moment.
+    const many = ["case_id,gvkey,filed_year"];
+    for (let row = 0; row < 600_000; row += 1) {
+      many.push(`C-${row},00${1001 + (row % 2)},${2019 + (row % 3)}`);
+    }
+    const folder = await connectedFolder(page, FIRMS, `${many.join("\n")}\n`);
+    running = folder.running;
+    await savePlan(page, folder.projectId, panelPlan(folder.cases, folder.firms));
+    await button(page, "Run").click();
+    await expect(button(page, "Write the file")).toBeEnabled({ timeout: 30_000 });
+
+    // The command is frozen as it starts writing, so the canvas shows the run partway.
+    const frozen = folder.running.pauseAt(/Writing panel\.csv \(step 6 of 6\)\./);
+    await button(page, "Write the file").click();
+    await frozen;
+    try {
+      await expect(
+        outputArea(page).getByRole("heading", { name: "Writing the file" }),
+      ).toBeVisible();
+      await expect(outputArea(page)).toContainText("Writing panel.csv.");
+      const bar = outputArea(page).getByRole("progressbar", { name: "Steps done" });
+      await expect(bar).toHaveAttribute("aria-valuenow", "5");
+      await expect(bar).toHaveAttribute("aria-valuemax", "6");
+      await expect(bar.locator("span")).toHaveAttribute("style", /width: 83\.3/);
+      await expect(figure(page, "Progress", "Steps done")).toHaveText("5 of 6");
+      await expect(figure(page, "Progress", "Rows so far")).toHaveText("400,000");
+      await expect(figure(page, "Progress", "Time so far")).not.toBeEmpty();
+      await expect(figure(page, "Progress", "Time left")).toHaveText(/^About |^Working it out$/);
+      await expect(figure(page, "Progress", "Written so far")).toHaveText(/ (bytes|KB|MB)$/);
+      // The estimate worked out every step before writing, so the run reuses them.
+      await expect(figure(page, "Progress", "Reused from the last run")).toHaveText("5 steps");
+      // The bar grows smoothly; the picture is taken once it has.
+      await page.screenshot({
+        path: join(SCREENS, "run-progress-1440.png"),
+        animations: "disabled",
+      });
+      await expectNoAccessibilityViolations(page);
+    } finally {
+      folder.running.resume();
+    }
+    await expect(
+      outputArea(page).getByRole("heading", { name: "The file is written" }),
+    ).toBeVisible({ timeout: 30_000 });
+    await expect(figure(page, "The file", "Rows")).toHaveText("400,000");
   });
 });
