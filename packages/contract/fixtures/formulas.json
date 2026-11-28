@@ -24,6 +24,10 @@
       "canonical": "(and (>= (col \"year\") (num 2010)) (<= (col \"year\") (num 2015)))"
     },
     { "formula": "a_or_b", "error": true },
+    { "formula": "\"\ud800\"", "error": true },
+    { "formula": "[x\udc00]", "error": true },
+    { "formula": "[a] & \"\ud83d\"", "error": true },
+    { "formula": "\"\ud83d\ude00\"", "canonical": "(str \"\ud83d\ude00\")" },
     {
       "formula": "not [x] = 1 or [y] != 2",
       "canonical": "(or (not (= (col \"x\") (num 1))) (<> (col \"y\") (num 2)))"

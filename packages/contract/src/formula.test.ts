@@ -1,5 +1,5 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import shared from "../fixtures/formulas.json";
 import {
   canonical,
   checkFormula,
@@ -31,7 +31,11 @@ interface ReadCase {
   text: string[];
 }
 
-const fixtures = shared as { parse: ParseCase[]; check: CheckCases; read: ReadCase[] };
+// Read as text and parsed here, since the bundler's JSON reader refuses the
+// lone surrogates some cases hold on purpose.
+const fixtures = JSON.parse(
+  readFileSync(new URL("../fixtures/formulas.json", import.meta.url), "utf8"),
+) as { parse: ParseCase[]; check: CheckCases; read: ReadCase[] };
 
 /** A test name short enough to read, for the long formulas that test nesting. */
 function shown(formula: string): string {

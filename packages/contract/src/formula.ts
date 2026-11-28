@@ -109,7 +109,17 @@ function isWordStart(char: string): boolean {
 /** The whitespace PLAN.md allows between tokens: space, tab, line feed, and carriage return. */
 const WHITESPACE = new Set([" ", "\t", "\n", "\r"]);
 
+/** Half of a character pair standing alone, which no file or name can hold as text. */
+const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+
+const BROKEN_CHARACTER =
+  "The formula holds a broken character, half of a pair that makes one character. Type that part of the formula again.";
+
 function tokenize(source: string): Token[] {
+  const broken = LONE_SURROGATE.exec(source);
+  if (broken !== null) {
+    throw new FormulaError(BROKEN_CHARACTER, broken.index);
+  }
   const tokens: Token[] = [];
   let at = 0;
   while (at < source.length) {

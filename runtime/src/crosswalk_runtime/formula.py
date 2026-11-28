@@ -106,7 +106,17 @@ def _where(at: int) -> str:
     return f"at character {at + 1}"
 
 
+_BROKEN_CHARACTER = (
+    "The formula holds a broken character {where}, half of a pair that makes one character. "
+    "Type that part of the formula again."
+)
+
+
 def _tokens(text: str) -> list[_Token]:
+    # A pair read from JSON is one character here, so any surrogate left is half of one.
+    for at, character in enumerate(text):
+        if 0xD800 <= ord(character) <= 0xDFFF:
+            raise PlanError(_BROKEN_CHARACTER.format(where=_where(at)))
     tokens: list[_Token] = []
     at = 0
     while at < len(text):
