@@ -1,32 +1,47 @@
 import { z } from "zod";
-import { type ColumnProfile, datasetCardSchema, MAX_DATASETS_PER_REQUEST } from "./index";
+import { canvasChangeSchema, canvasFileSchema } from "./canvas";
+import {
+  CANVAS_NAME_MAX,
+  type ColumnProfile,
+  type Dataset,
+  type DatasetCard,
+  datasetCardSchema,
+  MAX_DATASETS_PER_REQUEST,
+} from "./index";
 import { type Plan, planSchema } from "./plan";
 
 /**
- * The link between a running `crosswalk` command and the server.
+ * The live session between a running `crosswalk` command and the server.
  *
- * 1. The command starts in a folder. When the computer is not linked it runs
- *    the device flow and opens the browser for it, asking nothing in the
- *    terminal.
- * 2. It scans the folder and opens a session with `POST /api/folder-sessions`,
- *    sending the cards it could read and the list of what it did not read.
- *    The scan is held by the server as pending. Nothing is added to a project
- *    until the user approves it, and a session never approved is deleted
- *    after a day.
- * 3. It opens the browser at the `url` the server answered with: the approval
- *    page, or the canvas when nothing needs approving.
- * 4. It holds `GET /api/folder-sessions/:id/commands` open as a server-sent
- *    event stream for as long as it runs. While it is open, the canvas of the
- *    folder's project shows the folder as connected. The stream starts with a
- *    `ready` event, sends a `ping` event when it has been quiet for a while,
- *    and carries each command as a `command` event whose data is the command
- *    as JSON.
- * 5. The server sends commands on that stream. The command answers each one
- *    with `POST /api/folder-sessions/:id/reports`.
+ * The command is the source of truth: it saves each canvas in the data
+ * folder, as ./canvas.ts describes. The server holds a session in memory
+ * only, to serve the browser and to call the AI, and writes nothing about it
+ * to its database or its logs.
  *
- * A folder is known by a random `folderKey` the command stores in
- * `.crosswalk/folder.json` inside the folder, so renaming or moving the folder
- * keeps its project.
+ * 1. The command starts in a data folder and links the computer through the
+ *    browser when it is not linked yet. The person chooses a saved canvas or
+ *    a new one, then the files to send.
+ * 2. It opens a session with `POST /api/sessions`, sending the cards it could
+ *    read, the list of what it did not read, and the saved canvas when it
+ *    resumes one, or null for a new one. The answer names the page to open.
+ * 3. It holds `GET /api/sessions/:id/commands` open as a server-sent event
+ *    stream for as long as it runs, reconnecting with a growing wait when it
+ *    drops. While it is open, the canvas shows the command as connected. The
+ *    stream starts with a `ready` event, sends a `ping` event when it has been
+ *    quiet for a while, and carries each command as a `command` event whose
+ *    data is the command as JSON.
+ * 4. Every change from the browser reaches the command as a `change` command.
+ *    The command saves canvas.json and answers with
+ *    `POST /api/sessions/:id/changes/:changeId`; only then is the change
+ *    confirmed to the browser.
+ * 5. Estimates and runs are `estimate` and `run` commands, which the command
+ *    reports on with `POST /api/sessions/:id/reports`.
+ *
+ * When the command disconnects, the canvas is read-only. The server keeps the
+ * session for 5 minutes, so a network blip or a laptop sleeping does not end
+ * it, and then drops it. A command whose session was dropped, or whose server
+ * restarted, opens it again with the same `sessionId` and its saved canvas,
+ * so a tab that is still open finds the canvas again.
  */
 
 /**
@@ -59,18 +74,35 @@ export const notReadSchema = z.object({
 });
 export type NotRead = z.infer<typeof notReadSchema>;
 
-/** The name of a run's folder in crosswalk_out: when it started, with -2, -3, ... when taken. */
+/**
+ * The name of a run's folder in its canvas's runs/: when it started, to the
+ * second, with -2, -3, ... when taken, for example 2026-11-27-140205.
+ */
 export const runFolderSchema = z.string().regex(/^\d{4}-\d{2}-\d{2}-\d{6}(-\d+)?$/);
 
+const datasetKey = z.string().min(1).max(1000);
+
 export const openSessionBodySchema = z.object({
-  folderKey: z.string().uuid(),
-  /** The folder's own name, shown to the user. Never its full path. */
+  /**
+   * The session this command held before, when it opens it again after the
+   * server dropped it or restarted. Null for a new start.
+   */
+  sessionId: z.string().uuid().nullable().default(null),
+  /** The data folder's own name, shown to the user. Never its full path. */
   folderName: z.string().min(1).max(255),
+  /** The names of the folder's other saved canvases, which a new canvas's name must differ from. */
+  takenNames: z.array(z.string().max(CANVAS_NAME_MAX)).max(10_000).default([]),
   datasets: z.array(datasetCardSchema).max(MAX_DATASETS_PER_REQUEST),
   notRead: z.array(notReadSchema).max(5000),
+  /** The saved canvas the command resumes, or null for a new canvas. */
+  canvas: canvasFileSchema.nullable(),
+  /** Keys of the saved canvas's datasets whose files changed since it was saved. */
+  changedKeys: z.array(datasetKey).max(MAX_DATASETS_PER_REQUEST).default([]),
+  /** Keys of the saved canvas's datasets whose files are gone or can no longer be read. */
+  missingKeys: z.array(datasetKey).max(MAX_DATASETS_PER_REQUEST).default([]),
   /**
-   * The folder in crosswalk_out of the most recent run that stopped or failed
-   * and can be resumed, such as 2026-11-27-140205, or null when there is none.
+   * The folder in the canvas's runs/ of the most recent run that stopped or
+   * failed and can be resumed, such as 2026-11-27-140205, or null when there is none.
    */
   incompleteRun: runFolderSchema.nullable().default(null),
 });
@@ -78,44 +110,58 @@ export type OpenSessionBody = z.infer<typeof openSessionBodySchema>;
 
 export interface OpenSessionResponse {
   sessionId: string;
-  /** The full address the browser should open: the approval page, or the canvas. */
+  /** The full address the browser should open. */
   url: string;
-  /** True when every dataset is already on the folder's project, unchanged. */
-  upToDate: boolean;
+  /** True when the browser must name the canvas or send changed files before it opens. */
+  needsApproval: boolean;
 }
 
-/** A pending scan, as the approval page reads it. */
-export interface FolderSession {
+/**
+ * A live session as the browser reads it. `stage` is "approve" until a new
+ * canvas is named and sent, or until a resumed canvas whose files changed is
+ * sent again; then it is "canvas".
+ */
+export interface SessionView {
   id: string;
   folderName: string;
-  /** The project the folder was linked to before, if any. */
-  projectId: string | null;
-  datasets: z.infer<typeof datasetCardSchema>[];
-  notRead: NotRead[];
-  /** Keys of datasets that are new or changed since the project last received them. */
-  changedKeys: string[];
-  approvedAt: string | null;
-  /** True while the command in the folder is running and connected. */
+  /** True while the command is running and connected. The canvas is read-only otherwise. */
+  connected: boolean;
+  stage: "approve" | "canvas";
+  /** The saved canvas, or null for a new one not named yet. */
+  canvas: { name: string; createdAt: string; updatedAt: string; datasets: Dataset[] } | null;
+  /** What the command found this time. */
+  scan: {
+    datasets: DatasetCard[];
+    notRead: NotRead[];
+    /** Keys of the scan's datasets the canvas does not have yet. */
+    newKeys: string[];
+    changedKeys: string[];
+    /** Keys of the canvas's datasets whose files are gone. */
+    missingKeys: string[];
+  };
+  /** The name a new canvas is offered: the folder's name, unless another canvas has it. */
+  suggestedName: string;
+  /** The names of the folder's other canvases. */
+  takenNames: string[];
+  /** The run of the canvas that can be resumed, until a run is started, or null. */
+  incompleteRun: string | null;
+}
+
+/** A live session, as the account page lists them. */
+export interface SessionSummary {
+  id: string;
+  folderName: string;
+  /** The canvas's name, or null while a new one is not named yet. */
+  name: string | null;
   connected: boolean;
 }
 
 export const approveSessionBodySchema = z.object({
-  projectId: z.string().min(1),
+  /** The name of a new canvas. Left null for a canvas that has one. */
+  name: z.string().max(1000).nullable().default(null),
   /** Dataset keys to mark confidential. Their cards are added like any other. */
-  confidentialKeys: z.array(z.string().max(1000)).max(MAX_DATASETS_PER_REQUEST),
+  confidentialKeys: z.array(datasetKey).max(MAX_DATASETS_PER_REQUEST),
 });
-
-/** Whether a project's folder has its command running, for the canvas. */
-export interface ProjectFolder {
-  connected: boolean;
-  /** The connected folder, or else the folder last linked to the project. */
-  folderName: string | null;
-  /**
-   * The run the connected folder can resume, as its folder in crosswalk_out,
-   * until a run is started; null when there is none or no folder is connected.
-   */
-  incompleteRun: string | null;
-}
 
 /** Where a dataset's file is, so the command can find it for a run. */
 export interface RunDataset {
@@ -132,8 +178,8 @@ export interface RunDataset {
 
 /** Commands the server sends to the running command. */
 export const commandSchema = z.discriminatedUnion("type", [
-  /** The user approved the scan. The command prints where to look. */
-  z.object({ type: z.literal("approved"), projectId: z.string(), url: z.string() }),
+  /** Save a change to the canvas, then answer it by its id. */
+  z.object({ type: z.literal("change"), changeId: z.string().min(1), change: canvasChangeSchema }),
   /** Estimate a run: check the plan against the real files without writing anything. */
   z.object({
     type: z.literal("estimate"),
@@ -143,7 +189,7 @@ export const commandSchema = z.discriminatedUnion("type", [
   }),
   /**
    * Carry out a run the user agreed to. With `resume`, the run that did not
-   * finish in that folder of crosswalk_out is carried out again there,
+   * finish in that folder of the canvas's runs/ is carried out again there,
    * reusing what it worked out.
    */
   z.object({
@@ -153,7 +199,7 @@ export const commandSchema = z.discriminatedUnion("type", [
     datasets: z.array(z.custom<RunDataset>()),
     resume: runFolderSchema.nullable(),
   }),
-  /** Another session took over this folder, or the user unlinked the computer. */
+  /** The computer was unlinked, or the session was closed. */
   z.object({ type: z.literal("stop"), reason: z.string() }),
 ]);
 export type Command = z.infer<typeof commandSchema>;
@@ -178,7 +224,7 @@ export const runResultSchema = z.object({
   /** Rows kept after each row rule, in order. */
   rowsAfterRules: z.array(z.number().int().min(0)),
   seconds: z.number().min(0),
-  /** The output file, relative to the folder, for example crosswalk_out/2026-11-27-1402/output.csv */
+  /** The output file, relative to the data folder, for example crosswalk/firm-panel/runs/2026-11-27-140205/output.csv */
   outputPath: z.string().max(1000).nullable(),
 });
 export type RunResult = z.infer<typeof runResultSchema>;
@@ -221,12 +267,12 @@ export type ReportBody = z.infer<typeof reportBodySchema>;
 export const RUN_KINDS = ["estimate", "run"] as const;
 export type RunKind = (typeof RUN_KINDS)[number];
 
-/** Ask the folder's command to estimate or carry out the plan. */
+/** Ask the canvas's command to estimate or carry out the plan. */
 export const startRunBodySchema = z
   .object({
     kind: z.enum(RUN_KINDS),
     plan: planSchema,
-    /** The folder's incomplete run to resume, for a run; null or left out for a new one. */
+    /** The canvas's incomplete run to resume, for a run; null or left out for a new one. */
     resume: runFolderSchema.nullable().default(null),
   })
   .refine((body) => body.kind === "run" || body.resume === null, {

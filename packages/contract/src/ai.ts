@@ -2,7 +2,7 @@ import { z } from "zod";
 import { type Plan, planSchema } from "./plan";
 
 /**
- * AI keys and the planning chat, as the server and the web app share them.
+ * AI keys and the planning chat, as the server, the web app, and the command share them.
  *
  * A user adds one key per provider on the AI keys page. The server keeps it
  * sealed and never sends it back: a browser only ever sees its last four
@@ -97,8 +97,58 @@ export const chatTurnSchema = z.object({
 });
 export type ChatTurn = z.infer<typeof chatTurnSchema>;
 
+/** Longest reply kept in a canvas's chat. */
+export const CHAT_REPLY_MAX = 100_000;
+/** Most messages a canvas keeps in its chat. */
+export const CHAT_SAVED_MAX = 10_000;
+
+/**
+ * One message of a canvas's conversation, as the command saves it in
+ * canvas.json and the chat panel shows it.
+ */
+export const chatEntrySchema = z.object({
+  role: z.enum(["user", "assistant"]),
+  text: z.string().max(CHAT_REPLY_MAX),
+  /** The model declined to help with the message before it. */
+  refused: z.boolean().optional(),
+  /** The reply stopped before it finished: the person stopped it, or it broke off. */
+  stopped: z.boolean().optional(),
+  /** How many proposed parts a reply that stopped had added by then. They stay dashed on the canvas. */
+  proposed: z.number().int().min(0).max(100_000).optional(),
+});
+export type ChatEntry = z.infer<typeof chatEntrySchema>;
+
+/**
+ * The turns sent with a new message: each message that got a full reply, with
+ * that reply, newest last. A declined or failed exchange is left out, so the
+ * model sees only the conversation that worked.
+ */
+export function historyFor(entries: readonly ChatEntry[]): ChatTurn[] {
+  const turns: ChatTurn[] = [];
+  entries.forEach((entry, index) => {
+    const reply = entries[index + 1];
+    if (
+      entry.role === "user" &&
+      reply?.role === "assistant" &&
+      reply.refused !== true &&
+      entry.text.trim() !== "" &&
+      reply.text.trim() !== ""
+    ) {
+      turns.push(
+        { role: "user", text: entry.text.slice(0, CHAT_TEXT_MAX) },
+        { role: "assistant", text: reply.text.slice(0, CHAT_TEXT_MAX) },
+      );
+    }
+  });
+  // The limit is even, so the newest turns are whole exchanges that start with the person.
+  return turns.slice(-CHAT_HISTORY_MAX);
+}
+
+/**
+ * A message for the chat. The history is not sent: the server holds the
+ * conversation the command saved, and sends the model its last turns.
+ */
 export const chatBodySchema = z.object({
-  history: z.array(chatTurnSchema).max(CHAT_HISTORY_MAX),
   message: z
     .string()
     .transform((value) => value.trim())
@@ -118,7 +168,7 @@ export const chatBodySchema = z.object({
 export type ChatBody = z.infer<typeof chatBodySchema>;
 
 /** Why a chat could not start, beyond the sentence in `error`. */
-export type ChatRefusalCode = "no_key" | "plan_moved";
+export type ChatRefusalCode = "no_key" | "plan_moved" | "disconnected";
 
 /**
  * The chat answers with a server-sent event stream:
@@ -126,6 +176,10 @@ export type ChatRefusalCode = "no_key" | "plan_moved";
  * - `plan`: `{ plan }`, the plan after each change the AI made.
  * - `done`: the ChatDone below, last.
  * - `error`: `{ message }`, a plain sentence, last.
+ *
+ * When the reply ends, the server sends the turn to the command, which saves
+ * it in the canvas's chat: the message and the reply, or, for a reply that
+ * stopped after it wrote or proposed something, what it had by then.
  */
 export interface ChatDone {
   plan: Plan;

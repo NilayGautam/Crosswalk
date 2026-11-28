@@ -1,20 +1,23 @@
 import { z } from "zod";
 
 /**
- * The Plan: the one description of a project's output file.
+ * The Plan: the one description of a canvas's output file.
  *
- * The canvas draws it, the chat edits it, the server stores it, and the CLI
- * compiles it into a script with tested templates. It says what the file is,
- * never how to build it, and it never holds a cell value.
+ * The canvas draws it, the chat edits it, the command saves it in the
+ * canvas's folder, and the command compiles it into a script with tested
+ * templates. It says what the file is, never how to build it, and it never
+ * holds a cell value.
  *
  * Rules every reader of a Plan can rely on, checked by `planProblems`:
  * - Every id is unique within its list.
- * - Every dataset id refers to a dataset of the project.
+ * - Every dataset id refers to a dataset of the canvas.
  * - Every match joins two different datasets.
  * - Match numbers are unique, and no two matches join the same pair of columns.
- * - Every dataset an output column, a row rule, or a match uses is reachable
- *   from the main dataset through confirmed matches, where each match is
- *   walked from the side already reached to the other side.
+ * - Every dataset an output column or an `in_dataset` row rule's column uses
+ *   is reachable from the main dataset through confirmed matches, where each
+ *   match is walked from the side already reached to the other side. A
+ *   confirmed match between two datasets the main one cannot reach is not
+ *   checked: it is ignored, as PLAN.md says.
  * - Output column names are unique, case-insensitively.
  */
 
@@ -94,7 +97,9 @@ export const matchSchema = z.object({
   unmatched: z.enum(["keep", "drop"]),
   /**
    * When one row finds several partners: keep a row for each, keep the first
-   * in file order, or stop the run with an error that names the key.
+   * in file order, or stop the run with an error that names the near dataset
+   * and the row number of the first such row. The key is a cell value, so it
+   * is written only to the run's log on the user's machine.
    */
   multiple: z.enum(["all", "first", "refuse"]),
 });
@@ -245,7 +250,7 @@ export function emptyPlan(): Plan {
   };
 }
 
-/** The plan as the server stores it: a revision guards against overwriting someone else's change. */
+/** The plan as the canvas's command saved it: a revision guards against overwriting someone else's change. */
 export interface StoredPlan {
   plan: Plan;
   revision: number;
@@ -271,6 +276,27 @@ export function proposedCount(plan: Plan): number {
     parts.filter((part) => part.status === "proposed").length +
     settings.filter((proposal) => proposal !== undefined).length
   );
+}
+
+/**
+ * How many parts `after` has waiting to be accepted that `before` did not:
+ * proposed matches, output columns, and row rules with new ids, and a
+ * proposed file name, main dataset, or row unit that is new. What the chat
+ * proposed and then withdrew is not counted.
+ */
+export function newProposals(before: Plan, after: Plan): number {
+  const known = new Set(
+    [...before.matches, ...before.output.columns, ...before.output.rows].map((part) => part.id),
+  );
+  const parts = [...after.matches, ...after.output.columns, ...after.output.rows].filter(
+    (part) => part.status === "proposed" && !known.has(part.id),
+  );
+  const settings = (["proposedFile", "proposedMainDataset", "proposedRowUnit"] as const).filter(
+    (key) =>
+      after.output[key] !== undefined &&
+      JSON.stringify(after.output[key]) !== JSON.stringify(before.output[key] ?? null),
+  );
+  return parts.length + settings.length;
 }
 
 /** What a plan's datasets look like, for checking references. */

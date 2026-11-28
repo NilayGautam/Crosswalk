@@ -4,6 +4,7 @@ import {
   type FileProposal,
   joinedVia,
   type Match,
+  newProposals,
   nextMatchSlot,
   type OutputColumn,
   type Plan,
@@ -287,5 +288,40 @@ describe("joinedVia", () => {
     expect([...joinedVia("cases", matches)]).toEqual([["firms", "m1"]]);
     expect(joinedVia("sp500", matches).size).toBe(0);
     expect(joinedVia(null, matches).size).toBe(0);
+  });
+});
+
+describe("newProposals", () => {
+  const proposedColumn = (id: string, status: "proposed" | "confirmed" = "proposed") => ({
+    id,
+    status,
+    createdBy: "ai" as const,
+    name: id,
+    source: { kind: "formula" as const, expression: "1" },
+  });
+
+  it("counts the parts still proposed that the plan before did not have", () => {
+    const before = emptyPlan();
+    before.output.columns.push(proposedColumn("old"));
+    const after = emptyPlan();
+    after.output.columns.push(
+      proposedColumn("old"),
+      proposedColumn("new"),
+      proposedColumn("ok", "confirmed"),
+    );
+    after.output.proposedRowUnit = { status: "proposed", createdBy: "ai", rowUnit: "one firm" };
+    expect(newProposals(before, after)).toBe(2);
+  });
+
+  it("does not count what was proposed and then withdrawn, or a proposal that was already there", () => {
+    const before = emptyPlan();
+    before.output.proposedFile = {
+      status: "proposed",
+      createdBy: "ai",
+      fileName: "x",
+      format: "csv",
+    };
+    const after = structuredClone(before);
+    expect(newProposals(before, after)).toBe(0);
   });
 });

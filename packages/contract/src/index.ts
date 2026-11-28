@@ -53,7 +53,7 @@ export const columnProfileSchema = z.object({
 export type ColumnProfile = z.infer<typeof columnProfileSchema>;
 
 export const datasetCardSchema = z.object({
-  /** Stable identity inside a project: the relative path, plus the sheet for workbooks. */
+  /** Stable identity inside a data folder: the relative path, plus the sheet for workbooks. */
   key: text(1000, 1),
   /** The name shown on the card. */
   name: text(500, 1),
@@ -74,41 +74,70 @@ export const positionSchema = z.object({
 });
 export type Position = z.infer<typeof positionSchema>;
 
-export const projectNameSchema = z
+/** The longest a canvas's name can be. */
+export const CANVAS_NAME_MAX = 80;
+
+/**
+ * A canvas's name as a person types it: trimmed, and something a file can
+ * hold. Names are unique within a data folder, ignoring case.
+ */
+export const canvasNameSchema = z
   .string()
   .transform((value) => value.trim())
   .pipe(
     z
       .string()
-      .min(1, "Give the project a name.")
-      .max(80, "Keep the name under 80 characters.")
+      .min(1, "Give the canvas a name.")
+      .max(CANVAS_NAME_MAX, `Keep the name under ${CANVAS_NAME_MAX} characters.`)
       .refine(
-        (value) => !value.includes("\u0000"),
+        // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are what it refuses
+        (value) => !/[\u0000-\u001f\u007f]/.test(value),
         "The name holds a character that cannot be stored.",
       ),
   );
 
-export const projectBodySchema = z.object({ name: projectNameSchema });
-
-/** A dataset as the server stores it and the canvas draws it. */
-export interface Dataset extends DatasetCard {
-  id: string;
-  projectId: string;
-  x: number;
-  y: number;
-  /** Marked confidential when it was approved: none of its values is ever sent to an AI provider. */
-  confidential: boolean;
-  createdAt: string;
-  updatedAt: string;
+/** Whether two canvas names are the same name, as the folder tells them apart. */
+export function sameCanvasName(a: string, b: string): boolean {
+  return a.trim().toLowerCase() === b.trim().toLowerCase();
 }
 
-export interface Project {
-  id: string;
-  name: string;
-  datasetCount: number;
-  createdAt: string;
-  updatedAt: string;
+/**
+ * A name for a new canvas that none of the folder's canvases has: the
+ * folder's own name, or that name with a number after it.
+ */
+export function suggestCanvasName(folderName: string, taken: readonly string[]): string {
+  const base =
+    folderName
+      .trim()
+      .slice(0, CANVAS_NAME_MAX - 4)
+      .trim() || "Canvas";
+  const free = (name: string) => !taken.some((other) => sameCanvasName(other, name));
+  if (free(base)) {
+    return base;
+  }
+  for (let number = 2; ; number += 1) {
+    const name = `${base} ${number}`;
+    if (free(name)) {
+      return name;
+    }
+  }
 }
+
+/**
+ * A dataset on a canvas, as the command saves it in canvas.json and the
+ * canvas draws it: the card the command sent, where it sits, and whether it
+ * is confidential.
+ */
+export const canvasDatasetSchema = datasetCardSchema.extend({
+  id: z.string().min(1).max(64),
+  x: positionSchema.shape.x,
+  y: positionSchema.shape.y,
+  /** Marked confidential when it was sent: none of its values is ever sent to an AI provider. */
+  confidential: z.boolean(),
+  /** When the card last came from the folder. An estimate asked for before then is out of date. */
+  updatedAt: z.string().min(1).max(40),
+});
+export type Dataset = z.infer<typeof canvasDatasetSchema>;
 
 export interface PublicConfig {
   googleSignIn: boolean;
