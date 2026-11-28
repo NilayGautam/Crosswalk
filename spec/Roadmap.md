@@ -98,7 +98,7 @@ v2 has no AI matching: every match is exact or a normalized ID.
 - [x] Proposed matches and output columns drawn dashed, with accept and reject.
 - [ ] Match suggestions and column role tags from the small model as lines are drawn.
 - [x] The chat writes formulas, shown to the user before they are accepted.
-- [ ] The chat asks a question when a request is ambiguous instead of guessing.
+- [x] The chat asks a question when a request is ambiguous instead of guessing.
 - [x] A whole task done by typing only, with nothing drawn.
 - [ ] **v2 gate:** my professor types a request the way they would email it to me, accepts the proposed lines, and gets the right file.
 
