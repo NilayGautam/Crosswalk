@@ -45,10 +45,6 @@ function toRecord(row: typeof run.$inferSelect, now = Date.now()): RunRecord {
 }
 
 /**
- * Stores a report from a folder's command. A report for a run of another
- * project, or one after the run finished, is ignored.
- */
-/**
  * Withdraws the folder's offer to resume a stopped run, on the connection and
  * on its stored session, once a run has been started or has succeeded.
  */
@@ -65,6 +61,10 @@ async function withdrawResumeOffer(
   }
 }
 
+/**
+ * Stores a report from a folder's command. A report for a run of another
+ * project, or one after the run finished, is ignored.
+ */
 export async function recordReport(
   deps: Pick<RunRouteDeps, "db" | "events" | "hub">,
   projectId: string,

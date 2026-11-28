@@ -1091,3 +1091,39 @@ def test_reports_follow_the_command_to_the_session_it_reconnects_with(
     assert server.scans[1]["incompleteRun"] is None
     session, final = server.reports[-1]
     assert (session, final["runId"], final["state"]) == ("s2", "run-40", "succeeded")
+
+
+def test_a_scan_sent_again_during_an_estimate_still_offers_the_stopped_run(
+    folder: Path, monkeypatch, opened: list[str], sleeps: list[float]
+):
+    link()
+    (folder / "cases.csv").write_text(CASES_CSV, encoding="utf-8")
+    # A run stopped earlier: its folder holds its cache and no record of finishing.
+    stopped = folder / "crosswalk_out" / "2026-11-27-140205"
+    (stopped / "cache").mkdir(parents=True)
+    server = Server([])
+    server.hold_step = "Making the output columns"
+    estimate = {"type": "estimate", "runId": "run-42", "plan": plan_keeping(), "datasets": [CASES]}
+
+    def dropped() -> Iterator[bytes]:
+        yield f"event: ready\ndata: \n\nevent: command\ndata: {json.dumps(estimate)}\n\n".encode()
+        assert server.held.wait(10)
+        # The server forgets the scan while the estimate is going, so a new one is opened.
+        server.gone.add("s1")
+        raise httpx.ReadError("The connection dropped.")
+
+    def reconnected() -> Iterator[bytes]:
+        yield b"event: ready\ndata: \n\n"
+        server.release.set()
+        yield f"event: command\ndata: {STOP[1]}\n\n".encode()
+
+    server.streams = [
+        httpx.Response(200, headers={"content-type": "text/event-stream"}, content=dropped()),
+        httpx.Response(200, headers={"content-type": "text/event-stream"}, content=reconnected()),
+    ]
+    result = run(monkeypatch, server)
+    assert result.exit_code == 0, result.output
+    # An estimate leaves the stopped run resumable, so both scans offer it.
+    assert [scan["incompleteRun"] for scan in server.scans] == [stopped.name, stopped.name]
+    assert server.reports[-1][1]["state"] == "estimated"
+    assert (stopped / "cache").is_dir()
