@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import dataclasses
 import datetime as dt
 import fcntl
 import json
@@ -19,12 +20,13 @@ import polars as pl
 
 from crosswalk_runtime.cache import Cache
 from crosswalk_runtime.compile import VERSION, check_plan, script_text
-from crosswalk_runtime.engine import Prepared, carry_out, prepare, result
+from crosswalk_runtime.engine import Engine, Prepared, carry_out, prepare, resolve_pairing, result
 from crosswalk_runtime.errors import PlanError, Stopped
-from crosswalk_runtime.plan import Dataset, load_plan
+from crosswalk_runtime.plan import Dataset, load_datasets, load_plan
 from crosswalk_runtime.progress import Progress
 from crosswalk_runtime.synthetic import synthetic_frame
 from crosswalk_runtime.table import RunLog
+from crosswalk_runtime.templates.bring import find_partners
 from crosswalk_runtime.templates.read import file_hash, locate, read_dataset
 from crosswalk_runtime.templates.write import write_output
 from crosswalk_runtime.work import Work
@@ -164,8 +166,8 @@ def estimate(
 ) -> dict[str, object]:
     """Every step of the plan on the real files in `folder`, writing nothing but the cache.
 
-    Gives the RunResult (runResultSchema in folder.ts) with `outputPath` null.
-    Match reports are in the order the matches were applied. Each step is
+    Gives the RunResult (runResultSchema in folder.ts) with no paths.
+    Bring over reports are in the order they were carried out. Each step is
     told to `progress`, which can stop the estimate before any step with
     Stopped. With `cache`, every step is kept in and reused from
     `work/estimate-cache/`, where `work` is the canvas's folder; the next
@@ -230,10 +232,10 @@ def run(
     """Carry out the plan and write a new folder `work/runs/<YYYY-MM-DD-HHMMSS>[-n]/`.
 
     `folder` is the data folder and `work` the canvas's folder in it,
-    crosswalk/<canvas>/. The run's folder holds the output file, `script.py`,
-    `run.json`, and `log.txt`, and is marked as in use while the run works.
-    `work` must be inside `folder`. Inputs are only read. Gives the
-    RunResult with `outputPath` relative to `folder`. When the plan stops on
+    crosswalk/<canvas>/. The run's folder holds every output file, each under
+    its own name, `script.py`, `run.json`, and `log.txt`, and is marked as in
+    use while the run works. `work` must be inside `folder`. Inputs are only
+    read. Gives the RunResult with each path relative to `folder`. When the plan stops on
     the data, or `progress` is asked to stop, `run.json` and `log.txt` are
     still written, and PlanError or Stopped is raised. A run asked to stop
     stays stopped, even when its file was written meanwhile.
@@ -300,29 +302,53 @@ def _carry_out_run(
         "plan": plan,
         "datasets": list(datasets),
     }
-    output = run_folder / f"{prepared.plan.file_name}.{prepared.plan.format}"
+    outputs = [
+        (file, run_folder / f"{file['fileName']}.{file['format']}")
+        for file in prepared.plan.outputs
+    ]
     # Writing is weighed by the inputs, as the steps before it are.
     writing = sum(files.size(prepared.datasets[key]) for key in prepared.needed)
     if progress is not None:
         progress.writes_to(run_folder, without=kept)
-        progress.expect([writing])
+        progress.expect([writing for _ in outputs])
     try:
         outcome = carry_out(prepared, read, log, work)
+        tables = {str(file["id"]): frame for file, frame in outcome.files}
+        paths: dict[str, str] = {}
+        stata: dict[str, dict[str, str]] = {}
+        for file, output in outputs:
+            frame = tables[str(file["id"])]
+            if progress is not None:
+                progress.begin(f"Writing {output.name}", writing)
+            renamed = write_output(frame, output, str(file["format"]), now)
+            if progress is not None:
+                progress.end(frame.height)
+            if renamed:
+                stata[str(file["fileName"])] = renamed
+                log.write(
+                    f"Renamed {len(renamed)} columns of {output.name} to names Stata accepts; "
+                    "see run.json."
+                )
+            log.write(f"Wrote {output.name}: {frame.height} rows.")
+            paths[str(file["id"])] = output.relative_to(root).as_posix()
         if progress is not None:
-            progress.begin(f"Writing {output.name}", writing)
-        renamed = write_output(outcome.frame, output, prepared.plan.format, now)
-        if progress is not None:
-            progress.end(outcome.frame.height)
             progress.finish()
-        if renamed:
-            record["stataNames"] = renamed
-            log.write(f"Renamed {len(renamed)} columns to names Stata accepts; see run.json.")
-        log.write(f"Wrote {output.name}: {outcome.frame.height} rows.")
+        if stata:
+            record["stataNames"] = stata
         outcome.timings["total"] = round(time.perf_counter() - started, 6)
         record["timings"] = outcome.timings
-        done = result(outcome, time.perf_counter() - started, output.relative_to(root).as_posix())
+        done = result(
+            outcome,
+            time.perf_counter() - started,
+            run_folder.relative_to(root).as_posix(),
+            paths,
+        )
         record["state"] = "succeeded"
         record["result"] = done
+        record["files"] = [
+            {key: item[key] for key in ("fileName", "format", "cardId", "rows", "columns", "path")}
+            for item in done["files"]  # type: ignore[union-attr]
+        ]
         if kept is not None:
             shutil.rmtree(kept, ignore_errors=True)
         return done
@@ -376,7 +402,8 @@ def run_script(
         )
     folder = Path.cwd()
     outcome = run(plan, datasets, folder, where.parents[2], dt.datetime.now().astimezone())
-    print(outcome["outputPath"])
+    for file in outcome["files"]:  # type: ignore[union-attr]
+        print(file["path"])
     return outcome
 
 
@@ -395,6 +422,7 @@ def synthetic_check(plan: Mapping[str, Any], cards: Sequence[Mapping[str, Any]])
                 path=str(card["path"]),
                 sheet=card.get("sheet"),
                 format=str(card["format"]),
+                columns=tuple(str(column["name"]) for column in card["columns"]),
             )
             for card in cards
         }
@@ -402,7 +430,7 @@ def synthetic_check(plan: Mapping[str, Any], cards: Sequence[Mapping[str, Any]])
     except (KeyError, TypeError, ValueError) as error:
         return [f"A dataset card is not in the expected form ({error})."]
     try:
-        prepared = prepare(load_plan(plan), datasets)
+        prepared = prepare(load_plan(plan, datasets), datasets)
         carry_out(prepared, lambda dataset: frames[dataset.id], RunLog())
     except PlanError as error:
         return error.problems
@@ -412,3 +440,75 @@ def synthetic_check(plan: Mapping[str, Any], cards: Sequence[Mapping[str, Any]])
             "This is a fault in Crosswalk, not in the plan; please report it."
         ]
     return []
+
+
+def _count(found: Sequence[Sequence[int]], near_rows: int, far_rows: int) -> dict[str, object]:
+    matched = sum(1 for rows in found if rows)
+    pairs = sum(len(rows) for rows in found)
+    return {
+        "nearRows": near_rows,
+        "farRows": far_rows,
+        "pairs": pairs,
+        "matchedRows": matched,
+        "multipleRows": sum(1 for rows in found if len(rows) > 1),
+        "unmatchedRows": near_rows - matched,
+        "rowsWithAll": pairs + near_rows - matched,
+        "error": None,
+    }
+
+
+def measure(
+    plan: Mapping[str, Any],
+    datasets: Sequence[Mapping[str, Any]],
+    folder: Path,
+    work: Path,
+    request: Mapping[str, Any],
+    *,
+    cache: bool = True,
+) -> dict[str, object]:
+    """How the rows of two cards pair under each option, in counts only.
+
+    `request` is measureRequestSchema in folder.ts: the near and far cards,
+    and the pairing options. Both cards are worked out on the real files in
+    `folder` as they stand after all their steps, with the plan's proposed
+    parts read as if accepted, reusing the estimates' cache in `work`.
+    Gives `{"counts": [...]}`, one measureCountSchema for each option in
+    order; an option that cannot be measured has a plain sentence as its
+    `error` and zero counts. Never a key or a cell. Raises PlanError when the
+    cards cannot be worked out at all.
+    """
+    loaded = load_datasets(datasets)
+    raw_plan = load_plan(plan, loaded, proposed=True)
+    near_id, far_id = str(request["near"]), str(request["far"])
+    for card_id in (near_id, far_id):
+        if raw_plan.card(card_id) is None:
+            raise PlanError("A card to measure is no longer on the canvas.")
+    if near_id == far_id:
+        raise PlanError("A card cannot be paired with itself.")
+    # Only the two cards are worked out, as if each were a file of the plan.
+    measured_plan = dataclasses.replace(
+        raw_plan, outputs=tuple({"cardId": card_id} for card_id in (near_id, far_id))
+    )
+    prepared = prepare(measured_plan, loaded)
+    files = _Files(folder)
+    kept = _estimate_cache(work) if cache else None
+    engine = Engine(prepared, files.read, RunLog(), files.work(None, kept))
+    near = engine.final(near_id).state
+    far = engine.final(far_id).state
+    counts: list[dict[str, object]] = []
+    for option in request["options"]:
+        try:
+            left, right, rule, _link = resolve_pairing(
+                raw_plan, option, near_id, far_id, near, far, "This option"
+            )
+            found = find_partners(near, far, left, right, rule)
+        except PlanError as error:
+            counts.append(
+                {
+                    **_count([[] for _ in range(near.height)], near.height, far.height),
+                    "error": str(error),
+                }
+            )
+            continue
+        counts.append(_count(found, near.height, far.height))
+    return {"counts": counts}

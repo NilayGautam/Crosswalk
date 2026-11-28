@@ -1,46 +1,84 @@
-"""The joined rows, and the run log."""
+"""A card's rows as they stand at one point of its steps, and the run log."""
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass, field
+from typing import Any
 
 import polars as pl
 
-from crosswalk_runtime.plan import Ref
+from crosswalk_runtime.formula import column_key
+
+
+def free_name(taken: Sequence[str], name: str) -> str:
+    """A name the card does not have yet: the name, or with a number after it, as cards.ts does."""
+    keys = {column_key(item) for item in taken}
+    if column_key(name) not in keys:
+        return name
+    number = 2
+    while column_key(f"{name} {number}") in keys:
+        number += 1
+    return f"{name} {number}"
 
 
 @dataclass(frozen=True)
-class Table:
-    """Rows made of the datasets joined so far.
+class State:
+    """A card at one point: its rows, and the names of its columns.
 
-    Frame columns have internal names, so two datasets may share a column
-    name. `columns` gives the frame column of each dataset column, and
-    `row_numbers` the frame column holding each dataset's row number in file
-    order, counting from 1, or blank for a row kept without a partner.
+    The frame holds the columns that are not going away, in the card's order,
+    each named by its column id, every cell text or blank. `names` gives each
+    column's name, and `redirects` where each column that went away now
+    points, as `resolveColumn` in cards.ts follows them.
     """
 
     frame: pl.DataFrame
-    columns: dict[tuple[str, str], str]
-    row_numbers: dict[str, str]
+    names: dict[str, str]
+    redirects: dict[str, str] = field(default_factory=dict)
+
+    @property
+    def ids(self) -> list[str]:
+        return list(self.frame.columns)
+
+    @property
+    def live_names(self) -> list[str]:
+        return [self.names[column] for column in self.frame.columns]
+
+    @property
+    def height(self) -> int:
+        return self.frame.height
+
+    def resolve(self, column_id: str) -> str | None:
+        """The id of the column an id names now, following columns that went away, or None."""
+        current = column_id
+        for _ in range(1000):
+            following = self.redirects.get(current)
+            if following is None:
+                break
+            current = following
+        return current if current in self.frame.columns else None
+
+    def values(self, column_id: str) -> list[str | None]:
+        return self.frame.get_column(column_id).to_list()
+
+    def details(self) -> dict[str, Any]:
+        """What a cached step keeps beside the rows, to make the same State again."""
+        return {"names": self.names, "redirects": self.redirects}
 
     @staticmethod
-    def start(dataset_id: str, frame: pl.DataFrame) -> Table:
-        """The main dataset's rows, which the output starts from."""
-        return Table(pl.DataFrame(), {}, {}).prepare(dataset_id, frame)
+    def from_details(frame: pl.DataFrame, details: dict[str, Any]) -> State:
+        return State(frame, dict(details["names"]), dict(details["redirects"]))
 
-    def prepare(self, dataset_id: str, frame: pl.DataFrame) -> Table:
-        """A dataset's rows with the next free internal names, ready to be joined to this table."""
-        offset = len(self.row_numbers)
-        renamed = {column: f"d{offset}c{index}" for index, column in enumerate(frame.columns)}
-        row_number = f"d{offset}r"
-        return Table(
-            frame.rename(renamed).with_row_index(row_number, offset=1),
-            {(dataset_id, column): internal for column, internal in renamed.items()},
-            {dataset_id: row_number},
-        )
+    def carried(self) -> State:
+        """The card's columns as a derived card starts with them: only those not going away."""
+        return State(self.frame, {column: self.names[column] for column in self.ids}, {})
 
-    def column(self, ref: Ref) -> str:
-        return self.columns[(ref.dataset_id, ref.column)]
+
+def text_frame(columns: dict[str, list[str | None]], height: int) -> pl.DataFrame:
+    """A frame of text columns, in the given order."""
+    return pl.DataFrame(
+        [pl.Series(name, values, pl.String) for name, values in columns.items()], height=height
+    )
 
 
 @dataclass

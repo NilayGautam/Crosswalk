@@ -15,22 +15,26 @@ from pathlib import Path
 
 import pytest
 
-from conftest import column, formula, write_csv
+from conftest import output, write_csv
 from crosswalk_runtime import PlanError, Progress, Snapshot, Stopped, estimate, incomplete_run, run
 from crosswalk_runtime import cache as cache_module
-from test_run import DATASETS, EXPECTED_CSV, EXPECTED_RESULT, full_plan, make_folder
+from test_run import DATASETS, EXPECTED_CSV, EXPECTED_RESULT, RUN, full_plan, make_folder
 
 NOW = dt.datetime(2026, 11, 27, 14, 2, 5)
-# The steps of full_plan, in order: three reads, one join, two row rules, and the columns.
+# The steps of full_plan, in the order they are worked out: each card as its files need it.
 STEPS = [
     "Reading cases.csv",
     "Reading firms.csv",
+    "Step 1 on cases.csv (Bring over)",
     "Reading excluded.csv",
-    "Match 1: joining firms.csv",
-    "Row rule 1",
-    "Row rule 2",
-    "Making the output columns",
+    "Step 2 on cases.csv (Keep)",
+    "Step 3 on cases.csv (Keep)",
+    "Step 4 on cases.csv (Formula)",
+    "Step 5 on cases.csv (Formula)",
+    "Making output",
+    "Making firms",
 ]
+WRITES = ["Writing output.csv", "Writing firms.csv"]
 
 
 class Watched:
@@ -50,7 +54,13 @@ def entries(folder: Path) -> list[Path]:
 
 
 def counts(result: dict) -> dict:
-    return {key: value for key, value in result.items() if key not in ("seconds", "outputPath")}
+    return {
+        "files": [{**file, "path": None} for file in result["files"]],
+        **{
+            key: value for key, value in result.items() if key not in ("seconds", "files", "folder")
+        },
+        "folder": None,
+    }
 
 
 def test_a_second_estimate_reuses_every_step(tmp_path: Path) -> None:
@@ -62,32 +72,33 @@ def test_a_second_estimate_reuses_every_step(tmp_path: Path) -> None:
         )
     ) == (EXPECTED_RESULT)
     assert first.steps == STEPS
-    assert (first.last.steps_done, first.last.steps_total, first.last.cached_steps) == (7, 7, 0)
-    assert len(entries(folder)) == 7
+    assert (first.last.steps_done, first.last.steps_total, first.last.cached_steps) == (10, 10, 0)
+    assert len(entries(folder)) == 10
 
     assert counts(
         estimate(
             full_plan(), DATASETS, folder, folder / "crosswalk" / "panel", progress=second.progress
         )
     ) == (EXPECTED_RESULT)
-    assert (second.last.steps_done, second.last.cached_steps) == (7, 7)
+    assert (second.last.steps_done, second.last.cached_steps) == (10, 10)
 
 
-def test_changing_one_output_column_redoes_only_the_columns(tmp_path: Path) -> None:
+def test_changing_one_files_columns_redoes_only_that_file(tmp_path: Path) -> None:
     folder = make_folder(tmp_path)
     estimate(full_plan(), DATASETS, folder, folder / "crosswalk" / "panel")
     changed = full_plan()
-    changed["output"]["columns"][3] = formula("label", '[firm] & "/" & text([year])')
+    changed["outputs"][1] = output("firms-file", "firms", ["gvkey"], file_name="firms")
     watched = Watched()
     run(changed, DATASETS, folder, folder / "crosswalk" / "panel", NOW, progress=watched.progress)
-    # Writing is never cached, so the columns and writing are the only steps worked out.
-    assert (watched.last.steps_total, watched.last.cached_steps) == (8, 6)
-    run_folder = folder / "crosswalk" / "panel" / "runs" / "2026-11-27-140205"
-    written = (run_folder / "output.csv").read_text("utf-8")
-    assert written.splitlines()[1] == "C5,Gamma,2022,Gamma/2022"
+    # Writing is never cached, so making that one file and writing are the only steps worked out.
+    assert (watched.last.steps_total, watched.last.cached_steps) == (12, 9)
+    run_folder = folder / RUN
+    written = (run_folder / "firms.csv").read_text("utf-8")
+    assert written.splitlines() == ["gvkey", "001004", "002000", "000077"]
     # The run took the estimates' cache over and deleted it once the file was written.
     assert sorted(path.name for path in (folder / "crosswalk" / "panel").iterdir()) == ["runs"]
     assert sorted(path.name for path in run_folder.iterdir()) == [
+        "firms.csv",
         "log.txt",
         "output.csv",
         "run.json",
@@ -108,24 +119,24 @@ def test_a_changed_input_file_redoes_what_reads_it(tmp_path: Path) -> None:
     assert counts(cached) == counts(
         estimate(full_plan(), DATASETS, folder, folder / "crosswalk" / "panel", cache=False)
     )
-    assert cached["matches"][0]["matchedRows"] == 3
+    assert cached["bringOvers"][0]["matchedRows"] == 3
 
 
 def test_a_changed_plan_part_redoes_it_and_what_follows(tmp_path: Path) -> None:
     folder = make_folder(tmp_path)
     estimate(full_plan(), DATASETS, folder, folder / "crosswalk" / "panel")
     changed = full_plan()
-    changed["matches"][0]["normalize"]["padZerosTo"] = None
+    changed["links"][0]["rule"]["normalize"]["padZerosTo"] = None
     watched = Watched()
     cached = estimate(
         changed, DATASETS, folder, folder / "crosswalk" / "panel", progress=watched.progress
     )
-    # The three reads are reused; the join, both rules, and the columns are not.
-    assert watched.last.cached_steps == 3
+    # The three reads and the firms file are reused; the Bring over and all after it are not.
+    assert watched.last.cached_steps == 4
     assert counts(cached) == counts(
         estimate(changed, DATASETS, folder, folder / "crosswalk" / "panel", cache=False)
     )
-    assert cached["matches"][0]["matchedRows"] == 0
+    assert cached["bringOvers"][0]["matchedRows"] == 0
 
 
 def test_a_step_cached_by_other_runtime_code_is_not_reused(tmp_path: Path, monkeypatch) -> None:
@@ -140,7 +151,7 @@ def test_a_step_cached_by_other_runtime_code_is_not_reused(tmp_path: Path, monke
         )
     ) == (EXPECTED_RESULT)
     assert watched.last.cached_steps == 0
-    assert len(entries(folder)) == 14
+    assert len(entries(folder)) == 20
 
 
 @pytest.mark.parametrize(
@@ -193,7 +204,7 @@ def test_a_damaged_entry_is_ignored_and_rebuilt(tmp_path: Path, damage) -> None:
     assert watched.last.cached_steps == 0
     again = Watched()
     estimate(full_plan(), DATASETS, folder, folder / "crosswalk" / "panel", progress=again.progress)
-    assert again.last.cached_steps == 7
+    assert again.last.cached_steps == 10
 
 
 def test_an_entry_that_no_longer_matches_its_saved_table_is_rebuilt(tmp_path: Path) -> None:
@@ -208,7 +219,7 @@ def test_an_entry_that_no_longer_matches_its_saved_table_is_rebuilt(tmp_path: Pa
             full_plan(), DATASETS, folder, folder / "crosswalk" / "panel", progress=watched.progress
         )
     ) == (EXPECTED_RESULT)
-    assert watched.last.cached_steps < 7
+    assert watched.last.cached_steps < 10
 
 
 def test_the_cache_holds_only_finished_entries(tmp_path: Path) -> None:
@@ -231,29 +242,33 @@ def test_the_output_is_byte_identical_with_and_without_the_cache(
     estimate(raw, DATASETS, folder, folder / "crosswalk" / "panel")
     watched = Watched()
     cached = run(raw, DATASETS, folder, out, NOW, progress=watched.progress)
-    assert watched.last.cached_steps == 7
+    assert watched.last.cached_steps == 10
     # That run deleted its cache, so the next one works every step out again.
     again = Watched()
     filling = run(raw, DATASETS, folder, out, NOW, progress=again.progress)
     assert again.last.cached_steps == 0
-    outputs = [(folder / done["outputPath"]).read_bytes() for done in (without, filling, cached)]
+    outputs = [
+        (folder / done["files"][0]["path"]).read_bytes() for done in (without, filling, cached)
+    ]
     assert outputs[0] == outputs[1] == outputs[2]
-    assert counts(without) == counts(filling) == counts(cached) == EXPECTED_RESULT
+    expected = json.loads(json.dumps(EXPECTED_RESULT))
+    expected["files"][0]["format"] = format
+    assert counts(without) == counts(filling) == counts(cached) == expected
     if format == "csv":
         assert outputs[0].decode("utf-8") == EXPECTED_CSV
 
 
-def test_a_cached_join_brings_the_same_columns_across(tmp_path: Path) -> None:
+def test_a_cached_bring_over_keeps_the_same_column_names(tmp_path: Path) -> None:
     folder = make_folder(tmp_path)
     estimate(full_plan(), DATASETS, folder, folder / "crosswalk" / "panel")
-    # A plan that only changes its columns starts from the cached join and its column names.
+    # A plan that only changes a file's columns starts from the cached card and its names.
     changed = full_plan()
-    changed["output"]["columns"] = [column("name", "firms", "name"), column("id", "cases", "gvkey")]
-    changed["output"]["order"] = []
+    changed["outputs"][0] = output("cases-file", "cases", ["b1:0", "gvkey"], file_name="output")
     cached = run(changed, DATASETS, folder, folder / "crosswalk" / "panel", NOW)
     fresh = run(changed, DATASETS, folder, folder / "crosswalk" / "panel", NOW, cache=False)
-    assert (folder / cached["outputPath"]).read_bytes() == (
-        folder / fresh["outputPath"]
+    assert (folder / cached["files"][0]["path"]).read_text("utf-8").startswith("name,gvkey\n")
+    assert (folder / cached["files"][0]["path"]).read_bytes() == (
+        folder / fresh["files"][0]["path"]
     ).read_bytes()
 
 
@@ -264,17 +279,16 @@ def test_progress_names_each_step_and_measures_the_output(tmp_path: Path) -> Non
     done = run(
         full_plan(), DATASETS, folder, folder / "crosswalk" / "panel", NOW, progress=progress
     )
-    assert [snapshot.step for snapshot in snapshots] == [*STEPS, "Writing output.csv"]
-    assert [snapshot.steps_done for snapshot in snapshots] == list(range(8))
-    assert {snapshot.steps_total for snapshot in snapshots} == {8}
-    assert snapshots[4].rows == 5
+    assert [snapshot.step for snapshot in snapshots] == [*STEPS, *WRITES]
+    assert [snapshot.steps_done for snapshot in snapshots] == list(range(12))
+    assert {snapshot.steps_total for snapshot in snapshots} == {12}
+    assert snapshots[3].rows == 5
     final = progress.snapshot()
-    assert (final.steps_done, final.rows) == (8, 3)
+    assert (final.steps_done, final.rows) == (12, 3)
     assert final.seconds_left == 0
-    written = folder / str(done["outputPath"])
-    run_folder = written.parent
+    run_folder = folder / str(done["folder"])
     assert final.output_bytes == sum(path.stat().st_size for path in run_folder.iterdir())
-    assert final.to_json()["stepsDone"] == 8
+    assert final.to_json()["stepsDone"] == 12
 
 
 def test_what_is_written_so_far_leaves_out_the_cache(tmp_path: Path) -> None:
@@ -294,7 +308,7 @@ def test_what_is_written_so_far_leaves_out_the_cache(tmp_path: Path) -> None:
         NOW,
         progress=Progress(measure),
     )
-    run_folder = (folder / str(done["outputPath"])).parent
+    run_folder = folder / str(done["folder"])
     # As writing began, the run folder held its script and the cache it took over.
     assert measured == [(run_folder / "script.py").stat().st_size]
 
@@ -338,12 +352,12 @@ def test_a_stopped_run_keeps_its_cache_and_resumes_from_it(tmp_path: Path) -> No
     folder = make_folder(tmp_path)
     out = folder / "crosswalk" / "panel"
     assert incomplete_run(folder / "crosswalk" / "panel") is None
-    progress = stop_at("Match 1: joining firms.csv")
+    progress = stop_at("Step 1 on cases.csv (Bring over)")
     with pytest.raises(Stopped) as stopped:
         run(full_plan(), DATASETS, folder, out, NOW, progress=progress)
     assert stopped.value.reason == "Stopped in the terminal."
-    # The join began and finished; the step after it did not begin.
-    assert progress.snapshot().steps_done == 4
+    # The Bring over began and finished; the step after it did not begin.
+    assert progress.snapshot().steps_done == 3
     left = out / "runs" / "2026-11-27-140205"
     assert sorted(path.name for path in left.iterdir()) == [
         "cache",
@@ -351,7 +365,7 @@ def test_a_stopped_run_keeps_its_cache_and_resumes_from_it(tmp_path: Path) -> No
         "run.json",
         "script.py",
     ]
-    assert len(list((left / "cache").iterdir())) == 4
+    assert len(list((left / "cache").iterdir())) == 3
     record = json.loads((left / "run.json").read_text(encoding="utf-8"))
     assert (record["state"], record["error"]) == ("stopped", "Stopped in the terminal.")
     assert (left / "log.txt").read_text(encoding="utf-8").endswith("Stopped in the terminal.\n")
@@ -360,12 +374,13 @@ def test_a_stopped_run_keeps_its_cache_and_resumes_from_it(tmp_path: Path) -> No
     again = Watched()
     later = NOW + dt.timedelta(minutes=5)
     done = run(full_plan(), DATASETS, folder, out, later, progress=again.progress, resume=left.name)
-    assert again.last.cached_steps == 4
-    assert done["outputPath"] == "crosswalk/panel/runs/2026-11-27-140205/output.csv"
-    assert (folder / str(done["outputPath"])).read_text(encoding="utf-8") == EXPECTED_CSV
+    assert again.last.cached_steps == 3
+    assert done["files"][0]["path"] == f"{RUN}/output.csv"
+    assert (folder / str(done["files"][0]["path"])).read_text(encoding="utf-8") == EXPECTED_CSV
     # The resumed run finished in the same folder, which no longer holds a cache.
     assert sorted(path.name for path in (out / "runs").iterdir()) == [left.name]
     assert sorted(path.name for path in left.iterdir()) == [
+        "firms.csv",
         "log.txt",
         "output.csv",
         "run.json",
@@ -379,21 +394,23 @@ def test_a_stopped_run_keeps_its_cache_and_resumes_from_it(tmp_path: Path) -> No
 def test_a_stop_while_the_file_is_written_still_stops_the_run(tmp_path: Path) -> None:
     folder = make_folder(tmp_path)
     out = folder / "crosswalk" / "panel"
-    progress = stop_at("Writing output.csv")
+    progress = stop_at("Writing firms.csv")
     with pytest.raises(Stopped):
         run(full_plan(), DATASETS, folder, out, NOW, progress=progress)
     left = out / "runs" / "2026-11-27-140205"
     record = json.loads((left / "run.json").read_text(encoding="utf-8"))
     assert (record["state"], record["error"]) == ("stopped", "Stopped in the terminal.")
     assert "result" not in record
-    assert "Wrote output.csv" not in (left / "log.txt").read_text(encoding="utf-8")
+    log = (left / "log.txt").read_text(encoding="utf-8")
+    assert log.endswith("Stopped in the terminal.\n")
+    assert "succeeded" not in log
     assert incomplete_run(folder / "crosswalk" / "panel") == left.name
 
     # Resuming writes the file again in place of the one the stopped run left.
     again = Watched()
     done = run(full_plan(), DATASETS, folder, out, NOW, progress=again.progress, resume=left.name)
-    assert again.last.cached_steps == 7
-    assert (folder / str(done["outputPath"])).read_text(encoding="utf-8") == EXPECTED_CSV
+    assert again.last.cached_steps == 10
+    assert (folder / str(done["files"][0]["path"])).read_text(encoding="utf-8") == EXPECTED_CSV
 
 
 def test_a_stop_during_the_last_step_of_an_estimate_still_stops_it(tmp_path: Path) -> None:
@@ -404,7 +421,7 @@ def test_a_stop_during_the_last_step_of_an_estimate_still_stops_it(tmp_path: Pat
             DATASETS,
             folder,
             folder / "crosswalk" / "panel",
-            progress=stop_at("Making the output columns"),
+            progress=stop_at("Making firms"),
         )
 
 
@@ -420,7 +437,7 @@ def test_a_new_run_deletes_the_cache_of_the_runs_before_it(tmp_path: Path) -> No
     folder = make_folder(tmp_path)
     out = folder / "crosswalk" / "panel"
     with pytest.raises(Stopped):
-        run(full_plan(), DATASETS, folder, out, NOW, progress=stop_at("Row rule 1"))
+        run(full_plan(), DATASETS, folder, out, NOW, progress=stop_at("Step 2 on cases.csv (Keep)"))
     stopped = out / "runs" / "2026-11-27-140205"
     watched = Watched()
     run(full_plan(), DATASETS, folder, out, NOW, progress=watched.progress)
@@ -453,7 +470,7 @@ def test_a_run_ended_at_once_can_be_resumed(tmp_path: Path) -> None:
     assert incomplete_run(folder / "crosswalk" / "panel") == ended.name
     watched = Watched()
     run(full_plan(), DATASETS, folder, out, NOW, progress=watched.progress, resume=ended.name)
-    assert watched.last.cached_steps == 7
+    assert watched.last.cached_steps == 10
 
 
 def test_an_estimate_cache_unused_for_a_day_is_deleted(tmp_path: Path) -> None:
@@ -467,21 +484,23 @@ def test_an_estimate_cache_unused_for_a_day_is_deleted(tmp_path: Path) -> None:
         full_plan(), DATASETS, folder, folder / "crosswalk" / "panel", progress=watched.progress
     )
     assert watched.last.cached_steps == 0
-    assert len(entries(folder)) == 7
+    assert len(entries(folder)) == 10
 
 
 def test_a_run_being_carried_out_is_never_offered_or_resumed_again(tmp_path: Path) -> None:
     folder = make_folder(tmp_path)
     work = folder / "crosswalk" / "panel"
     with pytest.raises(Stopped):
-        run(full_plan(), DATASETS, folder, work, NOW, progress=stop_at("Row rule 1"))
+        run(
+            full_plan(), DATASETS, folder, work, NOW, progress=stop_at("Step 2 on cases.csv (Keep)")
+        )
     stopped = incomplete_run(work)
     assert stopped == "2026-11-27-140205"
     seen: dict[str, object] = {}
 
     def meanwhile(snapshot: Snapshot) -> None:
         # Another command looks at the canvas's runs while this one resumes it.
-        if snapshot.step.startswith("Match 1") and "offered" not in seen:
+        if snapshot.step.startswith("Step 3") and "offered" not in seen:
             seen["offered"] = incomplete_run(work)
             try:
                 run(full_plan(), DATASETS, folder, work, NOW, resume=stopped)
@@ -501,6 +520,7 @@ def test_a_run_being_carried_out_is_never_offered_or_resumed_again(tmp_path: Pat
     assert "can no longer be resumed" in str(seen["second"])
     # Once the run is done, its folder no longer says it is in use.
     assert sorted(path.name for path in (work / "runs" / stopped).iterdir()) == [
+        "firms.csv",
         "log.txt",
         "output.csv",
         "run.json",

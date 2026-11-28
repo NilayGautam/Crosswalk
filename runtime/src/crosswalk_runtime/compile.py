@@ -14,9 +14,15 @@ from crosswalk_runtime.version import VERSION
 _INDENT = "    "
 
 
-def check_plan(plan: Mapping[str, Any], datasets: Sequence[Mapping[str, Any]]) -> Prepared:
-    """The plan read and checked against its datasets, before any file is read."""
-    return prepare(load_plan(plan), load_datasets(datasets))
+def check_plan(
+    plan: Mapping[str, Any], datasets: Sequence[Mapping[str, Any]], *, proposed: bool = False
+) -> Prepared:
+    """The plan read and checked against its datasets, before any file is read.
+
+    With `proposed`, as for measuring, proposed parts are read as if accepted.
+    """
+    loaded = load_datasets(datasets)
+    return prepare(load_plan(plan, loaded, proposed=proposed), loaded)
 
 
 def literal(value: object, depth: int = 0) -> str:

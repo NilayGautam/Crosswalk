@@ -3,79 +3,43 @@
 The shape is defined by packages/contract/src/plan.ts and its meaning by
 packages/contract/PLAN.md. A plan that reaches the runtime has passed the
 server's schema, so a dict of the wrong shape is reported in one sentence
-rather than field by field.
+rather than field by field. Its parts are kept as the plain data they are,
+read through the small helpers here.
 """
 
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from collections.abc import Iterator, Mapping, Sequence
+from dataclasses import dataclass, field
 from typing import Any
 
 from crosswalk_runtime.errors import PlanError
-from crosswalk_runtime.formula import Formula, Src, column_key, parse_formula, walk
+from crosswalk_runtime.formula import Formula, parse_formula
 
-PLAN_VERSION = 1
+PLAN_VERSION = 2
 FORMATS = ("csv", "xlsx", "dta")
 _FILE_NAME = re.compile(r'[^/\\:*?"<>|\x00]+')
 
+type Raw = Mapping[str, Any]
 
-@dataclass(frozen=True)
-class Ref:
-    dataset_id: str
-    column: str
-
-
-@dataclass(frozen=True)
-class Normalize:
-    trim: bool
-    strip_punctuation: bool
-    case: str
-    pad_zeros_to: int | None
-
-
-@dataclass(frozen=True)
-class Match:
-    id: str
-    number: int
-    left: Ref
-    right: Ref
-    kind: str
-    normalize: Normalize | None
-    confirm_with: tuple[Ref, Ref] | None
-    unmatched: str
-    multiple: str
-
-    @property
-    def label(self) -> str:
-        return f"Match {self.number}"
-
-
-@dataclass(frozen=True)
-class OutputColumn:
-    """A column copied from a dataset, or a formula."""
-
-    name: str
-    source: Ref | Formula
-
-
-@dataclass(frozen=True)
-class WhereRule:
-    formula: Formula
-
-
-@dataclass(frozen=True)
-class InDatasetRule:
-    column: Ref
-    listed_in: Ref
-    negate: bool
-
-
-@dataclass(frozen=True)
-class Sort:
-    column: str
-    descending: bool
+STEP_LABELS = {
+    "clean": "Clean",
+    "formula": "Formula",
+    "bring_over": "Bring over",
+    "classify": "Classify",
+    "keep": "Keep",
+    "dedupe": "Dedupe",
+    "sample": "Sample",
+}
+ORIGIN_LABELS = {
+    "split": "Split",
+    "count": "Count",
+    "spread": "Spread over years",
+    "stack": "Stack",
+    "bring_over": "Bring over",
+}
+CLASSIFY_OFF = "Classify comes with AI steps in v3, so this plan cannot run yet."
 
 
 @dataclass(frozen=True)
@@ -85,84 +49,72 @@ class Dataset:
     path: str
     sheet: str | None
     format: str
+    # The column names on the dataset's card, when the server sent them.
+    columns: tuple[str, ...] | None = None
+
+
+@dataclass(frozen=True)
+class Card:
+    """A card of the plan: one a dataset starts, or a derived card. `raw` is its plain data."""
+
+    id: str
+    name: str
+    origin: Raw
+    steps: tuple[Raw, ...]
+
+    @property
+    def kind(self) -> str:
+        return str(self.origin["kind"])
+
+    def step_index(self, step_id: str | None) -> int | None:
+        """How many steps a start after `step_id` takes: 0 for None, None for a step it lacks."""
+        if step_id is None:
+            return 0
+        for index, step in enumerate(self.steps):
+            if step["id"] == step_id:
+                return index + 1
+        return None
+
+    def label(self, position: int) -> str:
+        """How problems name the step at `position`, counting from 1."""
+        step = self.steps[position - 1]
+        return f"Step {position} on {self.name} ({STEP_LABELS[str(step['tool'])]})"
+
+    @property
+    def origin_label(self) -> str:
+        return f"The {ORIGIN_LABELS[self.kind]} card {self.name}"
 
 
 @dataclass(frozen=True)
 class Plan:
-    main: str
-    matches: tuple[Match, ...]
-    columns: tuple[OutputColumn, ...]
-    rows: tuple[WhereRule | InDatasetRule, ...]
-    remove_duplicates: bool
-    order: tuple[Sort, ...]
-    file_name: str
-    format: str
+    """The plan's cards, by id, with every dataset's card, its links, and its output files."""
+
+    cards: dict[str, Card]
+    links: dict[str, Raw]
+    outputs: tuple[Raw, ...]
+    raw: Raw
+    # Every formula of the plan, parsed once, by its text.
+    formulas: dict[str, Formula] = field(default_factory=dict)
+
+    def card(self, card_id: str) -> Card | None:
+        return self.cards.get(card_id)
+
+    def name(self, card_id: str) -> str:
+        found = self.cards.get(card_id)
+        return "a removed card" if found is None else found.name
+
+    def formula(self, text: str) -> Formula:
+        return self.formulas[text]
 
 
-@dataclass(frozen=True)
-class JoinStep:
-    """One confirmed match as it is applied: a join, or a check when both sides are joined."""
-
-    match: Match
-    near: Ref
-    far: Ref
-    near_confirm: Ref | None
-    far_confirm: Ref | None
-    check: bool
-
-
-def _ref(raw: Mapping[str, Any]) -> Ref:
-    return Ref(str(raw["datasetId"]), str(raw["column"]))
-
-
-def _proposed(raw: Mapping[str, Any], what: str) -> str | None:
-    if raw["status"] == "confirmed":
-        return None
-    return f"{what} is still proposed. Accept or reject it on the canvas before running."
-
-
-def _match(raw: Mapping[str, Any]) -> Match:
-    normalize = raw.get("normalize")
-    confirm = raw.get("confirmWith")
-    return Match(
-        id=str(raw["id"]),
-        number=int(raw["number"]),
-        left=_ref(raw["left"]),
-        right=_ref(raw["right"]),
-        kind=str(raw["kind"]),
-        normalize=None
-        if normalize is None
-        else Normalize(
-            trim=bool(normalize["trim"]),
-            strip_punctuation=bool(normalize["stripPunctuation"]),
-            case=str(normalize["case"]),
-            pad_zeros_to=normalize["padZerosTo"],
-        ),
-        confirm_with=None if confirm is None else (_ref(confirm["left"]), _ref(confirm["right"])),
-        unmatched=str(raw["unmatched"]),
-        multiple=str(raw["multiple"]),
-    )
-
-
-def _formula(text: str, where: str) -> Formula:
-    try:
-        return parse_formula(text)
-    except PlanError as error:
-        raise PlanError(f"{where}: {error}") from None
-
-
-def _column(raw: Mapping[str, Any]) -> OutputColumn:
-    source = raw["source"]
-    name = str(raw["name"])
-    if source["kind"] == "column":
-        return OutputColumn(name, _ref(source["from"]))
-    return OutputColumn(name, _formula(str(source["expression"]), f'Output column "{name}"'))
-
-
-def _rule(raw: Mapping[str, Any], number: int) -> WhereRule | InDatasetRule:
-    if raw["kind"] == "where":
-        return WhereRule(_formula(str(raw["expression"]), f"Row rule {number}"))
-    return InDatasetRule(_ref(raw["column"]), _ref(raw["listedIn"]), bool(raw["negate"]))
+def starts_of(origin: Raw) -> list[Raw]:
+    """The starts a derived card is made from, as `startsOf` in plan.ts gives them."""
+    kind = origin["kind"]
+    if kind == "dataset":
+        return []
+    if kind == "stack":
+        return list(origin["from"])
+    return [origin["from"]]
 
 
 def load_datasets(datasets: Sequence[Mapping[str, Any]]) -> dict[str, Dataset]:
@@ -175,6 +127,12 @@ def load_datasets(datasets: Sequence[Mapping[str, Any]]) -> dict[str, Dataset]:
                 path=str(raw["path"]),
                 sheet=None if raw.get("sheet") is None else str(raw["sheet"]),
                 format=str(raw["format"]),
+                columns=None
+                if raw.get("columns") is None
+                else tuple(
+                    str(column["name"]) if isinstance(column, Mapping) else str(column)
+                    for column in raw["columns"]
+                ),
             )
             for raw in datasets
         ]
@@ -183,207 +141,179 @@ def load_datasets(datasets: Sequence[Mapping[str, Any]]) -> dict[str, Dataset]:
     return {dataset.id: dataset for dataset in loaded}
 
 
-def load_plan(raw: Mapping[str, Any]) -> Plan:
-    """The plan's confirmed parts. A proposed part, or a formula that does not parse, is refused."""
+def load_plan(
+    raw: Mapping[str, Any], datasets: Mapping[str, Dataset], *, proposed: bool = False
+) -> Plan:
+    """The plan read against its datasets, with every check that needs no file.
+
+    A proposed part, a proposed file name, a Classify step, or a formula that
+    does not parse is refused. With `proposed`, as for measuring, proposed
+    parts are read as if accepted, and only the parts are read: nothing is
+    refused that would only stop a run.
+    """
     try:
-        return _load(raw)
+        return _load(raw, datasets, proposed=proposed)
     except (KeyError, TypeError, ValueError, AttributeError) as error:
         raise PlanError(f"The plan is not in the expected form ({error}).") from None
 
 
-def _load(raw: Mapping[str, Any]) -> Plan:
+def _parts(raw: Raw) -> Iterator[tuple[str, Raw]]:
+    """Every part with a status, with how a problem names it."""
+    for card in raw["cards"]:
+        if card["origin"]["kind"] != "dataset":
+            yield f"The card {card.get('name') or card['id']}", card
+        for step in card["steps"]:
+            yield f"A {STEP_LABELS.get(step['tool'], 'new')} step", step
+    for link in raw["links"]:
+        yield f"Link {link['number']}", link
+    for file in raw["outputs"]:
+        yield f"The file {file['fileName']}", file
+        for column in file["columns"]:
+            yield f"A column of {file['fileName']}", column
+    for mark in raw["marks"]:
+        yield "A confidential mark", mark
+
+
+def _load(raw: Raw, datasets: Mapping[str, Dataset], *, proposed: bool) -> Plan:
     if raw["version"] != PLAN_VERSION:
         raise PlanError(
             f"The plan is version {raw['version']}, and this runtime reads version {PLAN_VERSION}."
         )
-    output = raw["output"]
-    proposed = [
-        *(_proposed(match, f"Match {match['number']}") for match in raw["matches"]),
-        *(_proposed(column, f'Output column "{column["name"]}"') for column in output["columns"]),
-        *(
-            _proposed(rule, f"Row rule {number}")
-            for number, rule in enumerate(output["rows"], start=1)
-        ),
-    ]
-    problems = [problem for problem in proposed if problem is not None]
-    if output.get("proposedFile") is not None:
-        # A file name the chat proposed changes nothing until it is accepted, so it cannot run.
-        problems.append(
-            "The new file name and format are still proposed. Accept or reject them on the "
-            "canvas before running."
+    if not proposed:
+        problems = [
+            f"{what} is still proposed. Accept or reject it on the canvas before running."
+            for what, part in _parts(raw)
+            if part["status"] != "confirmed"
+        ]
+        problems.extend(
+            f"The new name and format of {file['fileName']} are still proposed. Accept or "
+            "reject them on the canvas before running."
+            for file in raw["outputs"]
+            if file.get("proposedFile") is not None
         )
-    if output.get("proposedMainDataset") is not None:
-        problems.append(
-            "The main dataset is still proposed. Accept or reject it on the canvas before running."
-        )
-    if output.get("proposedRowUnit") is not None:
-        problems.append(
-            "The words for what one row is are still proposed. Accept or reject them on the "
-            "canvas before running."
-        )
+        if any(step["tool"] == "classify" for card in raw["cards"] for step in card["steps"]):
+            problems.append(CLASSIFY_OFF)
+        if problems:
+            raise PlanError(*dict.fromkeys(problems))
+
+    cards: dict[str, Card] = {}
+    for card in raw["cards"]:
+        origin = card["origin"]
+        if origin["kind"] == "dataset":
+            dataset = datasets.get(str(origin["datasetId"]))
+            name = dataset.name if dataset is not None else card.get("name") or "a removed dataset"
+        else:
+            name = card.get("name") or f"{ORIGIN_LABELS[origin['kind']]} card"
+        cards[str(card["id"])] = Card(str(card["id"]), str(name), origin, tuple(card["steps"]))
+    for dataset in datasets.values():
+        if dataset.id not in cards:
+            cards[dataset.id] = Card(
+                dataset.id, dataset.name, {"kind": "dataset", "datasetId": dataset.id}, ()
+            )
+
+    formulas: dict[str, Formula] = {}
+    for card in cards.values():
+        for position, step in enumerate(card.steps, start=1):
+            text = None
+            if step["tool"] == "formula":
+                text = str(step["expression"])
+            elif step["tool"] == "keep" and step["rule"]["kind"] == "where":
+                text = str(step["rule"]["expression"])
+            if text is not None and text not in formulas:
+                try:
+                    formulas[text] = parse_formula(text)
+                except PlanError as error:
+                    raise PlanError(f"{card.label(position)}: {error}") from None
+
+    plan = Plan(
+        cards=cards,
+        links={str(link["id"]): link for link in raw["links"]},
+        outputs=tuple(raw["outputs"]),
+        raw=raw,
+        formulas=formulas,
+    )
+    problems = [] if proposed else _static_problems(plan, datasets)
     if problems:
         raise PlanError(*problems)
-    if output["mainDatasetId"] is None:
-        raise PlanError("Choose the main dataset: the one whose rows the output starts from.")
-    if output["format"] not in FORMATS:
-        raise PlanError(f"The output cannot be written as {output['format']}.")
-    file_name = str(output["fileName"])
-    if not _FILE_NAME.fullmatch(file_name) or len(file_name) > 120:
-        raise PlanError('A file name cannot contain / \\ : * ? " < > |')
-    return Plan(
-        main=str(output["mainDatasetId"]),
-        matches=tuple(sorted((_match(match) for match in raw["matches"]), key=_number)),
-        columns=tuple(_column(column) for column in output["columns"]),
-        rows=tuple(_rule(rule, number) for number, rule in enumerate(output["rows"], start=1)),
-        remove_duplicates=bool(output["removeDuplicates"]),
-        order=tuple(
-            Sort(str(sort["column"]), sort["direction"] == "desc") for sort in output["order"]
-        ),
-        file_name=file_name,
-        format=str(output["format"]),
+    return plan
+
+
+def rule_problems(rule: Raw, label: str) -> list[str]:
+    """What is wrong with a match rule by itself, as `ruleProblems` in cards.ts says it."""
+    problems: list[str] = []
+    kind = rule["kind"]
+    if kind == "exact" and (
+        rule.get("normalize") is not None or rule.get("confirmWith") is not None
+    ):
+        problems.append(f"{label} is exact, so it cannot clean keys or confirm with other columns.")
+    if kind == "normalized_id" and rule.get("normalize") is None:
+        problems.append(f"{label} needs to say how its keys are cleaned.")
+    if kind != "normalized_id" and rule.get("confirmWith") is not None:
+        problems.append(f"{label} confirms with other columns, which only a cleaned ID does.")
+    name_match = rule.get("nameMatch")
+    if kind == "name_match" and name_match is None:
+        problems.append(f"{label} needs its name match settings.")
+    if (
+        kind == "name_match"
+        and name_match is not None
+        and name_match["identifierMode"] == "identifiers_only"
+        and not name_match["identifiers"]
+    ):
+        problems.append(f"{label} pairs by identifiers only, so it needs at least one identifier.")
+    if kind == "time_aware" and rule.get("window") is None:
+        problems.append(f"{label} needs the two dates and the window between them.")
+    return problems
+
+
+def _same_columns(a: Raw, b: Raw) -> bool:
+    def side(ref: Raw) -> tuple[str, str]:
+        return (str(ref["cardId"]), str(ref["columnId"]))
+
+    return (side(a["left"]), side(a["right"])) in (
+        (side(b["left"]), side(b["right"])),
+        (side(b["right"]), side(b["left"])),
     )
 
 
-def _number(match: Match) -> int:
-    return match.number
-
-
-def _side_problems(match: Match, datasets: Mapping[str, Dataset]) -> list[str]:
+def _static_problems(plan: Plan, datasets: Mapping[str, Dataset]) -> list[str]:
+    """What is wrong with the plan before any file is read, in the words planProblems uses."""
     problems: list[str] = []
-    refs = [match.left, match.right, *(match.confirm_with or ())]
-    if any(ref.dataset_id not in datasets for ref in refs):
-        problems.append(f"{match.label} uses a dataset that is no longer on the canvas.")
-    if match.left.dataset_id == match.right.dataset_id:
-        problems.append(f"{match.label} joins a dataset to itself.")
-    if match.kind == "exact" and (match.normalize is not None or match.confirm_with is not None):
-        problems.append(f"{match.label} is exact, so it cannot clean keys or confirm with others.")
-    if match.kind == "normalized_id" and match.normalize is None:
-        problems.append(f"{match.label} needs to say how its keys are cleaned.")
-    if match.confirm_with is not None and (
-        match.confirm_with[0].dataset_id != match.left.dataset_id
-        or match.confirm_with[1].dataset_id != match.right.dataset_id
-    ):
-        problems.append(
-            f"{match.label} confirms with columns that are not on the two datasets it joins."
-        )
-    return problems
 
+    def say(problem: str) -> None:
+        if problem not in problems:
+            problems.append(problem)
 
-def join_steps(plan: Plan, datasets: Mapping[str, Dataset]) -> tuple[list[JoinStep], list[str]]:
-    """The order matches are applied in, and the datasets joined, main first.
-
-    Joins come first, each time the lowest-numbered match with exactly one
-    side joined. Then every match with both sides joined is a check, in number
-    order. A match with neither side joined is left out.
-    """
-    if plan.main not in datasets:
-        raise PlanError("The main dataset is no longer on the canvas.")
-    problems = [problem for match in plan.matches for problem in _side_problems(match, datasets)]
-    if problems:
-        raise PlanError(*problems)
-    joined = [plan.main]
-    steps: list[JoinStep] = []
-    waiting = list(plan.matches)
-    while True:
-        ready = next(
-            (
-                match
-                for match in waiting
-                if (match.left.dataset_id in joined) != (match.right.dataset_id in joined)
-            ),
-            None,
-        )
-        if ready is None:
-            break
-        waiting.remove(ready)
-        steps.append(_step(ready, near_is_left=ready.left.dataset_id in joined, check=False))
-        joined.append(steps[-1].far.dataset_id)
-    for match in waiting:
-        if match.left.dataset_id in joined and match.right.dataset_id in joined:
-            steps.append(_step(match, near_is_left=True, check=True))
-    return steps, joined
-
-
-def _step(match: Match, *, near_is_left: bool, check: bool) -> JoinStep:
-    confirm = match.confirm_with
-    near, far = (match.left, match.right) if near_is_left else (match.right, match.left)
-    near_confirm, far_confirm = (None, None) if confirm is None else confirm
-    if not near_is_left:
-        near_confirm, far_confirm = far_confirm, near_confirm
-    return JoinStep(match, near, far, near_confirm, far_confirm, check)
-
-
-def static_problems(
-    plan: Plan, datasets: Mapping[str, Dataset], joined: Sequence[str]
-) -> list[str]:
-    """What is wrong with the plan before any file is read."""
-    problems: list[str] = []
-    # Joins are ordered by number and reports name each match by it, so a tie has no one meaning.
-    numbers = [match.number for match in plan.matches]
+    links = list(plan.links.values())
+    numbers = [link["number"] for link in links]
     if len(set(numbers)) != len(numbers):
-        problems.append("Two matches have the same number.")
-    # Each match that repeats an earlier one's columns is named once, beside the first of them.
-    for index, later in enumerate(plan.matches):
-        first = next((match for match in plan.matches[:index] if _same_columns(match, later)), None)
+        say("Two links have the same number.")
+    for index, link in enumerate(links):
+        first = next((earlier for earlier in links[:index] if _same_columns(earlier, link)), None)
         if first is not None:
-            problems.append(
-                f"Match {first.number} and match {later.number} join the same two columns."
-            )
-    if not plan.columns:
-        problems.append("Add at least one column to the output.")
+            say(f"Link {first['number']} and link {link['number']} join the same two columns.")
+        label = f"Link {link['number']}"
+        if link["left"]["cardId"] == link["right"]["cardId"]:
+            say(f"{label} joins a card to itself.")
+        for problem in rule_problems(link["rule"], label):
+            say(problem)
+    for card in plan.cards.values():
+        if card.kind == "dataset" and str(card.origin["datasetId"]) not in datasets:
+            say(f"The card {card.name} is made from a dataset that is no longer on the canvas.")
+    if not plan.outputs:
+        say("Make an output file: nothing would be written.")
     names: set[str] = set()
-    by_name = {dataset.name: dataset.id for dataset in datasets.values()}
-    for column in plan.columns:
-        key = column_key(column.name)
-        if key in names:
-            problems.append(f'Two output columns are called "{column.name}".')
-        names.add(key)
-        where = f'Output column "{column.name}"'
-        if isinstance(column.source, Ref):
-            problems.extend(_reach(column.source, joined, where))
-        else:
-            problems.extend(_formula_reach(column.source, by_name, joined, where))
-    for number, rule in enumerate(plan.rows, start=1):
-        where = f"Row rule {number}"
-        if isinstance(rule, WhereRule):
-            problems.extend(_formula_reach(rule.formula, by_name, joined, where))
-        else:
-            problems.extend(_reach(rule.column, joined, where))
-            if rule.listed_in.dataset_id not in datasets:
-                problems.append(f"{where} uses a dataset that is no longer on the canvas.")
-    for sort in plan.order:
-        if column_key(sort.column) not in names:
-            problems.append(
-                f'The output is sorted by "{sort.column}", which is not an output column.'
-            )
-    return problems
-
-
-def _same_columns(a: Match, b: Match) -> bool:
-    """Whether two matches join the same pair of columns, in either direction."""
-    return (a.left, a.right) in ((b.left, b.right), (b.right, b.left))
-
-
-def _reach(ref: Ref, joined: Sequence[str], where: str) -> list[str]:
-    if ref.dataset_id in joined:
-        return []
-    return [f"{where} needs a confirmed match that connects its dataset to the main one."]
-
-
-def _formula_reach(
-    formula: Formula, by_name: Mapping[str, str], joined: Sequence[str], where: str
-) -> list[str]:
-    problems: list[str] = []
-    for part in walk(formula):
-        if (
-            isinstance(part, Src)
-            and part.dataset in by_name
-            and by_name[part.dataset] not in joined
-        ):
-            problem = (
-                f"{where} uses {part.dataset}, which needs a confirmed match that connects it "
-                "to the main dataset."
-            )
-            if problem not in problems:
-                problems.append(problem)
+    for file in plan.outputs:
+        label = f"The file {file['fileName']}"
+        name = str(file["fileName"])
+        if not _FILE_NAME.fullmatch(name) or len(name) > 120:
+            say('A file name cannot contain / \\ : * ? " < > |')
+        if file["format"] not in FORMATS:
+            say(f"{label} cannot be written as {file['format']}.")
+        if name.strip().lower() in names:
+            say(f"Two files are called {name}.")
+        names.add(name.strip().lower())
+        if file["cardId"] is None or not file["columns"]:
+            say(f"{label} has no columns yet.")
+        elif file["cardId"] not in plan.cards:
+            say(f"{label} is made from a card that is no longer on the canvas.")
     return problems

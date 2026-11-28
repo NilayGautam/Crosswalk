@@ -57,7 +57,7 @@ def test_parse_refuses(case: dict) -> None:
 @pytest.mark.parametrize("case", CASES["check"]["cases"], ids=lambda case: case["formula"])
 def test_check(case: dict) -> None:
     shared = CASES["check"]
-    problems = check_formula(case["formula"], shared["outputColumns"], shared["datasets"])
+    problems = check_formula(case["formula"], shared["card"])
     assert bool(problems) is case["error"], problems
     assert all(problem.endswith(".") for problem in problems)
 

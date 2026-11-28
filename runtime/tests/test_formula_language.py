@@ -6,7 +6,7 @@ import datetime as dt
 
 import pytest
 
-from conftest import carry, column, formula, plan, rows_of, where
+from conftest import card, carry, formula, output, plan, rows_of, where
 from crosswalk_runtime import check_formula, parse_formula
 from crosswalk_runtime.evaluate import evaluate_rows
 from crosswalk_runtime.formula import Col, Src
@@ -131,34 +131,27 @@ def test_functions(formula: str, row: dict, expected: Value) -> None:
     assert actual == expected and type(actual) is type(expected)
 
 
-DATASETS = [
-    {"name": "cases.csv", "columns": ["case_id", "filed"]},
-    {"name": "firms.csv", "columns": [{"name": "gvkey", "type": "text"}]},
-    {"name": "twin.csv", "columns": ["a"]},
-    {"name": "twin.csv", "columns": ["a"]},
-]
+CARD = {"name": "cases.csv", "columns": ["case", "gvkey", "twin", " TWIN"]}
 
 
-def test_check_formula_accepts_known_columns() -> None:
-    assert check_formula("[Case] & [firms.csv].[gvkey]", ["case"], DATASETS) == []
+def test_check_formula_accepts_the_cards_columns_trimmed_and_ignoring_case() -> None:
+    assert check_formula("[ CASE ] & [cases.csv].[Gvkey]", CARD) == []
 
 
 @pytest.mark.parametrize(
     ("formula", "problem"),
     [
-        ("[later]", "The formula uses [later], which is not an output column before this one."),
+        ("[later]", "There is no column called [later] on this card."),
+        ("[cases.csv].[nope]", "There is no column called [nope] on this card."),
         (
-            "[cases.csv].[nope]",
-            "The formula uses [cases.csv].[nope], but that dataset has no such column.",
+            "[firms.csv].[a]",
+            "[firms.csv].[a] names another card. Bring its column over onto this card first, "
+            "then write [a].",
         ),
         (
-            "[gone.csv].[a]",
-            'The formula uses [gone.csv].[a], but no dataset is called "gone.csv".',
-        ),
-        (
-            "[twin.csv].[a]",
-            'The formula uses [twin.csv].[a], but more than one dataset is called "twin.csv", '
-            "so it could mean either.",
+            "[twin]",
+            "Two columns of this card are called [twin], so it could mean either. Rename one of "
+            "them first.",
         ),
         ("launch(1)", "There is no function called launch."),
         ("left(1)", "The function left takes 2 arguments, but the formula gives it 1."),
@@ -171,29 +164,32 @@ def test_check_formula_accepts_known_columns() -> None:
     ],
 )
 def test_check_formula_names_the_problem(formula: str, problem: str) -> None:
-    assert check_formula(formula, ["case"], DATASETS) == [problem]
+    assert check_formula(formula, CARD) == [problem]
 
 
 def test_check_formula_reports_each_problem_once() -> None:
-    assert check_formula("[x] + [x] + [y]", [], DATASETS) == [
-        "The formula uses [x], which is not an output column before this one.",
-        "The formula uses [y], which is not an output column before this one.",
+    assert check_formula("[x] + [x] + [y]", CARD) == [
+        "There is no column called [x] on this card.",
+        "There is no column called [y] on this card.",
     ]
 
 
 def test_names_with_brackets_round_trip_in_messages() -> None:
-    assert check_formula("[a]]b]", [], DATASETS) == [
-        "The formula uses [a]]b], which is not an output column before this one."
-    ]
+    assert check_formula("[a]]b]", CARD) == ["There is no column called [a]]b] on this card."]
 
 
 def test_a_flat_sum_of_2000_columns_runs_end_to_end() -> None:
     header = [f"q{number}" for number in range(1, 2001)]
     total = " + ".join(f"[cases.csv].[{name}]" for name in header)
     raw = plan(
-        "cases",
-        [column("q1", "cases", "q1"), formula("total", total)],
-        rows=[where(" and ".join(f"[cases.csv].[{name}] >= 0" for name in header[:400]))],
+        output("f", "cases", ["q1", "f1"]),
+        cards=[
+            card(
+                "cases",
+                where("k1", " and ".join(f"[{name}] >= 0" for name in header[:400])),
+                formula("f1", "total", total),
+            )
+        ],
     )
     outcome, _log = carry(raw, {"cases": (header, [["1"] * 2000, ["2"] * 2000, ["-1"] * 2000])})
     assert rows_of(outcome) == [("1", "2000"), ("2", "4000")]

@@ -454,26 +454,45 @@ def _bracket(name: str) -> str:
     return "[" + name.replace("]", "]]") + "]"
 
 
-def reference_problems(
-    formula: Formula,
-    output_columns: Sequence[str],
-    datasets: Mapping[str, Sequence[str] | None],
-) -> list[str]:
-    """Columns the formula uses that are not there, and date patterns and widths that cannot work.
+def find_column(ref: Col | Src, card_name: str, columns: Sequence[str]) -> int | str:
+    """Where a reference is among the step's card's columns, or why it is not there.
 
-    `datasets` maps each dataset name to its columns, or to None when two
-    datasets share that name.
+    `[name]` is a column of the card found by its name trimmed and ignoring
+    case, and `[card].[column]` must name the card itself. Gives the column's
+    position, or the problem in plain words.
     """
-    outputs = {column_key(name) for name in output_columns}
+    if isinstance(ref, Src):
+        if ref.dataset != card_name:
+            return (
+                f"{show(ref)} names another card. Bring its column over onto this card first, "
+                f"then write {_bracket(ref.column)}."
+            )
+        name = ref.column
+    else:
+        name = ref.name
+    wanted = column_key(name)
+    found = [index for index, column in enumerate(columns) if column_key(column) == wanted]
+    if not found:
+        return f"There is no column called {_bracket(name)} on this card."
+    if len(found) > 1:
+        return (
+            f"Two columns of this card are called {_bracket(name)}, so it could mean either. "
+            "Rename one of them first."
+        )
+    return found[0]
+
+
+def reference_problems(formula: Formula, card_name: str, columns: Sequence[str]) -> list[str]:
+    """Columns a formula uses that the card does not have, and patterns and widths that cannot work.
+
+    `columns` are the names of the card's columns that are not going away.
+    """
     problems: list[str] = []
     for part in walk(formula):
         problem = None
-        if isinstance(part, Col) and column_key(part.name) not in outputs:
-            problem = (
-                f"The formula uses {show(part)}, which is not an output column before this one."
-            )
-        elif isinstance(part, Src):
-            problem = _source_problem(part, datasets)
+        if isinstance(part, Col | Src):
+            found = find_column(part, card_name, columns)
+            problem = found if isinstance(found, str) else None
         elif (
             isinstance(part, Call)
             and part.name == "date"
@@ -496,47 +515,13 @@ def reference_problems(
     return problems
 
 
-def _source_problem(ref: Src, datasets: Mapping[str, Sequence[str] | None]) -> str | None:
-    if ref.dataset not in datasets:
-        return f"The formula uses {show(ref)}, but no dataset is called {_json(ref.dataset)}."
-    columns = datasets[ref.dataset]
-    if columns is None:
-        return (
-            f"The formula uses {show(ref)}, but more than one dataset is called "
-            f"{_json(ref.dataset)}, so it could mean either."
-        )
-    if ref.column not in columns:
-        return f"The formula uses {show(ref)}, but that dataset has no such column."
-    return None
+def check_formula(text: str, card: Mapping[str, Any]) -> list[str]:
+    """Everything wrong with a formula on a step of a card, in plain words. Empty means fine.
 
-
-def dataset_columns(datasets: Sequence[Mapping[str, Any]]) -> dict[str, list[str] | None]:
-    """Each dataset name with its column names, or None for a name two datasets share."""
-    found: dict[str, list[str] | None] = {}
-    for dataset in datasets:
-        name = str(dataset["name"])
-        names = [
-            str(column["name"]) if isinstance(column, Mapping) else str(column)
-            for column in dataset.get("columns", [])
-        ]
-        found[name] = None if name in found else names
-    return found
-
-
-def check_formula(
-    text: str,
-    output_columns_so_far: Sequence[str],
-    datasets: Sequence[Mapping[str, Any]],
-) -> list[str]:
-    """Everything wrong with a formula, in plain words. An empty list means it is fine.
-
-    `output_columns_so_far` are the names of the output columns before the
-    formula's own, which it may use as [name]. `datasets` are dicts with a
-    "name", as the canvas shows it, and "columns", given either as names or
-    as column profiles with a "name".
+    `card` has the "name" the canvas shows and the "columns" the step sees, as names.
     """
     try:
         formula = parse_formula(text)
     except PlanError as error:
         return error.problems
-    return reference_problems(formula, output_columns_so_far, dataset_columns(datasets))
+    return reference_problems(formula, str(card["name"]), [str(name) for name in card["columns"]])

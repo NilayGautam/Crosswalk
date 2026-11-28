@@ -1,4 +1,4 @@
-"""Templates one at a time, on small synthetic tables."""
+"""Each template family on small made-up tables, with its own tests."""
 
 from __future__ import annotations
 
@@ -11,146 +11,298 @@ import polars as pl
 import pyreadstat
 import pytest
 
-from conftest import frame
+from conftest import NO_OPS, frame, name_match, rule, window
 from crosswalk_runtime import PlanError
-from crosswalk_runtime.formula import parse_formula
-from crosswalk_runtime.plan import JoinStep, Match, Normalize, OutputColumn, Ref
-from crosswalk_runtime.table import RunLog, Table
-from crosswalk_runtime.templates.columns import make_columns
-from crosswalk_runtime.templates.join import check, join
-from crosswalk_runtime.templates.normalize import normalize
-from crosswalk_runtime.templates.order import remove_duplicates, sort_rows
-from crosswalk_runtime.templates.rows import keep_in_dataset, keep_where
+from crosswalk_runtime.table import RunLog, State
+from crosswalk_runtime.templates import reshape, rows
+from crosswalk_runtime.templates.bring import bring, find_partners
+from crosswalk_runtime.templates.clean import clean_cell, only_renames
+from crosswalk_runtime.templates.match import normalize_cell, partners
+from crosswalk_runtime.templates.order import sort_rows
+from crosswalk_runtime.templates.text import clean_name, strip_legal_suffixes
 from crosswalk_runtime.templates.write import stata_names, write_output
 
 NOW = dt.datetime(2026, 11, 27, 14, 2, 5)
 
 
-def cleaned(
-    values: list[str | None],
-    *,
-    strip_punctuation: bool = True,
-    case: str = "upper",
-    pad_zeros_to: int | None = None,
-) -> list[str | None]:
-    settings = Normalize(True, strip_punctuation, case, pad_zeros_to)
-    keys = pl.DataFrame({"k": pl.Series(values, dtype=pl.String)})
-    return keys.select(normalize(pl.col("k"), settings)).to_series().to_list()
+def state(header: list[str], data: list[list[str | None]]) -> State:
+    return State(frame(header, data), {name: name for name in header})
 
 
-def test_normalize_runs_trim_strip_case_pad_in_order() -> None:
-    assert cleaned([" ab-1 ", "Ünïcode 9", None, "--"], pad_zeros_to=6) == [
-        "000AB1",
-        "ÜNÏCODE9",
-        None,
-        None,
+def ops(**changes: object) -> dict[str, object]:
+    return {**NO_OPS, **changes}
+
+
+# Clean
+
+
+def test_clean_runs_its_operations_in_order() -> None:
+    assert clean_cell("  ab-12 ", ops(trim=True, case="upper", padZerosTo=8)) == "000AB-12"
+    assert clean_cell("  ab-12 ", ops(trim=True, padZerosTo=8, stripPunctuation=True)) == "000ab12"
+    assert clean_cell("x", ops(padZerosTo=1)) == "x"
+    assert clean_cell(None, ops(trim=True, case="lower")) is None
+    assert clean_cell(" - ", ops(trim=True, stripPunctuation=True)) is None
+
+
+def test_clean_strips_legal_suffixes_only_at_the_end_after_a_space_or_comma() -> None:
+    assert strip_legal_suffixes("Acme, Inc.") == "Acme"
+    assert strip_legal_suffixes("Acme Holdings Co. Ltd") == "Acme Holdings"
+    assert strip_legal_suffixes("Taco") == "Taco"
+    assert strip_legal_suffixes("Incline Corp, LLC") == "Incline"
+    assert strip_legal_suffixes("Sears PLC.") == "Sears"
+
+
+def test_clean_standardizes_names_as_the_name_match_does() -> None:
+    assert clean_cell(" The  Acme-Widget Co., Inc. ", ops(standardizeNames=True)) == (
+        "THE ACMEWIDGET"
+    )
+    assert clean_name("acme  corp", case=False, spaces=False, punctuation=False) == "acme"
+
+
+def test_clean_parses_dates_with_a_pattern_and_takes_the_year() -> None:
+    assert clean_cell("3/1/2019", ops(parseDate="MM/DD/YYYY")) == "2019-03-01"
+    assert clean_cell("2019-02-30", ops(parseDate="YYYY-MM-DD")) is None
+    assert clean_cell("3/1/2019", ops(parseDate="MM/DD/YYYY", takeYear=True)) == "2019"
+    assert clean_cell("2019-03-01 10:00:00", ops(takeYear=True)) == "2019"
+    assert clean_cell("2019", ops(takeYear=True)) is None
+
+
+def test_a_clean_that_only_renames_is_told_apart() -> None:
+    assert only_renames(ops(rename="x"))
+    assert not only_renames(ops(rename="x", trim=True))
+    assert not only_renames(ops())
+
+
+# Match
+
+
+def near_far(near: dict, far: dict):
+    return (lambda column: near[column]), (lambda column: far[column])
+
+
+def test_exact_compares_text_and_blank_never_agrees() -> None:
+    near, far = near_far({"k": ["1", "01", None]}, {"k": ["01", "1", None, "1"]})
+    assert partners(rule(), near, far, "k", "k", 3) == [[1, 3], [0], []]
+
+
+def test_a_normalized_id_pads_both_sides_and_checks_the_confirming_columns() -> None:
+    cleaning = {"trim": True, "stripPunctuation": True, "case": "upper", "padZerosTo": 6}
+    near, far = near_far(
+        {"k": ["10-04", "77", "-"], "s": ["ny", "CA", "x"]},
+        {"k": ["001004", "000077", "001004"], "s": ["NY", "ny", None]},
+    )
+    found = partners(
+        rule("normalized_id", normalize=cleaning, confirm=("s", "s")), near, far, "k", "k", 3
+    )
+    assert found == [[0], [], []]
+    assert normalize_cell("-", cleaning) is None
+    assert normalize_cell("1234567", cleaning) == "1234567"
+
+
+NAMES = {
+    "name": ["Acme, Inc.", "Beta Corp", "Gamma"],
+    "state": ["NY", "CA", None],
+    "ticker": ["ACM", None, "GAM"],
+}
+FAR = {
+    "name": ["ACME", "acme inc", "Beta", "Gamma LLC", "Delta"],
+    "state": ["NY", "TX", "ca", "WA", "WA"],
+    "ticker": ["ACM", None, "BET", "GAM", "GAM"],
+}
+
+
+def matched(mode: str, *, ids: bool = True, exact: bool = False) -> list[list[int]]:
+    near, far = near_far(NAMES, FAR)
+    settings = name_match(
+        exact=exact,
+        mode=mode,
+        identifiers=[("state", "state"), ("ticker", "ticker")] if ids else [],
+    )
+    return partners(rule("name_match", names=settings), near, far, "name", "name", 3)
+
+
+def test_a_name_match_cleans_names_and_compares_them() -> None:
+    assert matched("name_no_conflict", ids=False) == [[0, 1], [2], [3]]
+    assert matched("name_no_conflict", ids=False, exact=True) == [[], [], []]
+
+
+def test_the_name_must_agree_and_no_identifier_disagree_most_agreeing_first() -> None:
+    # Acme: row 0 agrees on state and ticker, row 1 disagrees on state, so only row 0.
+    # Beta: its state agrees once cleaned. Gamma: a blank state never disagrees.
+    assert matched("name_no_conflict") == [[0], [2], [3]]
+
+
+def test_all_identifiers_must_agree_and_a_blank_never_agrees() -> None:
+    assert matched("all_agree") == [[0], [], []]
+
+
+def test_the_name_or_any_identifier_may_agree() -> None:
+    assert matched("any_agrees") == [[0, 1], [2], [3, 4]]
+
+
+def test_identifiers_alone_pair_rows_without_the_names() -> None:
+    near, far = near_far(NAMES, FAR)
+    settings = name_match(mode="identifiers_only", identifiers=[("ticker", "ticker")])
+    found = partners(rule("name_match", names=settings), near, far, "name", "name", 3)
+    assert found == [[0], [], [3, 4]]
+
+
+def test_time_aware_keeps_partners_within_the_window_around_the_near_date() -> None:
+    near, far = near_far(
+        {"k": ["a", "a"], "d": ["2020-01-10", None]},
+        {"k": ["a", "a", "a"], "d": ["2020-01-05", "2020-01-20 08:00:00", "2020-01-21"]},
+    )
+    inside = rule("time_aware", window=window("d", "d", before=5, after=10))
+    assert partners(inside, near, far, "k", "k", 2) == [[0, 1], []]
+    open_ends = rule("time_aware", window=window("d", "d", before=5, after=10, ends=False))
+    assert partners(open_ends, near, far, "k", "k", 2) == [[], []]
+
+
+# Bring over
+
+NEAR = state(["id", "name"], [["1", "x"], ["2", "y"], ["3", "z"]])
+FAR_CARD = state(["id", "name", "size"], [["1", "A", "10"], ["1", "B", None], ["3", "C", "30"]])
+
+
+def brought(multiple: str, restored: tuple[str, ...] = ()) -> State:
+    found = find_partners(NEAR, FAR_CARD, "id", "id", rule())
+    return bring(NEAR, FAR_CARD, "far.csv", ["size", "name"], found, multiple, "b", restored)
+
+
+def test_bring_over_first_brings_the_first_partner_and_blanks_for_none() -> None:
+    made = brought("first")
+    assert [made.names[column] for column in made.ids] == ["id", "name", "size"]
+    assert made.frame.rows() == [("1", "A", "10"), ("2", None, None), ("3", "C", "30")]
+    assert made.redirects == {"name": "b:1"}
+
+
+def test_bring_over_restores_a_column_it_would_replace() -> None:
+    made = brought("first", ("name",))
+    assert made.live_names == ["id", "name", "size", "name (brought over)"]
+
+
+def test_bring_over_lists_every_partner_in_one_cell() -> None:
+    assert brought("list").frame.rows() == [
+        ("1", "A\nB", "10\n"),
+        ("2", None, None),
+        ("3", "C", "30"),
     ]
 
 
-def test_normalize_pad_never_shortens() -> None:
-    assert cleaned(["1234567", "12"], pad_zeros_to=4) == ["1234567", "0012"]
+def test_bring_over_counts_partners() -> None:
+    made = brought("count")
+    assert made.live_names == ["id", "name", "partners in far.csv"]
+    assert made.frame.get_column("b:count").to_list() == ["2", "0", "1"]
 
 
-def test_normalize_keeps_what_is_not_asked_for() -> None:
-    assert cleaned(["a.b", "Ab"], strip_punctuation=False, case="keep") == ["a.b", "Ab"]
-    assert cleaned(["AB"], case="lower") == ["ab"]
+def test_bring_over_all_keeps_a_row_per_pair_and_one_for_a_row_with_none() -> None:
+    assert brought("all").frame.rows() == [
+        ("1", "A", "10"),
+        ("1", "B", None),
+        ("2", None, None),
+        ("3", "C", "30"),
+    ]
 
 
-def exact_step(*, multiple: str = "all", unmatched: str = "keep") -> JoinStep:
-    match = Match(
-        id="m1",
-        number=1,
-        left=Ref("a", "k"),
-        right=Ref("b", "k"),
-        kind="exact",
-        normalize=None,
-        confirm_with=None,
-        unmatched=unmatched,
-        multiple=multiple,
+# Rows
+
+
+def test_keep_in_card_and_its_negation_never_find_a_blank() -> None:
+    card = state(["k"], [["a"], [None], ["b"]])
+    assert rows.keep_in_card(card, "k", ["a", None], negate=False).frame.rows() == [("a",)]
+    assert rows.keep_in_card(card, "k", ["a", None], negate=True).frame.rows() == [(None,), ("b",)]
+
+
+def test_dedupe_keeps_the_first_row_of_each_value_and_blanks_are_the_same() -> None:
+    card = state(["k", "v"], [["a", "1"], [None, "2"], ["a", "3"], [None, "4"]])
+    assert rows.dedupe(card, ["k"]).frame.rows() == [("a", "1"), (None, "2")]
+
+
+def test_sample_is_seeded_kept_in_order_and_rounds_a_share_half_up() -> None:
+    card = state(["k"], [[str(number)] for number in range(10)])
+    first = rows.sample(card, {"kind": "rows", "rows": 4}, 7).frame.rows()
+    assert first == rows.sample(card, {"kind": "rows", "rows": 4}, 7).frame.rows()
+    assert len(first) == 4
+    assert first == sorted(first, key=lambda row: int(row[0]))
+    assert rows.sample_size({"kind": "share", "share": 0.25}, 10) == 3
+    assert rows.sample_size({"kind": "share", "share": 0.24}, 10) == 2
+    assert rows.sample_size({"kind": "rows", "rows": 99}, 10) == 10
+
+
+# Reshape
+
+
+def test_split_keeps_the_per_value_columns_aligned() -> None:
+    card = state(
+        ["id", "firm", "role"], [["1", "A\n B", "x\ny"], ["2", None, None], ["3", "C", None]]
     )
-    return JoinStep(match, Ref("a", "k"), Ref("b", "k"), None, None, check=False)
+    made = reshape.split(card, "firm", ["role"], "\n", "cases.csv", "jobs")
+    assert made.frame.rows() == [
+        ("1", "A", "x"),
+        ("1", "B", "y"),
+        ("2", None, None),
+        ("3", "C", None),
+    ]
 
 
-NAMES = {"a": "a.csv", "b": "b.csv"}
-
-
-def test_join_brings_every_far_column_across() -> None:
-    table = Table.start("a", frame(["k", "x"], [["1", "a1"], ["2", "a2"]]))
-    far = frame(["k", "x"], [["2", "b2"], ["1", "b1"]])
-    joined, report = join(table, exact_step(), far, RunLog(), NAMES)
-    assert joined.frame.select(
-        joined.column(Ref("a", "x")), joined.column(Ref("b", "x"))
-    ).rows() == [("a1", "b1"), ("a2", "b2")]
-    assert report["matchedRows"] == 2
-    # Row numbers say where each row came from, in file order.
-    assert joined.frame.get_column(joined.row_numbers["b"]).to_list() == [2, 1]
-
-
-def test_join_refuse_logs_the_key_and_raises_without_it() -> None:
-    table = Table.start("a", frame(["k"], [["only-once"], ["twice-key"]]))
-    far = frame(["k"], [["twice-key"], ["twice-key"], ["only-once"]])
-    log = RunLog()
+def test_split_stops_on_cells_it_cannot_align_naming_the_row() -> None:
+    card = state(["firm", "role"], [["A", "x"], ["A;B", "x"]])
     with pytest.raises(PlanError) as refused:
-        join(table, exact_step(multiple="refuse"), far, log, NAMES)
+        reshape.split(card, "firm", ["role"], ";", "cases.csv", "jobs")
     assert str(refused.value) == (
-        "Match 1 found more than one partner in b.csv for row 2 of a.csv, and it is set to "
-        "refuse that."
+        "Row 2 of cases.csv has 2 values in firm but 1 in role, so the Split card jobs cannot "
+        "keep them aligned."
     )
-    assert log.lines == [
-        "Match 1 refused row 2 of a.csv: its key 'twice-key' has 2 partners in b.csv."
+
+
+def test_count_groups_in_first_appearance_order_with_its_summaries() -> None:
+    card = state(["g", "v"], [["b", "2"], ["a", "x"], ["b", "3.5"], [None, None], ["a", "x"]])
+    summaries = [
+        {"id": kind, "kind": kind, "column": None if kind == "rows" else "v", "name": kind}
+        for kind in ("rows", "distinct", "sum", "mean", "min", "max")
     ]
+    made = reshape.count(card, ["g"], summaries, [None, "v", "v", "v", "v", "v"])
+    assert made.frame.rows() == [
+        ("b", "2", "2", "5.5", "2.75", "2", "3.5"),
+        ("a", "2", "1", None, None, None, None),
+        (None, "1", "0", None, None, None, None),
+    ]
+    whole = reshape.count(card, [], summaries[:1], [None])
+    assert whole.frame.rows() == [("5",)]
 
 
-def test_check_drops_rows_whose_sides_disagree_or_are_blank() -> None:
-    table = Table.start("a", frame(["k", "j"], [["1", "1"], ["2", "3"], [None, None]]))
-    step = JoinStep(exact_step().match, Ref("a", "k"), Ref("a", "j"), None, None, check=True)
-    checked, report = check(table, step)
-    assert checked.frame.get_column(checked.column(Ref("a", "k"))).to_list() == ["1"]
-    assert report == {
-        "matchId": "m1",
-        "nearRows": 3,
-        "matchedRows": 1,
-        "unmatchedRows": 2,
-        "multipleRows": 0,
-    }
-
-
-def test_rows_where_and_in_dataset() -> None:
-    table = Table.start("a", frame(["k"], [["1"], ["2"], [None]]))
-    kept = keep_where(table, parse_formula("[a.csv].[k] <> 2"), {"a.csv": "a"})
-    assert kept.frame.get_column(kept.column(Ref("a", "k"))).to_list() == ["1"]
-    listed = pl.Series(["2", None])
-    found = keep_in_dataset(table, Ref("a", "k"), listed, negate=False)
-    assert found.frame.get_column(found.column(Ref("a", "k"))).to_list() == ["2"]
-    others = keep_in_dataset(table, Ref("a", "k"), listed, negate=True)
-    assert others.frame.get_column(others.column(Ref("a", "k"))).to_list() == ["1", None]
-
-
-def test_make_columns_in_list_order() -> None:
-    table = Table.start("a", frame(["k"], [["1"], [None]]))
-    made = make_columns(
-        table,
+def test_spread_gives_one_row_per_year_and_runs_open_rows_to_the_year_set() -> None:
+    card = state(
+        ["id", "start", "end"],
         [
-            OutputColumn("Key", Ref("a", "k")),
-            OutputColumn("double", parse_formula("[key] * 2")),
-            OutputColumn("big", parse_formula("[double] > 1")),
+            ["a", "2019-05-01", "2021-01-01"],
+            ["b", "2024-02-02", None],
+            ["c", None, "2020-01-01"],
+            ["d", "2022-01-01", "2021-01-01"],
         ],
-        {"a.csv": "a"},
     )
-    assert made.columns == ["Key", "double", "big"]
-    assert made.rows() == [("1", "2", "true"), (None, None, None)]
-
-
-def test_remove_duplicates_and_sort() -> None:
-    rows = frame(["a", "b"], [["1", None], ["1", None], ["2", "x"], ["1", "y"]])
-    assert remove_duplicates(rows).rows() == [("1", None), ("2", "x"), ("1", "y")]
-    assert sort_rows(rows, [("b", True)]).rows() == [
-        ("1", "y"),
-        ("2", "x"),
-        ("1", None),
-        ("1", None),
+    log = RunLog()
+    made = reshape.spread(card, "start", "end", "YYYY-MM-DD", 2025, "years", log, "years")
+    assert made.live_names == ["id", "start", "end", "year", "still open"]
+    assert [(row[0], row[3], row[4]) for row in made.frame.rows()] == [
+        ("a", "2019", "false"),
+        ("a", "2020", "false"),
+        ("a", "2021", "false"),
+        ("b", "2024", "true"),
+        ("b", "2025", "true"),
     ]
-    assert sort_rows(rows, []).rows() == rows.rows()
+    assert "2 rows" in log.lines[0]
+
+
+def test_stack_pairs_columns_by_name_and_names_the_source_card() -> None:
+    one = state(["id", "x"], [["1", "a"]])
+    two = state(["x", "y"], [["b", "c"]])
+    made = reshape.stack([("one.csv", one), ("two.csv", two)], "s", RunLog(), "both")
+    assert made.live_names == ["id", "x", "y", "source card"]
+    assert made.frame.rows() == [("1", "a", None, "one.csv"), (None, "b", "c", "two.csv")]
+
+
+# Sort and write
 
 
 def test_whole_numbers_sort_exactly_at_any_length() -> None:

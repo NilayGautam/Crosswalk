@@ -6,6 +6,7 @@ import ast
 import datetime as dt
 import hashlib
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -15,7 +16,21 @@ import fastexcel
 import pyreadstat
 import pytest
 
-from conftest import cleaning, column, dataset, formula, listed, match, plan, where, write_csv
+from conftest import (
+    bring,
+    card,
+    cleaning,
+    dataset,
+    formula,
+    keep_in,
+    link,
+    output,
+    plan,
+    rule,
+    through,
+    where,
+    write_csv,
+)
 from crosswalk_runtime import (
     PlanError,
     __version__,
@@ -27,6 +42,7 @@ from crosswalk_runtime import (
 )
 
 NOW = dt.datetime(2026, 11, 27, 14, 2, 5)
+EXAMPLES = Path(__file__).resolve().parents[2] / "packages" / "contract" / "examples"
 
 
 def make_folder(root: Path) -> Path:
@@ -62,30 +78,35 @@ DATASETS = [
 
 
 def full_plan(*, format: str = "csv", file_name: str = "output") -> dict:
+    """Cases with their firm's name, and a second file of the firms, from one canvas."""
     return plan(
-        "cases",
-        [
-            column("case id", "cases", "case_id"),
-            column("firm", "firms", "name"),
-            formula("year", "year([cases.csv].[filed])"),
-            formula("label", '[firm] & " " & text([year])'),
+        output(
+            "cases-file",
+            "cases",
+            [("case_id", "case id"), ("b1:0", "firm"), "f1", "f2"],
+            file_name=file_name,
+            format=format,
+            order=[("f1", "desc")],
+        ),
+        output("firms-file", "firms", ["name", "gvkey"], file_name="firms"),
+        cards=[
+            card(
+                "cases",
+                bring("b1", "firms", ["name"], through("l1")),
+                keep_in("k1", "case_id", ("excluded", "case_id"), negate=True),
+                where("k2", "not isblank([name])"),
+                formula("f1", "year", "year([filed])"),
+                formula("f2", "label", '[name] & " " & text([year])'),
+            )
         ],
-        matches=[
-            match(
+        links=[
+            link(
                 1,
                 ("cases", "gvkey"),
                 ("firms", "gvkey"),
-                kind="normalized_id",
-                normalize=cleaning(pad=6),
+                rule("normalized_id", normalize=cleaning(pad=6)),
             )
         ],
-        rows=[
-            listed(("cases", "case_id"), ("excluded", "case_id"), negate=True),
-            where("not isblank([firms.csv].[name])"),
-        ],
-        order=[("year", "desc")],
-        format=format,
-        file_name=file_name,
     )
 
 
@@ -95,14 +116,50 @@ EXPECTED_CSV = (
     "C2,Acme,2020,Acme 2020\n"
     "C1,Acme,2019,Acme 2019\n"
 )
+FIRMS_CSV = "name,gvkey\nAcme,001004\nBeta,002000\nGamma,000077\n"
 EXPECTED_RESULT = {
-    "rows": 3,
-    "columns": 4,
-    "matches": [
-        {"matchId": "m1", "nearRows": 5, "matchedRows": 4, "unmatchedRows": 1, "multipleRows": 0}
+    "files": [
+        {
+            "outputId": "cases-file",
+            "fileName": "output",
+            "format": "csv",
+            "cardId": "cases",
+            "rows": 3,
+            "columns": 4,
+            "path": None,
+        },
+        {
+            "outputId": "firms-file",
+            "fileName": "firms",
+            "format": "csv",
+            "cardId": "firms",
+            "rows": 3,
+            "columns": 2,
+            "path": None,
+        },
     ],
-    "rowsAfterRules": [4, 3],
+    "bringOvers": [
+        {
+            "stepId": "b1",
+            "cardId": "cases",
+            "nearRows": 5,
+            "matchedRows": 4,
+            "unmatchedRows": 1,
+            "multipleRows": 0,
+        }
+    ],
+    "rowsAfter": [
+        {"stepId": "k1", "cardId": "cases", "rows": 4},
+        {"stepId": "k2", "cardId": "cases", "rows": 3},
+    ],
+    "folder": None,
 }
+RUN = "crosswalk/panel/runs/2026-11-27-140205"
+
+
+def with_paths(result: dict, folder: str | None, *paths: str) -> dict:
+    files = [{**file, "path": path} for file, path in zip(result["files"], paths, strict=True)]
+    return {**result, "files": files, "folder": folder}
 
 
 def digest(path: Path) -> str:
@@ -132,47 +189,61 @@ def test_compile_is_byte_identical_and_embeds_the_plan_as_data() -> None:
 def test_compile_sorts_keys_so_key_order_does_not_matter() -> None:
     raw = full_plan()
     shuffled = json.loads(json.dumps(raw, sort_keys=True))
-    shuffled["output"] = dict(reversed(list(shuffled["output"].items())))
+    shuffled["cards"][0] = dict(reversed(list(shuffled["cards"][0].items())))
     assert compile_plan(shuffled, DATASETS) == compile_plan(raw, DATASETS)
+
+
+def test_a_plan_using_every_tool_compiles_to_the_same_script_twice_and_runs() -> None:
+    example = json.loads((EXAMPLES / "every-tool.json").read_text(encoding="utf-8"))
+    datasets = [
+        {**dataset(card_["id"], card_["path"]), "name": card_["name"], "format": card_["format"]}
+        for card_ in example["datasets"]
+    ]
+    first = compile_plan(example["plan"], datasets)
+    assert first == compile_plan(json.loads(json.dumps(example["plan"])), datasets)
+    assert synthetic_check(example["plan"], example["datasets"]) == []
 
 
 def test_compile_refuses_a_proposed_part() -> None:
     raw = full_plan()
-    raw["matches"][0]["status"] = "proposed"
+    raw["links"][0]["status"] = "proposed"
+    raw["cards"][0]["steps"][2]["status"] = "proposed"
     with pytest.raises(PlanError) as refused:
         compile_plan(raw, DATASETS)
     assert refused.value.problems == [
-        "Match 1 is still proposed. Accept or reject it on the canvas before running."
+        "A Keep step is still proposed. Accept or reject it on the canvas before running.",
+        "Link 1 is still proposed. Accept or reject it on the canvas before running.",
     ]
 
 
 def test_compile_refuses_a_formula_that_does_not_parse() -> None:
     raw = full_plan()
-    raw["output"]["columns"][2]["source"]["expression"] = "year(["
+    raw["cards"][0]["steps"][3]["expression"] = "year(["
     with pytest.raises(PlanError) as refused:
         compile_plan(raw, DATASETS)
     assert str(refused.value) == (
-        'Output column "year": The formula starts a column name at character 6 but never closes it.'
+        "Step 4 on cases.csv (Formula): The formula starts a column name at character 6 but "
+        "never closes it."
     )
 
 
 def test_compile_refuses_a_formula_nested_too_deeply_in_plain_words() -> None:
     raw = full_plan()
-    raw["output"]["columns"][2]["source"]["expression"] = "(" * 1000 + "1" + ")" * 1000
+    raw["cards"][0]["steps"][3]["expression"] = "(" * 1000 + "1" + ")" * 1000
     with pytest.raises(PlanError) as refused:
         compile_plan(raw, DATASETS)
     assert str(refused.value) == (
-        'Output column "year": The formula nests too deeply. A formula can hold at most 50 '
-        "levels of brackets, functions, not, and minus signs inside one another."
+        "Step 4 on cases.csv (Formula): The formula nests too deeply. A formula can hold at "
+        "most 50 levels of brackets, functions, not, and minus signs inside one another."
     )
 
 
 def test_synthetic_check_reports_a_formula_nested_too_deeply() -> None:
     raw = full_plan()
-    raw["output"]["rows"][1]["expression"] = "not " * 300 + "true"
+    raw["cards"][0]["steps"][2]["rule"]["expression"] = "not " * 300 + "true"
     assert synthetic_check(raw, CARDS) == [
-        "Row rule 2: The formula nests too deeply. A formula can hold at most 50 levels of "
-        "brackets, functions, not, and minus signs inside one another."
+        "Step 3 on cases.csv (Keep): The formula nests too deeply. A formula can hold at most 50 "
+        "levels of brackets, functions, not, and minus signs inside one another."
     ]
 
 
@@ -182,32 +253,30 @@ def test_estimate_counts_everything_and_writes_nothing_but_the_cache(tmp_path: P
     result = estimate(full_plan(), DATASETS, folder, folder / "crosswalk" / "panel")
     assert [path.name for path in (folder / "crosswalk" / "panel").iterdir()] == ["estimate-cache"]
     shutil.rmtree(folder / "crosswalk")
-    assert {key: value for key, value in result.items() if key != "seconds"} == {
-        **EXPECTED_RESULT,
-        "outputPath": None,
-    }
+    assert {key: value for key, value in result.items() if key != "seconds"} == EXPECTED_RESULT
     assert result["seconds"] >= 0
     assert sorted(path.relative_to(folder) for path in folder.rglob("*")) == before
 
 
-def test_run_writes_a_new_folder_with_every_file(tmp_path: Path) -> None:
+def test_run_writes_every_file_into_one_new_folder(tmp_path: Path) -> None:
     folder = make_folder(tmp_path)
     inputs = {path: (digest(path), path.stat().st_mtime_ns) for path in folder.rglob("*.csv")}
     result = run(full_plan(), DATASETS, folder, folder / "crosswalk" / "panel", NOW)
 
-    assert result["outputPath"] == "crosswalk/panel/runs/2026-11-27-140205/output.csv"
-    assert {
-        key: value for key, value in result.items() if key not in ("seconds", "outputPath")
-    } == (EXPECTED_RESULT)
-    out = folder / "crosswalk" / "panel" / "runs" / "2026-11-27-140205"
+    assert {key: value for key, value in result.items() if key != "seconds"} == with_paths(
+        EXPECTED_RESULT, RUN, f"{RUN}/output.csv", f"{RUN}/firms.csv"
+    )
+    out = folder / RUN
     assert sorted(path.name for path in out.iterdir()) == [
+        "firms.csv",
         "log.txt",
         "output.csv",
         "run.json",
         "script.py",
     ]
     assert (out / "output.csv").read_text(encoding="utf-8") == EXPECTED_CSV
-    # The saved script, run on its own from the folder as its header says, writes the same file.
+    assert (out / "firms.csv").read_text(encoding="utf-8") == FIRMS_CSV
+    # The saved script, run on its own from the folder as its header says, writes the same files.
     again = subprocess.run(
         [sys.executable, str(out / "script.py")],
         cwd=folder,
@@ -215,9 +284,10 @@ def test_run_writes_a_new_folder_with_every_file(tmp_path: Path) -> None:
         text=True,
         check=True,
     )
-    rerun = folder / again.stdout.strip()
-    assert rerun.parent != out
-    assert rerun.read_text(encoding="utf-8") == EXPECTED_CSV
+    written = [folder / line for line in again.stdout.split()]
+    assert [path.name for path in written] == ["output.csv", "firms.csv"]
+    assert written[0].parent != out
+    assert written[0].read_text(encoding="utf-8") == EXPECTED_CSV
 
     record = json.loads((out / "run.json").read_text(encoding="utf-8"))
     assert record["runtimeVersion"] == __version__
@@ -225,58 +295,78 @@ def test_run_writes_a_new_folder_with_every_file(tmp_path: Path) -> None:
     assert record["datasets"] == DATASETS
     assert record["startedAt"] == "2026-11-27T14:02:05"
     assert record["result"] == result
+    assert record["files"] == [
+        {
+            "fileName": "output",
+            "format": "csv",
+            "cardId": "cases",
+            "rows": 3,
+            "columns": 4,
+            "path": f"{RUN}/output.csv",
+        },
+        {
+            "fileName": "firms",
+            "format": "csv",
+            "cardId": "firms",
+            "rows": 3,
+            "columns": 2,
+            "path": f"{RUN}/firms.csv",
+        },
+    ]
     assert record["inputs"] == [
         {"path": "excluded.csv", "sha256": digest(folder / "excluded.csv")},
         {"path": "firms.csv", "sha256": digest(folder / "firms.csv")},
         {"path": "raw/cases.csv", "sha256": digest(folder / "raw/cases.csv")},
     ]
-    assert set(record["timings"]) == {"read", "join", "rows", "columns", "total"}
+    assert set(record["timings"]) == {"cards", "total"}
     assert "error" not in record
 
     log = (out / "log.txt").read_text(encoding="utf-8")
-    assert "Read cases.csv: 5 rows, 4 columns" in log
-    assert "Match 1 joined firms.csv to cases.csv: 4 of 5 rows found a partner" in log
-    assert "Row rule 1 kept 4 rows." in log
-    assert "Row rule 2 kept 3 rows." in log
+    assert "Read cases.csv: 5 rows, 4 columns." in log
+    assert (
+        "Step 1 on cases.csv (Bring over) brought 1 columns from firms.csv: 4 of 5 rows found a "
+        "partner, 0 found more than one; 5 rows now." in log
+    )
+    assert "Step 2 on cases.csv (Keep) kept 4 rows." in log
+    assert "Step 3 on cases.csv (Keep) kept 3 rows." in log
     assert "Wrote output.csv: 3 rows." in log
+    assert "Wrote firms.csv: 3 rows." in log
 
     # The inputs are exactly as they were.
     assert {path: (digest(path), path.stat().st_mtime_ns) for path in inputs} == inputs
 
 
-def test_run_twice_gives_identical_script_and_output(tmp_path: Path) -> None:
+def test_run_twice_gives_identical_script_and_files(tmp_path: Path) -> None:
     folder = make_folder(tmp_path)
     first = run(full_plan(), DATASETS, folder, folder / "crosswalk" / "panel", NOW)
     second = run(full_plan(), DATASETS, folder, folder / "crosswalk" / "panel", NOW)
-    assert first["outputPath"] == "crosswalk/panel/runs/2026-11-27-140205/output.csv"
-    assert second["outputPath"] == "crosswalk/panel/runs/2026-11-27-140205-2/output.csv"
-    one, two = (
-        folder / "crosswalk" / "panel" / "runs" / name
-        for name in ("2026-11-27-140205", "2026-11-27-140205-2")
-    )
-    assert (one / "output.csv").read_bytes() == (two / "output.csv").read_bytes()
-    assert (one / "script.py").read_bytes() == (two / "script.py").read_bytes()
+    assert first["folder"] == RUN
+    assert second["folder"] == f"{RUN}-2"
+    one, two = folder / RUN, folder / f"{RUN}-2"
+    for name in ("output.csv", "firms.csv", "script.py"):
+        assert (one / name).read_bytes() == (two / name).read_bytes()
 
 
-def test_run_refusing_several_partners_keeps_the_key_in_the_log_only(tmp_path: Path) -> None:
+def test_a_run_that_stops_on_the_data_keeps_its_cache_and_names_no_value(tmp_path: Path) -> None:
     folder = make_folder(tmp_path)
-    write_csv(
-        folder,
-        "firms.csv",
-        ["gvkey", "name"],
-        [["001004", "Acme"], ["1004", "Acme again"]],
-    )
     raw = full_plan()
-    raw["matches"][0]["multiple"] = "refuse"
+    raw["cards"][0]["steps"].append(
+        {
+            "id": "s9",
+            "status": "confirmed",
+            "createdBy": "user",
+            "tool": "dedupe",
+            "columns": ["ghost"],
+        }
+    )
     with pytest.raises(PlanError) as refused:
         run(raw, DATASETS, folder, folder / "crosswalk" / "panel", NOW)
     message = str(refused.value)
     assert message == (
-        "Match 1 found more than one partner in firms.csv for row 1 of cases.csv, and it is set "
-        "to refuse that."
+        "Step 6 on cases.csv (Dedupe) uses a column that an earlier step removed, or that the "
+        "card no longer has."
     )
-    assert "1004" not in message
-    out = folder / "crosswalk" / "panel" / "runs" / "2026-11-27-140205"
+    out = folder / RUN
     # A run that failed keeps the cache of what it worked out, so it can be resumed.
     assert sorted(path.name for path in out.iterdir()) == [
         "cache",
@@ -284,11 +374,8 @@ def test_run_refusing_several_partners_keeps_the_key_in_the_log_only(tmp_path: P
         "run.json",
         "script.py",
     ]
-    log = (out / "log.txt").read_text(encoding="utf-8")
-    assert "its key '1004' has 2 partners in firms.csv" in log
     record = json.loads((out / "run.json").read_text(encoding="utf-8"))
     assert record["error"] == message
-    assert "1004" not in json.dumps(record["error"])
     assert "result" not in record
 
 
@@ -303,7 +390,7 @@ def test_an_internal_error_is_logged_but_not_recorded_with_its_message(
     monkeypatch.setattr("crosswalk_runtime.api.write_output", broken)
     with pytest.raises(RuntimeError):
         run(full_plan(), DATASETS, folder, folder / "crosswalk" / "panel", NOW)
-    out = folder / "crosswalk" / "panel" / "runs" / "2026-11-27-140205"
+    out = folder / RUN
     record = json.loads((out / "run.json").read_text(encoding="utf-8"))
     assert record["error"] == "The run stopped with an internal error (RuntimeError)."
     assert "cell-value-xyz" in (out / "log.txt").read_text(encoding="utf-8")
@@ -318,8 +405,9 @@ def test_run_writes_xlsx(tmp_path: Path) -> None:
         folder / "crosswalk" / "panel",
         NOW,
     )
-    assert result["outputPath"] == "crosswalk/panel/runs/2026-11-27-140205/firms by case.xlsx"
-    sheet = fastexcel.read_excel(folder / result["outputPath"]).load_sheet(0)
+    path = result["files"][0]["path"]
+    assert path == f"{RUN}/firms by case.xlsx"
+    sheet = fastexcel.read_excel(folder / path).load_sheet(0)
     assert sheet.to_polars().rows() == [
         ("C5", "Gamma", "2022", "Gamma 2022"),
         ("C2", "Acme", "2020", "Acme 2020"),
@@ -327,16 +415,16 @@ def test_run_writes_xlsx(tmp_path: Path) -> None:
     ]
 
 
-def test_run_writes_dta_with_stata_names_recorded(tmp_path: Path) -> None:
+def test_run_writes_dta_with_stata_names_recorded_per_file(tmp_path: Path) -> None:
     folder = make_folder(tmp_path)
     result = run(full_plan(format="dta"), DATASETS, folder, folder / "crosswalk" / "panel", NOW)
-    output = folder / str(result["outputPath"])
-    back, meta = pyreadstat.read_dta(str(output))
+    output_file = folder / str(result["files"][0]["path"])
+    back, meta = pyreadstat.read_dta(str(output_file))
     assert list(back.columns) == ["case_id", "firm", "year", "label"]
     assert back["case_id"].tolist() == ["C5", "C2", "C1"]
     assert meta.column_names_to_labels["case_id"] == "case id"
-    record = json.loads((output.parent / "run.json").read_text(encoding="utf-8"))
-    assert record["stataNames"] == {"case id": "case_id"}
+    record = json.loads((output_file.parent / "run.json").read_text(encoding="utf-8"))
+    assert record["stataNames"] == {"output": {"case id": "case_id"}}
 
 
 def test_run_refuses_an_output_folder_outside_the_linked_folder(tmp_path: Path) -> None:
@@ -357,14 +445,14 @@ def test_run_script_runs_from_the_current_folder(
 ) -> None:
     folder = make_folder(tmp_path)
     monkeypatch.chdir(folder)
-    script = folder / "crosswalk" / "panel" / "runs" / "2026-11-27-140205" / "script.py"
+    script = folder / RUN / "script.py"
     script.parent.mkdir(parents=True)
     result = run_script(full_plan(), DATASETS, made_with=__version__, script=str(script))
     # The new run goes beside the one that saved the script, in the same canvas.
-    assert str(result["outputPath"]).startswith("crosswalk/panel/runs/")
-    output = folder / str(result["outputPath"])
-    assert output.read_text(encoding="utf-8") == EXPECTED_CSV
-    assert capsys.readouterr().out == f"{result['outputPath']}\n"
+    paths = [str(file["path"]) for file in result["files"]]
+    assert all(path.startswith("crosswalk/panel/runs/") for path in paths)
+    assert (folder / paths[0]).read_text(encoding="utf-8") == EXPECTED_CSV
+    assert capsys.readouterr().out == "".join(f"{path}\n" for path in paths)
 
 
 def test_run_script_refuses_a_script_moved_out_of_its_canvas(
@@ -445,37 +533,47 @@ def test_synthetic_check_passes_a_plan_that_runs() -> None:
 
 def test_synthetic_check_catches_what_would_fail_on_real_data() -> None:
     raw = full_plan()
-    raw["output"]["columns"].append(column("ghost", "firms", "ticker"))
-    raw["output"]["columns"].append(formula("next", "[year] + [later]"))
+    raw["outputs"][1]["columns"].append(
+        {"id": "x", "status": "confirmed", "createdBy": "user", "columnId": "ticker", "name": None}
+    )
     assert synthetic_check(raw, CARDS) == [
-        'Output column "ghost" uses the column "ticker", which firms.csv does not have.',
-        'Output column "next": The formula uses [later], which is not an output column before '
-        "this one.",
+        "The file firms has a column that firms.csv no longer has."
     ]
-
-
-def test_synthetic_check_reports_a_refused_duplicate_without_a_value() -> None:
-    cards = json.loads(json.dumps(CARDS))
-    # Every firm has the same made-up key shape as a boolean column: only two values.
-    cards[1]["columns"][0] = {
-        "name": "gvkey",
-        "type": "boolean",
-        "nullRate": 0,
-        "shape": "true or false",
-    }
-    cards[0]["columns"][1] = {
-        "name": "gvkey",
-        "type": "boolean",
-        "nullRate": 0,
-        "shape": "true or false",
-    }
     raw = full_plan()
-    raw["matches"][0]["multiple"] = "refuse"
-    problems = synthetic_check(raw, cards)
-    assert problems == [
-        "Match 1 found more than one partner in firms.csv for row 1 of cases.csv, and it is set "
-        "to refuse that."
+    raw["cards"][0]["steps"].append(formula("f3", "next", "[year] + [later]"))
+    assert synthetic_check(raw, CARDS) == [
+        "Step 6 on cases.csv (Formula): There is no column called [later] on this card."
     ]
+
+
+def test_synthetic_check_reports_a_split_it_cannot_align_without_a_value() -> None:
+    cards = json.loads(json.dumps(CARDS))
+    cards[0]["columns"][3]["shape"] = "several lines per cell"
+    raw = full_plan()
+    raw["cards"].append(
+        {
+            "id": "split",
+            "status": "confirmed",
+            "createdBy": "user",
+            "name": "judges",
+            "origin": {
+                "kind": "split",
+                "from": {"cardId": "cases", "afterStep": None},
+                "column": "judge",
+                "alongWith": ["case_id"],
+                "separator": "J",
+            },
+            "steps": [],
+        }
+    )
+    raw["outputs"].append(output("judges", "split", ["judge"]))
+    problems = synthetic_check(raw, cards)
+    assert len(problems) == 1
+    assert re.fullmatch(
+        r"Row \d+ of cases\.csv has \d+ values in judge but \d+ in case_id, so the Split card "
+        r"judges cannot keep them aligned\.",
+        problems[0],
+    )
 
 
 def test_synthetic_check_reports_a_card_of_the_wrong_shape() -> None:

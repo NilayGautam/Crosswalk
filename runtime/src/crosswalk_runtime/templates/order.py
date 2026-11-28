@@ -1,4 +1,4 @@
-"""Remove duplicate rows, and sort the output."""
+"""Sort an output file's rows, by its own order."""
 
 from __future__ import annotations
 
@@ -21,11 +21,6 @@ def _whole_place(value: str) -> tuple[int, int, str]:
     if value.startswith("-"):
         return (0, -len(digits), digits.translate(_NINES))
     return (2, len(digits), digits)
-
-
-def remove_duplicates(frame: pl.DataFrame) -> pl.DataFrame:
-    """Rows equal in every column are reduced to the first. Two blanks are equal here."""
-    return frame.unique(keep="first", maintain_order=True)
 
 
 def sort_rows(frame: pl.DataFrame, order: Sequence[tuple[str, bool]]) -> pl.DataFrame:
