@@ -117,16 +117,14 @@ UNASKED = (
 class Unsure:
     """A table whose first row may be data, read only once the person says it is column names.
 
-    `card` is what is sent when they do. `suspects`, the names that might be
-    values, are shown on this machine only.
+    `label` names it as a held-back table is named, `card` is what is sent
+    when they say yes, and `suspects`, the names that might be values, are
+    shown on this machine only.
     """
 
+    label: str
     card: DatasetCard
     suspects: list[str]
-
-    @property
-    def label(self) -> str:
-        return self.card.label
 
     def settle(self, header: bool | None) -> DatasetCard | NotRead:
         """The card when the first row is column names, else what is listed as not read.
@@ -296,7 +294,7 @@ def _checked(path: str, frame: pl.DataFrame, card: Callable[[], DatasetCard]) ->
     except HeaderLooksLikeData as held:
         return _held(path, held)
     except HeaderMayBeData as unsure:
-        return Unsure(card(), unsure.suspects)
+        return Unsure(path, card(), unsure.suspects)
     return card()
 
 

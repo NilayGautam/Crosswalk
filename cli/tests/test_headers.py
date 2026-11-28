@@ -232,3 +232,19 @@ def test_an_unsure_table_is_read_when_the_person_says_its_first_row_is_names(tmp
     assert unasked.reason == "header"
     assert "Run crosswalk in a terminal" in unasked.detail
     assert "E11" not in json.dumps(unasked.to_json())
+
+
+def test_an_unsure_single_sheet_workbook_is_named_by_its_file_as_a_held_one_is(tmp_path: Path):
+    import xlsxwriter
+
+    from crosswalk_cli.datasets import Unsure
+
+    with xlsxwriter.Workbook(tmp_path / "book.xlsx") as book:
+        sheet = book.add_worksheet("Codes")
+        for index, row in enumerate([["E11", "AB12"], ["J4599", "CD345"], ["K210", "EF3"]]):
+            sheet.write_row(index, 0, row)
+    unsure = outcome(tmp_path, "book.xlsx")
+    assert isinstance(unsure, Unsure)
+    assert unsure.label == "book.xlsx"
+    assert unsure.settle(None).path == "book.xlsx"
+    assert unsure.settle(True).sheet == "Codes"
