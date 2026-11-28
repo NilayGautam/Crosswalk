@@ -7,6 +7,7 @@ import {
   type DerivedOrigin,
   type FileProposal,
   type Link,
+  liveColumns,
   type MatchRule,
   nextMatchSlot,
   type OutputFile,
@@ -210,39 +211,60 @@ function keepFormulasOn(
   // The card's steps from `first` on, every card made from it after that point, and every
   // card that brings columns over from a card that sees them, see the new names; a Stack
   // does not, since it pairs columns by the names they had before the Restore.
+  const beforeReader = new PlanReader(before, datasets);
+  const nextReader = new PlanReader(next, datasets);
+  const renamedAt = (id: string, index: number) => {
+    const was = new Map(
+      liveColumns(beforeReader.at(id, index)).map((column) => [column.id, column.name]),
+    );
+    const found = new Map<string, string>();
+    for (const column of liveColumns(nextReader.at(id, index))) {
+      const old = was.get(column.id);
+      if (old !== undefined && nameKey(old) !== nameKey(column.name)) {
+        found.set(nameKey(old), column.name);
+      }
+    }
+    return found;
+  };
   const reach = new Map([[cardId, first]]);
+  const cardRenames = new Map([[cardId, renames]]);
+  const touch = (id: string, index: number, found: Map<string, string>) => {
+    const known = cardRenames.get(id) ?? new Map<string, string>();
+    const merged = new Map([...known, ...found]);
+    const at = Math.min(index, reach.get(id) ?? Number.POSITIVE_INFINITY);
+    if (merged.size === known.size && at === reach.get(id)) {
+      return false;
+    }
+    cardRenames.set(id, merged);
+    reach.set(id, at);
+    return true;
+  };
   for (let grew = true; grew; ) {
     grew = false;
     for (const other of next.cards) {
-      if (other.origin.kind === "stack") {
+      if (other.origin.kind === "stack" || other.id === cardId) {
         continue;
       }
-      const starts = startsOf(other.origin).flatMap((start) => {
-        const from = reach.get(start.cardId);
-        const source = next.cards.find((item) => item.id === start.cardId);
-        const at =
-          start.afterStep === null
-            ? 0
-            : (source?.steps.findIndex((step) => step.id === start.afterStep) ?? -1) + 1;
-        return from !== undefined && at >= from ? [0] : [];
-      });
-      const brings = [
-        ...(other.origin.kind === "bring_over" && reach.has(other.origin.far) ? [0] : []),
+      const points = [
+        ...(startsOf(other.origin).some((start) => reach.has(start.cardId)) ||
+        (other.origin.kind === "bring_over" && reach.has(other.origin.far))
+          ? [0]
+          : []),
         ...other.steps.flatMap((step, index) =>
-          step.tool === "bring_over" && reach.has(step.far) ? [index] : [],
+          step.tool === "bring_over" && reach.has(step.far) ? [index + 1] : [],
         ),
       ];
-      const seen = Math.min(...starts, ...brings);
-      if (seen < (reach.get(other.id) ?? Number.POSITIVE_INFINITY)) {
-        reach.set(other.id, seen);
-        grew = true;
+      for (const point of points) {
+        const found = renamedAt(other.id, point);
+        if (found.size > 0 && touch(other.id, point, found)) {
+          grew = true;
+        }
       }
     }
   }
-  const reader = new PlanReader(next, datasets);
-  const rewrite = (expression: string, name: string) =>
+  const rewrite = (expression: string, name: string, renamed_: Map<string, string>) =>
     rewriteReferences(expression, (named, column) => {
-      const renamed = renames.get(nameKey(column));
+      const renamed = renamed_.get(nameKey(column));
       if (renamed === undefined || (named !== null && named !== name)) {
         return null;
       }
@@ -255,7 +277,8 @@ function keepFormulasOn(
       if (from === undefined) {
         return item;
       }
-      const name = reader.name(item.id);
+      const name = nextReader.name(item.id);
+      const found = cardRenames.get(item.id) ?? new Map<string, string>();
       return {
         ...item,
         steps: item.steps.map((step, index) => {
@@ -263,12 +286,12 @@ function keepFormulasOn(
             return step;
           }
           if (step.tool === "formula") {
-            return { ...step, expression: rewrite(step.expression, name) };
+            return { ...step, expression: rewrite(step.expression, name, found) };
           }
           if (step.tool === "keep" && step.rule.kind === "where") {
             return {
               ...step,
-              rule: { ...step.rule, expression: rewrite(step.rule.expression, name) },
+              rule: { ...step.rule, expression: rewrite(step.rule.expression, name, found) },
             };
           }
           return step;

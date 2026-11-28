@@ -213,6 +213,42 @@ describe("restoring reaches the cards that bring the column over", () => {
   });
 });
 
+describe("restoring leaves cards that did not bring the column over", () => {
+  it("keeps a formula on a card's own name when that card brought only another column", () => {
+    const sets: PlanDataset[] = [
+      { id: "cases", name: "cases.csv", columns: ["gvkey", "name"] },
+      { id: "firms", name: "firms.csv", columns: ["gvkey", "name", "sic"] },
+    ];
+    const cleaned = addStep(emptyPlan(), "firms", {
+      tool: "clean",
+      column: "name",
+      ops: TRIM,
+      restored: [],
+    });
+    const brought = addBringOver(
+      cleaned.plan,
+      {
+        near: "cases",
+        far: "firms",
+        columns: ["sic"],
+        pairing: { kind: "columns", left: "gvkey", right: "gvkey", rule: defaultRule("exact") },
+        multiple: "first",
+        allRows: "in_place",
+      },
+      "cases.csv",
+      "firms.csv",
+    );
+    const plan = addStep(brought.plan, "cases", {
+      tool: "formula",
+      name: "loud",
+      expression: "upper([name])",
+    }).plan;
+    const restored = toggleRestore(plan, sets, "firms", cleaned.id, "name");
+    const formula = restored.cards.find((card) => card.id === "cases")?.steps[1];
+    expect(formula?.tool === "formula" && formula.expression).toBe("upper([name])");
+  });
+});
+
 describe("removing what other parts are on", () => {
   it("takes off the links and marks on a step's columns when the step is undone or rejected", () => {
     const cleaned = addStep(emptyPlan(), "cases", {
