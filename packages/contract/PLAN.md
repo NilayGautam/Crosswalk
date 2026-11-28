@@ -7,8 +7,8 @@ This file defines what a Plan means, so the web app, the server, and the runtime
 The runtime is the only place a Plan is carried out, and it must follow this file exactly.
 
 This file describes the Plan of the Canvas tools phase in `spec/Roadmap.md`: cards with steps, derived cards, links, and several output files, with no main dataset.
-Until that phase is built, `src/plan.ts` and the three examples still hold the earlier shape, with one output, a main dataset, matches, output columns, and row rules.
-The sections on reading datasets, caching, and formulas carry over from it, changed only where the new parts need it.
+`src/cards.ts` works out, from the Plan alone, which columns each card has after each step, and what is wrong; the runtime follows the same rules on the files.
+`fixtures/tools.json` holds shared cases for every tool, which the runtime carries out and the contract reads for the columns each makes.
 
 ## What a Plan records
 
@@ -22,12 +22,22 @@ The sections on reading datasets, caching, and formulas carry over from it, chan
   A link changes no rows by itself; it is measured for evidence and can be chosen as the pairing of a Bring over.
 - **Output files**: an ordered list.
   Each has a file name, a format, the one card its rows come from, its columns in order (each a column of that card, with an optional name for the file), and the order of its rows.
+- **Marks**: confidential marks, each on a whole card or on one of its columns.
 - **Run choices**: the audit, the models, and which columns each AI step may send.
 
 Card positions on the canvas are kept in `canvas.json` beside the Plan, not in it, because they change no file.
 
+A dataset's card has the dataset's id.
+It is listed in the Plan's cards only once a step is added to it, so a dataset sent onto the canvas has a card without a change to the Plan.
+
 Columns are referred to by a stable id within their card, so a renamed column keeps every step that uses it.
 A step sees a card's columns as they stand after the steps before it.
+
+- A dataset's column has its name in the file as its id.
+- A column a step makes has the step's id: a Clean's or a Formula's new column is the step's id, a Bring over's brought columns are `<step id>:0`, `<step id>:1`, and so on in the order brought, and its count of partners is `<step id>:count`.
+- A derived card keeps the ids of the columns it carries from its source, except Stack, whose columns are `<card id>:0`, `<card id>:1`, and so on in the order their names first appear, and `<card id>:source`.
+- A column a derived card makes has the card's id with a suffix: Spread over years makes `<card id>:year` and `<card id>:open`, a Bring over that makes a card numbers its brought columns as a step does, and a Count's summaries have their own ids.
+- Names on a card are compared trimmed and ignoring case, and two columns of one card with the same name are a problem, except for one going away beside its new column.
 
 ## The same Plan gives the same files
 
@@ -104,7 +114,7 @@ Two cells agree through a link by the link's kind:
   - `expectExact`: when true, names are compared as read, trimmed, with no further cleaning.
   - `clean`: otherwise, the cleanings to apply to both names, in this order: change case, strip punctuation, strip legal suffixes (such as Inc, Corp, and LLC), and collapse extra spaces.
   - Two names agree when they are equal after cleaning and not blank.
-  - `identifiers`: a list of pairs of columns, one on each card, such as state, ticker, or CUSIP, each cleaned with `normalize`.
+  - `identifiers`: a list of pairs of columns, one on each card, such as state, ticker, or CUSIP, each cleaned with `normalize` set to trim, strip punctuation, and change to upper case, with no padding.
     Two identifier cells agree when they are equal after cleaning and neither is blank, and disagree when both are present and differ; a blank never agrees and never disagrees.
   - `identifierMode`: how the name and the identifiers combine, chosen by the user, used only when `identifiers` is not empty.
     - `all_agree`: a pair of rows is a partner when the names agree and every identifier pair agrees.
@@ -113,7 +123,10 @@ Two cells agree through a link by the link's kind:
     - `identifiers_only`: names are not compared, and a pair of rows is a partner when every identifier pair agrees.
   - The several-partners choice of the Bring over applies to the partners left after these rules.
   - In a later phase, a name that finds no partner by these rules may be given to an AI that chooses only among close candidates, using the identifier columns too; that never changes the rules above for rows they pair.
-- **time_aware**: the keys agree by one of the kinds above, and a date on the card the columns come from falls within a window around a date on the card that receives them, with both ends of the window and whether they are included given as settings.
+- **time_aware**: the keys agree, exactly or, when `normalize` is set, after that cleaning, and a date on the card the columns come from falls within a window around a date on the card that receives them, with both ends of the window and whether they are included given as settings.
+  The window is from `daysBefore` days before the left date to `daysAfter` days after it, and `includeEnds` says whether a date on either end is inside.
+  Dates are read as `YYYY-MM-DD`, and a date with a time by its date alone; a blank date, or one that does not read, never agrees.
+  For a link, left and right are its two ends; used by a Bring over whose near card is the link's right end, the window is mirrored, so it is always around the near card's date.
 
 ## Bring over
 
@@ -128,7 +141,7 @@ The card the columns come from is the **far** card.
   Keep removes such rows when they are not wanted.
 - With several partners:
   - `first` brings the first partner's cells.
-  - `count` adds one column holding the number of partners, `0` for none, instead of the partners' cells.
+  - `count` adds one column holding the number of partners, `0` for none, instead of the partners' cells, named `partners in <far card>`.
   - `list` puts every partner's cell in one cell, in the far card's order, separated by line feeds, so every brought column has the same number of slots.
   - `all` keeps one row per partner: one row per near row and partner, in near order and then far order, and a near row with no partner keeps one row with blanks.
     The user chooses, each time, where those rows go, in the setting `allRows`:
@@ -144,6 +157,11 @@ The card the columns come from is the **far** card.
 These keep the card's rows, or only remove some of them.
 
 - **Clean** applies its operations to one column in the order listed: trim, change case, pad with zeros to a width, strip punctuation, strip legal suffixes, standardize names, parse a date with a pattern (written as `YYYY-MM-DD`, or blank when it does not fit), take the year, and rename.
+  Stripping punctuation keeps letters, digits, and spaces.
+  Stripping legal suffixes removes, at the end of the text and ignoring case, one or more of Inc, Incorporated, Corp, Corporation, Co, Company, Ltd, Limited, LLC, LLP, LP, PLC, and SA, each with or without a full stop and after a space or a comma.
+  Standardizing names cleans as the name match does with every cleaning chosen: upper case, punctuation stripped, legal suffixes stripped, and extra spaces collapsed.
+  Taking the year of a value that is not a date gives the year of its text read as `YYYY-MM-DD`, or blank.
+  A blank cell stays blank.
   A Clean whose only operation is rename changes the column's name in place, without the old column beside it.
 - **Formula** adds one column, named by the user, whose value on each row is its formula, written as `text()` writes it.
 - **Classify** is switched off until AI steps arrive in v3, so a Plan holding a Classify step cannot be run before then.
@@ -154,8 +172,11 @@ These keep the card's rows, or only remove some of them.
   - `in_card` keeps a row when its column's value, as text, appears among the values of a column on another card, as that card stands after all its steps; `negate` keeps the rows that do not appear instead.
     A blank value never appears.
 - **Dedupe** keeps the first row for each value of the chosen columns taken together, and removes the rest.
+  Cells are compared as text, and two blanks are the same.
   With every column chosen, it removes rows equal in every column.
 - **Sample** keeps a seeded random set of rows, either a number of rows or a share of them, chosen without replacement, and keeps them in their order.
+  A share takes the share of the rows rounded half up, and a number larger than the card's rows keeps every row.
+  The rows are chosen by Python's `random.Random(seed).sample` over the row positions, so the same seed always draws the same rows.
   The seed is part of the step, shown to the user, so the same sample can be drawn again.
 
 ## Derived cards
@@ -163,18 +184,22 @@ These keep the card's rows, or only remove some of them.
 These change what one row is, so each makes a new card.
 
 - **Split** turns each row into one row per value of the chosen column, whose values are separated by line feeds unless another separator is given.
+  Each value is trimmed, and a value that is empty after trimming is blank.
   Other columns chosen as per-value columns are split with it, slot by slot.
   A row whose per-value columns have different numbers of slots stops the run with an error naming the card and the row number, since they cannot be aligned.
   Columns not chosen are repeated on every new row.
   A blank cell gives one row with a blank value.
-- **Count** has one row per distinct combination of the group columns, in the order each combination first appears.
-  Each summary is one column: the number of rows, the number of distinct values of a column, or the sum, mean, smallest, or largest of a column read as numbers, skipping blanks.
+- **Count** has one row per distinct combination of the group columns, in the order each combination first appears, and two blanks are the same.
+  With no group columns it has one row.
+  Each summary is one column: the number of rows, the number of distinct values of a column that are not blank, or the sum, mean, smallest, or largest of a column read as numbers as formulas read them, skipping cells that are not numbers.
+  A summary with no number to work from is blank, and every value is written as `text()` writes it.
 - **Spread over years** turns each row into one row per calendar year from the year of its start date to the year of its end date, both included, and adds a `year` column.
-  A blank end date runs to a year given as a setting, and a column marking those rows as still open is added.
+  Both dates are read with the step's pattern, as a Clean parses a date.
+  A blank end date runs to a year given as a setting, and a `still open` column says `true` on those rows and `false` on the rest.
   A row whose end is before its start, or whose start date is blank, gives no rows and is counted in the run record.
 - **Stack** puts the rows of two or more cards one after another, in the order the cards are listed.
-  Columns are paired by name; a column missing from one card is blank on its rows, and the step lists each such column.
-  A column naming which card each row came from is added.
+  Columns are paired by name, exactly, in the order the names first appear; a column missing from one card is blank on its rows, and the run's log lists each such column.
+  A `source card` column holding the name of the card each row came from is added.
 
 ## Confidential
 
@@ -199,6 +224,15 @@ These change what one row is, so each makes a new card.
   For `.dta` only, column names are changed to names Stata accepts, and the run record lists every change.
 - File names must be unique within the canvas, ignoring case, since every file of a run is written to the same folder.
 - A run writes every output file of the canvas, and its record lists each file with its rows, columns, and the card it was made from.
+
+## Measuring
+
+The Bring over dialog and the name match settings show counts the folder's command measured on the real files.
+
+- The command works out the near and far cards as they stand after all their steps, as an estimate does, with the cache of the estimates.
+- For each pairing option it counts the near rows, the far rows, the pairs of a near row and a far row that agree, the near rows with a partner, with more than one, and with none, and the rows the near card would have keeping every partner.
+- It sends back only those counts, never a key or a cell, and an option that cannot be measured gets a plain sentence instead.
+- Measuring uses no AI and changes nothing.
 
 ## Caching
 
@@ -328,16 +362,16 @@ Unknown functions, the wrong number of arguments, and unknown columns are errors
 
 Both parsers write the same canonical form, which the shared tests in `fixtures/formulas.json` compare:
 
-| Formula part  | Canonical form                                                                        |
-| ------------- | ------------------------------------------------------------------------------------- |
-| number        | `(num 12)`, `(num 1.5)`: whole numbers without a point, others in their shortest form |
-| text          | `(str "a")`, with JSON string escaping                                                |
-| true, false   | `(bool true)`, `(bool false)`                                                         |
-| blank         | `(blank)`                                                                             |
-| column        | `(col "name")`                                                                        |
-| card column   | `(src "card" "column")`                                                               |
-| operator      | `(+ a b)`, with `<>` for both `<>` and `!=`, and `and`, `or`                          |
-| negation      | `(neg a)` and `(not a)`                                                               |
-| call          | `(call upper a)`, the name in lower case                                              |
+| Formula part | Canonical form                                                                        |
+| ------------ | ------------------------------------------------------------------------------------- |
+| number       | `(num 12)`, `(num 1.5)`: whole numbers without a point, others in their shortest form |
+| text         | `(str "a")`, with JSON string escaping                                                |
+| true, false  | `(bool true)`, `(bool false)`                                                         |
+| blank        | `(blank)`                                                                             |
+| column       | `(col "name")`                                                                        |
+| card column  | `(src "card" "column")`                                                               |
+| operator     | `(+ a b)`, with `<>` for both `<>` and `!=`, and `and`, `or`                          |
+| negation     | `(neg a)` and `(not a)`                                                               |
+| call         | `(call upper a)`, the name in lower case                                              |
 
 Operators of the same level group from the left: `a - b - c` is `(- (- a b) c)`.

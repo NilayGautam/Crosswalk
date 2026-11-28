@@ -3,16 +3,16 @@ import { describe, expect, it } from "vitest";
 import {
   canonical,
   checkFormula,
+  columnsUsed,
   FormulaError,
   formulaParts,
   formulaSize,
   formulaWarning,
   MOST_NESTED,
   parseFormula,
-  planFormulaProblems,
   replaceColumnReferences,
+  rewriteReferences,
 } from "./formula";
-import { emptyPlan } from "./plan";
 
 interface ParseCase {
   formula: string;
@@ -21,8 +21,7 @@ interface ParseCase {
 }
 
 interface CheckCases {
-  outputColumns: string[];
-  datasets: { name: string; columns: string[] }[];
+  card: { name: string; columns: string[] };
   cases: { formula: string; error: boolean }[];
 }
 
@@ -68,14 +67,10 @@ describe("parseFormula, against the shared fixtures", () => {
 });
 
 describe("checkFormula, against the shared fixtures", () => {
-  const { outputColumns, datasets, cases } = fixtures.check;
+  const { card, cases } = fixtures.check;
   for (const item of cases) {
     it(`${item.error ? "finds a problem in" : "accepts"} ${item.formula}`, () => {
-      const problems = checkFormula(item.formula, {
-        use: "output column",
-        outputColumns,
-        datasets,
-      });
+      const problems = checkFormula(item.formula, { card });
       expect(problems.length > 0).toBe(item.error);
       for (const problem of problems) {
         expect(problem).toMatch(/[.]$/);
@@ -84,14 +79,7 @@ describe("checkFormula, against the shared fixtures", () => {
   }
 });
 
-const context = {
-  use: "output column" as const,
-  outputColumns: ["case_id", "Year"],
-  datasets: [
-    { name: "cases.csv", columns: ["case_id", "filed"] },
-    { name: "firms.csv", columns: ["gvkey", "name"] },
-  ],
-};
+const context = { card: { name: "cases.csv", columns: ["case_id", "filed", "Year"] } };
 
 describe("reading, against the shared fixtures", () => {
   it("expects every number a file stores as the text JavaScript writes for it", () => {
@@ -108,7 +96,7 @@ describe("reading, against the shared fixtures", () => {
 });
 
 describe("replaceColumnReferences", () => {
-  it("rewrites only uses of the output column, keeping the rest as written", () => {
+  it("rewrites only the uses of the column, keeping the rest as written", () => {
     expect(
       replaceColumnReferences(
         '[Year]+1 & [ds].[year] & [year]]s] & "[year]" &  [ YEAR ]',
@@ -199,8 +187,11 @@ describe("formulaWarning", () => {
 });
 
 describe("checkFormula", () => {
-  it("accepts known output and source columns, ignoring the case of output names", () => {
-    expect(checkFormula("[year] + 1 & [cases.csv].[filed]", context)).toEqual([]);
+  it("finds columns of the step's card by name, trimmed and ignoring case", () => {
+    expect(checkFormula("[year] + 1 & [ cases.csv ].[filed]", context)).toEqual([
+      "[ cases.csv ].[filed] names another card. Bring its column over onto this card first, then write [filed].",
+    ]);
+    expect(checkFormula("[ YEAR ] + 1 & [cases.csv].[Filed]", context)).toEqual([]);
   });
 
   it("names an unknown function and a wrong number of values", () => {
@@ -212,21 +203,21 @@ describe("checkFormula", () => {
     ]);
   });
 
-  it("names an unknown output column and points at the dataset that has it", () => {
-    expect(checkFormula("[gvkey] = 1", context)).toEqual([
-      "There is no output column called [gvkey] before this one. For the column of firms.csv, write [firms.csv].[gvkey].",
-    ]);
-    expect(checkFormula("[case_id]", { ...context, use: "row rule" })).toEqual([
-      "A row rule can only use dataset columns, because rows are kept before output columns are made. For the column of cases.csv, write [cases.csv].[case_id].",
+  it("names a column the card does not have, once", () => {
+    expect(checkFormula("[gvkey] = 1 or [gvkey] = 2", context)).toEqual([
+      "There is no column called [gvkey] on this card.",
     ]);
   });
 
-  it("names an unknown dataset and an unknown source column once each", () => {
-    expect(
-      checkFormula("[sp500].[ticker] & [firms.csv].[ticker] & [firms.csv].[ticker]", context),
-    ).toEqual([
-      "There is no dataset called [sp500] on the canvas.",
-      "firms.csv has no column called [ticker].",
+  it("refuses a column of another card, saying to bring it over first", () => {
+    expect(checkFormula("[firms.csv].[name]", context)).toEqual([
+      "[firms.csv].[name] names another card. Bring its column over onto this card first, then write [name].",
+    ]);
+  });
+
+  it("refuses a name two columns share, since it could mean either", () => {
+    expect(checkFormula("[a]", { card: { name: "x.csv", columns: ["a", " A"] } })).toEqual([
+      "Two columns of this card are called [a], so it could mean either. Rename one of them first.",
     ]);
   });
 
@@ -237,98 +228,26 @@ describe("checkFormula", () => {
   });
 });
 
-describe("planFormulaProblems", () => {
-  it("checks row rules against source columns and formula columns against earlier columns", () => {
-    const plan = emptyPlan();
-    plan.output.columns.push(
-      {
-        id: "f1",
-        status: "confirmed",
-        createdBy: "user",
-        name: "later",
-        source: { kind: "formula", expression: '[first] & "x"' },
-      },
-      {
-        id: "c1",
-        status: "confirmed",
-        createdBy: "user",
-        name: "first",
-        source: { kind: "column", from: { datasetId: "a", column: "case_id" }, viaMatch: null },
-      },
-      {
-        id: "f2",
-        status: "confirmed",
-        createdBy: "user",
-        name: "fine",
-        source: { kind: "formula", expression: "[first] & [later]" },
-      },
-    );
-    plan.output.rows.push({
-      id: "r1",
-      status: "confirmed",
-      createdBy: "user",
-      kind: "where",
-      expression: "[first] <> blank",
-    });
-    const problems = planFormulaProblems(plan, [
-      { id: "a", name: "cases.csv", columns: ["case_id"] },
+describe("columnsUsed", () => {
+  it("lists the card's own columns a formula names, once each, in order", () => {
+    expect(columnsUsed("[b] & [cases.csv].[a] & [other.csv].[c] & [b]", "cases.csv")).toEqual([
+      "b",
+      "a",
     ]);
-    expect(problems).toEqual([
-      "Row rule 1: A row rule can only use dataset columns, because rows are kept before output columns are made.",
-      'Output column "later": There is no output column called [first] before this one.',
-    ]);
+    expect(columnsUsed("1 +", "cases.csv")).toEqual([]);
   });
 });
 
-describe("planFormulaProblems, on datasets that are not joined", () => {
-  const datasets = [
-    { id: "cases", name: "cases.csv", columns: ["case_id", "gvkey"] },
-    { id: "firms", name: "firms.csv", columns: ["gvkey", "name"] },
-  ];
-
-  function planUsingFirms(status: "confirmed" | "proposed") {
-    const plan = emptyPlan();
-    plan.output.mainDatasetId = "cases";
-    plan.matches.push({
-      id: "m1",
-      status,
-      createdBy: "user",
-      number: 1,
-      color: 0,
-      left: { datasetId: "cases", column: "gvkey" },
-      right: { datasetId: "firms", column: "gvkey" },
-      kind: "exact",
-      normalize: null,
-      confirmWith: null,
-      note: "",
-      unmatched: "keep",
-      multiple: "all",
-    });
-    plan.output.columns.push({
-      id: "f1",
-      status: "confirmed",
-      createdBy: "user",
-      name: "firm",
-      source: { kind: "formula", expression: "upper([firms.csv].[name])" },
-    });
-    plan.output.rows.push({
-      id: "r1",
-      status: "confirmed",
-      createdBy: "user",
-      kind: "where",
-      expression: '[firms.csv].[name] <> "" and [cases.csv].[case_id] <> ""',
-    });
-    return plan;
-  }
-
-  it("accepts a dataset joined by a confirmed match", () => {
-    expect(planFormulaProblems(planUsingFirms("confirmed"), datasets)).toEqual([]);
+describe("rewriteReferences", () => {
+  it("rewrites the references it is given new text for and keeps the rest as written", () => {
+    const rewritten = rewriteReferences(
+      'upper( [firms.csv].[name] ) & [kept] & "[not a column]"',
+      (card, column) => (card === "firms.csv" ? `[${column} (brought over)]` : null),
+    );
+    expect(rewritten).toBe('upper( [name (brought over)] ) & [kept] & "[not a column]"');
   });
 
-  it("names a dataset that only a proposed match would join, as the runtime does", () => {
-    expect(planFormulaProblems(planUsingFirms("proposed"), datasets)).toEqual([
-      "Row rule 1 uses firms.csv, which needs a confirmed match that connects it to the main dataset.",
-      'Output column "firm" uses firms.csv, which needs a confirmed match that connects it to the main dataset.',
-    ]);
+  it("gives back a formula it cannot read as it is", () => {
+    expect(rewriteReferences('[a] + "open', () => "[b]")).toBe('[a] + "open');
   });
 });

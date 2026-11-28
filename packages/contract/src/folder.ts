@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { canvasChangeSchema, canvasFileSchema } from "./canvas";
+import { type CanvasFile, canvasChangeSchema, storedCanvasSchema } from "./canvas";
 import {
   CANVAS_NAME_MAX,
   type ColumnProfile,
@@ -8,7 +8,7 @@ import {
   datasetCardSchema,
   MAX_DATASETS_PER_REQUEST,
 } from "./index";
-import { type Plan, planSchema } from "./plan";
+import { type Plan, pairingSchema, planSchema } from "./plan";
 
 /**
  * The live session between a running `crosswalk` command and the server.
@@ -36,6 +36,11 @@ import { type Plan, planSchema } from "./plan";
  *    confirmed to the browser.
  * 5. Estimates and runs are `estimate` and `run` commands, which the command
  *    reports on with `POST /api/sessions/:id/reports`.
+ * 6. Measuring how two cards' rows pair, for the Bring over dialog and the
+ *    name match settings, is a `measure` command, which the command answers
+ *    with counts only, with `POST /api/sessions/:id/measures/:measureId`.
+ *    The browser asks for it with `POST /api/sessions/:id/measure`, which
+ *    answers `{ answer }` once the command has.
  *
  * When the command disconnects, the canvas is read-only. The server keeps the
  * session for 5 minutes, so a network blip or a laptop sleeping does not end
@@ -83,25 +88,51 @@ export const runFolderSchema = z.string().regex(/^\d{4}-\d{2}-\d{2}-\d{6}(-\d+)?
 export const RUN_STATES = ["estimating", "estimated", "running", "succeeded", "failed"] as const;
 export type RunState = (typeof RUN_STATES)[number];
 
-/** What a match did, in counts. Never a value. */
-export const matchReportSchema = z.object({
-  matchId: z.string(),
+/** What a Bring over did, in counts. Never a value. */
+export const bringReportSchema = z.object({
+  /** The Bring over's step, or its derived card when it made one. */
+  stepId: z.string(),
+  /** The card it brought columns onto. */
+  cardId: z.string(),
   nearRows: z.number().int().min(0),
+  /** Near rows that found a partner. */
   matchedRows: z.number().int().min(0),
   unmatchedRows: z.number().int().min(0),
   /** Near rows that found more than one partner. */
   multipleRows: z.number().int().min(0),
 });
+export type BringReport = z.infer<typeof bringReportSchema>;
 
-export const runResultSchema = z.object({
+/** The rows a card has after a step that removes rows: Keep, Dedupe, or Sample. */
+export const rowsAfterSchema = z.object({
+  stepId: z.string(),
+  cardId: z.string(),
+  rows: z.number().int().min(0),
+});
+
+/** One output file an estimate or run made. */
+export const fileResultSchema = z.object({
+  outputId: z.string(),
+  fileName: z.string().max(200),
+  format: z.string().max(10),
+  cardId: z.string(),
   rows: z.number().int().min(0),
   columns: z.number().int().min(0),
-  matches: z.array(matchReportSchema),
-  /** Rows kept after each row rule, in order. */
-  rowsAfterRules: z.array(z.number().int().min(0)),
+  /** The written file, relative to the data folder, such as crosswalk/panel/runs/2026-11-27-140205/firms.csv; null for an estimate. */
+  path: z.string().max(1000).nullable(),
+});
+export type FileResult = z.infer<typeof fileResultSchema>;
+
+export const runResultSchema = z.object({
+  /** Every output file of the canvas, in the Plan's order. */
+  files: z.array(fileResultSchema).max(100),
+  /** Every Bring over that was carried out, in the order it was. */
+  bringOvers: z.array(bringReportSchema).max(2000),
+  /** The rows left after each step that removes rows, in the order they were carried out. */
+  rowsAfter: z.array(rowsAfterSchema).max(5000),
   seconds: z.number().min(0),
-  /** The output file, relative to the data folder, for example crosswalk/firm-panel/runs/2026-11-27-140205/output.csv */
-  outputPath: z.string().max(1000).nullable(),
+  /** The run's folder, relative to the data folder; null for an estimate. */
+  folder: z.string().max(1000).nullable(),
 });
 export type RunResult = z.infer<typeof runResultSchema>;
 
@@ -171,8 +202,12 @@ export const openSessionBodySchema = z.object({
   takenNames: z.array(z.string().max(CANVAS_NAME_MAX)).max(10_000).default([]),
   datasets: z.array(datasetCardSchema).max(MAX_DATASETS_PER_REQUEST),
   notRead: z.array(notReadSchema).max(5000),
-  /** The saved canvas the command resumes, or null for a new canvas. */
-  canvas: canvasFileSchema.nullable(),
+  /**
+   * The saved canvas the command resumes, or null for a new canvas. One saved
+   * before Canvas tools is converted by the server, which answers with the
+   * converted canvas for the command to save.
+   */
+  canvas: storedCanvasSchema.nullable(),
   /** Keys of the saved canvas's datasets whose files changed since it was saved. */
   changedKeys: z.array(datasetKey).max(MAX_DATASETS_PER_REQUEST).default([]),
   /** Keys of the saved canvas's datasets whose files are gone or can no longer be read. */
@@ -193,6 +228,12 @@ export interface OpenSessionResponse {
   url: string;
   /** True when the browser must name the canvas or send changed files before it opens. */
   needsApproval: boolean;
+  /**
+   * The canvas the command sent, converted from the shape saved before
+   * Canvas tools, for the command to save in place of the old file, which it
+   * keeps beside it until a change is saved. Null when nothing was converted.
+   */
+  upgraded: CanvasFile | null;
 }
 
 /**
@@ -207,7 +248,14 @@ export interface SessionView {
   connected: boolean;
   stage: "approve" | "canvas";
   /** The saved canvas, or null for a new one not named yet. */
-  canvas: { name: string; createdAt: string; updatedAt: string; datasets: Dataset[] } | null;
+  canvas: {
+    name: string;
+    createdAt: string;
+    updatedAt: string;
+    datasets: Dataset[];
+    /** Where each derived card sits, by its id. */
+    cardPositions: Record<string, { x: number; y: number }>;
+  } | null;
   /** What the command found this time. */
   scan: {
     datasets: DatasetCard[];
@@ -278,6 +326,17 @@ export const commandSchema = z.discriminatedUnion("type", [
     datasets: z.array(z.custom<RunDataset>()),
     resume: runFolderSchema.nullable(),
   }),
+  /**
+   * Measure how rows of two cards pair, for each option, on the real files.
+   * The command answers with counts only, by the measure's id.
+   */
+  z.object({
+    type: z.literal("measure"),
+    measureId: z.string().min(1),
+    plan: planSchema,
+    datasets: z.array(z.custom<RunDataset>()),
+    request: z.lazy(() => measureRequestSchema),
+  }),
   /** The computer was unlinked, or the session was closed. */
   z.object({ type: z.literal("stop"), reason: z.string() }),
 ]);
@@ -310,3 +369,47 @@ export interface RunRecord {
   createdAt: string;
   updatedAt: string;
 }
+
+/** The most pairing options measured at once. */
+export const MEASURE_OPTIONS_MAX = 12;
+
+/**
+ * What to measure: how the rows of the near card, as it stands after all
+ * its steps, pair with the far card's under each option.
+ */
+export const measureRequestSchema = z.object({
+  near: z.string().min(1).max(64),
+  far: z.string().min(1).max(64),
+  options: z.array(pairingSchema).min(1).max(MEASURE_OPTIONS_MAX),
+});
+export type MeasureRequest = z.infer<typeof measureRequestSchema>;
+
+/** The browser asks the canvas's command to measure, on the Plan as it is on screen. */
+export const measureBodySchema = measureRequestSchema.extend({ plan: planSchema });
+
+/** How one option pairs the rows, in counts. Never a key or a cell. */
+export const measureCountSchema = z.object({
+  /** The near card's rows now. */
+  nearRows: z.number().int().min(0),
+  farRows: z.number().int().min(0),
+  /** Pairs of a near row and a far row that agree. */
+  pairs: z.number().int().min(0),
+  /** Near rows with at least one partner. */
+  matchedRows: z.number().int().min(0),
+  /** Near rows with more than one partner. */
+  multipleRows: z.number().int().min(0),
+  /** Near rows with none. */
+  unmatchedRows: z.number().int().min(0),
+  /** The rows the near card would have keeping every partner: one per pair, and one per near row with none. */
+  rowsWithAll: z.number().int().min(0),
+  /** Why this option could not be measured, in a plain sentence, or null. */
+  error: z.string().max(1000).nullable(),
+});
+export type MeasureCount = z.infer<typeof measureCountSchema>;
+
+/** What the command answers a measure with: a count for each option, in order, or why it could not. */
+export const measureAnswerSchema = z.discriminatedUnion("ok", [
+  z.object({ ok: z.literal(true), counts: z.array(measureCountSchema).max(MEASURE_OPTIONS_MAX) }),
+  z.object({ ok: z.literal(false), error: z.string().min(1).max(1000) }),
+]);
+export type MeasureAnswer = z.infer<typeof measureAnswerSchema>;

@@ -1,5 +1,3 @@
-import { type Plan, reachableDatasets } from "./plan";
-
 /**
  * The formula language of PLAN.md, parsed in TypeScript so the canvas can
  * check a formula while it is typed. The runtime has its own parser, and both
@@ -512,8 +510,8 @@ export function bracketed(name: string): string {
 }
 
 /**
- * The formula with each use of the output column `name`, found as PLAN.md
- * finds output columns, written as `replacement` instead. Everything else is
+ * The formula with each `[name]` that names the column `name`, found as
+ * PLAN.md finds a column, written as `replacement` instead. Everything else is
  * kept exactly as it was written. A formula that cannot be read is given
  * back as it is.
  */
@@ -581,14 +579,10 @@ export function canonical(formula: Formula): string {
   }
 }
 
-/** What a formula may refer to where it is used. */
+/** What a formula may refer to: the columns of the step's card, as they stand before the step. */
 export interface FormulaContext {
-  /** A row rule sees no output columns, because rows are kept before columns are made. */
-  use: "row rule" | "output column";
-  /** Output columns the formula may use, by name. Empty where none exist yet, as in a row rule. */
-  outputColumns: string[];
-  /** Datasets by the name the canvas shows, with their column names. */
-  datasets: { name: string; columns: string[] }[];
+  /** The step's card, by the name the canvas shows, with the names of its columns that are not going away. */
+  card: { name: string; columns: string[] };
 }
 
 /** Every part of a formula, the formula first. */
@@ -697,10 +691,20 @@ export function checkFormula(source: string, context: FormulaContext): string[] 
     throw error;
   }
   const problems: string[] = [];
-  const outputs = new Set(context.outputColumns.map((name) => name.trim().toLowerCase()));
   const say = (problem: string) => {
     if (!problems.includes(problem)) {
       problems.push(problem);
+    }
+  };
+  const findColumn = (name: string) => {
+    const wanted = name.trim().toLowerCase();
+    const found = context.card.columns.filter((column) => column.trim().toLowerCase() === wanted);
+    if (found.length === 0) {
+      say(`There is no column called ${bracketed(name)} on this card.`);
+    } else if (found.length > 1) {
+      say(
+        `Two columns of this card are called ${bracketed(name)}, so it could mean either. Rename one of them first.`,
+      );
     }
   };
   for (const part of formulaParts(formula)) {
@@ -709,37 +713,16 @@ export function checkFormula(source: string, context: FormulaContext): string[] 
       if (problem !== null) {
         say(problem);
       }
-      continue;
-    }
-    if (part.kind === "column") {
-      if (context.use === "output column" && outputs.has(part.name.trim().toLowerCase())) {
-        continue;
+    } else if (part.kind === "column") {
+      findColumn(part.name);
+    } else if (part.kind === "source") {
+      if (part.dataset !== context.card.name) {
+        say(
+          `${bracketed(part.dataset)}.${bracketed(part.column)} names another card. Bring its column over onto this card first, then write ${bracketed(part.column)}.`,
+        );
+      } else {
+        findColumn(part.column);
       }
-      const holder = context.datasets.find((dataset) => dataset.columns.includes(part.name));
-      const problem =
-        context.use === "row rule"
-          ? "A row rule can only use dataset columns, because rows are kept before output columns are made."
-          : `There is no output column called [${part.name}] before this one.`;
-      say(
-        holder === undefined
-          ? problem
-          : `${problem} For the column of ${holder.name}, write [${holder.name}].[${part.name}].`,
-      );
-      continue;
-    }
-    if (part.kind !== "source") {
-      continue;
-    }
-    const named = context.datasets.filter((item) => item.name === part.dataset);
-    const dataset = named[0];
-    if (dataset === undefined) {
-      say(`There is no dataset called [${part.dataset}] on the canvas.`);
-    } else if (named.length > 1) {
-      say(
-        `More than one dataset is called ${part.dataset}, so [${part.dataset}].[${part.column}] could mean either. Rename one of the files.`,
-      );
-    } else if (!dataset.columns.includes(part.column)) {
-      say(`${part.dataset} has no column called [${part.column}].`);
     }
   }
   return problems;
@@ -761,15 +744,12 @@ function callProblem(call: Formula & { kind: "call" }): string | null {
   return null;
 }
 
-/** A dataset as a formula sees it: the name the canvas shows and its columns. */
-export interface FormulaDataset {
-  id: string;
-  name: string;
-  columns: string[];
-}
-
-/** The names of the datasets a formula uses, or none when it does not parse. */
-function datasetsUsed(source: string): string[] {
+/**
+ * The names of the step's own columns a formula uses, in the order they
+ * first appear: each `[name]`, and each `[card].[column]` that names the
+ * card. None when the formula does not read.
+ */
+export function columnsUsed(source: string, cardName: string): string[] {
   let formula: Formula;
   try {
     formula = parseFormula(source);
@@ -779,63 +759,59 @@ function datasetsUsed(source: string): string[] {
     }
     throw error;
   }
-  const names = formulaParts(formula).flatMap((part) =>
-    part.kind === "source" ? [part.dataset] : [],
-  );
+  const names = formulaParts(formula).flatMap((part) => {
+    if (part.kind === "column") {
+      return [part.name];
+    }
+    return part.kind === "source" && part.dataset === cardName ? [part.column] : [];
+  });
   return [...new Set(names)];
 }
 
 /**
- * The problems of every formula in a plan, in plain words. A row rule sees
- * only source columns, because rows are kept before output columns are made.
- * A formula column sees the output columns before it. A dataset a formula
- * uses must be joined to the main one through confirmed matches.
+ * The formula with each column reference written as `replace` says, and
+ * everything else kept exactly as it was written. `replace` is given the
+ * card named, or null for `[column]`, and the column, and gives the new text,
+ * or null to keep the reference as it is. A formula that cannot be read is
+ * given back as it is.
  */
-export function planFormulaProblems(plan: Plan, datasets: FormulaDataset[]): string[] {
-  const problems: string[] = [];
-  const main = plan.output.mainDatasetId;
-  const reached = reachableDatasets(
-    main,
-    plan.matches.filter((match) => match.status === "confirmed"),
-  );
-  const checkJoined = (expression: string, where: string) => {
-    if (main === null) {
-      return;
+export function rewriteReferences(
+  source: string,
+  replace: (card: string | null, column: string) => string | null,
+): string {
+  let tokens: Token[];
+  try {
+    tokens = tokenize(source);
+  } catch (error) {
+    if (error instanceof FormulaError) {
+      return source;
     }
-    for (const name of datasetsUsed(expression)) {
-      const named = datasets.filter((dataset) => dataset.name === name);
-      const dataset = named[0];
-      if (named.length === 1 && dataset !== undefined && !reached.has(dataset.id)) {
-        problems.push(
-          `${where} uses ${name}, which needs a confirmed match that connects it to the main dataset.`,
-        );
+    throw error;
+  }
+  const isDot = (token: Token | undefined) => token?.type === "symbol" && token.value === ".";
+  let written = "";
+  let from = 0;
+  for (let index = 0; index < tokens.length; index += 1) {
+    const token = tokens[index];
+    if (token?.type !== "name") {
+      continue;
+    }
+    const dot = tokens[index + 1];
+    const column = tokens[index + 2];
+    if (isDot(dot) && column?.type === "name") {
+      const replacement = replace(token.value, column.value);
+      if (replacement !== null) {
+        written += source.slice(from, token.at) + replacement;
+        from = column.end;
       }
+      index += 2;
+      continue;
     }
-  };
-  plan.output.rows.forEach((rule, index) => {
-    if (rule.kind === "where") {
-      for (const problem of checkFormula(rule.expression, {
-        use: "row rule",
-        outputColumns: [],
-        datasets,
-      })) {
-        problems.push(`Row rule ${index + 1}: ${problem}`);
-      }
-      checkJoined(rule.expression, `Row rule ${index + 1}`);
+    const replacement = replace(null, token.value);
+    if (replacement !== null) {
+      written += source.slice(from, token.at) + replacement;
+      from = token.end;
     }
-  });
-  plan.output.columns.forEach((column, index) => {
-    if (column.source.kind === "formula") {
-      const earlier = plan.output.columns.slice(0, index).map((item) => item.name);
-      for (const problem of checkFormula(column.source.expression, {
-        use: "output column",
-        outputColumns: earlier,
-        datasets,
-      })) {
-        problems.push(`Output column "${column.name}": ${problem}`);
-      }
-      checkJoined(column.source.expression, `Output column "${column.name}"`);
-    }
-  });
-  return problems;
+  }
+  return written + source.slice(from);
 }

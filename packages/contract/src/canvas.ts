@@ -1,6 +1,12 @@
 import { z } from "zod";
 import { CHAT_SAVED_MAX, chatEntrySchema } from "./ai";
-import { CANVAS_NAME_MAX, canvasDatasetSchema, MAX_DATASETS_PER_REQUEST } from "./index";
+import {
+  CANVAS_NAME_MAX,
+  canvasDatasetSchema,
+  MAX_DATASETS_PER_REQUEST,
+  positionSchema,
+} from "./index";
+import { planV1Schema, upgradePlan } from "./legacy";
 import { planSchema } from "./plan";
 
 /**
@@ -24,7 +30,7 @@ import { planSchema } from "./plan";
  */
 
 /** The version of canvas.json's shape. A change to the shape bumps it. */
-export const CANVAS_SCHEMA_VERSION = 1;
+export const CANVAS_SCHEMA_VERSION = 2;
 
 /** A part of the work the chat could not do with any template, kept with the canvas. */
 export const templateRequestSchema = z.object({
@@ -34,8 +40,7 @@ export const templateRequestSchema = z.object({
 });
 export type TemplateRequest = z.infer<typeof templateRequestSchema>;
 
-export const canvasFileSchema = z.object({
-  schemaVersion: z.literal(CANVAS_SCHEMA_VERSION),
+const canvasFields = {
   /** The name the person gave the canvas, shown in the terminal and the browser. */
   name: z.string().min(1).max(CANVAS_NAME_MAX),
   createdAt: z.string().min(1).max(40),
@@ -46,8 +51,64 @@ export const canvasFileSchema = z.object({
   revision: z.number().int().min(0),
   chat: z.array(chatEntrySchema).max(CHAT_SAVED_MAX),
   templateRequests: z.array(templateRequestSchema).max(1000),
+};
+
+/** A card's id, as the Plan names it. */
+const cardId = z.string().min(1).max(64);
+
+export const canvasFileSchema = z.object({
+  schemaVersion: z.literal(CANVAS_SCHEMA_VERSION),
+  ...canvasFields,
+  /**
+   * Where each derived card sits on the canvas. A dataset's card sits where
+   * its dataset says, and a derived card with no position is placed beside
+   * its source.
+   */
+  cardPositions: z.record(cardId, positionSchema),
 });
 export type CanvasFile = z.infer<typeof canvasFileSchema>;
+
+/**
+ * canvas.json as it was saved before Canvas tools, with the Plan's old
+ * shape. The command still reads it, and the server converts it once with
+ * `upgradeCanvas` when the canvas is opened.
+ */
+export const canvasFileV1Schema = z.object({
+  schemaVersion: z.literal(1),
+  ...canvasFields,
+  plan: planV1Schema,
+});
+export type CanvasFileV1 = z.infer<typeof canvasFileV1Schema>;
+
+/** Either shape of canvas.json the command can read. */
+export const storedCanvasSchema = z.union([canvasFileSchema, canvasFileV1Schema]);
+export type StoredCanvas = z.infer<typeof storedCanvasSchema>;
+
+/**
+ * A canvas in the shape saved now. One saved before Canvas tools has its
+ * Plan converted, as `upgradePlan` describes, and its revision moved on by
+ * one, since its Plan changed.
+ */
+export function upgradeCanvas(canvas: StoredCanvas): CanvasFile {
+  if (canvas.schemaVersion === CANVAS_SCHEMA_VERSION) {
+    return canvas;
+  }
+  const plan = upgradePlan(
+    canvas.plan,
+    canvas.datasets.map((dataset) => ({
+      id: dataset.id,
+      name: dataset.name,
+      columns: dataset.columns.map((column) => column.name),
+    })),
+  );
+  return {
+    ...canvas,
+    schemaVersion: CANVAS_SCHEMA_VERSION,
+    plan,
+    revision: canvas.revision + 1,
+    cardPositions: {},
+  };
+}
 
 /**
  * canvas.json as JSON Schema, which the command validates every canvas it
@@ -57,6 +118,11 @@ export type CanvasFile = z.infer<typeof canvasFileSchema>;
  */
 export function canvasJsonSchema(): Record<string, unknown> {
   return z.toJSONSchema(canvasFileSchema.meta({ title: "Crosswalk canvas" }));
+}
+
+/** canvas.json as it was saved before Canvas tools, for the command to read it. */
+export function canvasV1JsonSchema(): Record<string, unknown> {
+  return z.toJSONSchema(canvasFileV1Schema.meta({ title: "Crosswalk canvas, version 1" }));
 }
 
 /**
@@ -72,10 +138,10 @@ export const canvasChangeSchema = z.discriminatedUnion("kind", [
     kind: z.literal("datasets"),
     datasets: z.array(canvasDatasetSchema).max(MAX_DATASETS_PER_REQUEST),
   }),
-  /** A card moved. */
+  /** A card moved: a dataset's card moves its dataset, and a derived card its position. */
   z.object({
     kind: z.literal("move"),
-    datasetId: z.string().min(1).max(64),
+    cardId,
     x: canvasDatasetSchema.shape.x,
     y: canvasDatasetSchema.shape.y,
   }),

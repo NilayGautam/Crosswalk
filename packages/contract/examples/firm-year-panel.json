@@ -1,0 +1,217 @@
+{
+  "about": "A task with no base file: a firm-year panel from relationships that run over years, and a count of relationships by firm, as two files of one canvas.",
+  "datasets": [
+    {
+      "id": "relationships",
+      "key": "relationships.xlsx / Sheet1",
+      "name": "relationships.xlsx / Sheet1",
+      "path": "relationships.xlsx",
+      "sheet": "Sheet1",
+      "format": "xlsx",
+      "rowCount": 5000,
+      "profiledRows": 5000,
+      "columns": [
+        {
+          "name": "firm_id",
+          "type": "text",
+          "nullRate": 0.0,
+          "distinctCount": 10,
+          "uniqueRate": 0.5,
+          "shape": "text"
+        },
+        {
+          "name": "start",
+          "type": "date",
+          "nullRate": 0.0,
+          "distinctCount": 10,
+          "uniqueRate": 0.5,
+          "shape": "dates like YYYY-MM-DD"
+        },
+        {
+          "name": "end",
+          "type": "date",
+          "nullRate": 0.0,
+          "distinctCount": 10,
+          "uniqueRate": 0.5,
+          "shape": "dates like YYYY-MM-DD"
+        },
+        {
+          "name": "supplier",
+          "type": "text",
+          "nullRate": 0.0,
+          "distinctCount": 10,
+          "uniqueRate": 0.5,
+          "shape": "text"
+        }
+      ]
+    }
+  ],
+  "plan": {
+    "version": 2,
+    "links": [],
+    "marks": [],
+    "cards": [
+      {
+        "status": "confirmed",
+        "createdBy": "user",
+        "id": "relationships",
+        "name": null,
+        "origin": {
+          "kind": "dataset",
+          "datasetId": "relationships"
+        },
+        "steps": []
+      },
+      {
+        "status": "confirmed",
+        "createdBy": "user",
+        "id": "years",
+        "name": "relationships by year",
+        "origin": {
+          "kind": "spread",
+          "from": {
+            "cardId": "relationships",
+            "afterStep": null
+          },
+          "start": "start",
+          "end": "end",
+          "pattern": "YYYY-MM-DD",
+          "openEndYear": 2025
+        },
+        "steps": []
+      },
+      {
+        "status": "confirmed",
+        "createdBy": "user",
+        "id": "panel",
+        "name": "firm-year panel",
+        "origin": {
+          "kind": "count",
+          "from": {
+            "cardId": "years",
+            "afterStep": null
+          },
+          "groupBy": ["firm_id", "years:year"],
+          "summaries": [
+            {
+              "id": "n",
+              "kind": "rows",
+              "column": null,
+              "name": "relationships"
+            },
+            {
+              "id": "suppliers",
+              "kind": "distinct",
+              "column": "supplier",
+              "name": "suppliers"
+            }
+          ]
+        },
+        "steps": []
+      },
+      {
+        "status": "confirmed",
+        "createdBy": "user",
+        "id": "by_firm",
+        "name": "count by firm",
+        "origin": {
+          "kind": "count",
+          "from": {
+            "cardId": "relationships",
+            "afterStep": null
+          },
+          "groupBy": ["firm_id"],
+          "summaries": [
+            {
+              "id": "total",
+              "kind": "rows",
+              "column": null,
+              "name": "relationships"
+            }
+          ]
+        },
+        "steps": []
+      }
+    ],
+    "outputs": [
+      {
+        "status": "confirmed",
+        "createdBy": "user",
+        "id": "f1",
+        "fileName": "firm_year_panel",
+        "format": "csv",
+        "cardId": "panel",
+        "columns": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "f1-0",
+            "columnId": "firm_id",
+            "name": null
+          },
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "f1-1",
+            "columnId": "years:year",
+            "name": null
+          },
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "f1-2",
+            "columnId": "n",
+            "name": null
+          },
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "f1-3",
+            "columnId": "suppliers",
+            "name": null
+          }
+        ],
+        "order": [
+          {
+            "columnId": "firm_id",
+            "direction": "asc"
+          },
+          {
+            "columnId": "years:year",
+            "direction": "asc"
+          }
+        ]
+      },
+      {
+        "status": "confirmed",
+        "createdBy": "user",
+        "id": "f2",
+        "fileName": "count_by_firm",
+        "format": "xlsx",
+        "cardId": "by_firm",
+        "columns": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "f2-0",
+            "columnId": "firm_id",
+            "name": null
+          },
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "f2-1",
+            "columnId": "total",
+            "name": "relationships"
+          }
+        ],
+        "order": [
+          {
+            "columnId": "total",
+            "direction": "desc"
+          }
+        ]
+      }
+    ]
+  }
+}

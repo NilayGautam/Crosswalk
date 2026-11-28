@@ -1,5 +1,5 @@
 {
-  "description": "Shared cases for the formula parsers in packages/contract (TypeScript) and runtime (Python). Written from PLAN.md, not from either parser. 'canonical' is the expected parse; 'error' means the formula must be refused, and the message must name the problem in plain words. 'check' cases are checked as an output column, against the output columns and datasets given there; 'error' says whether the check finds a problem. 'eval' cases give rows of source text and the expected value; null means blank. 'read' cases are columns of cells a file stores with a type, a number, a date, a date with a time, true or false, or text, and the text every format must read them as; each case is one column, and a case that mixes kinds is a workbook column.",
+  "description": "Shared cases for the formula parsers in packages/contract (TypeScript) and runtime (Python). Written from PLAN.md, not from either parser. 'canonical' is the expected parse; 'error' means the formula must be refused, and the message must name the problem in plain words. 'check' cases are checked as a step on the card given there, against its columns, found by name trimmed and ignoring case, where [card].[column] must name that card; 'error' says whether the check finds a problem. 'eval' cases give rows of source text and the expected value; null means blank. 'read' cases are columns of cells a file stores with a type, a number, a date, a date with a time, true or false, or text, and the text every format must read them as; each case is one column, and a case that mixes kinds is a workbook column.",
   "parse": [
     { "formula": "1", "canonical": "(num 1)" },
     { "formula": "1.50", "canonical": "(num 1.5)" },
@@ -109,17 +109,14 @@
     }
   ],
   "check": {
-    "outputColumns": ["case_id", "Year"],
-    "datasets": [
-      { "name": "cases.csv", "columns": ["case_id", "filed"] },
-      { "name": "twin.csv", "columns": ["a"] },
-      { "name": "twin.csv", "columns": ["a", "b"] }
-    ],
+    "card": { "name": "cases.csv", "columns": ["case_id", "filed", "Year", "twin", "TWIN "] },
     "cases": [
       { "formula": "[year] + 1 & [cases.csv].[filed]", "error": false },
+      { "formula": "[ Year ] & [CASE_ID]", "error": false },
       { "formula": "[cases.csv].[nope]", "error": true },
+      { "formula": "[nope]", "error": true },
       { "formula": "[elsewhere.csv].[filed]", "error": true },
-      { "formula": "[twin.csv].[a]", "error": true },
+      { "formula": "[twin]", "error": true },
       { "formula": "date([cases.csv].[filed], \"MM/DD/YYYY\")", "error": false },
       { "formula": "date([cases.csv].[filed], \"YYYY-MM\")", "error": true },
       { "formula": "date([cases.csv].[filed], \"YYYY-MM-DD-DD\")", "error": true },

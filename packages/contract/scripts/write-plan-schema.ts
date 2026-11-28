@@ -1,5 +1,5 @@
 import { writeFileSync } from "node:fs";
-import { canvasJsonSchema } from "../src/canvas";
+import { canvasJsonSchema, canvasV1JsonSchema } from "../src/canvas";
 import { planJsonSchema } from "../src/plan";
 
 function write(url: URL, schema: Record<string, unknown>): void {
@@ -12,4 +12,9 @@ write(new URL("../canvas.schema.json", import.meta.url), canvasJsonSchema());
 write(
   new URL("../../../cli/src/crosswalk_cli/canvas.schema.json", import.meta.url),
   canvasJsonSchema(),
+);
+// A canvas saved before Canvas tools is still read, and converted once when it is opened.
+write(
+  new URL("../../../cli/src/crosswalk_cli/canvas.v1.schema.json", import.meta.url),
+  canvasV1JsonSchema(),
 );

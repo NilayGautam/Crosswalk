@@ -1,5 +1,5 @@
 {
-  "about": "Court cases with the name of the firm in each case, for cases filed in 2015 or later. An exact match on gvkey, and a filing date read from text in month-day-year order.",
+  "about": "Court cases with the name of the firm in each case, for cases filed in 2015 or later. A cleaned ID link on gvkey brings the firm's name over, a Clean reads the filing date, and a Formula takes its year for a Keep rule.",
   "datasets": [
     {
       "id": "cases",
@@ -15,24 +15,24 @@
           "name": "case_id",
           "type": "text",
           "nullRate": 0.0,
-          "distinctCount": 1000,
-          "uniqueRate": 1.0,
-          "shape": "text, 9 characters, pattern AA-999999"
+          "distinctCount": 10,
+          "uniqueRate": 0.5,
+          "shape": "text"
         },
         {
           "name": "gvkey",
           "type": "text",
           "nullRate": 0.0,
-          "distinctCount": 640,
-          "uniqueRate": 0.53,
-          "shape": "6 digits, some with leading zeros"
+          "distinctCount": 10,
+          "uniqueRate": 0.5,
+          "shape": "text"
         },
         {
           "name": "filed_on",
           "type": "date",
           "nullRate": 0.0,
-          "distinctCount": 900,
-          "uniqueRate": 0.75,
+          "distinctCount": 10,
+          "uniqueRate": 0.5,
           "shape": "dates like MM-DD-YYYY"
         }
       ]
@@ -51,107 +51,159 @@
           "name": "gvkey",
           "type": "text",
           "nullRate": 0.0,
-          "distinctCount": 800,
-          "uniqueRate": 1.0,
-          "shape": "6 digits, some with leading zeros"
+          "distinctCount": 10,
+          "uniqueRate": 0.5,
+          "shape": "text"
         },
         {
           "name": "firm_name",
           "type": "text",
           "nullRate": 0.0,
-          "distinctCount": 798,
-          "uniqueRate": 0.9975,
-          "shape": "text, 3 to 60 characters"
+          "distinctCount": 10,
+          "uniqueRate": 0.5,
+          "shape": "text"
         }
       ]
     }
   ],
   "plan": {
-    "version": 1,
-    "matches": [
+    "version": 2,
+    "links": [
       {
         "status": "confirmed",
         "createdBy": "user",
-        "id": "m1",
+        "id": "l1",
         "number": 1,
         "color": 0,
         "left": {
-          "datasetId": "cases",
-          "column": "gvkey"
+          "cardId": "cases",
+          "columnId": "gvkey"
         },
         "right": {
-          "datasetId": "firms",
-          "column": "gvkey"
+          "cardId": "firms",
+          "columnId": "gvkey"
         },
-        "kind": "exact",
-        "normalize": null,
-        "confirmWith": null,
-        "note": "Both files keep gvkey as six-digit text, so leading zeros agree.",
-        "unmatched": "keep",
-        "multiple": "refuse"
+        "rule": {
+          "kind": "normalized_id",
+          "normalize": {
+            "trim": true,
+            "stripPunctuation": true,
+            "case": "upper",
+            "padZerosTo": 6
+          },
+          "confirmWith": null,
+          "nameMatch": null,
+          "window": null
+        },
+        "note": "One file drops the leading zeros of gvkey."
       }
     ],
-    "output": {
-      "mainDatasetId": "cases",
-      "rowUnit": "one case",
-      "columns": [
-        {
-          "status": "confirmed",
-          "createdBy": "user",
-          "id": "c1",
-          "name": "case_id",
-          "source": {
-            "kind": "column",
-            "from": {
-              "datasetId": "cases",
-              "column": "case_id"
-            },
-            "viaMatch": null
-          }
+    "marks": [],
+    "cards": [
+      {
+        "status": "confirmed",
+        "createdBy": "user",
+        "id": "cases",
+        "name": null,
+        "origin": {
+          "kind": "dataset",
+          "datasetId": "cases"
         },
-        {
-          "status": "confirmed",
-          "createdBy": "user",
-          "id": "c2",
-          "name": "firm_name",
-          "source": {
-            "kind": "column",
-            "from": {
-              "datasetId": "firms",
-              "column": "firm_name"
+        "steps": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "s1",
+            "tool": "bring_over",
+            "far": "firms",
+            "columns": ["firm_name"],
+            "pairing": {
+              "kind": "link",
+              "linkId": "l1"
             },
-            "viaMatch": "m1"
+            "multiple": "first",
+            "number": 1,
+            "color": 0,
+            "restored": []
+          },
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "s2",
+            "tool": "clean",
+            "column": "filed_on",
+            "ops": {
+              "trim": false,
+              "case": null,
+              "padZerosTo": null,
+              "stripPunctuation": false,
+              "stripLegalSuffixes": false,
+              "standardizeNames": false,
+              "parseDate": "MM-DD-YYYY",
+              "takeYear": false,
+              "rename": null
+            },
+            "restored": []
+          },
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "s3",
+            "tool": "formula",
+            "name": "filed_year",
+            "expression": "year([filed_on])"
+          },
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "s4",
+            "tool": "keep",
+            "rule": {
+              "kind": "where",
+              "expression": "[filed_year] >= 2015"
+            }
           }
-        },
-        {
-          "status": "confirmed",
-          "createdBy": "user",
-          "id": "c3",
-          "name": "filed_year",
-          "source": {
-            "kind": "formula",
-            "expression": "year(date([cases.csv].[filed_on], \"MM-DD-YYYY\"))"
+        ]
+      }
+    ],
+    "outputs": [
+      {
+        "status": "confirmed",
+        "createdBy": "user",
+        "id": "f1",
+        "fileName": "cases_with_firms",
+        "format": "csv",
+        "cardId": "cases",
+        "columns": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "f1-0",
+            "columnId": "case_id",
+            "name": null
+          },
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "f1-1",
+            "columnId": "s1:0",
+            "name": null
+          },
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "f1-2",
+            "columnId": "s3",
+            "name": null
           }
-        }
-      ],
-      "rows": [
-        {
-          "status": "confirmed",
-          "createdBy": "user",
-          "id": "r1",
-          "kind": "where",
-          "expression": "year(date([cases.csv].[filed_on], \"MM-DD-YYYY\")) >= 2015"
-        }
-      ],
-      "removeDuplicates": false,
-      "order": [
-        {
-          "column": "case_id",
-          "direction": "asc"
-        }
-      ],
-      "fileName": "cases_with_firms",
-      "format": "csv"
-    }
+        ],
+        "order": [
+          {
+            "columnId": "case_id",
+            "direction": "asc"
+          }
+        ]
+      }
+    ]
   }
 }

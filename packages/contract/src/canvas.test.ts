@@ -3,10 +3,15 @@ import { describe, expect, it } from "vitest";
 import {
   CANVAS_SCHEMA_VERSION,
   type CanvasFile,
+  type CanvasFileV1,
   canvasChangeSchema,
   canvasFileSchema,
+  canvasFileV1Schema,
   canvasJsonSchema,
+  canvasV1JsonSchema,
   changeAnswerSchema,
+  storedCanvasSchema,
+  upgradeCanvas,
 } from "./canvas";
 import { canvasNameSchema, sameCanvasName, suggestCanvasName } from "./index";
 import { emptyPlan } from "./plan";
@@ -54,6 +59,39 @@ function canvas(): CanvasFile {
       { role: "assistant", text: "", stopped: true, proposed: 1 },
     ],
     templateRequests: [],
+    cardPositions: {},
+  };
+}
+
+/** The same canvas as it was saved before Canvas tools. */
+function oldCanvas(): CanvasFileV1 {
+  const { cardPositions: _positions, plan: _plan, ...rest } = canvas();
+  return {
+    ...rest,
+    schemaVersion: 1,
+    revision: 4,
+    plan: {
+      version: 1,
+      matches: [],
+      output: {
+        mainDatasetId: "d1",
+        rowUnit: "one firm",
+        columns: [
+          {
+            id: "c1",
+            status: "confirmed",
+            createdBy: "user",
+            name: "gvkey",
+            source: { kind: "column", from: { datasetId: "d1", column: "gvkey" }, viaMatch: null },
+          },
+        ],
+        rows: [],
+        removeDuplicates: false,
+        order: [],
+        fileName: "firms_out",
+        format: "csv",
+      },
+    },
   };
 }
 
@@ -63,12 +101,16 @@ describe("canvas.json as JSON Schema", () => {
     const again = "Run pnpm --filter @crosswalk/contract schema to write them again.";
     expect(readJson("../canvas.schema.json"), again).toEqual(fresh);
     expect(readJson("../../../cli/src/crosswalk_cli/canvas.schema.json"), again).toEqual(fresh);
+    expect(readJson("../../../cli/src/crosswalk_cli/canvas.v1.schema.json"), again).toEqual(
+      canvasV1JsonSchema(),
+    );
   });
 
-  it("describes a canvas with its version, datasets, plan, revision, and chat", () => {
+  it("describes a canvas with its version, datasets, plan, revision, chat, and card positions", () => {
     const schema = canvasJsonSchema() as { required: string[]; additionalProperties: boolean };
     expect(schema.required.sort()).toEqual(
       [
+        "cardPositions",
         "chat",
         "createdAt",
         "datasets",
@@ -90,7 +132,7 @@ describe("canvasFileSchema", () => {
   });
 
   it("refuses another schema version, a missing plan, and a card without a position", () => {
-    expect(canvasFileSchema.safeParse({ ...canvas(), schemaVersion: 2 }).success).toBe(false);
+    expect(canvasFileSchema.safeParse({ ...canvas(), schemaVersion: 3 }).success).toBe(false);
     const { plan: _plan, ...noPlan } = canvas();
     expect(canvasFileSchema.safeParse(noPlan).success).toBe(false);
     const [first] = canvas().datasets;
@@ -99,11 +141,30 @@ describe("canvasFileSchema", () => {
   });
 });
 
+describe("a canvas saved before Canvas tools", () => {
+  it("is still read, and only in its own shape", () => {
+    expect(storedCanvasSchema.parse(oldCanvas()).schemaVersion).toBe(1);
+    expect(canvasFileV1Schema.safeParse({ ...oldCanvas(), plan: emptyPlan() }).success).toBe(false);
+  });
+
+  it("is converted once, its plan's revision moved on by one", () => {
+    const upgraded = upgradeCanvas(oldCanvas());
+    expect(canvasFileSchema.parse(upgraded)).toEqual(upgraded);
+    expect(upgraded.schemaVersion).toBe(CANVAS_SCHEMA_VERSION);
+    expect(upgraded.revision).toBe(5);
+    expect(upgraded.plan.outputs.map((file) => [file.fileName, file.cardId])).toEqual([
+      ["firms_out", "d1"],
+    ]);
+    expect(upgraded.chat).toEqual(oldCanvas().chat);
+    expect(upgradeCanvas(upgraded)).toBe(upgraded);
+  });
+});
+
 describe("changes and their answers", () => {
   it("are the five changes a browser can make, each checked", () => {
-    expect(canvasChangeSchema.parse({ kind: "move", datasetId: "d1", x: 10, y: -4 })).toEqual({
+    expect(canvasChangeSchema.parse({ kind: "move", cardId: "d1", x: 10, y: -4 })).toEqual({
       kind: "move",
-      datasetId: "d1",
+      cardId: "d1",
       x: 10,
       y: -4,
     });

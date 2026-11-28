@@ -1,0 +1,417 @@
+import { describe, expect, it } from "vitest";
+import { liveColumns, type PlanDataset, PlanReader, planProblems, rowMeaning } from "./cards";
+import {
+  type Card,
+  type CardOrigin,
+  type CleanOps,
+  defaultRule,
+  emptyPlan,
+  type Plan,
+  type Step,
+} from "./plan";
+
+const datasets: PlanDataset[] = [
+  { id: "cases", name: "cases.csv", columns: ["case_id", "gvkey", "filed", "closed"] },
+  { id: "firms", name: "firms.csv", columns: ["gvkey", "name", "state"] },
+  { id: "secret", name: "secret.csv", columns: ["gvkey", "salary"], confidential: true },
+];
+
+const by = { status: "confirmed", createdBy: "user" } as const;
+
+function datasetCard(id: string, steps: Step[]): Card {
+  return { id, ...by, name: null, origin: { kind: "dataset", datasetId: id }, steps };
+}
+
+function derived(id: string, origin: CardOrigin, steps: Step[] = []): Card {
+  return { id, ...by, name: id, origin, steps };
+}
+
+const NO_OPS: CleanOps = {
+  trim: false,
+  case: null,
+  padZerosTo: null,
+  stripPunctuation: false,
+  stripLegalSuffixes: false,
+  standardizeNames: false,
+  parseDate: null,
+  takeYear: false,
+  rename: null,
+};
+
+function clean(id: string, column: string, ops: Partial<CleanOps>, restored: string[] = []): Step {
+  return { id, ...by, tool: "clean", column, ops: { ...NO_OPS, ...ops }, restored };
+}
+
+function bring(
+  id: string,
+  far: string,
+  columns: string[],
+  extra: Partial<Extract<Step, { tool: "bring_over" }>> = {},
+): Step {
+  return {
+    id,
+    ...by,
+    tool: "bring_over",
+    far,
+    columns,
+    pairing: { kind: "columns", left: "gvkey", right: "gvkey", rule: defaultRule("exact") },
+    multiple: "first",
+    number: 1,
+    color: 0,
+    restored: [],
+    ...extra,
+  };
+}
+
+function plan(cards: Card[], change: (plan: Plan) => void = () => undefined): Plan {
+  const made = { ...emptyPlan(), cards };
+  made.outputs.push({
+    id: "file",
+    ...by,
+    fileName: "out",
+    format: "csv",
+    cardId: "cases",
+    columns: [{ id: "o1", ...by, columnId: "case_id", name: null }],
+    order: [],
+  });
+  change(made);
+  return made;
+}
+
+function names(made: Plan, cardId: string): string[] {
+  return liveColumns(new PlanReader(made, datasets).final(cardId)).map((column) => column.name);
+}
+
+describe("a card as it stands after its steps", () => {
+  it("is a dataset's columns when the Plan has no entry for its card", () => {
+    expect(names(emptyPlan(), "firms")).toEqual(["gvkey", "name", "state"]);
+  });
+
+  it("puts a cleaned column directly after the old one, which goes away", () => {
+    const made = plan([datasetCard("cases", [clean("s1", "gvkey", { trim: true })])]);
+    const state = new PlanReader(made, datasets).final("cases");
+    expect(
+      state.columns.map((column) => [column.name, column.replacedBy, column.replaces]),
+    ).toEqual([
+      ["case_id", null, null],
+      ["gvkey", "s1", null],
+      ["gvkey", null, "gvkey"],
+      ["filed", null, null],
+      ["closed", null, null],
+    ]);
+  });
+
+  it("points later steps and files that named the old column at the new one", () => {
+    const made = plan(
+      [
+        datasetCard("cases", [
+          clean("s1", "gvkey", { trim: true }),
+          clean("s2", "gvkey", { padZerosTo: 6, rename: "gvkey6" }),
+        ]),
+      ],
+      (p) => {
+        p.outputs[0]?.columns.push({ id: "o2", ...by, columnId: "gvkey", name: null });
+      },
+    );
+    expect(names(made, "cases")).toEqual(["case_id", "gvkey6", "filed", "closed"]);
+    expect(planProblems(made, datasets)).toEqual([]);
+  });
+
+  it("brings the old column back under its own name when the step restores it", () => {
+    const made = plan([datasetCard("cases", [clean("s1", "gvkey", { trim: true }, ["gvkey"])])]);
+    expect(names(made, "cases")).toEqual([
+      "case_id",
+      "gvkey",
+      "gvkey (cleaned)",
+      "filed",
+      "closed",
+    ]);
+  });
+
+  it("renames in place when renaming is a Clean's only operation", () => {
+    const made = plan([datasetCard("cases", [clean("s1", "filed", { rename: "filed_on" })])]);
+    const state = new PlanReader(made, datasets).final("cases");
+    expect(state.columns.map((column) => column.name)).toEqual([
+      "case_id",
+      "gvkey",
+      "filed_on",
+      "closed",
+    ]);
+  });
+
+  it("replaces a column a Bring over brings with the same name, unless restored", () => {
+    const replaced = plan([datasetCard("cases", [bring("b1", "firms", ["gvkey", "name"])])]);
+    const state = new PlanReader(replaced, datasets).final("cases");
+    expect(state.columns.map((column) => [column.name, column.replacedBy !== null])).toEqual([
+      ["case_id", false],
+      ["gvkey", true],
+      ["gvkey", false],
+      ["filed", false],
+      ["closed", false],
+      ["name", false],
+    ]);
+    const kept = plan([
+      datasetCard("cases", [bring("b1", "firms", ["gvkey", "name"], { restored: ["gvkey"] })]),
+    ]);
+    expect(names(kept, "cases")).toEqual([
+      "case_id",
+      "gvkey",
+      "filed",
+      "closed",
+      "gvkey (brought over)",
+      "name",
+    ]);
+  });
+
+  it("wears the number and colour of the Bring over, or of the link it paired through", () => {
+    const made = plan([
+      datasetCard("cases", [bring("b1", "firms", ["name"], { number: 4, color: 3 })]),
+    ]);
+    const brought = new PlanReader(made, datasets).final("cases").columns.at(-1);
+    expect(brought?.wears).toEqual({ number: 4, color: 3 });
+  });
+
+  it("counts partners in one column instead of bringing cells", () => {
+    const made = plan([
+      datasetCard("cases", [bring("b1", "firms", ["name"], { multiple: "count" })]),
+    ]);
+    expect(names(made, "cases").at(-1)).toBe("partners in firms.csv");
+  });
+
+  it("carries confidential marks to every column made from a confidential one", () => {
+    const made = plan(
+      [
+        datasetCard("cases", [
+          bring("b1", "secret", ["salary"]),
+          { id: "f1", ...by, tool: "formula", name: "pay", expression: "[salary] * 2" },
+          { id: "f2", ...by, tool: "formula", name: "id", expression: "[case_id]" },
+        ]),
+      ],
+      (p) => {
+        p.marks.push({ id: "k1", ...by, cardId: "cases", columnId: "filed" });
+      },
+    );
+    const state = new PlanReader(made, datasets).final("cases");
+    const confidential = state.columns
+      .filter((column) => column.confidential)
+      .map((column) => column.name);
+    expect(confidential).toEqual(["filed", "salary", "pay"]);
+  });
+});
+
+describe("derived cards", () => {
+  it("start from their source as it stood after the step they name", () => {
+    const made = plan([
+      datasetCard("cases", [
+        { id: "f1", ...by, tool: "formula", name: "early", expression: "1" },
+        { id: "f2", ...by, tool: "formula", name: "late", expression: "2" },
+      ]),
+      derived("split", {
+        kind: "split",
+        from: { cardId: "cases", afterStep: "f1" },
+        column: "gvkey",
+        alongWith: [],
+        separator: "\n",
+      }),
+    ]);
+    expect(names(made, "split")).toEqual(["case_id", "gvkey", "filed", "closed", "early"]);
+  });
+
+  it("make the columns their tool says", () => {
+    const made = plan([
+      derived("count", {
+        kind: "count",
+        from: { cardId: "cases", afterStep: null },
+        groupBy: ["gvkey"],
+        summaries: [{ id: "n", kind: "rows", column: null, name: "cases" }],
+      }),
+      derived("years", {
+        kind: "spread",
+        from: { cardId: "cases", afterStep: null },
+        start: "filed",
+        end: "closed",
+        pattern: "YYYY-MM-DD",
+        openEndYear: 2025,
+      }),
+      derived("both", {
+        kind: "stack",
+        from: [
+          { cardId: "cases", afterStep: null },
+          { cardId: "firms", afterStep: null },
+        ],
+      }),
+    ]);
+    expect(names(made, "count")).toEqual(["gvkey", "cases"]);
+    expect(names(made, "years")).toEqual([
+      "case_id",
+      "gvkey",
+      "filed",
+      "closed",
+      "year",
+      "still open",
+    ]);
+    expect(names(made, "both")).toEqual([
+      "case_id",
+      "gvkey",
+      "filed",
+      "closed",
+      "name",
+      "state",
+      "source card",
+    ]);
+  });
+});
+
+describe("planProblems", () => {
+  it("accepts a plan whose every reference holds", () => {
+    expect(planProblems(plan([]), datasets)).toEqual([]);
+  });
+
+  it("names a step whose column an earlier step removed", () => {
+    const made = plan([
+      datasetCard("cases", [
+        bring("b1", "firms", ["name"]),
+        clean("s1", "b1:0", { case: "upper" }),
+      ]),
+    ]);
+    expect(planProblems(made, datasets)).toEqual([]);
+    const card = made.cards[0];
+    card?.steps.splice(0, 1);
+    expect(planProblems(made, datasets)).toEqual([
+      "Step 1 on cases.csv (Clean) uses a column that an earlier step removed, or that the card no longer has.",
+    ]);
+  });
+
+  it("names a card that would depend on itself", () => {
+    const made = plan([
+      datasetCard("cases", [bring("b1", "count", ["cases"])]),
+      derived("count", {
+        kind: "count",
+        from: { cardId: "cases", afterStep: "b1" },
+        groupBy: ["gvkey"],
+        summaries: [{ id: "n", kind: "rows", column: null, name: "cases" }],
+      }),
+    ]);
+    expect(planProblems(made, datasets)).toContain(
+      "cases.csv would depend on itself, so it cannot be worked out.",
+    );
+  });
+
+  it("lets a count be brought back onto the card it counts", () => {
+    const made = plan([
+      datasetCard("cases", [
+        { id: "f1", ...by, tool: "formula", name: "one", expression: "1" },
+        bring("b1", "count", ["n"]),
+      ]),
+      derived("count", {
+        kind: "count",
+        from: { cardId: "cases", afterStep: "f1" },
+        groupBy: ["gvkey"],
+        summaries: [{ id: "n", kind: "rows", column: null, name: "cases" }],
+      }),
+    ]);
+    expect(planProblems(made, datasets)).toEqual([]);
+  });
+
+  it("names an output file whose card is gone, and one with no columns", () => {
+    const made = plan([], (p) => {
+      p.outputs.push({
+        id: "file2",
+        ...by,
+        fileName: "second",
+        format: "csv",
+        cardId: "gone",
+        columns: [{ id: "o9", ...by, columnId: "x", name: null }],
+        order: [],
+      });
+      p.outputs.push({
+        id: "file3",
+        ...by,
+        fileName: "third",
+        format: "csv",
+        cardId: null,
+        columns: [],
+        order: [],
+      });
+    });
+    expect(planProblems(made, datasets)).toEqual([
+      "The file second is made from a card that is no longer on the canvas.",
+      "The file third has no columns yet.",
+    ]);
+  });
+
+  it("names a plan with no output file, files with one name, and repeated column names", () => {
+    expect(planProblems(emptyPlan(), datasets)).toEqual([
+      "Make an output file: nothing would be written.",
+    ]);
+    const made = plan([], (p) => {
+      const file = p.outputs[0];
+      if (file !== undefined) {
+        p.outputs.push({ ...file, id: "again", fileName: "OUT", columns: [...file.columns] });
+        file.columns.push({ id: "o2", ...by, columnId: "gvkey", name: "Case_ID " });
+      }
+    });
+    expect(planProblems(made, datasets)).toEqual([
+      'Two columns of out are called "Case_ID ".',
+      "Two files are called OUT.",
+    ]);
+  });
+
+  it("says Classify is not switched on yet", () => {
+    const made = plan([
+      datasetCard("cases", [
+        {
+          id: "c1",
+          ...by,
+          tool: "classify",
+          name: "kind",
+          categories: ["a"],
+          columns: ["case_id"],
+        },
+      ]),
+    ]);
+    expect(planProblems(made, datasets)).toEqual([
+      "Step 1 on cases.csv (Classify): Classify comes with AI steps in v3, so this plan cannot run yet.",
+    ]);
+  });
+
+  it("names a formula that uses a column the card does not have", () => {
+    const made = plan([
+      datasetCard("cases", [
+        { id: "f1", ...by, tool: "formula", name: "x", expression: "[firms.csv].[name]" },
+      ]),
+    ]);
+    expect(planProblems(made, datasets)).toEqual([
+      "Step 1 on cases.csv (Formula): [firms.csv].[name] names another card. Bring its column over onto this card first, then write [name].",
+    ]);
+  });
+});
+
+describe("rowMeaning", () => {
+  it("says in plain words what one row of a card is", () => {
+    const made = plan([
+      datasetCard("cases", [bring("b1", "firms", ["name"], { multiple: "all" })]),
+      datasetCard("firms", [{ id: "d1", ...by, tool: "dedupe", columns: ["gvkey"] }]),
+      derived("count", {
+        kind: "count",
+        from: { cardId: "cases", afterStep: null },
+        groupBy: ["gvkey", "filed"],
+        summaries: [{ id: "n", kind: "rows", column: null, name: "cases" }],
+      }),
+      derived("years", {
+        kind: "spread",
+        from: { cardId: "firms", afterStep: "d1" },
+        start: "gvkey",
+        end: "gvkey",
+        pattern: "YYYY",
+        openEndYear: 2025,
+      }),
+    ]);
+    expect(rowMeaning(made, datasets, "cases")).toBe(
+      "One row per row of cases.csv and partner in firms.csv.",
+    );
+    expect(rowMeaning(made, datasets, "firms")).toBe("One row per gvkey.");
+    expect(rowMeaning(made, datasets, "count")).toBe("One row per gvkey and filed.");
+    expect(rowMeaning(made, datasets, "years")).toBe("One row per gvkey per year.");
+  });
+});

@@ -1,0 +1,891 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "schemaVersion": {
+      "type": "number",
+      "const": 1
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 80
+    },
+    "createdAt": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 40
+    },
+    "updatedAt": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 40
+    },
+    "datasets": {
+      "maxItems": 500,
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1000
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500
+          },
+          "path": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1000
+          },
+          "sheet": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 0,
+                "maxLength": 500
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "format": {
+            "type": "string",
+            "enum": [
+              "csv",
+              "tsv",
+              "xlsx",
+              "xls",
+              "parquet",
+              "dta"
+            ]
+          },
+          "rowCount": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2147483647
+          },
+          "profiledRows": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2147483647
+          },
+          "columns": {
+            "maxItems": 5000,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "minLength": 0,
+                  "maxLength": 500
+                },
+                "type": {
+                  "type": "string",
+                  "enum": [
+                    "text",
+                    "integer",
+                    "number",
+                    "boolean",
+                    "date",
+                    "datetime",
+                    "empty"
+                  ]
+                },
+                "nullRate": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1
+                },
+                "distinctCount": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "uniqueRate": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1
+                },
+                "shape": {
+                  "type": "string",
+                  "minLength": 0,
+                  "maxLength": 200
+                }
+              },
+              "required": [
+                "name",
+                "type",
+                "nullRate",
+                "distinctCount",
+                "uniqueRate",
+                "shape"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "x": {
+            "type": "number",
+            "minimum": -1000000,
+            "maximum": 1000000
+          },
+          "y": {
+            "type": "number",
+            "minimum": -1000000,
+            "maximum": 1000000
+          },
+          "confidential": {
+            "type": "boolean"
+          },
+          "updatedAt": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 40
+          }
+        },
+        "required": [
+          "key",
+          "name",
+          "path",
+          "sheet",
+          "format",
+          "rowCount",
+          "profiledRows",
+          "columns",
+          "id",
+          "x",
+          "y",
+          "confidential",
+          "updatedAt"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "plan": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "number",
+          "const": 1
+        },
+        "matches": {
+          "maxItems": 200,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "proposed",
+                  "confirmed"
+                ]
+              },
+              "createdBy": {
+                "type": "string",
+                "enum": [
+                  "user",
+                  "ai"
+                ]
+              },
+              "number": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 999
+              },
+              "color": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 7
+              },
+              "left": {
+                "type": "object",
+                "properties": {
+                  "datasetId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64
+                  },
+                  "column": {
+                    "type": "string",
+                    "maxLength": 500
+                  }
+                },
+                "required": [
+                  "datasetId",
+                  "column"
+                ],
+                "additionalProperties": false
+              },
+              "right": {
+                "type": "object",
+                "properties": {
+                  "datasetId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64
+                  },
+                  "column": {
+                    "type": "string",
+                    "maxLength": 500
+                  }
+                },
+                "required": [
+                  "datasetId",
+                  "column"
+                ],
+                "additionalProperties": false
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "exact",
+                  "normalized_id"
+                ]
+              },
+              "normalize": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "trim": {
+                        "type": "boolean"
+                      },
+                      "stripPunctuation": {
+                        "type": "boolean"
+                      },
+                      "case": {
+                        "type": "string",
+                        "enum": [
+                          "upper",
+                          "lower",
+                          "keep"
+                        ]
+                      },
+                      "padZerosTo": {
+                        "anyOf": [
+                          {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 64
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      }
+                    },
+                    "required": [
+                      "trim",
+                      "stripPunctuation",
+                      "case",
+                      "padZerosTo"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "confirmWith": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "left": {
+                        "type": "object",
+                        "properties": {
+                          "datasetId": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 64
+                          },
+                          "column": {
+                            "type": "string",
+                            "maxLength": 500
+                          }
+                        },
+                        "required": [
+                          "datasetId",
+                          "column"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "right": {
+                        "type": "object",
+                        "properties": {
+                          "datasetId": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 64
+                          },
+                          "column": {
+                            "type": "string",
+                            "maxLength": 500
+                          }
+                        },
+                        "required": [
+                          "datasetId",
+                          "column"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "required": [
+                      "left",
+                      "right"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "note": {
+                "type": "string",
+                "maxLength": 2000
+              },
+              "unmatched": {
+                "type": "string",
+                "enum": [
+                  "keep",
+                  "drop"
+                ]
+              },
+              "multiple": {
+                "type": "string",
+                "enum": [
+                  "all",
+                  "first",
+                  "refuse"
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "status",
+              "createdBy",
+              "number",
+              "color",
+              "left",
+              "right",
+              "kind",
+              "normalize",
+              "confirmWith",
+              "note",
+              "unmatched",
+              "multiple"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "output": {
+          "type": "object",
+          "properties": {
+            "mainDatasetId": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 64
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "rowUnit": {
+              "type": "string",
+              "maxLength": 200
+            },
+            "columns": {
+              "maxItems": 2000,
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64
+                  },
+                  "status": {
+                    "type": "string",
+                    "enum": [
+                      "proposed",
+                      "confirmed"
+                    ]
+                  },
+                  "createdBy": {
+                    "type": "string",
+                    "enum": [
+                      "user",
+                      "ai"
+                    ]
+                  },
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200
+                  },
+                  "source": {
+                    "oneOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "type": "string",
+                            "const": "column"
+                          },
+                          "from": {
+                            "type": "object",
+                            "properties": {
+                              "datasetId": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 64
+                              },
+                              "column": {
+                                "type": "string",
+                                "maxLength": 500
+                              }
+                            },
+                            "required": [
+                              "datasetId",
+                              "column"
+                            ],
+                            "additionalProperties": false
+                          },
+                          "viaMatch": {
+                            "anyOf": [
+                              {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 64
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "from",
+                          "viaMatch"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "type": "string",
+                            "const": "formula"
+                          },
+                          "expression": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 4000
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "expression"
+                        ],
+                        "additionalProperties": false
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "id",
+                  "status",
+                  "createdBy",
+                  "name",
+                  "source"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "rows": {
+              "maxItems": 100,
+              "type": "array",
+              "items": {
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 64
+                      },
+                      "status": {
+                        "type": "string",
+                        "enum": [
+                          "proposed",
+                          "confirmed"
+                        ]
+                      },
+                      "createdBy": {
+                        "type": "string",
+                        "enum": [
+                          "user",
+                          "ai"
+                        ]
+                      },
+                      "kind": {
+                        "type": "string",
+                        "const": "where"
+                      },
+                      "expression": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 4000
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "status",
+                      "createdBy",
+                      "kind",
+                      "expression"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 64
+                      },
+                      "status": {
+                        "type": "string",
+                        "enum": [
+                          "proposed",
+                          "confirmed"
+                        ]
+                      },
+                      "createdBy": {
+                        "type": "string",
+                        "enum": [
+                          "user",
+                          "ai"
+                        ]
+                      },
+                      "kind": {
+                        "type": "string",
+                        "const": "in_dataset"
+                      },
+                      "column": {
+                        "type": "object",
+                        "properties": {
+                          "datasetId": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 64
+                          },
+                          "column": {
+                            "type": "string",
+                            "maxLength": 500
+                          }
+                        },
+                        "required": [
+                          "datasetId",
+                          "column"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "listedIn": {
+                        "type": "object",
+                        "properties": {
+                          "datasetId": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 64
+                          },
+                          "column": {
+                            "type": "string",
+                            "maxLength": 500
+                          }
+                        },
+                        "required": [
+                          "datasetId",
+                          "column"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "negate": {
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "status",
+                      "createdBy",
+                      "kind",
+                      "column",
+                      "listedIn",
+                      "negate"
+                    ],
+                    "additionalProperties": false
+                  }
+                ]
+              }
+            },
+            "removeDuplicates": {
+              "type": "boolean"
+            },
+            "order": {
+              "maxItems": 20,
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "column": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200
+                  },
+                  "direction": {
+                    "type": "string",
+                    "enum": [
+                      "asc",
+                      "desc"
+                    ]
+                  }
+                },
+                "required": [
+                  "column",
+                  "direction"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "fileName": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 120,
+              "pattern": "^[^/\\\\:*?\"<>|]+$"
+            },
+            "format": {
+              "type": "string",
+              "enum": [
+                "csv",
+                "xlsx",
+                "dta"
+              ]
+            },
+            "proposedFile": {
+              "type": "object",
+              "properties": {
+                "status": {
+                  "type": "string",
+                  "const": "proposed"
+                },
+                "createdBy": {
+                  "type": "string",
+                  "enum": [
+                    "user",
+                    "ai"
+                  ]
+                },
+                "fileName": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 120,
+                  "pattern": "^[^/\\\\:*?\"<>|]+$"
+                },
+                "format": {
+                  "type": "string",
+                  "enum": [
+                    "csv",
+                    "xlsx",
+                    "dta"
+                  ]
+                }
+              },
+              "required": [
+                "status",
+                "createdBy",
+                "fileName",
+                "format"
+              ],
+              "additionalProperties": false
+            },
+            "proposedMainDataset": {
+              "type": "object",
+              "properties": {
+                "status": {
+                  "type": "string",
+                  "const": "proposed"
+                },
+                "createdBy": {
+                  "type": "string",
+                  "enum": [
+                    "user",
+                    "ai"
+                  ]
+                },
+                "datasetId": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 64
+                }
+              },
+              "required": [
+                "status",
+                "createdBy",
+                "datasetId"
+              ],
+              "additionalProperties": false
+            },
+            "proposedRowUnit": {
+              "type": "object",
+              "properties": {
+                "status": {
+                  "type": "string",
+                  "const": "proposed"
+                },
+                "createdBy": {
+                  "type": "string",
+                  "enum": [
+                    "user",
+                    "ai"
+                  ]
+                },
+                "rowUnit": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 200
+                }
+              },
+              "required": [
+                "status",
+                "createdBy",
+                "rowUnit"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "mainDatasetId",
+            "rowUnit",
+            "columns",
+            "rows",
+            "removeDuplicates",
+            "order",
+            "fileName",
+            "format"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "version",
+        "matches",
+        "output"
+      ],
+      "additionalProperties": false
+    },
+    "revision": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991
+    },
+    "chat": {
+      "maxItems": 10000,
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "role": {
+            "type": "string",
+            "enum": [
+              "user",
+              "assistant"
+            ]
+          },
+          "text": {
+            "type": "string",
+            "maxLength": 100000
+          },
+          "refused": {
+            "type": "boolean"
+          },
+          "stopped": {
+            "type": "boolean"
+          },
+          "proposed": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 100000
+          }
+        },
+        "required": [
+          "role",
+          "text"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "templateRequests": {
+      "maxItems": 1000,
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "request": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4000
+          },
+          "createdAt": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 40
+          }
+        },
+        "required": [
+          "request",
+          "createdAt"
+        ],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": [
+    "schemaVersion",
+    "name",
+    "createdAt",
+    "updatedAt",
+    "datasets",
+    "plan",
+    "revision",
+    "chat",
+    "templateRequests"
+  ],
+  "additionalProperties": false,
+  "title": "Crosswalk canvas, version 1"
+}

@@ -145,6 +145,8 @@ export interface PublicConfig {
   publicUrl: string;
 }
 
+export * from "./cards";
 export * from "./formula";
 export * from "./layout";
+export * from "./legacy";
 export * from "./plan";
