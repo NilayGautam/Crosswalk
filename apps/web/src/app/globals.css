@@ -205,16 +205,6 @@
   fill: currentColor;
 }
 
-.react-flow__attribution {
-  background: transparent;
-  font-size: 0.6875rem;
-  color: var(--color-mute);
-}
-
-.react-flow__attribution a {
-  color: inherit;
-}
-
 /*
  * A column's connection points. They show on the card under the pointer or
  * holding focus, on every card while a line is being drawn, and always where
@@ -284,13 +274,29 @@
     color 150ms var(--ease-out-expo);
 }
 
-.output-strip:hover,
-.output-strip:focus-visible {
-  background: var(--color-ink);
-  color: var(--color-leaf);
+/*
+ * It stays light in every state, one fill step darker under the pointer, so a
+ * strip the pointer rests on after a click never reads as switched off.
+ */
+.output-strip:hover {
+  background: var(--color-hair);
 }
 
-/* Square answers: a box that fills with Ink when chosen, as on a printed form. */
+.output-strip:focus-visible {
+  outline-offset: -2px;
+}
+
+.output-strip:hover .output-strip-label,
+.output-strip:focus-visible .output-strip-label {
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+
+/*
+ * Answers, as on a printed form. A check box is a square that takes a drawn
+ * tick; a single choice is a ring that takes an Ink dot, so the two never
+ * read alike.
+ */
 .choice {
   appearance: none;
   flex-shrink: 0;
@@ -317,6 +323,16 @@
   background: none;
   clip-path: polygon(14% 52%, 0 66%, 38% 100%, 100% 20%, 86% 6%, 38% 72%);
   background-color: var(--color-ink);
+}
+
+.choice[type="radio"],
+.choice[type="radio"]::before {
+  border-radius: 50%;
+}
+
+.choice[type="radio"]::before {
+  width: 6px;
+  height: 6px;
 }
 
 .choice:checked::before {

@@ -38,6 +38,7 @@ import { type RunFlow, useRunFlow } from "@/lib/run-flow";
 import type { SessionSignals } from "@/lib/use-session";
 import {
   columnName,
+  type Panel,
   resetCanvasUi,
   useCanvasUi,
   usePlan,
@@ -70,6 +71,41 @@ const SAVE_DELAY_MS = 350;
 const FIRST_CARD_MARGIN = 16;
 // A fit never shrinks cards past the point where their column names can be read.
 const FIT_OPTIONS = { padding: 0.12, minZoom: 0.9, maxZoom: 1, duration: 300 };
+/** The space kept between a card brought into view and the edge of what can be seen. */
+const REVEAL_MARGIN = 24;
+/** How far from an edge a new card must sit to be left where it is: room for it to grow. */
+const ROOMY = 72;
+const REVEAL_MS = 300;
+const PRO_OPTIONS = { hideAttribution: true };
+
+/** The cards an open panel is about, which it must not cover. */
+function panelCards(
+  panel: Panel | null,
+  links: { id: string; left: { cardId: string }; right: { cardId: string } }[],
+): string[] {
+  if (panel === null) {
+    return [];
+  }
+  switch (panel.kind) {
+    case "link": {
+      const link = links.find((item) => item.id === panel.linkId);
+      return link === undefined ? [] : [link.left.cardId, link.right.cardId];
+    }
+    case "stack":
+      // Only the first: the canvas must not move under the pointer while more cards are picked.
+      return panel.cards.slice(0, 1);
+    case "choose":
+      return [panel.picked.cardId];
+    case "bring":
+      return [];
+    default:
+      return [panel.cardId];
+  }
+}
+
+function reducedMotion(): boolean {
+  return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+}
 
 interface CanvasProps {
   sessionId: string;
@@ -244,6 +280,12 @@ function CardsCanvas({
     new Map<string, { timer: ReturnType<typeof setTimeout>; send: () => void }>(),
   );
   const awaiting = useRef(new Map<string, { x: number; y: number }>());
+  /** New cards placed while the canvas is open, to bring into view once drawn, with their source. */
+  const toReveal = useRef(new Map<string, string | null>());
+  const surface = useRef<HTMLDivElement>(null);
+  /** Where the canvas is moving to for a reveal, until it gets there. */
+  const heading = useRef<{ x: number; y: number; zoom: number } | null>(null);
+  const panel = useCanvasUi((state) => state.panel);
 
   const removeDataset = useCallback(
     async (datasetId: string) => {
@@ -345,6 +387,9 @@ function CardsCanvas({
           }
           position = { x, y };
           placed.current.set(id, position);
+          if (fitted.current) {
+            toReveal.current.set(id, source?.cardId ?? null);
+          }
           // Saved once the plan that holds the new card is saved, since a move names a card the command knows.
           awaiting.current.set(id, position);
         }
@@ -505,6 +550,109 @@ function CardsCanvas({
     });
   }, [initialized, nodes.length, flow]);
 
+  /**
+   * Pans, and if it must zooms out as far as 0.9, so the first of `choices`
+   * that fits lies wholly in view, left of `coverLeft` when a panel covers the
+   * right of the canvas. A set that cannot fit is shown from its top left.
+   * Nothing moves when the cards are already in view. With `roomy`, cards
+   * are kept `ROOMY` from the edges where there is room, so a card that grows
+   * a little, as under the Output strip, stays in view.
+   */
+  const reveal = useCallback(
+    (
+      choices: string[][],
+      { coverLeft, roomy = false }: { coverLeft?: number; roomy?: boolean },
+    ) => {
+      const pane = surface.current?.getBoundingClientRect();
+      if (pane === undefined) {
+        return;
+      }
+      const right = (coverLeft === undefined ? pane.right : coverLeft) - pane.left - REVEAL_MARGIN;
+      const bottom = pane.height - REVEAL_MARGIN;
+      const roomWidth = right - REVEAL_MARGIN;
+      // A panel that leaves no room beside it, as on a phone, covers the canvas whatever is done.
+      if (roomWidth < CARD_WIDTH * FIT_OPTIONS.minZoom) {
+        return;
+      }
+      // While the canvas is still moving to an earlier reveal, start from where it is going.
+      const view = heading.current ?? flow.getViewport();
+      const sets = choices
+        .map((ids) => flow.getNodes().filter((node) => ids.includes(node.id)))
+        .filter((nodes) => nodes.length > 0);
+      const zoomFor = (width: number) =>
+        width * view.zoom <= roomWidth
+          ? view.zoom
+          : Math.min(view.zoom, Math.max(FIT_OPTIONS.minZoom, roomWidth / width));
+      const chosen =
+        sets.find((nodes) => {
+          const box = flow.getNodesBounds(nodes);
+          return box.width * zoomFor(box.width) <= roomWidth;
+        }) ?? sets.at(-1);
+      if (chosen === undefined) {
+        return;
+      }
+      const box = flow.getNodesBounds(chosen);
+      const zoom = zoomFor(box.width);
+      // Where a box of `size` starting at `start` goes between `low` and `high`:
+      // where it is if it is in, or moved the least way in, keeping `slack` to
+      // the edges when there is room for it.
+      const place = (start: number, size: number, low: number, high: number) => {
+        if (size > high - low) {
+          return low;
+        }
+        const slack = roomy ? Math.min(ROOMY, (high - low - size) / 2) : 0;
+        return Math.min(Math.max(start, low + slack), high - slack - size);
+      };
+      const left = box.x * zoom + view.x;
+      const top = box.y * zoom + view.y;
+      const x = view.x + place(left, box.width * zoom, REVEAL_MARGIN, right) - left;
+      const y = view.y + place(top, box.height * zoom, REVEAL_MARGIN, bottom) - top;
+      if (Math.abs(x - view.x) < 1 && Math.abs(y - view.y) < 1 && zoom === view.zoom) {
+        return;
+      }
+      const duration = reducedMotion() ? 0 : REVEAL_MS;
+      const target = { x, y, zoom };
+      heading.current = target;
+      setTimeout(() => {
+        if (heading.current === target) {
+          heading.current = null;
+        }
+      }, duration + 50);
+      void flow.setViewport(target, { duration });
+    },
+    [flow],
+  );
+
+  // A new card comes into view once it is drawn, beside its source when both fit.
+  useEffect(() => {
+    for (const [id, source] of toReveal.current) {
+      const node = nodes.find((item) => item.id === id);
+      if (node?.measured?.height === undefined) {
+        continue;
+      }
+      toReveal.current.delete(id);
+      reveal(source === null ? [[id]] : [[source, id], [id]], { roomy: true });
+    }
+  }, [nodes, reveal]);
+
+  // A panel that opens over the right of the canvas moves the cards it is about out from under it.
+  const aboutCards = panelCards(panel, plan.links).join(" ");
+  useEffect(() => {
+    if (aboutCards === "") {
+      return;
+    }
+    const frame = requestAnimationFrame(() => {
+      const opened = surface.current?.parentElement?.querySelector<HTMLElement>(
+        ":scope > [role='dialog']",
+      );
+      if (opened === null || opened === undefined) {
+        return;
+      }
+      reveal([aboutCards.split(" ")], { coverLeft: opened.getBoundingClientRect().left });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [aboutCards, reveal]);
+
   // A move still waiting to be saved is sent at once when the canvas or the page goes away.
   useEffect(() => {
     const moves = pending.current;
@@ -594,6 +742,7 @@ function CardsCanvas({
 
   return (
     <div
+      ref={surface}
       className={`tool-canvas relative h-full w-full ${connecting ? "is-connecting" : ""} ${carry !== null ? "is-carrying" : ""}`}
       data-tool={tool}
       style={{ "--tool-cursor": cursor } as React.CSSProperties}
@@ -624,6 +773,7 @@ function CardsCanvas({
         defaultViewport={{ x: 48, y: 48, zoom: 1 }}
         nodeDragThreshold={2}
         aria-label="Canvas of cards"
+        proOptions={PRO_OPTIONS}
       >
         <Controls showInteractive={false} position="bottom-left" fitViewOptions={FIT_OPTIONS} />
       </ReactFlow>

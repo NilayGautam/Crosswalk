@@ -32,11 +32,21 @@ export function ToolPanel({
 }) {
   const id = useId();
   const root = useRef<HTMLDivElement>(null);
+  const body = useRef<HTMLDivElement>(null);
+  // A panel opens at its top, with its first answer in reach, however long it is.
   useEffect(() => {
     const first = root.current?.querySelector<HTMLElement>(
       "[data-autofocus], input, select, textarea, button:not([data-close])",
     );
-    first?.focus();
+    body.current?.scrollTo({ top: 0 });
+    first?.focus({ preventScroll: true });
+    if (first !== undefined && first !== null && body.current?.contains(first)) {
+      const box = body.current.getBoundingClientRect();
+      const place = first.getBoundingClientRect();
+      if (place.bottom > box.bottom) {
+        first.scrollIntoView({ block: "nearest" });
+      }
+    }
   }, []);
   return (
     <div
@@ -74,7 +84,9 @@ export function ToolPanel({
           <CloseIcon />
         </button>
       </header>
-      <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">{children}</div>
+      <div ref={body} className="min-h-0 flex-1 scroll-py-4 overflow-y-auto px-5 py-4">
+        {children}
+      </div>
       {foot !== undefined && (
         <footer className="flex flex-wrap items-center justify-end gap-2 border-t border-ink px-5 py-3">
           {foot}
@@ -137,7 +149,11 @@ export function Check({
   );
 }
 
-/** One of a set of answers, drawn as a square with a filled square when chosen. */
+/**
+ * One of a set of answers, of which only one can be chosen: a radio, drawn as
+ * a ring that takes an Ink dot, so it never reads as a check box. The arrow
+ * keys move between the answers of one set.
+ */
 export function Choice({
   name,
   label,

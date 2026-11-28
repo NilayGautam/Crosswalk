@@ -176,11 +176,11 @@ rounded: "{rounded.none}"
 toolbar:
 backgroundColor: "{colors.leaf}"
 textColor: "{colors.ink}"
-height: "44px"
+height: "52px"
 tool-button:
 backgroundColor: "{colors.leaf}"
 textColor: "{colors.ink}"
-size: "36px"
+height: "44px"
 tool-button-active:
 backgroundColor: "{colors.ink}"
 textColor: "{colors.leaf}"
@@ -305,6 +305,7 @@ Forms that stand alone, such as log in, sit in a centred panel (max 24rem).
 Card geometry is fixed and shared with the server that places cards: 304px wide, a 68px header, 30px per column row, a 10px foot, at most 12 rows before the list scrolls, and a 44px body for a file with no columns.
 A card's step list, a proposal band, and the Output strip add to its height below or above the rows.
 A new derived card is placed beside its source, or beside the rightmost of its sources, and lower until it covers no other card.
+The canvas then moves, if it must, so the new card is wholly in view, with its source when both fit, and 72px from the edges where there is room, so a strip added later does not push it out.
 Cards are placed on a four-column grid with a 48px gap.
 The canvas never fits cards below 0.9 zoom, so column names stay readable.
 
@@ -338,7 +339,7 @@ A heading that opens a panel or a list sits on a 3px double Ink rule.
 Dividers inside a panel or between list rows are 1px Hair.
 The open column entry has a 3px Rubric top rule over its Ink border.
 
-The only round shape is the 8px live status dot, which is a point, not a corner.
+The only round shapes are the 8px live status dot and the ring of a single choice, which are a point and a mark, not corners.
 
 The dotted leader is a 1px dotted Mute line that fills the space between a label and its value, with 8px either side and a 24px minimum length, lifted 0.28em so it sits on the baseline.
 
@@ -428,13 +429,16 @@ It never shows a cell value.
 
 A Leaf strip across the top of the canvas, closed by a 1px Ink rule, with no shadow, since it does not move.
 
-- One 36px square button per tool, grouped by what the tools do and divided by Hair rules: Move; Link and Bring over; Clean, Formula, and Classify; Keep, Dedupe, Sample, Split, Count, Spread over years, and Stack; Confidential and Output.
-- Each square holds the tool's drawn 16px mark, one 1.5px stroke with square ends, and its shortcut letter in its bottom right corner at 10px.
-- The tool in hand is filled with Ink, with the mark and letter in Leaf, and is named in bold beside the toolbar with one sentence of what to do with it, so it never rests on fill alone.
+- One 44px high button per tool, grouped by what the tools do and divided by Hair rules: Move; Link and Bring over; Clean, Formula, and Classify; Keep, Dedupe, Sample, Split, Count, Spread over years, and Stack; Confidential and Output.
+- Each button holds the tool's drawn 16px mark, one 1.5px stroke with square ends, over its name in 11px Libre Franklin at weight 500, so every tool can be told apart at a glance.
+- Pointing at a tool, or reaching it with the keyboard, shows its tip under the toolbar: an Ink box with Leaf text, flat, holding the name in bold, its key in a small ruled box, and the sentence of what it does.
+  The tip waits 350ms for the pointer, shows at once for the keyboard, and follows the pointer from tool to tool without waiting again.
+- The tool in hand is filled with Ink, with the mark and name in Leaf, and is named in bold beside the toolbar with one sentence of what to do with it, so it never rests on fill alone.
   A two-column tool that has its first column says what to click next.
 - The state changes at once, with no transition.
-- Classify is shown at 55% opacity, cannot be picked up, and says in its title that it comes with AI steps in v3.
-- The strip wraps: when the canvas is narrow, the sentence moves to its own line under the buttons, and on a phone the buttons scroll sideways.
+- The toolbar is one stop for Tab, on the tool in hand; the arrow keys, Home, and End move between the tools.
+- Classify is shown at 55% opacity, cannot be picked up, and its tip says it comes with AI steps in v3.
+- The strip wraps: when the buttons leave too little room, the sentence moves to its own line under them, and on a phone the buttons scroll sideways and the tool in hand is kept in sight.
 - Every tool's letter picks it up, wherever focus is but a field being typed in, and Escape puts it down for Move.
 
 ### Cursors
@@ -471,7 +475,8 @@ The new column sits directly after the old one, which stays in place.
 ### The Output strip
 
 With the Output tool in hand, every card shows a 40px strip between its header and its columns, wider than a row, reading "Put all 4 columns into cases_by_firm" beside the Output mark.
-It is Wash at rest and Ink with Leaf text on hover and focus, and one click puts every live column of the card on the current file.
+It is Wash at rest, Hair with its words underlined under the pointer, and takes the focus outline inside its edge, so it stays light in every state and never reads as switched off.
+One click puts every live column of the card on the current file.
 
 ### Derivation lines
 
@@ -498,12 +503,14 @@ On an output card a column of the card itself wears an empty chip ruled in Hair,
 ### Panels and dialogs
 
 A tool's panel, the Bring over dialog, a link's panel, and the keyboard's list share one shell: Leaf, 1px Ink border, the Lifted shadow, a heading in Title weight on the double rule with a Mute line under it, a Close cross, and a foot above a 1px Ink rule holding Cancel and the one primary button, which says what it will do and stays off, saying why, until the panel is answered.
-A tool's panel opens at the canvas's top right, 352px wide; the Bring over dialog opens at the top middle, up to 640px wide.
+A tool's panel opens at the canvas's top right, 352px wide, and the canvas moves the cards it is about out from under it, zooming out no further than 0.9; the Bring over dialog opens at the top middle, up to 640px wide.
+Every panel opens scrolled to its top.
 Escape closes any of them.
 
 - **Questions** are bold Label sentences, each with a Mute hint, answered by choices.
-- **Choices** are full-width boxes ruled in Hair, turning Ink when chosen, with a square answer box that fills with an Ink square, and their own settings opening inside them.
-  Check boxes are the same square with a drawn Ink tick.
+- **Choices** are full-width boxes ruled in Hair, turning Ink when chosen, with a 14px Ink ring that takes a 6px Ink dot, and their own settings opening inside them.
+  They are radios: one per question can be chosen, and the arrow keys move between them.
+  Check boxes, where several can be chosen, are a 14px square with a drawn Ink tick, so the two never read alike.
 - **Counts** are leader rows in Caption: the figure set right, measured by the folder's command, with "Measured on your computer by the crosswalk command. Only these counts left it." under them, a Hair bar while they are measured, and a Rubric Deep sentence when they cannot be.
 
 ### Bring over dialog
@@ -517,6 +524,7 @@ When every partner is kept it asks where the extra rows go, a new card or the ca
   For a new card, the card is drawn unchanged and a new table beside it has one row per pair; growing in place draws the card itself longer.
   The pair tables have a second column of partners, 1, 2, 3, and "blank", and the row repeated for a second partner sits on Wash.
 - **The warning:** growing in place shows, in the problem box's Rubric border and Wash with Ink text, that later steps and output files built on the card will count one row per pair.
+  Choosing it scrolls the warning fully into view above the foot.
 
 ### Name match settings
 

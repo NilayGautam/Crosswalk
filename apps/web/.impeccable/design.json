@@ -409,7 +409,7 @@
       "Don't use green for anything except the live status dot.",
       "Don't uppercase, title-case, or otherwise alter a column or dataset name.",
       "Don't set the wordmark, project names, or interface text in Courier Prime.",
-      "Don't round a corner. The live status dot is the only round shape.",
+      "Don't round a corner. The live status dot and the ring of a single choice are the only round shapes.",
       "Don't put a shadow on a static panel, form, list, or message.",
       "Don't draw a grid, dots, or any pattern on the canvas. It is plain Paper.",
       "Don't add a blue accent or a second accent colour.",

@@ -12,7 +12,7 @@ import {
   type Pairing,
   type SeveralPartners,
 } from "@crosswalk/contract";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { plural } from "@/lib/format";
 import { useMeasure } from "@/lib/measure";
 import { addBringOver, addOutputColumns } from "@/lib/plan-edit";
@@ -126,6 +126,13 @@ export function BringDialog({
   });
   const [several, setSeveral] = useState<SeveralPartners | null>(null);
   const [allRows, setAllRows] = useState<"new_card" | "in_place" | null>(null);
+  const warning = useRef<HTMLParagraphElement>(null);
+  // Growing in place warns at the foot of its choice, so the warning is brought fully into view.
+  useEffect(() => {
+    if (allRows === "in_place") {
+      warning.current?.scrollIntoView({ block: "nearest" });
+    }
+  }, [allRows]);
 
   const rule = (kind: MatchKind): MatchRule | null => {
     switch (kind) {
@@ -439,6 +446,7 @@ export function BringDialog({
             />
             {allRows === "in_place" && (
               <p
+                ref={warning}
                 role="note"
                 className="mt-2 border border-rubric bg-rubric-wash px-3 py-2 text-xs font-medium text-ink"
               >

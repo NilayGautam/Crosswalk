@@ -35,6 +35,23 @@ const row = (page: Page, cardName: string, column: string) =>
 const files = (page: Page) => page.getByRole("complementary", { name: "Files" });
 const dialog = (page: Page) => page.getByRole("dialog");
 
+/** Whether two boxes on the screen overlap. */
+async function overlaps(page: Page, a: string, b: string): Promise<boolean> {
+  return page.evaluate(
+    ([first, second]) => {
+      const one = document.querySelector(first ?? "")?.getBoundingClientRect();
+      const two = document.querySelector(second ?? "")?.getBoundingClientRect();
+      if (one === undefined || two === undefined) {
+        return true;
+      }
+      return (
+        one.left < two.right && two.left < one.right && one.top < two.bottom && two.top < one.bottom
+      );
+    },
+    [a, b],
+  );
+}
+
 test.afterEach(stopCommands);
 
 test.describe("the toolbar", () => {
@@ -46,6 +63,34 @@ test.describe("the toolbar", () => {
     await openCanvas(page, "Tools", { "cases.csv": CASES, "firms.csv": FIRMS });
     const move = toolbar(page).getByRole("button", { name: "Move (V)" });
     await expect(move).toHaveAttribute("aria-pressed", "true");
+
+    // Every tool shows its name, and pointing at one shows its key and what it does.
+    for (const name of ["Move", "Link", "Bring over", "Spread over years", "Confidential"]) {
+      await expect(toolbar(page).getByText(name, { exact: true })).toBeVisible();
+    }
+    await toolbar(page).getByRole("button", { name: "Dedupe (D)" }).hover();
+    const tip = page.getByRole("tooltip");
+    await expect(tip).toContainText("Dedupe");
+    await expect(tip).toContainText("D");
+    await expect(tip).toContainText("must not repeat");
+    await page.mouse.move(700, 600);
+    await expect(tip).toHaveCount(0);
+    // The keyboard reaches the tools as one stop, and the arrow keys move between them with their tips.
+    await move.focus();
+    await page.keyboard.press("ArrowRight");
+    const link = toolbar(page).getByRole("button", { name: "Link (L)" });
+    await expect(link).toBeFocused();
+    await expect(tip).toContainText("Link");
+    await expect(link).toHaveAttribute("aria-describedby", /.+/);
+    await page.keyboard.press("End");
+    await expect(toolbar(page).getByRole("button", { name: "Output (O)" })).toBeFocused();
+    await expect(move).toHaveAttribute("aria-pressed", "true");
+    await move.focus();
+    await move.blur();
+
+    // The canvas carries no library's credit in its corner; the README gives it.
+    await expect(page.getByRole("link", { name: "React Flow" })).toHaveCount(0);
+    await expect(page.getByText("React Flow")).toHaveCount(0);
 
     await page.keyboard.press("e");
     await expect(toolbar(page).getByRole("button", { name: "Clean (E)" })).toHaveAttribute(
@@ -70,9 +115,20 @@ test.describe("the toolbar", () => {
     await classify.dispatchEvent("click");
     await page.keyboard.press("i");
     await expect(move).toHaveAttribute("aria-pressed", "true");
-    await expect(classify).toHaveAttribute("title", "Classify comes with AI steps in v3");
+    await classify.hover();
+    await expect(page.getByRole("tooltip")).toContainText("Comes with AI steps in v3.");
     await page.screenshot({ path: join(SCREENS, "toolbar-1440.png") });
     await expectNoAccessibilityViolations(page);
+
+    // On a phone every tool is still named, and the strip scrolls sideways to the rest.
+    await page.mouse.move(10, 600);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(toolbar(page).getByText("Move", { exact: true })).toBeVisible();
+    await page.keyboard.press("o");
+    await expect(toolbar(page).getByRole("button", { name: "Output (O)" })).toBeInViewport({
+      ratio: 0.95,
+    });
+    await page.screenshot({ path: join(SCREENS, "toolbar-390.png") });
   });
 });
 
@@ -118,6 +174,14 @@ test.describe("shaping cards with the tools", () => {
     const bring = dialog(page);
     await expect(bring).toContainText("Crosswalk recommends neither.");
     await expect(bring.getByRole("button", { name: "Bring over" })).toBeDisabled();
+    // A long dialog opens at its top.
+    await expect(bring.getByText("Which columns come over?")).toBeInViewport({ ratio: 1 });
+    // Columns are check boxes, drawn square; ways of pairing are single choices, drawn round.
+    const column = bring.getByRole("checkbox", { name: "firm_name" });
+    await expect(column).toBeChecked();
+    expect(await column.evaluate((box) => getComputedStyle(box).borderRadius)).toBe("0px");
+    const exactly = bring.getByRole("radio", { name: /^Exactly/ });
+    expect(await exactly.evaluate((box) => getComputedStyle(box).borderRadius)).toBe("50%");
     await bring.getByLabel("Exactly").check();
     await bring.getByLabel("Key in cases.csv").selectOption({ label: "gvkey" });
     await bring.getByLabel("Key in firms.csv").selectOption({ label: "gvkey" });
@@ -125,7 +189,13 @@ test.describe("shaping cards with the tools", () => {
     const paired = bring.locator("dl").first();
     await expect(paired).toContainText(/Pairs found\s*4/);
     await expect(paired).toContainText(/Rows with none\s*1/);
-    await bring.getByLabel("Take the first").check();
+    // The arrow keys move between the answers of one question, as with any radio.
+    await bring.getByRole("radio", { name: /^Count them/ }).check();
+    await page.keyboard.press("ArrowUp");
+    await expect(bring.getByRole("radio", { name: /^Keep them all/ })).toBeChecked();
+    await page.keyboard.press("ArrowUp");
+    await expect(bring.getByRole("radio", { name: /^Take the first/ })).toBeChecked();
+    await expect(bring.getByRole("radio", { name: /^Count them/ })).not.toBeChecked();
     await page.screenshot({ path: join(SCREENS, "bring-over-1440.png") });
     await expectNoAccessibilityViolations(page);
     await bring.getByRole("button", { name: "Bring over" }).click();
@@ -146,6 +216,8 @@ test.describe("shaping cards with the tools", () => {
     await dialog(page).getByRole("button", { name: "Make the card" }).click();
     const counted = card(page, "Card cases.csv by gvkey");
     await expect(counted).toBeVisible();
+    // A new card is brought wholly into view.
+    await expect(counted).toBeInViewport({ ratio: 1 });
     await expect(page.locator(".derivation-label", { hasText: "Count" })).toBeVisible();
 
     // Two output files: one made by the Output tool, one from the pane's New file control.
@@ -160,6 +232,8 @@ test.describe("shaping cards with the tools", () => {
     await expect(files(page).getByRole("article")).toHaveCount(2);
     await expect(files(page)).toContainText("One row per gvkey.");
     await page.keyboard.press("Escape");
+    // It is placed with room to grow, so the Output tool's strip does not push it out of view.
+    await expect(counted).toBeInViewport({ ratio: 1 });
     await page.screenshot({ path: join(SCREENS, "two-files-1440.png") });
     await expectNoAccessibilityViolations(page);
 
@@ -218,6 +292,8 @@ test.describe("shaping cards with the tools", () => {
     await expect(newCard).toContainText(/Rows with more than one partner\s*2/);
     await bring.getByLabel(/^Grow cases\.csv in place/).check();
     await expect(bring.getByRole("note")).toContainText("will count one row per pair");
+    // The warning is brought fully into view, clear of the dialog's foot.
+    await expect(bring.getByRole("note")).toBeInViewport({ ratio: 1 });
     await page.screenshot({ path: join(SCREENS, "keep-all-1440.png") });
     await expectNoAccessibilityViolations(page);
     await bring.getByLabel(/^A new card beside/).check();
@@ -245,7 +321,24 @@ test.describe("shaping cards with the tools", () => {
     await row(page, "Dataset firms.csv", "firm_name").click();
     const panel = dialog(page);
     await expect(panel).toContainText("Link 1");
+    // The panel opens at its top, and the canvas moves the two cards out from under it.
+    await expect(panel.getByText("What kind of link is it?")).toBeInViewport({ ratio: 1 });
+    for (const name of ["people.csv", "firms.csv"]) {
+      await expect
+        .poll(() => overlaps(page, `article[aria-label^="Dataset ${name}"]`, "[role='dialog']"))
+        .toBe(false);
+      await expect(card(page, `Dataset ${name}`)).toBeInViewport({ ratio: 1 });
+    }
     await panel.getByLabel("Name match").check();
+    // Its single choices are radios, and Yes or No moves with the arrow keys.
+    const no = panel.getByRole("radio", { name: "No, clean them first" });
+    await expect(no).toBeChecked();
+    await no.focus();
+    await page.keyboard.press("ArrowUp");
+    await expect(panel.getByRole("radio", { name: /^Yes, the names are written/ })).toBeChecked();
+    await expect(panel.getByRole("checkbox", { name: "Strip punctuation" })).toBeDisabled();
+    await page.keyboard.press("ArrowDown");
+    await expect(no).toBeChecked();
     await expect(panel).toContainText("Do you expect exact matches?");
     await panel.getByRole("button", { name: "Add an identifier" }).click();
     await panel.getByLabel("In people.csv").selectOption({ label: "state" });
@@ -310,7 +403,7 @@ test.describe("shaping cards with the tools", () => {
       /Dedupe on gvkey/,
       /Sample 100 rows, seed 7/,
     ]);
-    await expect(card(page, "Card more.csv by case_id")).toBeVisible();
+    await expect(card(page, "Card more.csv by case_id")).toBeInViewport({ ratio: 1 });
     await page.keyboard.press("Escape");
     await page.screenshot({ path: join(SCREENS, "derived-cards-1440.png") });
     await expectNoAccessibilityViolations(page);

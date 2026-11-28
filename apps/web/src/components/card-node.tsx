@@ -473,7 +473,7 @@ export function CardView({ data, dragging }: NodeProps<CardNode>) {
           onClick={() => pickAll(cardId)}
         >
           <ToolIcon tool="output" size={14} />
-          <span className="min-w-0 truncate">
+          <span className="output-strip-label min-w-0 truncate">
             Put all {plural(liveCount(columns), "column")} into{" "}
             {currentFile === null ? (
               "a new file"
@@ -790,7 +790,7 @@ function StepList({
         {!readOnly && (
           <button
             type="button"
-            className="nodrag text-xs font-semibold underline underline-offset-2 hover:text-rubric-deep"
+            className="nodrag -mr-1 min-h-6 px-1 text-xs font-semibold underline underline-offset-2 hover:text-rubric-deep"
             onClick={() => change((plan) => undoStep(plan, cardId))}
             aria-label={`Undo the last step of ${reader.name(cardId)}`}
           >
@@ -798,7 +798,7 @@ function StepList({
           </button>
         )}
       </div>
-      <ol className="mt-1 flex flex-col">
+      <ol className="mt-1.5 flex flex-col">
         {steps.map((step, index) => {
           const summary = stepSummary(reader, cardId, index, step);
           const proposed = step.status === "proposed";
@@ -815,7 +815,7 @@ function StepList({
                 {!readOnly && !proposed && asking !== step.id && (
                   <button
                     type="button"
-                    className="nodrag -mt-0.5 grid size-5 shrink-0 place-items-center text-mute hover:bg-wash hover:text-ink"
+                    className="nodrag -my-1 -mr-1 grid size-6 shrink-0 place-items-center text-mute hover:bg-wash hover:text-ink"
                     aria-label={`Remove step ${index + 1}: ${summary}`}
                     onClick={() => setAsking(step.id)}
                   >
