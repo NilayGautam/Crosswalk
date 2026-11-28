@@ -133,8 +133,20 @@ export class FakeAnthropic {
 
 /** The canvas JSON the server showed the model with the newest message. */
 export function canvasOf(request: FakeRequest): {
-  datasets: { id: string; name: string; columns: { name: string }[] }[];
+  cards: { id: string; name: string; columns: { id: string; name: string }[] }[];
+  plan: { outputs: { id: string; fileName: string }[] };
 } {
+  // The canvas is the first block of the first message of the turn.
+  const turn = [...request.body.messages].reverse().find((message) => {
+    const content = message.content;
+    const text = Array.isArray(content) ? content[0]?.text : content;
+    return message.role === "user" && text?.startsWith("<canvas>");
+  });
+  if (turn !== undefined) {
+    const content = turn.content;
+    const text = Array.isArray(content) ? content[0]?.text : content;
+    return JSON.parse((text ?? "").replace(/^<canvas>\n/, "").replace(/\n<\/canvas>$/, ""));
+  }
   const content = request.body.messages.at(-1)?.content;
   const first = Array.isArray(content) ? content[0]?.text : content;
   return JSON.parse((first ?? "").replace(/^<canvas>\n/, "").replace(/\n<\/canvas>$/, ""));
@@ -200,4 +212,12 @@ function stream(response: ServerResponse, reply: FakeReply, model: string): void
   });
   send({ type: "message_stop" });
   response.end();
+}
+
+/** The id the chat's last tool result named, as "(id ...)". */
+export function lastProposedId(request: FakeRequest): string {
+  const content = request.body.messages.at(-1)?.content;
+  const text = JSON.stringify(content ?? "");
+  const found = [...text.matchAll(/\(id ([^)\s]+)\)/g)].at(-1);
+  return found?.[1] ?? "";
 }

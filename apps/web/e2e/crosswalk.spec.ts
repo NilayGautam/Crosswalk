@@ -382,7 +382,7 @@ test.describe("the command line tool and the canvas", () => {
     ]);
 
     // Unlinking the computer stops its running command.
-    await page.getByRole("link", { name: "Linked devices" }).click();
+    await page.getByRole("link", { name: "Your computers" }).click();
     await expect(page.getByText(/linked .*, last used /)).toBeVisible();
     await expectNoAccessibilityViolations(page);
     await page.getByRole("button", { name: /^Unlink / }).click();

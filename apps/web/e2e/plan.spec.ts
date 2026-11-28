@@ -1,6 +1,5 @@
 import { join } from "node:path";
-import type { Plan } from "@crosswalk/contract";
-import { emptyPlan } from "@crosswalk/contract";
+import { defaultRule, emptyPlan, type Plan } from "@crosswalk/contract";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import {
   expectNoAccessibilityViolations,
@@ -23,7 +22,10 @@ function cardOf(page: Page, name: string): Locator {
 }
 
 function row(page: Page, dataset: string, column: string): Locator {
-  return cardOf(page, dataset).locator("button[data-row]").filter({ hasText: column }).first();
+  return cardOf(page, dataset)
+    .locator("button[data-row]:not([disabled])")
+    .filter({ hasText: new RegExp(`^(\\d+)?${column}`) })
+    .first();
 }
 
 function handle(page: Page, datasetId: string, side: "l" | "r", index: number): Locator {
@@ -50,173 +52,85 @@ async function drawMatch(page: Page, from: Locator, to: Locator): Promise<void> 
   await page.mouse.up();
 }
 
-const outputArea = (page: Page) => page.getByRole("complementary", { name: "The output file" });
-const outputRows = (page: Page) => outputArea(page).getByRole("list", { name: "Output columns" });
-const runButton = (page: Page) =>
-  outputArea(page).getByRole("button", { name: "Run", exact: true });
+const files = (page: Page) => page.getByRole("complementary", { name: "Files" });
+const runButton = (page: Page) => files(page).getByRole("button", { name: "Run", exact: true });
+const by = { status: "confirmed", createdBy: "user" } as const;
 
 test.describe("the plan", () => {
-  test("draw a match, describe the file, and get it back after a reload", async ({ page }) => {
+  test("draw a link, put columns in a file, and get both back after a reload", async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
-    const { sessionId, ids } = await signUpWithCanvas(page, "Panel of cases");
+    const { ids } = await signUpWithCanvas(page, "Panel of cases");
     await expect(cardOf(page, "sp500.csv")).toBeVisible();
 
     // An empty plan cannot run, and says why.
-    await expect(outputArea(page).getByRole("heading", { name: "The output file" })).toBeVisible();
+    await expect(files(page)).toContainText("None yet");
     await expect(runButton(page)).toBeDisabled();
-    await expect(outputArea(page)).toContainText("Choose the main dataset");
+    await expect(files(page)).toContainText("Make a file first, with the Output tool or New file.");
 
-    // Draw a match from gvkey on cases.csv to gvkey on firms.csv.
-    await row(page, "cases.csv", "gvkey").hover();
+    // With the Link tool, drag from gvkey on cases.csv to gvkey on firms.csv.
+    await page.keyboard.press("l");
     await drawMatch(
       page,
       handle(page, ids["cases.csv"] ?? "", "r", 1),
       handle(page, ids["firms.csv"] ?? "", "l", 0),
     );
     const label = page.getByRole("button", {
-      name: /^Match 1: gvkey of cases\.csv and gvkey of firms\.csv/,
+      name: /^Link 1: gvkey of cases\.csv and gvkey of firms\.csv/,
     });
     await expect(label).toBeVisible();
 
-    // The new match opens. Make it a normalized ID that pads to 6 characters.
-    const panel = page.getByRole("complementary", { name: "Match 1" });
-    await expect(panel).toBeVisible();
+    // The new link opens. Make it a normalized ID that pads to 6 characters.
+    const panel = page.getByRole("dialog", { name: "Link 1" });
     await expect(panel.getByRole("radio", { name: /^Exact/ })).toBeChecked();
     await panel.getByRole("radio", { name: /^Normalized ID/ }).check();
-    await panel.getByRole("checkbox", { name: "Padding with zeros to" }).check();
-    await panel.getByRole("radio", { name: "Drop them" }).check();
-    await panel.getByRole("button", { name: "Close the match" }).click();
+    await panel.getByLabel("Pad with zeros to").fill("6");
+    await panel.getByRole("button", { name: "Done" }).click();
     await expect(panel).toHaveCount(0);
     await label.click();
     await expect(panel.getByRole("radio", { name: /^Normalized ID/ })).toBeChecked();
     await page.keyboard.press("Escape");
     await expect(panel).toHaveCount(0);
 
-    // Add a column by clicking its Output button, and another with the keyboard.
-    await row(page, "cases.csv", "case_id").hover();
-    await cardOf(page, "cases.csv")
-      .getByRole("button", { name: "Add case_id to the output" })
-      .click();
-    await row(page, "firms.csv", "firm_name").focus();
-    await page.keyboard.press("a");
-    await expect(outputRows(page).getByRole("listitem")).toHaveCount(2);
-    const caseRow = outputRows(page).getByRole("listitem").filter({ hasText: "case_id" });
-    const firmRow = outputRows(page).getByRole("listitem").filter({ hasText: "firm_name" });
-    await expect(caseRow.getByRole("img", { name: "From the main dataset" })).toBeVisible();
-    await expect(firmRow.getByRole("img", { name: "Through match 1" })).toBeVisible();
-
-    // The output line shows only for the column pointed at.
-    const line = page.locator("[data-output-line]");
-    await expect(line).toHaveCount(0);
-    await firmRow.hover();
-    await expect(line).toHaveCount(1);
-    await expect(line).toHaveAttribute("data-output-line", /.+/);
-    await page.mouse.move(400, 820);
-    await expect(line).toHaveCount(0);
-
-    // Reorder with the keyboard: firm_name moves above case_id.
-    await firmRow
-      .getByRole("button", { name: /firm_name/ })
-      .first()
-      .focus();
-    await expect(line).toHaveCount(1);
-    await page.keyboard.press("Alt+ArrowUp");
-    await expect(outputRows(page).getByRole("listitem").first()).toContainText("firm_name");
-
-    // Match with the keyboard: sp500.csv's gvkey with cases.csv's gvkey.
-    await row(page, "sp500.csv", "gvkey").focus();
-    await page.keyboard.press("m");
-    const finder = page.getByRole("combobox", { name: "Find a column" });
-    await expect(finder).toBeFocused();
-    await finder.fill("gvkey");
+    // The Output tool puts columns in a file, by click and by Enter on a focused row.
+    await page.keyboard.press("o");
+    await row(page, "cases.csv", "case_id").click();
+    await row(page, "cases.csv", "filed_year").focus();
     await page.keyboard.press("Enter");
-    await expect(
-      page.getByRole("button", { name: /^Match 2: gvkey of sp500\.csv and gvkey of cases\.csv/ }),
-    ).toBeVisible();
+    const columns = files(page).getByRole("list", { name: "Columns of output" });
+    await expect(columns.getByRole("listitem")).toHaveCount(2);
+    await columns.locator("[data-file-column]").filter({ hasText: "filed_year" }).focus();
+    await page.keyboard.press("Alt+ArrowUp");
+    await expect(columns.getByRole("listitem").first()).toContainText("filed_year");
+
+    // A column of another card opens the Bring over dialog, which asks how rows pair.
+    await row(page, "firms.csv", "firm_name").click();
+    const bring = page.getByRole("dialog", { name: "Bring over from firms.csv onto cases.csv" });
+    await expect(bring).toBeVisible();
+    await bring.getByLabel("Through a link already drawn").check();
+    await bring.getByLabel("Take the first").check();
+    await bring.getByRole("button", { name: "Bring over" }).click();
+    await expect(columns.getByRole("listitem")).toHaveCount(3);
+    await expect(columns.getByRole("img", { name: "Brought over through 1" })).toBeVisible();
+
+    // Link with the keyboard: sp500.csv's gvkey with cases.csv's gvkey, from a list.
+    await page.keyboard.press("l");
+    await row(page, "sp500.csv", "gvkey").focus();
+    await page.keyboard.press("Enter");
+    const chooser = page.getByRole("dialog", { name: "Link with" });
+    await chooser.getByLabel("Find a column").fill("gvkey");
+    await chooser.getByRole("button", { name: /^gvkey\s*firms\.csv$/ }).click();
+    await expect(page.getByRole("button", { name: /^Link 2: gvkey of sp500\.csv/ })).toBeVisible();
     await page.keyboard.press("Escape");
-
-    // A formula column is checked while it is typed.
-    await outputArea(page).getByRole("button", { name: "Add a formula column" }).click();
-    const formulaForm = outputArea(page).getByRole("form", { name: "Add a formula column" });
-    await formulaForm.getByLabel("Name").fill("late");
-    await formulaForm.getByLabel("Formula").fill("[filed_year] >");
-    await expect(formulaForm).toContainText("The formula ends too soon.");
-    await expect(formulaForm.getByRole("button", { name: "Add the column" })).toBeDisabled();
-    await formulaForm.getByLabel("Formula").fill("[filed_year] > 2015");
-    await expect(formulaForm).toContainText("There is no output column called [filed_year]");
-    await formulaForm.getByLabel("Formula").fill("[cases.csv].[filed_year] > 2015");
-    await expect(formulaForm).toContainText("The formula reads correctly.");
-    await formulaForm.getByRole("button", { name: "Add the column" }).click();
-    await expect(outputRows(page).getByRole("listitem")).toHaveCount(3);
-    await expect(
-      outputRows(page).getByRole("listitem").filter({ hasText: "late" }).getByRole("img", {
-        name: "A formula",
-      }),
-    ).toBeVisible();
-
-    // A row rule.
-    const ruleForm = outputArea(page).getByRole("form", {
-      name: "Keep rows where a formula is true",
-    });
-    await ruleForm.getByLabel("Keep rows where").fill("[cases.csv].[filed_year] >= 2010");
-    await ruleForm.getByRole("button", { name: "Add the rule" }).click();
-    await expect(outputArea(page).getByRole("list", { name: "Row rules" })).toContainText(
-      "Keep rows where [cases.csv].[filed_year] >= 2010",
-    );
-
-    // The first column chose the main dataset, so the plan is complete.
-    await expect(outputArea(page).getByLabel("Rows start from")).toHaveValue(
-      ids["cases.csv"] ?? "",
-    );
-    await outputArea(page).getByLabel("One row is").fill("one case");
-    await expect(runButton(page)).toBeEnabled();
-    await expect(outputArea(page)).toContainText("The plan is complete and ready to run.");
-
-    // The plan reads back in plain words.
-    await outputArea(page).getByText("Read the plan in plain words").click();
-    await expect(outputArea(page)).toContainText("Start from every row of cases.csv.");
-    await expect(outputArea(page)).toContainText(
-      "Bring in firms.csv where cases.csv's gvkey equals firms.csv's gvkey after trimming spaces",
-    );
-    await expect(outputArea(page)).toContainText("(match 1); drop rows with no match");
-
-    await row(page, "cases.csv", "gvkey").hover();
+    await page.keyboard.press("Escape");
     await page.screenshot({ path: join(SCREENS, "plan-1440.png") });
-    await firmRow.hover();
-    await page.screenshot({ path: join(SCREENS, "plan-1440-output-line.png") });
-    await expectNoAccessibilityViolations(page);
-    await label.click();
-    await page.screenshot({ path: join(SCREENS, "plan-1440-match-panel.png") });
     await expectNoAccessibilityViolations(page);
 
-    // Everything is still there after a reload, once the last change is saved.
-    await expect
-      .poll(async () => {
-        const stored = await page.request.get(`/api/sessions/${sessionId}/plan`);
-        const { plan } = (await stored.json()) as { plan: Plan };
-        return [plan.output.rowUnit, plan.output.columns.length, plan.output.rows.length];
-      })
-      .toEqual(["one case", 3, 1]);
+    // Everything comes back after a reload, saved by the folder's command.
     await page.reload();
-    await expect(cardOf(page, "cases.csv")).toBeVisible();
-    await expect(page.getByRole("button", { name: /^Match 1: / })).toBeVisible();
-    await expect(page.getByRole("button", { name: /^Match 2: / })).toBeVisible();
-    await expect(outputRows(page).getByRole("listitem")).toHaveText([
-      /firm_name/,
-      /case_id/,
-      /late/,
-    ]);
-    await expect(outputArea(page).getByRole("list", { name: "Row rules" })).toContainText(
-      "[cases.csv].[filed_year] >= 2010",
-    );
-    await expect(outputArea(page).getByLabel("One row is")).toHaveValue("one case");
+    await expect(page.getByRole("button", { name: /^Link 1:/ })).toBeVisible();
+    await expect(page.getByRole("button", { name: /^Link 2:/ })).toBeVisible();
+    await expect(columns.getByRole("listitem")).toHaveCount(3);
     await expect(runButton(page)).toBeEnabled();
-    await page.getByRole("button", { name: /^Match 1: / }).click();
-    await expect(
-      page
-        .getByRole("complementary", { name: "Match 1" })
-        .getByRole("radio", { name: /^Normalized ID/ }),
-    ).toBeChecked();
   });
 
   test("proposed parts are dashed until accepted, and a removed card shows as problems", async ({
@@ -226,181 +140,113 @@ test.describe("the plan", () => {
     const { sessionId, ids } = await signUpWithCanvas(page, "Proposals");
     const cases = ids["cases.csv"] ?? "";
     const firms = ids["firms.csv"] ?? "";
-    const sp500 = ids["sp500.csv"] ?? "";
-    const ai = { status: "proposed", createdBy: "ai" } as const;
     const plan: Plan = emptyPlan();
-    plan.output.mainDatasetId = cases;
-    plan.matches.push(
-      {
-        id: "m1",
-        status: "confirmed",
-        createdBy: "user",
-        number: 1,
-        color: 0,
-        left: { datasetId: cases, column: "gvkey" },
-        right: { datasetId: sp500, column: "gvkey" },
-        kind: "exact",
-        normalize: null,
-        confirmWith: null,
-        note: "",
-        unmatched: "keep",
-        multiple: "all",
-      },
-      {
-        id: "m2",
-        ...ai,
-        number: 2,
-        color: 1,
-        left: { datasetId: cases, column: "gvkey" },
-        right: { datasetId: firms, column: "gvkey" },
-        kind: "exact",
-        normalize: null,
-        confirmWith: null,
-        note: "",
-        unmatched: "keep",
-        multiple: "all",
-      },
-    );
-    plan.output.columns.push(
-      {
-        id: "c1",
-        status: "confirmed",
-        createdBy: "user",
-        name: "case_id",
-        source: { kind: "column", from: { datasetId: cases, column: "case_id" }, viaMatch: null },
-      },
-      {
-        id: "c2",
-        ...ai,
-        name: "firm_name",
-        source: { kind: "column", from: { datasetId: firms, column: "firm_name" }, viaMatch: "m2" },
-      },
-      {
-        id: "c3",
-        status: "confirmed",
-        createdBy: "user",
-        name: "ticker",
-        source: { kind: "column", from: { datasetId: sp500, column: "ticker" }, viaMatch: "m1" },
-      },
-    );
-    plan.output.rows.push({
-      id: "r1",
+    const ai = { status: "proposed", createdBy: "ai" } as const;
+    plan.links.push({
+      id: "l1",
       ...ai,
-      kind: "where",
-      expression: "[cases.csv].[gvkey] <> blank",
+      number: 1,
+      color: 0,
+      left: { cardId: cases, columnId: "gvkey" },
+      right: { cardId: firms, columnId: "gvkey" },
+      rule: defaultRule("exact"),
+      note: "",
     });
-    const saved = await page.request.put(`/api/sessions/${sessionId}/plan`, {
-      data: { plan, revision: 0 },
+    plan.cards.push(
+      {
+        id: cases,
+        ...by,
+        name: null,
+        origin: { kind: "dataset", datasetId: cases },
+        steps: [
+          { id: "s1", ...ai, tool: "formula", name: "next_year", expression: "[filed_year] + 1" },
+        ],
+      },
+      {
+        id: "count",
+        ...ai,
+        name: "firms counted",
+        origin: {
+          kind: "count",
+          from: { cardId: firms, afterStep: null },
+          groupBy: ["sic"],
+          summaries: [{ id: "n", kind: "rows", column: null, name: "firms" }],
+        },
+        steps: [],
+      },
+    );
+    plan.outputs.push({
+      id: "f1",
+      ...by,
+      fileName: "panel",
+      format: "csv",
+      cardId: cases,
+      columns: [{ id: "o1", ...ai, columnId: "case_id", name: null }],
+      order: [],
+      proposedFile: {
+        status: "proposed",
+        createdBy: "ai",
+        fileName: "cases_panel",
+        format: "xlsx",
+      },
     });
-    expect(saved.ok()).toBe(true);
+    const current = await page.request.get(`/api/sessions/${sessionId}/plan`);
+    const { revision } = (await current.json()) as { revision: number };
+    expect(
+      (
+        await page.request.put(`/api/sessions/${sessionId}/plan`, { data: { plan, revision } })
+      ).ok(),
+    ).toBe(true);
 
-    await page.reload();
-    const proposedLabel = page.getByRole("button", { name: /^Match 2: .*, proposed\./ });
-    await expect(proposedLabel).toBeVisible();
-    await expect(
-      page
-        .locator(".react-flow__edge")
-        .filter({ has: page.locator('[style*="stroke-dasharray"]') }),
-    ).toHaveCount(1);
-    await expect(runButton(page)).toBeDisabled();
-    await expect(outputArea(page)).toContainText("Accept or reject the 3 dashed parts first.");
+    // Dashed: the line, the step, the derived card, and the file's column.
+    await expect(page.getByRole("button", { name: /^Link 1: .*, proposed/ })).toBeVisible();
+    const step = cardOf(page, "cases.csv")
+      .getByRole("region", { name: "Steps of cases.csv" })
+      .getByRole("listitem");
+    await expect(step).toHaveClass(/border-dashed/);
+    await expect(page.getByRole("article", { name: "Card firms counted, proposed" })).toHaveClass(
+      /border-dashed/,
+    );
+    await expect(files(page)).toContainText(/Accept or reject the 5 dashed parts first\./);
     await page.screenshot({ path: join(SCREENS, "proposed-1440.png") });
     await expectNoAccessibilityViolations(page);
 
-    await outputArea(page).getByRole("button", { name: "Accept the row rule" }).click();
-    await outputArea(page).getByRole("button", { name: "Reject the column firm_name" }).click();
-    await proposedLabel.click();
-    await page.getByRole("button", { name: "Accept match 2" }).click();
-    await page.keyboard.press("Escape");
-    await expect(page.getByRole("complementary", { name: "Match 2" })).toHaveCount(0);
-    await expect(page.getByRole("button", { name: /^Match 2: .*, proposed\./ })).toHaveCount(0);
-    await expect(runButton(page)).toBeEnabled();
-
-    // Removing a card that the plan uses leaves problems that say so.
-    const sp500Card = cardOf(page, "sp500.csv");
-    await sp500Card.getByRole("button", { name: "Remove sp500.csv from the canvas" }).click();
-    await sp500Card.getByRole("button", { name: "Remove", exact: true }).click();
-    await expect(sp500Card).toHaveCount(0);
-    await expect(runButton(page)).toBeDisabled();
-    await expect(outputArea(page)).toContainText(
-      "Match 1 uses a dataset that is no longer on the canvas.",
-    );
-    await expect(outputArea(page)).toContainText(
-      'Output column "ticker" uses a dataset that is no longer on the canvas.',
-    );
+    await step.getByRole("button", { name: /^Accept step 1/ }).click();
     await expect(
-      outputRows(page).getByRole("listitem").filter({ hasText: "ticker" }).getByRole("img", {
-        name: "From a dataset that was removed",
-      }),
+      cardOf(page, "cases.csv").getByRole("button", { name: /^next_year/ }),
     ).toBeVisible();
-    await outputArea(page).getByRole("button", { name: "Remove match 1" }).click();
-    await outputRows(page)
-      .getByRole("listitem")
-      .filter({ hasText: "ticker" })
-      .getByRole("button", { name: "Remove ticker from the output" })
+    await page.getByRole("button", { name: /^Link 1:/ }).click();
+    await page
+      .getByRole("dialog", { name: "Link 1" })
+      .getByRole("button", { name: "Reject link 1" })
       .click();
-    await expect(runButton(page)).toBeEnabled();
+    await expect(page.getByRole("button", { name: /^Link 1:/ })).toHaveCount(0);
+    await expect(files(page)).toContainText(/Accept or reject the 3 dashed parts first\./);
+
+    // Removing the dataset a file is made from leaves the file, and the problems name it.
+    await cardOf(page, "cases.csv")
+      .getByRole("button", { name: "Remove cases.csv from the canvas" })
+      .click();
+    await cardOf(page, "cases.csv").getByRole("button", { name: "Remove", exact: true }).click();
+    await expect(cardOf(page, "cases.csv")).toHaveCount(0);
+    await expect(files(page).getByRole("list", { name: "Problems with the plan" })).toContainText(
+      "is made from a dataset that is no longer on the canvas.",
+    );
   });
 
-  test("a row rule cannot be added on a column its picker no longer lists", async ({ page }) => {
-    await page.setViewportSize({ width: 1440, height: 900 });
-    const { sessionId, ids } = await signUpWithCanvas(page, "Row rules");
-    const cases = ids["cases.csv"] ?? "";
-    const firms = ids["firms.csv"] ?? "";
-    const plan: Plan = emptyPlan();
-    plan.output.mainDatasetId = cases;
-    plan.matches.push({
-      id: "m1",
-      status: "confirmed",
-      createdBy: "user",
-      number: 1,
-      color: 0,
-      left: { datasetId: cases, column: "gvkey" },
-      right: { datasetId: firms, column: "gvkey" },
-      kind: "exact",
-      normalize: null,
-      confirmWith: null,
-      note: "",
-      unmatched: "keep",
-      multiple: "all",
-    });
-    const saved = await page.request.put(`/api/sessions/${sessionId}/plan`, {
-      data: { plan, revision: 0 },
-    });
-    expect(saved.ok()).toBe(true);
-
-    await page.reload();
-    const form = outputArea(page).getByRole("form", {
-      name: "Keep rows listed in another dataset",
-    });
-    const rowsColumn = form.getByLabel("When this column of the rows");
-    await rowsColumn.selectOption({ label: "firm_name" });
-    await form.getByLabel("is listed in").selectOption({ label: "ticker" });
-    const add = form.getByRole("button", { name: "Add the rule" });
-    await expect(add).toBeEnabled();
-
-    // Deleting the match leaves firms.csv out of the rows, so its column is no longer chosen.
-    await page.getByRole("button", { name: /^Match 1: / }).click();
-    await page.getByRole("button", { name: "Delete this match" }).click();
-    await page.getByRole("button", { name: "Delete", exact: true }).click();
-    await expect(page.getByRole("button", { name: /^Match 1: / })).toHaveCount(0);
-    await expect(rowsColumn).toHaveValue("");
-    await expect(add).toBeDisabled();
-    await expect(outputArea(page).getByRole("list", { name: "Row rules" })).toHaveCount(0);
-  });
-
-  test("on a phone the output area sits along the bottom and opens", async ({ page }) => {
+  test("on a phone the output pane sits along the bottom and opens", async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     await signUpWithCanvas(page, "Phone");
     await expect(cardOf(page, "cases.csv")).toBeVisible();
-    const area = outputArea(page);
-    await expect(area.getByRole("heading", { name: "The output file" })).toBeVisible();
-    await expect(runButton(page)).toBeVisible();
+    await expect(files(page).getByRole("heading", { name: "Files" })).toBeVisible();
     await page.screenshot({ path: join(SCREENS, "plan-390.png") });
+    await page.keyboard.press("o");
     await row(page, "cases.csv", "case_id").focus();
-    await page.keyboard.press("a");
-    await area.getByRole("button", { name: "Show" }).click();
-    await expect(outputRows(page).getByRole("listitem")).toHaveCount(1);
+    await page.keyboard.press("Enter");
+    await files(page).getByRole("button", { name: "Show" }).click();
+    await expect(
+      files(page).getByRole("list", { name: "Columns of output" }).getByRole("listitem"),
+    ).toHaveCount(1);
     await page.screenshot({ path: join(SCREENS, "plan-390-open.png") });
     await expectNoAccessibilityViolations(page);
   });

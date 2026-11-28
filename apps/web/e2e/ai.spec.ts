@@ -1,6 +1,7 @@
+import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
-import { canvasOf, FakeAnthropic } from "./fake-anthropic";
+import { canvasOf, FakeAnthropic, lastProposedId } from "./fake-anthropic";
 import {
   expectNoAccessibilityViolations,
   openCanvas,
@@ -171,14 +172,14 @@ test.describe("a key for the whole organization", () => {
   });
 });
 
-const outputArea = (page: Page) => page.getByRole("complementary", { name: "The output file" });
+const outputArea = (page: Page) => page.getByRole("complementary", { name: "Files" });
 const chat = (page: Page) => page.getByRole("region", { name: "Chat" });
 
 test.describe("the chat", () => {
   test("describe the file in words, then accept what the AI proposed", async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await signUp(page);
-    const { sessionId, ids } = await openCanvas(page, "Typed panel");
+    const { sessionId } = await openCanvas(page, "Typed panel");
     await expect(page.getByRole("article", { name: "Dataset cases.csv" })).toBeVisible();
 
     // Without a key the chat says where to add one.
@@ -194,20 +195,34 @@ test.describe("the chat", () => {
     await page.reload();
     await expect(chat(page).getByLabel("Message")).toBeVisible();
 
-    // The model proposes through tool calls, then says what it did.
+    // The model proposes through tool calls that mirror the toolbar, then says what it did.
+    let casesId = "";
     fake.reply(
       (request) => {
-        const cases = canvasOf(request).datasets.find((item) => item.name === "cases.csv");
+        const cases = canvasOf(request).cards.find((item) => item.name === "cases.csv");
+        casesId = cases?.id ?? "";
         return {
           content: [
-            { type: "tool_use", name: "set_main_dataset", input: { datasetId: cases?.id } },
+            {
+              type: "tool_use",
+              name: "add_output_file",
+              input: { fileName: "cases", format: "csv", cardId: cases?.id },
+            },
+          ],
+          stopReason: "tool_use",
+        };
+      },
+      (request) => {
+        return {
+          content: [
             {
               type: "tool_use",
               name: "add_output_column",
               input: {
-                name: "case_id",
-                from: { datasetId: cases?.id, column: "case_id" },
-                formula: null,
+                outputId: lastProposedId(request),
+                cardId: casesId,
+                columnId: "case_id",
+                name: null,
               },
             },
           ],
@@ -218,7 +233,7 @@ test.describe("the chat", () => {
         content: [
           {
             type: "text",
-            text: "I started the file from cases.csv and proposed its case_id column. Accept it on the canvas to keep it.",
+            text: "I proposed a file of cases.csv with its case_id column. Accept it to keep it.",
           },
         ],
         stopReason: "end_turn",
@@ -230,38 +245,28 @@ test.describe("the chat", () => {
     const conversation = chat(page).getByRole("list", { name: "Conversation" });
     await expect(conversation.getByRole("listitem")).toHaveText([
       /You\s*One row per case, with the case id\./,
-      /Crosswalk\s*I started the file from cases\.csv and proposed its case_id column\./,
+      /Crosswalk\s*I proposed a file of cases\.csv with its case_id column\./,
     ]);
     await expect(message).toBeEnabled();
-    expect(fake.requests).toHaveLength(2);
+    expect(fake.requests).toHaveLength(3);
     expect(fake.requests.every((request) => request.key === KEY)).toBe(true);
     expect(fake.requests[0]?.body.model).toBe("claude-opus-5-5");
 
-    // What the AI added is dashed in the output area until it is accepted.
-    const proposedColumn = outputArea(page)
-      .getByRole("list", { name: "Output columns" })
-      .getByRole("listitem")
-      .filter({ hasText: "case_id" });
+    // What the AI added is dashed in the output pane until it is accepted.
+    const file = outputArea(page).getByRole("article").filter({ hasText: "case_id" });
+    await expect(file).toHaveClass(/border-dashed/);
+    const proposedColumn = file.getByRole("listitem").filter({ hasText: "case_id" });
     await expect(proposedColumn).toHaveClass(/border-dashed/);
-    // The main dataset it chose is only recommended: nothing starts from it until it is accepted.
-    const rowsStartFrom = outputArea(page).getByLabel("Rows start from");
-    await expect(rowsStartFrom).toHaveValue("");
-    await expect(
-      rowsStartFrom.locator("option", { hasText: "cases.csv (recommended)" }),
-    ).toHaveCount(1);
-    const mainProposal = outputArea(page).locator("[data-main-proposal]");
-    await expect(mainProposal).toContainText("Start from every row of cases.csv (recommended).");
     await expect(outputArea(page)).toContainText("Accept or reject the 2 dashed parts first.");
     await page.screenshot({ path: join(SCREENS, "chat-1440.png") });
     await expectNoAccessibilityViolations(page);
 
-    await outputArea(page).getByRole("button", { name: "Accept the main dataset" }).click();
-    await expect(mainProposal).toHaveCount(0);
-    await expect(rowsStartFrom).toHaveValue(ids["cases.csv"] ?? "");
+    await outputArea(page).getByRole("button", { name: "Accept the file cases" }).click();
+    await expect(file).not.toHaveClass(/border-dashed/);
     await expect(outputArea(page)).toContainText("Accept or reject the dashed part first.");
     await outputArea(page).getByRole("button", { name: "Accept the column case_id" }).click();
     await expect(proposedColumn).not.toHaveClass(/border-dashed/);
-    await expect(outputArea(page)).toContainText("The plan is complete and ready to run.");
+    await expect(outputArea(page).getByRole("button", { name: "Run", exact: true })).toBeEnabled();
 
     // A declined request is shown as such, and changes nothing.
     fake.reply(() => ({ content: [], stopReason: "refusal" }));
@@ -271,7 +276,7 @@ test.describe("the chat", () => {
       "The assistant declined this request, so nothing was changed.",
     );
     // The history sent with it held the first exchange.
-    const third = fake.requests[2]?.body.messages.map((item) => item.role);
+    const third = fake.requests[3]?.body.messages.map((item) => item.role);
     expect(third).toEqual(["user", "assistant", "user"]);
 
     // Stop ends a reply that is still being written, and keeps what was written.
@@ -298,9 +303,9 @@ test.describe("the chat", () => {
       .poll(async () => {
         const stored = await page.request.get(`/api/sessions/${sessionId}/plan`);
         const { plan } = (await stored.json()) as {
-          plan: { output: { columns: { status: string }[] } };
+          plan: { outputs: { columns: { status: string }[] }[] };
         };
-        return plan.output.columns.map((item) => item.status);
+        return plan.outputs.flatMap((item) => item.columns.map((column) => column.status));
       })
       .toEqual(["confirmed"]);
     await page.reload();
@@ -326,16 +331,15 @@ test.describe("stopping the chat", () => {
     // The model proposes a column, then is still thinking, with no words yet, when Stop is pressed.
     fake.reply(
       (request) => {
-        const cases = canvasOf(request).datasets.find((item) => item.name === "cases.csv");
+        const cases = canvasOf(request).cards.find((item) => item.name === "cases.csv");
         return {
           content: [
             {
               type: "tool_use",
-              name: "add_output_column",
+              name: "add_step",
               input: {
-                name: "case_id",
-                from: { datasetId: cases?.id, column: "case_id" },
-                formula: null,
+                cardId: cases?.id,
+                step: { tool: "formula", name: "next_year", expression: "[filed_year] + 1" },
               },
             },
           ],
@@ -345,7 +349,7 @@ test.describe("stopping the chat", () => {
       () => ({ content: [], stopReason: "end_turn", hold: true }),
     );
     const message = chat(page).getByLabel("Message");
-    await message.fill("Add the case id.");
+    await message.fill("Add next year.");
     await message.press("Enter");
     await expect(chat(page)).toContainText("1 change proposed so far.");
     await chat(page).getByRole("button", { name: "Stop" }).click();
@@ -353,17 +357,17 @@ test.describe("stopping the chat", () => {
     // The proposal stays dashed on the canvas, and the conversation says so, so it is not sent twice.
     const conversation = chat(page).getByRole("list", { name: "Conversation" });
     await expect(conversation.getByRole("listitem")).toHaveText([
-      /You\s*Add the case id\./,
+      /You\s*Add next year\./,
       /Crosswalk\s*Stopped\s*1 change proposed before it stopped\. It is dashed on the canvas\./,
     ]);
     await expect(message).toHaveValue("");
     await expect(message).toBeEnabled();
     await expect(chat(page)).not.toContainText("Nothing was written yet");
     await expect(
-      outputArea(page)
-        .getByRole("list", { name: "Output columns" })
-        .getByRole("listitem")
-        .filter({ hasText: "case_id" }),
+      page
+        .getByRole("article", { name: "Dataset cases.csv" })
+        .getByRole("region", { name: "Steps of cases.csv" })
+        .getByRole("listitem"),
     ).toHaveClass(/border-dashed/);
     await expect.poll(() => fake.cutOff).toBe(1);
     await page.screenshot({ path: join(SCREENS, "chat-stopped-1440.png") });
@@ -381,7 +385,8 @@ test.describe("a file name from the chat", () => {
     const { sessionId } = await openCanvas(page, "Named panel");
     await expect(page.getByRole("article", { name: "Dataset cases.csv" })).toBeVisible();
 
-    // The person names the file first.
+    // The person makes a file and names it first.
+    await outputArea(page).getByRole("button", { name: "New file" }).first().click();
     const name = outputArea(page).getByRole("textbox", { name: "File name" });
     await name.fill("mine");
     await name.blur();
@@ -389,8 +394,14 @@ test.describe("a file name from the chat", () => {
 
     const propose = (fileName: string, format: string) =>
       fake.reply(
-        () => ({
-          content: [{ type: "tool_use", name: "set_output_file", input: { fileName, format } }],
+        (request) => ({
+          content: [
+            {
+              type: "tool_use",
+              name: "set_output_file",
+              input: { outputId: canvasOf(request).plan.outputs[0]?.id, fileName, format },
+            },
+          ],
           stopReason: "tool_use",
         }),
         () => ({
@@ -408,7 +419,6 @@ test.describe("a file name from the chat", () => {
       await expect(message).toBeEnabled();
     };
     const suggestion = outputArea(page).locator("[data-file-proposal]");
-    const heading = outputArea(page).getByRole("heading", { name: "The output file" });
 
     await page.getByRole("button", { name: "Open the chat" }).click();
     propose("cases_panel", "xlsx");
@@ -419,7 +429,6 @@ test.describe("a file name from the chat", () => {
     await expect(suggestion).toHaveText(
       /Write it as cases_panel\.xlsx, Excel workbook, instead\.\s*Proposed\s*Accept\s*Reject/,
     );
-    await expect(heading.locator("xpath=following-sibling::p")).toContainText("mine.csv");
     await expect(name).toHaveValue("mine");
     await expect(outputArea(page)).toContainText("Accept or reject the dashed part first.");
     await page.screenshot({ path: join(SCREENS, "chat-file-1440.png") });
@@ -427,27 +436,169 @@ test.describe("a file name from the chat", () => {
 
     await outputArea(page).getByRole("button", { name: "Reject the file name and format" }).click();
     await expect(suggestion).toHaveCount(0);
-    await expect(heading.locator("xpath=following-sibling::p")).toContainText("mine.csv");
+    await expect(name).toHaveValue("mine");
 
     propose("firm_panel", "dta");
     await send("A Stata file called firm_panel, then.");
     await outputArea(page).getByRole("button", { name: "Accept the file name and format" }).click();
     await expect(suggestion).toHaveCount(0);
-    await expect(heading.locator("xpath=following-sibling::p")).toContainText("firm_panel.dta");
     await expect(name).toHaveValue("firm_panel");
     await expect(outputArea(page).getByRole("combobox", { name: "Format" })).toHaveValue("dta");
     await expect
       .poll(async () => {
         const stored = await page.request.get(`/api/sessions/${sessionId}/plan`);
         const { plan } = (await stored.json()) as {
-          plan: { output: { fileName: string; format: string; proposedFile?: object } };
+          plan: { outputs: { fileName: string; format: string; proposedFile?: object }[] };
         };
-        return plan.output;
+        return plan.outputs[0];
       })
       .toMatchObject({ fileName: "firm_panel", format: "dta" });
     const stored = await page.request.get(`/api/sessions/${sessionId}/plan`);
-    expect(((await stored.json()) as { plan: { output: object } }).plan.output).not.toHaveProperty(
-      "proposedFile",
+    expect(
+      ((await stored.json()) as { plan: { outputs: object[] } }).plan.outputs[0],
+    ).not.toHaveProperty("proposedFile");
+  });
+});
+
+test.describe("a whole task by typing only", () => {
+  test("two files from one canvas, proposed by the chat, accepted, and written", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await signUp(page);
+    expect((await page.request.put("/api/ai-keys/anthropic", { data: { key: KEY } })).ok()).toBe(
+      true,
+    );
+    const cases = ["case_id,gvkey", "C-1,1001", "C-2,001002", "C-3,1001", ""].join("\n");
+    const firms = ["gvkey,firm_name", "001001,Northwind", "001002,Contoso", ""].join("\n");
+    const { ids, terminal } = await openCanvas(page, "Typed", {
+      "cases.csv": cases,
+      "firms.csv": firms,
+    });
+    const casesId = ids["cases.csv"] ?? "";
+    const firmsId = ids["firms.csv"] ?? "";
+    const tool = (name: string, input: object) => ({
+      content: [{ type: "tool_use" as const, name, input }],
+      stopReason: "tool_use" as const,
+    });
+    let bring = "";
+    let counted = "";
+    let first = "";
+    let second = "";
+    let summaryId = "";
+    fake.reply(
+      () =>
+        tool("add_step", {
+          cardId: casesId,
+          step: {
+            tool: "bring_over",
+            far: firmsId,
+            columns: ["firm_name"],
+            pairing: {
+              kind: "columns",
+              left: "gvkey",
+              right: "gvkey",
+              rule: {
+                kind: "normalized_id",
+                normalize: { trim: true, stripPunctuation: true, case: "upper", padZerosTo: 6 },
+                confirmWith: null,
+                nameMatch: null,
+                window: null,
+              },
+            },
+            multiple: "first",
+            allRows: null,
+          },
+        }),
+      (request) => {
+        bring = lastProposedId(request);
+        return tool("add_derived_card", {
+          name: "cases by firm",
+          card: {
+            tool: "count",
+            from: casesId,
+            groupBy: [`${bring}:0`],
+            summaries: [{ kind: "rows", column: null, name: "cases" }],
+          },
+        });
+      },
+      (request) => {
+        counted = lastProposedId(request);
+        summaryId =
+          /cases\\" \(column id ([^)]+)\)/.exec(JSON.stringify(request.body.messages))?.[1] ?? "";
+        return tool("add_output_file", {
+          fileName: "cases_with_firms",
+          format: "csv",
+          cardId: casesId,
+        });
+      },
+      (request) => {
+        first = lastProposedId(request);
+        return tool("add_output_column", {
+          outputId: first,
+          cardId: casesId,
+          columnId: "case_id",
+          name: null,
+        });
+      },
+      () =>
+        tool("add_output_column", {
+          outputId: first,
+          cardId: casesId,
+          columnId: `${bring}:0`,
+          name: "firm",
+        }),
+      () => tool("add_output_file", { fileName: "cases_by_firm", format: "csv", cardId: counted }),
+      (request) => {
+        second = lastProposedId(request);
+        return tool("add_output_column", {
+          outputId: second,
+          cardId: counted,
+          columnId: `${bring}:0`,
+          name: null,
+        });
+      },
+      // The count's own column, named by the tool's answer when the card was proposed.
+      () =>
+        tool("add_output_column", {
+          outputId: second,
+          cardId: counted,
+          columnId: summaryId,
+          name: null,
+        }),
+      () => ({
+        content: [{ type: "text", text: "I proposed both files. Accept them to keep them." }],
+        stopReason: "end_turn",
+      }),
+    );
+    await page.getByRole("button", { name: "Open the chat" }).click();
+    const message = chat(page).getByLabel("Message");
+    await message.fill(
+      "One file of cases with the firm's name, and one with the number of cases per firm.",
+    );
+    await message.press("Enter");
+    await expect(chat(page)).toContainText("I proposed both files.");
+
+    // Nothing was drawn: every part is dashed until it is accepted, then the files are written.
+    const accept = page.getByRole("button", { name: /^Accept / });
+    await expect(accept.first()).toBeVisible();
+    while ((await accept.count()) > 0) {
+      await accept.first().click();
+    }
+    await expect(outputArea(page).getByRole("button", { name: "Run", exact: true })).toBeEnabled();
+    await page.screenshot({ path: join(SCREENS, "typed-task-1440.png") });
+    await outputArea(page).getByRole("button", { name: "Run", exact: true }).click();
+    await outputArea(page).getByRole("button", { name: "Write the files" }).click();
+    await expect(
+      outputArea(page).getByRole("heading", { name: "The files are written" }),
+    ).toBeVisible();
+    const runs = join(terminal.folder, "crosswalk", "typed", "runs");
+    const [run] = readdirSync(runs);
+    expect(readFileSync(join(runs, run ?? "", "cases_with_firms.csv"), "utf8")).toBe(
+      ["case_id,firm", "C-1,Northwind", "C-2,Contoso", "C-3,Northwind", ""].join("\n"),
+    );
+    expect(readFileSync(join(runs, run ?? "", "cases_by_firm.csv"), "utf8")).toBe(
+      ["firm_name,cases", "Northwind,2", "Contoso,1", ""].join("\n"),
     );
   });
 });
