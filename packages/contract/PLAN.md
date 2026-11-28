@@ -22,6 +22,7 @@ A Plan with any problem from `planProblems` cannot be run.
   A cell that is empty after trimming is blank (null).
 - A cell a file stores as a number, a date, or true or false is read as the text `text()` would write: `2019`, `12.5`, `1e+21`, `2019-03-01`, `true`.
   This holds in every format, and in a workbook it holds for each cell by what that cell holds, since one workbook column can mix numbers, dates, and text.
+  A decimal a Parquet file stores exactly keeps its digits, written by the same rules: `12.50` reads as `12.5` and `3.00` as `3`.
 - A date with a time is read as `2019-03-01 13:05:00`, to the second.
   A column's dates are all written the same way: as dates alone when every one of them is at midnight, and otherwise all with their times, so `2019-03-02` beside `2019-03-01 13:05:00` reads as `2019-03-02 00:00:00`.
 - A cell a file stores as text is read as it is written, even when it looks like a number or a date: `007`, `1e5`, and `2019-03-01 00:00:00` stay as they are.

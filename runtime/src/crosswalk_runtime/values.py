@@ -51,10 +51,19 @@ def number_text(number: float) -> str:
     an exponent are those of JavaScript, so the TypeScript side writes the
     same text.
     """
+    return decimal_text(Decimal(repr(number)))
+
+
+def decimal_text(number: Decimal) -> str:
+    """An exact decimal written by the rules of number_text, so 12.50 is 12.5 and 3.00 is 3.
+
+    A file that stores a decimal stores it exactly, so its digits are kept as
+    they are rather than rounded to the nearest float.
+    """
     if number == 0:
         return "0"
     sign = "-" if number < 0 else ""
-    parts = Decimal(repr(abs(number))).as_tuple()
+    parts = abs(number).as_tuple()
     digits = "".join(str(digit) for digit in parts.digits).rstrip("0")
     exponent = int(parts.exponent) + len(parts.digits) - len(digits)
     count = len(digits)

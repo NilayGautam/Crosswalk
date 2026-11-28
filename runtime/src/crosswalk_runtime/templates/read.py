@@ -13,7 +13,7 @@ import polars as pl
 
 from crosswalk_runtime.errors import PlanError
 from crosswalk_runtime.plan import Dataset
-from crosswalk_runtime.values import number_text
+from crosswalk_runtime.values import decimal_text, number_text
 
 FORMATS = ("csv", "tsv", "xlsx", "xls", "parquet", "dta")
 _WITH_TIME = "%Y-%m-%d %H:%M:%S"
@@ -140,11 +140,14 @@ def _as_text(column: pl.Expr, dtype: pl.DataType, label: str, name: str) -> pl.E
         # Text has no way to write infinity, so a number that is not finite is blank, as NaN is.
         finite = pl.when(column.is_finite()).then(column)
         return finite.map_elements(number_text, return_dtype=pl.String, skip_nulls=True)
+    if dtype.is_decimal():
+        # A decimal is a number, so 12.50 reads as 12.5, as text() writes it, and exactly.
+        return column.map_elements(decimal_text, return_dtype=pl.String, skip_nulls=True)
     if dtype == pl.Date:
         return column.dt.to_string("%Y-%m-%d")
     if dtype == pl.Datetime:
         return _datetimes(column)
-    if dtype.is_integer() or dtype.is_decimal() or dtype in (pl.Categorical, pl.Enum, pl.Time):
+    if dtype.is_integer() or dtype in (pl.Categorical, pl.Enum, pl.Time):
         return column.cast(pl.String)
     if dtype == pl.Null:
         return column.cast(pl.String)

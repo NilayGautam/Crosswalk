@@ -101,6 +101,31 @@ def test_parquet_booleans_datetimes_and_large_numbers(tmp_path: Path) -> None:
     ]
 
 
+def test_parquet_decimals_read_as_text_writes_numbers(tmp_path: Path) -> None:
+    from decimal import Decimal
+
+    pl.DataFrame(
+        {
+            "amount": pl.Series(
+                [Decimal("12.50"), Decimal("3.00"), Decimal("-0.05"), Decimal("0.00"), None],
+                dtype=pl.Decimal(10, 2),
+            ),
+            "exact": pl.Series(
+                [Decimal("123456789012345678.1"), Decimal("1000000000000000000000.0")] + [None] * 3,
+                dtype=pl.Decimal(38, 1),
+            ),
+        }
+    ).write_parquet(tmp_path / "d.parquet")
+    frame = read_dataset(tmp_path, ds("d.parquet", "parquet"))
+    assert rows(frame) == [
+        ("12.5", "123456789012345678.1"),
+        ("3", "1e+21"),
+        ("-0.05", None),
+        ("0", None),
+        (None, None),
+    ]
+
+
 def cell_value(cell: dict) -> object:
     """A shared case's cell as the Python value a file would store."""
     (kind, value), *_ = cell.items()
