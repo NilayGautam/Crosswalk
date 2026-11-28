@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import {
   CARD_WIDTH,
@@ -426,6 +426,38 @@ export const DEFAULT_HUB_OPTIONS: HubOptions = {
 
 const UNLINKED = "This computer was unlinked from Crosswalk.";
 
+function ownersHalf(userId: string, firstHalf: Buffer): Buffer {
+  return createHash("sha256")
+    .update(`${userId}:${firstHalf.toString("hex")}`)
+    .digest()
+    .subarray(0, 8);
+}
+
+/**
+ * A new session id that only its user can open again: a UUID whose second
+ * half is worked out from the user and its first half. It needs no secret,
+ * since an account can only ever open ids for itself.
+ */
+export function sessionIdFor(userId: string): string {
+  const first = randomBytes(8);
+  first[6] = ((first[6] ?? 0) & 0x0f) | 0x80;
+  const bytes = Buffer.concat([first, ownersHalf(userId, first)]);
+  bytes[8] = ((bytes[8] ?? 0) & 0x3f) | 0x80;
+  const hex = bytes.toString("hex");
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
+/** Whether `id` is one `sessionIdFor` gave the user. */
+export function isSessionIdOf(userId: string, id: string): boolean {
+  const bytes = Buffer.from(id.replaceAll("-", ""), "hex");
+  if (bytes.length !== 16) {
+    return false;
+  }
+  const expected = ownersHalf(userId, bytes.subarray(0, 8));
+  expected[0] = ((expected[0] ?? 0) & 0x3f) | 0x80;
+  return expected.equals(bytes.subarray(8));
+}
+
 /** Every live session, by id. It lives in memory, which is enough while one server process serves everyone. */
 export class SessionHub {
   private readonly sessions = new Map<string, LiveSession>();
@@ -435,15 +467,15 @@ export class SessionHub {
 
   /**
    * Opens a session for a command. A command that opens the session it held
-   * before, after the server forgot it, gets the same id back, so an open
-   * tab finds it again; an id another account uses is never given out.
+   * before, even after the server forgot it, gets the same id back, so an
+   * open tab finds it again; an id made for another account is never given
+   * out, live or not.
    */
   open(userId: string, deviceId: string, body: OpenSessionBody): LiveSession {
     const wanted = body.sessionId;
-    const before = wanted === null ? undefined : this.sessions.get(wanted);
-    const id =
-      wanted !== null && (before === undefined || before.userId === userId) ? wanted : randomUUID();
-    if (before !== undefined && before.userId === userId) {
+    const id = wanted !== null && isSessionIdOf(userId, wanted) ? wanted : sessionIdFor(userId);
+    const before = this.sessions.get(id);
+    if (before !== undefined) {
       before.link?.close();
       this.forget(before);
     }

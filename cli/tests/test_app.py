@@ -137,6 +137,24 @@ def report_problem(body: object) -> str | None:
         return "A report's error is over 2000 characters."
     if body["result"] is not None and not isinstance(body["result"], dict):
         return "A report's result is not an object."
+    if body["result"] is not None:
+        return result_problem(body["result"])
+    return None
+
+
+def result_problem(result: dict) -> str | None:
+    """What the server's runResultSchema (packages/contract/src/folder.ts) refuses, or None."""
+    if len(result["files"]) > 100 or len(result["bringOvers"]) > 2000:
+        return "A result has too many files or Bring overs."
+    if len(result["rowsAfter"]) > 5000:
+        return "A result has too many steps that remove rows."
+    for item in result["files"]:
+        if utf16(item["fileName"]) > 200 or utf16(item["format"]) > 10:
+            return "A result's file name or format is too long."
+        if item["path"] is not None and utf16(item["path"]) > 1000:
+            return "A result's file path is too long."
+    if result["folder"] is not None and utf16(result["folder"]) > 1000:
+        return "A result's folder is too long."
     return None
 
 
@@ -154,7 +172,8 @@ class Server:
 
     `upgrade` gives the canvas the server converted for a session opened
     with a canvas, as the real server does with one saved before Canvas
-    tools. Each measure's answer is kept in `measured`.
+    tools. Each measure's answer is kept in `measured`. An answer to a change
+    in `lose_answers` is lost on the way, answered 503.
     """
 
     def __init__(
@@ -177,6 +196,7 @@ class Server:
         self.hold_step: str | Callable[[str], bool] | None = None
         self.upgrade: Callable[[dict], dict | None] = lambda _canvas: None
         self.measured: list[tuple[str, str, dict]] = []
+        self.lose_answers: set[str] = set()
         self.held = threading.Event()
         self.release = threading.Event()
 
@@ -238,6 +258,8 @@ class Server:
             if session in self.gone:
                 return httpx.Response(404, json={"error": "This canvas is not open."})
             if kind.startswith("changes/"):
+                if kind.removeprefix("changes/") in self.lose_answers:
+                    return httpx.Response(503, json={"error": "Crosswalk is restarting."})
                 self.answers.append(
                     (session, kind.removeprefix("changes/"), json.loads(request.content))
                 )
@@ -1813,3 +1835,148 @@ def test_a_run_that_writes_several_files_says_each_one(
     assert server.reports[-1][1]["result"] == result_of_run
     for path in paths:
         assert f"Wrote {path}" in result.output
+
+
+def test_a_saved_change_whose_answer_was_lost_sends_the_canvas_again_as_it_is_saved(
+    folder: Path, monkeypatch, opened: list[str], sleeps: list[float]
+):
+    link()
+    write_csv(folder / "firms.csv")
+    path = saved_canvas(folder)
+    plan = plan_keeping()
+    server = Server(
+        [
+            stream(READY, change("c1", {"kind": "plan", "plan": plan, "revision": 0}), STOP),
+            stream(READY, STOP),
+        ]
+    )
+    server.lose_answers.add("c1")
+    result = run(monkeypatch, server)
+    assert result.exit_code == 0, result.output
+    assert read_canvas(path)["revision"] == 1
+    # The server never heard the change was saved, so it is given the canvas as it is now.
+    assert len(server.scans) == 2
+    assert server.scans[1]["sessionId"] == "s1"
+    assert (server.scans[1]["canvas"]["revision"], server.scans[1]["canvas"]["plan"]) == (1, plan)
+    assert "could not be told the change was saved" in result.output
+
+
+def test_a_refusal_whose_answer_was_lost_changes_nothing_and_keeps_going(
+    folder: Path, monkeypatch, opened: list[str]
+):
+    link()
+    write_csv(folder / "firms.csv")
+    saved_canvas(folder)
+    server = Server(
+        [stream(READY, change("c1", {"kind": "plan", "plan": empty_plan(), "revision": 7}), STOP)]
+    )
+    server.lose_answers.add("c1")
+    result = run(monkeypatch, server)
+    assert result.exit_code == 0, result.output
+    assert len(server.scans) == 1
+
+
+def test_a_card_removed_from_the_canvas_stays_removed_when_the_canvas_is_sent_again(
+    folder: Path, monkeypatch, opened: list[str], sleeps: list[float]
+):
+    link()
+    write_csv(folder / "firms.csv")
+    saved_canvas(folder)
+    server = Server([])
+
+    def removed_then_forgotten() -> Iterator[bytes]:
+        removal = change("c1", {"kind": "datasets", "datasets": []})[1]
+        yield f"event: ready\ndata: \n\nevent: command\ndata: {removal}\n\n".encode()
+        # The server forgot the session after the removal was saved and answered.
+        server.gone.add("s1")
+
+    server.streams = [
+        httpx.Response(
+            200, headers={"content-type": "text/event-stream"}, content=removed_then_forgotten()
+        ),
+        stream(READY, STOP),
+    ]
+    result = run(monkeypatch, server)
+    assert result.exit_code == 0, result.output
+    assert len(server.scans) == 2
+    again = server.scans[1]
+    assert again["canvas"]["datasets"] == []
+    # firms.csv is still in the folder, but it is not offered for approval again.
+    assert (again["datasets"], again["changedKeys"], again["missingKeys"]) == ([], [], [])
+    assert "Send them onto the canvas" not in result.output
+
+
+def test_a_converted_canvas_that_cannot_be_saved_is_not_opened(
+    folder: Path, monkeypatch, opened: list[str]
+):
+    link()
+    write_csv(folder / "firms.csv")
+    path = saved_canvas(folder)
+    old = old_canvas_of(path)
+    server = Server([stream(READY, STOP)])
+    # What the server converted does not follow the contract, so it cannot be saved.
+    server.upgrade = lambda canvas: {**new_canvas(folder), "revision": -1}
+    result = run(monkeypatch, server)
+    assert isinstance(result.exception, ApiError)
+    assert "could not be saved in its new form" in str(result.exception)
+    assert json.loads((path / "canvas.json").read_text("utf-8")) == old
+    # The canvas was never shown, so no change can be made on the converted form.
+    assert server.commands_asked == []
+    assert opened == []
+
+
+def test_a_result_over_the_servers_limits_is_reported_cut_to_them(
+    folder: Path, monkeypatch, opened: list[str]
+):
+    link()
+    saved_canvas(folder)
+    fake_runtime(monkeypatch, [])
+    name = "f" * 300
+
+    def huge_run(plan, datasets, data_folder, work, started, progress, resume):
+        return {
+            "files": [
+                {
+                    "outputId": "f1",
+                    "fileName": name,
+                    "format": "csv",
+                    "cardId": "d1",
+                    "rows": 1,
+                    "columns": 1,
+                    "path": f"crosswalk/survey-panel/runs/x/{name}.csv",
+                }
+            ],
+            "bringOvers": [],
+            "rowsAfter": [{"stepId": f"k{n}", "cardId": "d1", "rows": 1} for n in range(6000)],
+            "seconds": 1.0,
+            "folder": "crosswalk/survey-panel/runs/x",
+        }
+
+    monkeypatch.setattr(runs, "run", huge_run)
+    server = Server([stream(READY, run_command("run-20"), STOP)])
+    result = run(monkeypatch, server)
+    assert result.exit_code == 0, result.output
+    assert server.refused == []
+    final = server.reports[-1][1]
+    assert final["state"] == "succeeded"
+    assert len(final["result"]["rowsAfter"]) == 5000
+    assert final["result"]["files"][0]["fileName"].startswith("fff")
+    assert utf16(final["result"]["files"][0]["fileName"]) <= 200
+
+
+def test_a_measure_options_long_error_is_cut_to_the_servers_limit(
+    folder: Path, monkeypatch, opened: list[str]
+):
+    link()
+    saved_canvas(folder)
+    long = {**COUNTS, "error": "The pairing cannot be counted. " * 100}
+    monkeypatch.setattr(runs, "measure", lambda *args: {"counts": [long]})
+    server = Server([])
+    server.streams = [measuring_stream(server, READY, measure_command())]
+    result = run(monkeypatch, server)
+    assert result.exit_code == 0, result.output
+    [(_session, _measure, answer)] = server.measured
+    # measureCountSchema in folder.ts takes an error of at most 1000 characters.
+    error = answer["counts"][0]["error"]
+    assert error.startswith("The pairing cannot be counted.")
+    assert utf16(error) <= 1000

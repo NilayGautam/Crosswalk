@@ -61,8 +61,15 @@ HEARTBEAT_SECONDS = 2.0
 # The longest step and error the server takes in a report (reportBodySchema in folder.ts).
 MOST_STEP = 200
 MOST_ERROR = 2000
-# The longest error a measure's answer may carry (measureAnswerSchema in folder.ts).
+# The longest error a measure's answer, or one of its counts, may carry (measureAnswerSchema).
 MOST_MEASURE_ERROR = 1000
+# The most of each list, and the longest of each text, a run's result may hold (runResultSchema).
+MOST_FILES = 100
+MOST_BRING_OVERS = 2000
+MOST_ROWS_AFTER = 5000
+MOST_FILE_NAME = 200
+MOST_FORMAT = 10
+MOST_PATH = 1000
 
 
 class Watch(Protocol):
@@ -105,8 +112,31 @@ def _body(
         "state": state,
         "step": shorten(step, MOST_STEP),
         "progress": None if progress is None else progress.to_json(),
-        "result": result,
+        "result": None if result is None else _fitted(result),
         "error": None if error is None else shorten(error, MOST_ERROR),
+    }
+
+
+def _fitted(result: dict[str, Any]) -> dict[str, Any]:
+    """The result cut to what the server takes, so a report of it is never refused."""
+
+    def path(text: str | None) -> str | None:
+        return None if text is None else shorten(text, MOST_PATH)
+
+    return {
+        **result,
+        "files": [
+            {
+                **item,
+                "fileName": shorten(item["fileName"], MOST_FILE_NAME),
+                "format": shorten(item["format"], MOST_FORMAT),
+                "path": path(item["path"]),
+            }
+            for item in result["files"][:MOST_FILES]
+        ],
+        "bringOvers": result["bringOvers"][:MOST_BRING_OVERS],
+        "rowsAfter": result["rowsAfter"][:MOST_ROWS_AFTER],
+        "folder": path(result["folder"]),
     }
 
 
@@ -397,4 +427,15 @@ class MeasureWorker:
                 "error": "The rows could not be counted because of a problem reading the files. "
                 "The terminal where crosswalk is running shows the details.",
             }
-        return {"ok": True, "counts": counts["counts"]}
+        return {
+            "ok": True,
+            "counts": [
+                {
+                    **count,
+                    "error": None
+                    if count["error"] is None
+                    else shorten(count["error"], MOST_MEASURE_ERROR),
+                }
+                for count in counts["counts"]
+            ],
+        }

@@ -229,7 +229,7 @@
         "color": 0,
         "left": {
           "cardId": "everyone",
-          "columnId": "everyone:1"
+          "columnId": "everyone:name:name"
         },
         "right": {
           "cardId": "companies",
@@ -331,7 +331,7 @@
             "tool": "keep",
             "rule": {
               "kind": "in_card",
-              "column": "everyone:0",
+              "column": "everyone:name:person_id",
               "other": {
                 "cardId": "roster",
                 "columnId": "person_id"
@@ -344,7 +344,7 @@
             "createdBy": "user",
             "id": "e2",
             "tool": "dedupe",
-            "columns": ["everyone:0"]
+            "columns": ["everyone:name:person_id"]
           },
           {
             "status": "confirmed",
@@ -370,8 +370,8 @@
             "cardId": "everyone",
             "afterStep": "e3"
           },
-          "column": "everyone:4",
-          "alongWith": ["everyone:5"],
+          "column": "everyone:name:employers",
+          "alongWith": ["everyone:name:roles"],
           "separator": "\n"
         },
         "steps": [
@@ -384,7 +384,7 @@
             "columns": ["cusip"],
             "pairing": {
               "kind": "columns",
-              "left": "everyone:4",
+              "left": "everyone:name:employers",
               "right": "company",
               "rule": {
                 "kind": "name_match",
@@ -430,8 +430,8 @@
             "cardId": "jobs",
             "afterStep": "j2"
           },
-          "start": "everyone:6",
-          "end": "everyone:7",
+          "start": "everyone:name:joined",
+          "end": "everyone:name:left",
           "pattern": "YYYY-MM-DD",
           "openEndYear": 2025
         },
@@ -474,14 +474,14 @@
             "status": "confirmed",
             "createdBy": "user",
             "id": "f1-0",
-            "columnId": "everyone:0",
+            "columnId": "everyone:name:person_id",
             "name": null
           },
           {
             "status": "confirmed",
             "createdBy": "user",
             "id": "f1-1",
-            "columnId": "everyone:4",
+            "columnId": "everyone:name:employers",
             "name": null
           },
           {
@@ -501,7 +501,7 @@
         ],
         "order": [
           {
-            "columnId": "everyone:0",
+            "columnId": "everyone:name:person_id",
             "direction": "asc"
           }
         ]

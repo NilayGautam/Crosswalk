@@ -16,6 +16,7 @@ import functools
 import hashlib
 import json
 import shutil
+import sys
 import time
 import uuid
 from collections.abc import Mapping
@@ -50,10 +51,12 @@ def runtime_fingerprint() -> str:
     """What every cached result depends on besides its inputs: this code and its readers.
 
     It is the runtime's version, the SHA-256 of every source file of the
-    runtime, and the versions of the reader libraries, so a step cached by
+    runtime, the Python it runs on, whose Unicode tables Clean and the name
+    match use, and the versions of the reader libraries, so a step cached by
     other code is never reused, even when the version number was not bumped.
     """
     digest = hashlib.sha256(VERSION.encode("utf-8"))
+    digest.update(f"python={sys.version}".encode())
     package = Path(__file__).resolve().parent
     for source in sorted(package.rglob("*.py")):
         digest.update(source.relative_to(package).as_posix().encode("utf-8"))

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import random
 from collections.abc import Sequence
+from decimal import ROUND_HALF_UP, Decimal
 
 import polars as pl
 
@@ -31,8 +32,11 @@ def evaluate(state: State, formula: Formula, card_name: str, label: str) -> list
 def add_formula(
     state: State, formula: Formula, card_name: str, made: str, name: str, label: str
 ) -> State:
-    """The card with one more column, the formula's value on each row written as text."""
-    values = [to_text(value) for value in evaluate(state, formula, card_name, label)]
+    """The card with one more column, the formula's value on each row written as text.
+
+    Empty text is a blank, as an empty cell of a file is.
+    """
+    values = [to_text(value) or None for value in evaluate(state, formula, card_name, label)]
     frame = state.frame.with_columns(pl.Series(made, values, pl.String))
     return State(frame, {**state.names, made: name}, state.redirects)
 
@@ -68,7 +72,8 @@ def sample_size(size: dict, rows: int) -> int:
     """How many rows a Sample keeps: a number, at most every row, or a share rounded half up."""
     if size["kind"] == "rows":
         return min(int(size["rows"]), rows)
-    return min(rows, int(float(size["share"]) * rows + 0.5))
+    wanted = Decimal(repr(float(size["share"]))) * rows
+    return min(rows, int(wanted.to_integral_value(ROUND_HALF_UP)))
 
 
 def sample(state: State, size: dict, seed: int) -> State:

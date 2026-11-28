@@ -1,4 +1,10 @@
-import { MATCH_COLOR_COUNT, type OutputFile, type Plan, sameColumns } from "@crosswalk/contract";
+import {
+  type Card,
+  MATCH_COLOR_COUNT,
+  type OutputFile,
+  type Plan,
+  sameColumns,
+} from "@crosswalk/contract";
 import type { ChatDone } from "@crosswalk/contract/ai";
 
 type Part = { id: string; status: string };
@@ -52,18 +58,33 @@ function same<T>(next: T[], now: T[]): T[] {
  * with. Parts with new ids are added: cards, steps on a card, links, output
  * files, columns on a file, and confidential marks. A part the AI withdrew
  * is removed if it is still only proposed. A step on a card the person has
- * removed is left out with its card. A new link on two columns a link of the
+ * removed is left out with its card; a dataset's card whose steps were all
+ * undone is still on the canvas while its dataset is, so it takes the step. A new link on two columns a link of the
  * plan as it is now already joins is left out, and one whose number was
  * taken in the meantime gets the next free one. A file's proposed name and
  * format is taken only while the person has not accepted or rejected the one
  * there was when the chat started. Answers `current` itself when nothing changes.
  */
-export function mergeChatPlan(current: Plan, base: Plan, proposed: Plan): Plan {
+export function mergeChatPlan(
+  current: Plan,
+  base: Plan,
+  proposed: Plan,
+  datasetIds: ReadonlySet<string>,
+): Plan {
+  // A dataset's card whose last step was undone has no entry, but the card is still there.
+  const emptied = base.cards
+    .filter(
+      (card) =>
+        card.origin.kind === "dataset" &&
+        datasetIds.has(card.origin.datasetId) &&
+        !current.cards.some((now) => now.id === card.id),
+    )
+    .map((card): Card => ({ ...card, steps: [] }));
   const cards = same(
-    mergeParts(current.cards, base.cards, proposed.cards, (now, before, after) => {
+    mergeParts([...current.cards, ...emptied], base.cards, proposed.cards, (now, before, after) => {
       const steps = same(mergeParts(now.steps, before?.steps ?? [], after.steps), now.steps);
       return steps === now.steps ? now : { ...now, steps };
-    }),
+    }).filter((card) => !emptied.includes(card)),
     current.cards,
   );
   // A dataset's card the chat added a step to is new to the plan, but not to the canvas.

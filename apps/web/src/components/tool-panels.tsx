@@ -139,7 +139,7 @@ const NO_OPS: CleanOps = {
 };
 
 function CleanPanel({ cardId, columnId }: { cardId: string; columnId: string }) {
-  const { reader, name } = useCard(cardId);
+  const { reader, name, columns } = useCard(cardId);
   const change = usePlanChange();
   const column = resolveColumn(reader.final(cardId), columnId);
   const [ops, setOps] = useState<CleanOps>({ ...NO_OPS, trim: true });
@@ -156,6 +156,13 @@ function CleanPanel({ cardId, columnId }: { cardId: string; columnId: string }) 
     rename: rename.trim() === "" ? null : rename.trim(),
   };
   const nothing = JSON.stringify(final) === JSON.stringify(NO_OPS);
+  const taken =
+    final.rename !== null &&
+    columns.some(
+      (item) =>
+        item.id !== column.id &&
+        item.name.trim().toLowerCase() === final.rename?.trim().toLowerCase(),
+    );
   const set = (next: Partial<CleanOps>) => setOps({ ...ops, ...next });
   return (
     <ToolPanel
@@ -170,8 +177,8 @@ function CleanPanel({ cardId, columnId }: { cardId: string; columnId: string }) 
       foot={
         <Foot
           action="Clean"
-          disabled={nothing}
-          why="Choose at least one change."
+          disabled={nothing || taken}
+          why={taken ? "The card has a column with that name." : "Choose at least one change."}
           onDo={() => {
             change(
               (plan) =>

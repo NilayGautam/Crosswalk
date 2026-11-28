@@ -17,6 +17,7 @@ import pytest
 
 from conftest import output, write_csv
 from crosswalk_runtime import PlanError, Progress, Snapshot, Stopped, estimate, incomplete_run, run
+from crosswalk_runtime import api as api_module
 from crosswalk_runtime import cache as cache_module
 from test_run import DATASETS, EXPECTED_CSV, EXPECTED_RESULT, RUN, full_plan, make_folder
 
@@ -163,8 +164,9 @@ def test_a_step_cached_by_other_runtime_code_is_not_reused(tmp_path: Path, monke
             "version",
             lambda name: "0.0.1" if name == "polars" else importlib.metadata.version(name),
         ),
+        lambda monkeypatch: monkeypatch.setattr(cache_module.sys, "version", "3.99.0 (other)"),
     ],
-    ids=["the runtime's version", "a reader library's version"],
+    ids=["the runtime's version", "a reader library's version", "the Python version"],
 )
 def test_the_fingerprint_changes_with_the_runtime_and_its_readers(monkeypatch, change) -> None:
     before = cache_module.runtime_fingerprint()
@@ -526,3 +528,28 @@ def test_a_run_being_carried_out_is_never_offered_or_resumed_again(tmp_path: Pat
         "run.json",
         "script.py",
     ]
+
+
+def test_a_file_saved_while_it_is_read_is_refused_not_cached(tmp_path: Path, monkeypatch) -> None:
+    folder = make_folder(tmp_path)
+    reading = api_module.read_dataset
+
+    def saved_meanwhile(root: Path, dataset):
+        frame = reading(root, dataset)
+        if dataset.name == "firms.csv":
+            write_csv(folder, "firms.csv", ["gvkey", "name"], [["001004", "Changed"]])
+        return frame
+
+    monkeypatch.setattr(api_module, "read_dataset", saved_meanwhile)
+    with pytest.raises(PlanError) as refused:
+        estimate(full_plan(), DATASETS, folder, folder / "crosswalk" / "panel")
+    assert (
+        str(refused.value) == "firms.csv changed while it was being read. Save it, then try again."
+    )
+    monkeypatch.undo()
+    watched = Watched()
+    estimate(
+        full_plan(), DATASETS, folder, folder / "crosswalk" / "panel", progress=watched.progress
+    )
+    # Only cases.csv was read and kept before; the firms read under its old SHA-256 never was.
+    assert watched.last.cached_steps == 1

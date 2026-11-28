@@ -705,6 +705,28 @@ describe("the reconnect window", () => {
     expect(theirs.sessionId).not.toBe(sessionId);
     expect((await viewOf(browser, sessionId)).canvas?.name).toBe("Cases");
   });
+
+  it("never gives a forgotten session's id to another account, so its own command gets it back", async () => {
+    server = await startTestServer({ hub: { reconnectWindowMs: 50 } });
+    const { browser, send, command, sessionId } = await openCanvas(server);
+    await command.disconnect();
+    await wait(100);
+    expect((await browser.fetch(`/api/sessions/${sessionId}`)).status).toBe(404);
+    const other = await person("grace@example.com");
+    const theirs = await openSession(other.send, { sessionId });
+    expect(theirs.sessionId).not.toBe(sessionId);
+
+    const again = await openSession(send, {
+      sessionId,
+      canvas: command.canvas,
+      datasets: command.canvas?.datasets.map(
+        ({ id, x, y, confidential, updatedAt, ...rest }) => rest,
+      ),
+    });
+    expect(again.sessionId).toBe(sessionId);
+    expect((await viewOf(browser, sessionId)).canvas?.name).toBe("Cases");
+    expect((await other.browser.fetch(`/api/sessions/${sessionId}`)).status).toBe(404);
+  });
 });
 
 describe("unlinking the computer", () => {

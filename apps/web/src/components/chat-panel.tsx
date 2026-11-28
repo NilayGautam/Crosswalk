@@ -40,7 +40,7 @@ export function ChatPanel({
   /** False while the canvas's command is not connected, so no turn could be saved. */
   connected: boolean;
 }) {
-  const { store } = useWorkspace();
+  const { store, datasets } = useWorkspace();
   const [open, setOpen] = useState(false);
   const [entries, setEntries] = useState<ChatEntry[]>([]);
   const [restored, setRestored] = useState(false);
@@ -131,6 +131,7 @@ export function ChatPanel({
     // The chat works on the saved plan, so a change still waiting is saved first.
     await store.getState().flush();
     const { plan: base, revision } = store.getState();
+    const datasetIds = new Set(datasets.map((dataset) => dataset.id));
     const before = entries;
     setEntries([...before, { role: "user", text: message }]);
     setDraft("");
@@ -142,7 +143,7 @@ export function ChatPanel({
     let done: ChatDone | null = null;
     let failure: string | null = null;
     const apply = (proposed: Plan) =>
-      store.getState().change((current) => mergeChatPlan(current, base, proposed));
+      store.getState().change((current) => mergeChatPlan(current, base, proposed, datasetIds));
     const putBack = (why: string) => {
       setEntries(before);
       setDraft(message);

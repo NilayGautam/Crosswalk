@@ -10,7 +10,7 @@ the progress and keeps the result in the cache.
 from __future__ import annotations
 
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -181,34 +181,38 @@ def _walk(plan: Plan) -> tuple[list[Node], dict[Node, frozenset[str]]]:
     """Every card point the output files need, each after what it reads, and its datasets.
 
     A card that would depend on itself, or a card or step a part names that
-    is gone, is refused here, before any file is read.
+    is gone, is refused here, before any file is read. The walk keeps its own
+    stack, so a card with any number of steps, or a long chain of cards, is
+    walked without running out of room.
     """
     order: list[Node] = []
     upstream: dict[Node, frozenset[str]] = {}
-    visiting: set[Node] = set()
+    found: dict[Node, set[str]] = {}
     problems: list[str] = []
 
     def say(problem: str) -> None:
         if problem not in problems:
             problems.append(problem)
 
-    def final(card_id: str) -> frozenset[str]:
-        card = plan.cards.get(card_id)
-        return frozenset() if card is None else visit((card_id, len(card.steps)))
+    def final(card_id: str) -> Node:
+        return (card_id, len(plan.cards[card_id].steps))
 
-    def visit(node: Node) -> frozenset[str]:
-        if node in upstream:
-            return upstream[node]
+    def far(settings: Raw, label: str, card_id: str) -> Iterator[Node]:
+        far_id = str(settings["far"])
+        if far_id not in plan.cards:
+            say(f"{label} brings columns from a card that is no longer on the canvas.")
+        elif far_id == card_id:
+            say(f"{label} brings columns from its own card.")
+        else:
+            yield final(far_id)
+
+    def reads(node: Node) -> Iterator[Node]:
+        """The points a card point reads, in the order they are worked out."""
         card_id, count = node
         card = plan.cards[card_id]
-        if node in visiting:
-            say(f"{card.name} would depend on itself, so it cannot be worked out.")
-            return frozenset()
-        visiting.add(node)
-        found: set[str] = set()
         if count == 0:
             if card.kind == "dataset":
-                found.add(str(card.origin["datasetId"]))
+                found[node].add(str(card.origin["datasetId"]))
             for start in starts_of(card.origin):
                 source = plan.cards.get(str(start["cardId"]))
                 if source is None:
@@ -220,39 +224,51 @@ def _walk(plan: Plan) -> tuple[list[Node], dict[Node, frozenset[str]]]:
                         f"{card.origin_label} starts after a step that {source.name} no longer has."
                     )
                     continue
-                found |= visit((source.id, position))
+                yield (source.id, position)
             if card.kind == "bring_over":
-                found |= _far(card.origin, card.origin_label, card_id)
-        else:
-            found |= visit((card_id, count - 1))
-            step = card.steps[count - 1]
-            label = card.label(count)
-            if step["tool"] == "bring_over":
-                found |= _far(step, label, card_id)
-            elif step["tool"] == "keep" and step["rule"]["kind"] == "in_card":
-                other = str(step["rule"]["other"]["cardId"])
-                if other not in plan.cards:
-                    say(f"{label} keeps rows found in a card that is no longer on the canvas.")
-                else:
-                    found |= final(other)
-        visiting.discard(node)
-        upstream[node] = frozenset(found)
-        order.append(node)
-        return upstream[node]
+                yield from far(card.origin, card.origin_label, card_id)
+            return
+        yield (card_id, count - 1)
+        step = card.steps[count - 1]
+        label = card.label(count)
+        if step["tool"] == "bring_over":
+            yield from far(step, label, card_id)
+        elif step["tool"] == "keep" and step["rule"]["kind"] == "in_card":
+            other = str(step["rule"]["other"]["cardId"])
+            if other not in plan.cards:
+                say(f"{label} keeps rows found in a card that is no longer on the canvas.")
+            else:
+                yield final(other)
 
-    def _far(settings: Raw, label: str, card_id: str) -> frozenset[str]:
-        far = str(settings["far"])
-        if far not in plan.cards:
-            say(f"{label} brings columns from a card that is no longer on the canvas.")
-            return frozenset()
-        if far == card_id:
-            say(f"{label} brings columns from its own card.")
-            return frozenset()
-        return final(far)
+    def visit(root: Node) -> None:
+        if root in upstream:
+            return
+        found[root] = set()
+        stack: list[tuple[Node, Iterator[Node]]] = [(root, reads(root))]
+        visiting = {root}
+        while stack:
+            node, pending = stack[-1]
+            following = next(pending, None)
+            if following is None:
+                stack.pop()
+                visiting.discard(node)
+                upstream[node] = frozenset(found.pop(node))
+                order.append(node)
+                if stack:
+                    found[stack[-1][0]] |= upstream[node]
+            elif following in upstream:
+                found[node] |= upstream[following]
+            elif following in visiting:
+                name = plan.cards[following[0]].name
+                say(f"{name} would depend on itself, so it cannot be worked out.")
+            else:
+                found[following] = set()
+                visiting.add(following)
+                stack.append((following, reads(following)))
 
     for file in plan.outputs:
         if file["cardId"] in plan.cards:
-            final(str(file["cardId"]))
+            visit(final(str(file["cardId"])))
     if problems:
         raise PlanError(*problems)
     return order, upstream
@@ -319,14 +335,24 @@ class Engine:
         return self.at(card_id, len(card.steps))
 
     def at(self, card_id: str, count: int) -> _Point:
+        """A card at a point of its steps.
+
+        The points are worked out in the prepared order, where each comes
+        after what it reads, up to this one, so working one out only ever
+        looks up points already worked out, however long the chain.
+        """
         node = (card_id, count)
-        known = self.points.get(node)
-        if known is not None:
-            return known
-        card = self.plan.cards[card_id]
-        point = self._start(card) if count == 0 else self._step(card, count)
-        self.points[node] = point
-        return point
+        if node not in self.points:
+            for each in self.prepared.nodes:
+                if each not in self.points:
+                    self.points[each] = self._make(each)
+                if each == node:
+                    break
+        return self.points[node]
+
+    def _make(self, node: Node) -> _Point:
+        card = self.plan.cards[node[0]]
+        return self._start(card) if node[1] == 0 else self._step(card, node[1])
 
     def _done(self, done: Done) -> _Point:
         return _Point(State.from_details(done.frame, done.details), done.key)

@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { liveColumns, type PlanDataset, PlanReader, planProblems, rowMeaning } from "./cards";
+import {
+  liveColumns,
+  type PlanDataset,
+  PlanReader,
+  planProblems,
+  resolveColumn,
+  rowMeaning,
+} from "./cards";
 import {
   type Card,
   type CardOrigin,
@@ -260,6 +267,26 @@ describe("derived cards", () => {
       "source card",
     ]);
   });
+  it("keeps a stacked column's id when a source gains a column before it", () => {
+    const stacked = plan([
+      derived("both", {
+        kind: "stack",
+        from: [
+          { cardId: "cases", afterStep: null },
+          { cardId: "firms", afterStep: null },
+        ],
+      }),
+    ]);
+    const columnOf = (sets: PlanDataset[], name: string) =>
+      liveColumns(new PlanReader(stacked, sets).final("both")).find(
+        (column) => column.name === name,
+      )?.id ?? "";
+    const id = columnOf(datasets, "name");
+    const resent = datasets.map((dataset) =>
+      dataset.id === "cases" ? { ...dataset, columns: ["court", ...dataset.columns] } : dataset,
+    );
+    expect(resolveColumn(new PlanReader(stacked, resent).final("both"), id)?.name).toBe("name");
+  });
 });
 
 describe("planProblems", () => {
@@ -391,6 +418,29 @@ describe("planProblems", () => {
     expect(planProblems(made, datasets)).toEqual([
       "Step 1 on cases.csv (Classify): Classify comes with AI steps in v3, so this plan cannot run yet.",
     ]);
+  });
+
+  it("names a Clean that renames a column to a name the card already has", () => {
+    const clash = plan([
+      datasetCard("cases", [clean("s1", "gvkey", { trim: true, rename: "case_id" })]),
+    ]);
+    expect(planProblems(clash, datasets)).toEqual([
+      'Step 1 on cases.csv (Clean) renames a column to "case_id", which the card already has.',
+    ]);
+    const onlyRenames = plan([datasetCard("cases", [clean("s1", "gvkey", { rename: "case_id" })])]);
+    expect(planProblems(onlyRenames, datasets)).toEqual([
+      'Step 1 on cases.csv (Clean) renames a column to "case_id", which the card already has.',
+    ]);
+    const restoredOld = plan([
+      datasetCard("cases", [clean("s1", "gvkey", { trim: true, rename: "GVKEY" }, ["gvkey"])]),
+    ]);
+    expect(planProblems(restoredOld, datasets)).toEqual([
+      'Step 1 on cases.csv (Clean) renames a column to "GVKEY", which the card already has.',
+    ]);
+    const ownName = plan([
+      datasetCard("cases", [clean("s1", "gvkey", { trim: true, rename: "GVKEY" })]),
+    ]);
+    expect(planProblems(ownName, datasets)).toEqual([]);
   });
 
   it("names a formula that uses a column the card does not have", () => {

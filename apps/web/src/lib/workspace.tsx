@@ -164,7 +164,7 @@ export function WorkspaceProvider({
     const output = (cardId: string, columnIds: string[]) => {
       const fileId = targetFile();
       const plan = store.getState().plan;
-      const result = addOutputColumns(plan, fileId, cardId, columnIds);
+      const result = addOutputColumns(plan, planDatasets, fileId, cardId, columnIds);
       const file = plan.outputs.find((item) => item.id === fileId);
       if (result.needsBringOver && file?.cardId) {
         ui().openPanel({

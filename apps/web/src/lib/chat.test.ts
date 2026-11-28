@@ -2,6 +2,9 @@ import { defaultRule, emptyPlan, type Link, type Plan, type Step } from "@crossw
 import { describe, expect, it } from "vitest";
 import { type ChatEvent, mergeChatPlan, readEvents } from "./chat";
 
+const merge = (current: Plan, base: Plan, proposed: Plan) =>
+  mergeChatPlan(current, base, proposed, new Set(["cases", "firms"]));
+
 function link(
   id: string,
   number: number,
@@ -76,15 +79,25 @@ describe("mergeChatPlan", () => {
       ...withSteps(base, [sample("mine", "confirmed"), sample("ai")]),
       links: [link("l1", 1)],
     };
-    const merged = mergeChatPlan(current, base, proposed);
+    const merged = merge(current, base, proposed);
     expect(merged.cards[0]?.steps.map((step) => step.id)).toEqual(["mine", "later", "ai"]);
     expect(merged.links.map((item) => item.id)).toEqual(["l1"]);
   });
 
   it("adds a step to a dataset's card that had no entry in the plan", () => {
     const proposed = withSteps(emptyPlan(), [sample("ai")]);
-    const merged = mergeChatPlan(emptyPlan(), emptyPlan(), proposed);
+    const merged = merge(emptyPlan(), emptyPlan(), proposed);
     expect(merged.cards.map((card) => card.id)).toEqual(["cases"]);
+  });
+
+  it("adds a step to a dataset's card whose steps the person undid while the reply was written", () => {
+    const base = withSteps(emptyPlan(), [sample("mine", "confirmed")]);
+    const proposed = withSteps(emptyPlan(), [sample("mine", "confirmed"), sample("ai")]);
+    const merged = merge(emptyPlan(), base, proposed);
+    expect(merged.cards.map((card) => [card.id, card.steps.map((step) => step.id)])).toEqual([
+      ["cases", ["ai"]],
+    ]);
+    expect(mergeChatPlan(emptyPlan(), base, proposed, new Set()).cards).toEqual([]);
   });
 
   it("leaves out a step on a card the person removed while the reply was written", () => {
@@ -110,7 +123,7 @@ describe("mergeChatPlan", () => {
       ...base,
       cards: base.cards.map((card) => ({ ...card, steps: [sample("ai")] })),
     };
-    expect(mergeChatPlan(emptyPlan(), base, proposed).cards).toEqual([]);
+    expect(merge(emptyPlan(), base, proposed).cards).toEqual([]);
   });
 
   it("brings a file name and format from the chat only as a proposal, while the person has not settled one", () => {
@@ -122,7 +135,7 @@ describe("mergeChatPlan", () => {
       format: "xlsx" as const,
     };
     const proposed = withFile(emptyPlan(), { proposedFile: proposal });
-    const merged = mergeChatPlan(base, base, proposed);
+    const merged = merge(base, base, proposed);
     expect(merged.outputs[0]?.fileName).toBe("out");
     expect(merged.outputs[0]?.proposedFile).toEqual(proposal);
     // The person accepted another proposal meanwhile, so this one is not taken.
@@ -130,7 +143,7 @@ describe("mergeChatPlan", () => {
     const before = withFile(emptyPlan(), {
       proposedFile: { ...proposal, fileName: "earlier" },
     });
-    const after = mergeChatPlan(settled, before, proposed);
+    const after = merge(settled, before, proposed);
     expect(after.outputs[0]?.proposedFile).toBeUndefined();
   });
 
@@ -148,7 +161,7 @@ describe("mergeChatPlan", () => {
       createdBy: "ai",
       columns: [],
     });
-    const merged = mergeChatPlan(base, base, proposed);
+    const merged = merge(base, base, proposed);
     expect(merged.outputs.map((file) => [file.id, file.columns.length])).toEqual([
       ["f1", 1],
       ["f2", 0],
@@ -158,7 +171,7 @@ describe("mergeChatPlan", () => {
   it("gives a new link the next free number when the person took its number meanwhile", () => {
     const current = { ...emptyPlan(), links: [link("mine", 1, "a", "confirmed")] };
     const proposed = { ...emptyPlan(), links: [link("ai", 1, "b")] };
-    const merged = mergeChatPlan(current, emptyPlan(), proposed);
+    const merged = merge(current, emptyPlan(), proposed);
     expect(merged.links.map((item) => [item.id, item.number, item.color])).toEqual([
       ["mine", 1, 0],
       ["ai", 2, 1],
@@ -169,9 +182,7 @@ describe("mergeChatPlan", () => {
     const mine = link("mine", 1, "firms", "confirmed");
     const reversed = { ...link("ai", 2, "firms"), left: mine.right, right: mine.left };
     const current = { ...emptyPlan(), links: [mine] };
-    expect(mergeChatPlan(current, emptyPlan(), { ...emptyPlan(), links: [reversed] })).toBe(
-      current,
-    );
+    expect(merge(current, emptyPlan(), { ...emptyPlan(), links: [reversed] })).toBe(current);
   });
 
   it("removes what the AI withdrew unless the person accepted it", () => {
@@ -180,13 +191,13 @@ describe("mergeChatPlan", () => {
       ...emptyPlan(),
       links: [link("a", 1), { ...link("b", 2), status: "confirmed" as const }],
     };
-    const merged = mergeChatPlan(current, base, emptyPlan());
+    const merged = merge(current, base, emptyPlan());
     expect(merged.links.map((item) => item.id)).toEqual(["b"]);
   });
 
   it("answers the plan itself when the chat changed nothing", () => {
     const plan = withFile(withSteps(emptyPlan(), [sample("s", "confirmed")]));
-    expect(mergeChatPlan(plan, plan, plan)).toBe(plan);
+    expect(merge(plan, plan, plan)).toBe(plan);
   });
 });
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+from decimal import Decimal
 from typing import Any
 
 from crosswalk_runtime.errors import PlanError
@@ -35,14 +36,16 @@ def split(
     out: dict[str, list[str | None]] = {item: [] for item in state.ids}
     for row in range(state.height):
         split_cells = {item: _values(cells[item][row], separator) for item in chosen}
-        count = len(split_cells[column])
-        for item in chosen[1:]:
+        present = [item for item in chosen if cells[item][row] is not None]
+        first = present[0] if present else column
+        count = len(split_cells[first])
+        for item in chosen:
             if cells[item][row] is None:
                 split_cells[item] = [None] * count
             elif len(split_cells[item]) != count:
                 raise PlanError(
                     f"Row {row + 1} of {source_name} has {count} values in "
-                    f"{state.names[column]} but {len(split_cells[item])} in {state.names[item]}, "
+                    f"{state.names[first]} but {len(split_cells[item])} in {state.names[item]}, "
                     f"so the Split card {card_name} cannot keep them aligned."
                 )
         for slot in range(count):
@@ -58,18 +61,15 @@ def _summary(kind: str, cells: list[str | None]) -> str | None:
         return str(len(cells))
     if kind == "distinct":
         return str(len({cell for cell in cells if cell is not None}))
-    numbers = [number for number in (read_number(cell) for cell in cells) if number is not None]
+    read = [(cell, read_number(cell)) for cell in cells]
+    numbers = [(cell, number) for cell, number in read if cell is not None and number is not None]
     if not numbers:
         return None
-    if kind == "sum":
-        value = sum(numbers)
-    elif kind == "mean":
-        value = sum(numbers) / len(numbers)
-    elif kind == "min":
-        value = min(numbers)
-    else:
-        value = max(numbers)
-    return number_text(value)
+    if kind in ("min", "max"):
+        pick = min if kind == "min" else max
+        return pick(numbers, key=lambda found: Decimal(found[0]))[0]
+    total = sum(number for _, number in numbers)
+    return number_text(total if kind == "sum" else total / len(numbers))
 
 
 def count(
@@ -159,7 +159,7 @@ def stack(states: Sequence[tuple[str, State]], card_id: str, log: RunLog, card_n
         for name in state.live_names:
             if name not in names:
                 names.append(name)
-    ids = [f"{card_id}:{index}" for index in range(len(names))]
+    ids = [f"{card_id}:name:{name}" for name in names]
     source_id = f"{card_id}:source"
     out: dict[str, list[str | None]] = {item: [] for item in [*ids, source_id]}
     for source, state in states:

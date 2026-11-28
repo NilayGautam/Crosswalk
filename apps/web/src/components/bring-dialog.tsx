@@ -15,7 +15,7 @@ import {
 import { useEffect, useMemo, useRef, useState } from "react";
 import { plural } from "@/lib/format";
 import { useMeasure } from "@/lib/measure";
-import { addBringOver, addOutputColumns } from "@/lib/plan-edit";
+import { addBringOver, type BringChoice, bringOverOntoFile } from "@/lib/plan-edit";
 import {
   columnName,
   useCanvasUi,
@@ -96,7 +96,7 @@ export function BringDialog({
   fileId: string | null;
 }) {
   const reader = useReader();
-  const { sessionId } = useWorkspace();
+  const { sessionId, planDatasets } = useWorkspace();
   const plan = usePlan((state) => state.plan);
   const change = usePlanChange();
   const close = () => useCanvasUi.getState().openPanel(null);
@@ -194,17 +194,19 @@ export function BringDialog({
     if (!ready || pairing === null || several === null) {
       return;
     }
-    const made = addBringOver(
-      plan,
-      { near, far, columns, pairing, multiple: several, allRows: allRows ?? "in_place" },
-      nearName,
-      farName,
-    );
-    let next = made.plan;
-    if (fileId !== null) {
-      next = addOutputColumns(next, fileId, made.cardId, made.columnIds).plan;
-    }
-    change(() => next);
+    const choice: BringChoice = {
+      near,
+      far,
+      columns,
+      pairing,
+      multiple: several,
+      allRows: allRows ?? "in_place",
+    };
+    const made =
+      fileId === null
+        ? addBringOver(plan, choice, nearName, farName)
+        : bringOverOntoFile(plan, planDatasets, fileId, choice, nearName, farName);
+    change(() => made.plan);
     const ui = useCanvasUi.getState();
     ui.openPanel(null);
     ui.announce(

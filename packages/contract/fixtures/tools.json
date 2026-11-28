@@ -3204,21 +3204,21 @@
                 "status": "confirmed",
                 "createdBy": "user",
                 "id": "f-0",
-                "columnId": "both:0",
+                "columnId": "both:name:id",
                 "name": null
               },
               {
                 "status": "confirmed",
                 "createdBy": "user",
                 "id": "f-1",
-                "columnId": "both:1",
+                "columnId": "both:name:x",
                 "name": null
               },
               {
                 "status": "confirmed",
                 "createdBy": "user",
                 "id": "f-2",
-                "columnId": "both:2",
+                "columnId": "both:name:y",
                 "name": null
               },
               {
@@ -3328,7 +3328,7 @@
                 "status": "confirmed",
                 "createdBy": "user",
                 "id": "f-0",
-                "columnId": "both:0",
+                "columnId": "both:name:id",
                 "name": null
               },
               {

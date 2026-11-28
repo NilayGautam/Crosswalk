@@ -354,19 +354,28 @@ class Connection:
         # including those of a run that started before the command reconnected.
         self.client: Client | None = None
         self.session: Session | None = None
+        # Whether the scan has been sent onto the canvas, so the canvas as it is now is the scan.
+        self.sent = False
 
     def body(self) -> dict[str, Any]:
         """What opening the session sends: the scan, the canvas as it is saved now, and the work."""
         canvas = None if self.canvas is None else self.canvas.canvas
-        marks = compare(canvas, self.scanned.sendable)
-        chosen = {card.key for card in self.scanned.fitted.cards}
+        cards = self.scanned.fitted.cards
+        if self.sent and canvas is not None:
+            # A card removed from the canvas stays removed, and nothing is to be sent again.
+            on_canvas = {dataset["key"] for dataset in canvas["datasets"]}
+            cards = [card for card in cards if card.key in on_canvas]
+            marks = Marks([], [])
+        else:
+            marks = compare(canvas, self.scanned.sendable)
+        chosen = {card.key for card in cards}
         names = self.workspace.names()
         mine = None if canvas is None else str(canvas["name"])
         return {
             "sessionId": None if self.session is None else self.session.id,
             "folderName": _folder_name(self.folder),
             "takenNames": [name for name in names if name != mine],
-            "datasets": [card.to_json() for card in self.scanned.fitted.cards],
+            "datasets": [card.to_json() for card in cards],
             "notRead": [item.to_json() for item in self.scanned.fitted.not_read],
             "canvas": canvas,
             "changedKeys": [key for key in marks.changed if key in chosen],
@@ -403,6 +412,7 @@ class Connection:
                 client = self._linked_client()
                 session = client.open_session(self.body())
                 self.client, self.session = client, session
+                self.sent = self.sent or not session.needs_approval
                 self._upgrade(session)
                 self._announce(session, first)
                 first = False
@@ -410,8 +420,12 @@ class Connection:
                 return
             except NotSignedIn:
                 store.delete_token(self.server)
-            except SessionGone:
-                _say("The server no longer holds this canvas, so it is sent again.")
+            except SessionGone as error:
+                _say(
+                    str(error)
+                    if isinstance(error, OutOfStep)
+                    else "The server no longer holds this canvas, so it is sent again."
+                )
                 self.backoff.wait()
             except Disconnected as error:
                 _say(str(error))
@@ -426,8 +440,10 @@ class Connection:
         try:
             self.canvas.upgrade(session.upgraded)
         except (Damaged, OSError) as error:
-            _say(f"The canvas could not be saved in its new form, so it is kept as it was: {error}")
-            return
+            raise ApiError(
+                "This canvas was saved by an earlier crosswalk, and it could not be saved in "
+                f"its new form, so it was not opened. It is kept as it was. {error}"
+            ) from None
         _say(
             "This canvas was saved by an earlier crosswalk, so it was converted to the new form. "
             "The old file is kept beside it as canvas.v1.json until you save a change."
@@ -508,7 +524,14 @@ class Connection:
             try:
                 client.answer(session.id, command["changeId"], answer)
             except ApiError as error:
-                _say(f"Crosswalk could not be told the change was saved: {error}")
+                if not answer["ok"]:
+                    _say(f"Crosswalk could not be told the change was not saved: {error}")
+                    return False
+                # The server would hold the canvas as it was, so it is sent the canvas as saved.
+                raise OutOfStep(
+                    f"Crosswalk could not be told the change was saved, so the canvas is sent "
+                    f"to it again as it is saved: {error}"
+                ) from None
         elif kind == "measure":
             self.measures.submit(
                 command,
@@ -535,6 +558,7 @@ class Connection:
             return {"ok": False, "error": "This canvas has not been made yet.", "stale": False}
         answer = self.canvas.apply(change)
         if answer["ok"] and change.get("kind") == "datasets":
+            self.sent = True
             _say("Saved the datasets on the canvas.")
         return answer
 
@@ -552,6 +576,7 @@ class Connection:
                 "stale": False,
             }
         self.canvas = made
+        self.sent = True
         _say(
             "Saved the canvas ",
             (str(made.canvas["name"]), "bold"),
@@ -562,6 +587,10 @@ class Connection:
             "revision": made.canvas["revision"],
             "updatedAt": made.canvas["updatedAt"],
         }
+
+
+class OutOfStep(SessionGone):
+    """The server may hold the canvas as it was before a change this command saved."""
 
 
 def _folder_name(folder: Path) -> str:

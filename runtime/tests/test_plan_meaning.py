@@ -400,3 +400,54 @@ def test_two_links_with_one_number_or_one_pair_of_columns_are_refused() -> None:
         "Two links have the same number.",
         "Link 1 and link 1 join the same two columns.",
     ]
+
+
+def test_an_empty_text_formula_value_is_a_blank_for_every_later_step() -> None:
+    data = (["a"], [["x"], [None], ["b"]])
+    made = formula("f1", "key", 'if([a]="x", [a], "")')
+    kept, _ = carry(
+        plan(output("o", "c", ["f1"]), cards=[card("c", made, where("k1", "isblank([key])"))]),
+        {"c": data},
+    )
+    assert rows_of(kept) == [(None,), (None,)]
+    deduped, _ = carry(
+        plan(output("o", "c", ["a", "f1"]), cards=[card("c", made, dedupe("d1", "f1"))]),
+        {"c": data},
+    )
+    assert rows_of(deduped) == [("x", "x"), (None, None)]
+    ordered, _ = carry(
+        plan(output("o", "c", ["a", "f1"], order=[("f1", "asc")]), cards=[card("c", made)]),
+        {"c": data},
+    )
+    assert rows_of(ordered) == [("x", "x"), (None, None), ("b", None)]
+
+
+def test_a_card_with_more_steps_than_python_can_nest_is_carried_out() -> None:
+    steps = [sample(f"s{index}", rows=3, seed=index) for index in range(1500)]
+    outcome, _ = carry(
+        plan(output("o", "c", ["a"]), cards=[card("c", *steps)]),
+        {"c": (["a"], [[str(number)] for number in range(5)])},
+    )
+    assert len(rows_of(outcome)) == 3
+
+
+def test_a_long_chain_of_derived_cards_is_carried_out() -> None:
+    cards = [card("c")]
+    for index in range(1, 1200):
+        cards.append(
+            derived(
+                f"d{index}",
+                {
+                    "kind": "split",
+                    "from": start(cards[-1]["id"]),
+                    "column": "a",
+                    "alongWith": [],
+                    "separator": ";",
+                },
+            )
+        )
+    outcome, _ = carry(
+        plan(output("o", "d1199", ["a"]), cards=cards),
+        {"c": (["a"], [["1;2"], ["3"]])},
+    )
+    assert rows_of(outcome) == [("1",), ("2",), ("3",)]

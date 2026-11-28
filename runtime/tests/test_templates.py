@@ -229,6 +229,13 @@ def test_sample_is_seeded_kept_in_order_and_rounds_a_share_half_up() -> None:
     assert rows.sample_size({"kind": "rows", "rows": 99}, 10) == 10
 
 
+@pytest.mark.parametrize(("share", "kept"), [(0.145, 15), (0.285, 29), (0.575, 58)])
+def test_a_share_is_rounded_half_up_as_it_is_written(share: float, kept: int) -> None:
+    # 0.145 of 100 rows is 14.5 rows, which rounds half up to 15, though 0.145 * 100
+    # in binary floating point is just below 14.5.
+    assert rows.sample_size({"kind": "share", "share": share}, 100) == kept
+
+
 # Reshape
 
 
@@ -242,6 +249,17 @@ def test_split_keeps_the_per_value_columns_aligned() -> None:
         ("1", "B", "y"),
         ("2", None, None),
         ("3", "C", None),
+    ]
+
+
+def test_split_takes_the_number_of_rows_from_the_other_columns_when_its_cell_is_blank() -> None:
+    card = state(["id", "tags", "weights"], [["1", None, "1\n2"], ["2", "a\nb", None]])
+    made = reshape.split(card, "tags", ["weights"], "\n", "cases.csv", "tagged")
+    assert made.frame.rows() == [
+        ("1", None, "1"),
+        ("1", None, "2"),
+        ("2", "a", None),
+        ("2", "b", None),
     ]
 
 
@@ -269,6 +287,18 @@ def test_count_groups_in_first_appearance_order_with_its_summaries() -> None:
     ]
     whole = reshape.count(card, [], summaries[:1], [None])
     assert whole.frame.rows() == [("5",)]
+
+
+def test_count_gives_the_smallest_and_largest_cell_as_the_column_holds_it() -> None:
+    # 2**53 + 1 and 2**53 + 2 are one float apart from 2**53, so a float would lose them.
+    card = state(["v"], [["9007199254740995"], ["9007199254740993"], ["007"], ["9007199254740994"]])
+    summaries = [{"id": kind, "kind": kind, "column": "v", "name": kind} for kind in ("min", "max")]
+    made = reshape.count(card, [], summaries, ["v", "v"])
+    assert made.frame.rows() == [("007", "9007199254740995")]
+    big = state(["v"], [["9007199254740993"], ["9007199254740994"]])
+    assert reshape.count(big, [], summaries, ["v", "v"]).frame.rows() == [
+        ("9007199254740993", "9007199254740994")
+    ]
 
 
 def test_spread_gives_one_row_per_year_and_runs_open_rows_to_the_year_set() -> None:

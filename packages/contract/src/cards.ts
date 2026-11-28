@@ -398,8 +398,8 @@ export class PlanReader {
         }
         columns = [
           ...names.map(
-            (name, index): CardColumn => ({
-              id: `${card.id}:${index}`,
+            (name): CardColumn => ({
+              id: `${card.id}:name:${name}`,
               name,
               madeBy: null,
               replacedBy: null,
@@ -450,6 +450,16 @@ export class PlanReader {
         if (target === null) {
           return before;
         }
+        const keepOld = !cleanOnlyRenames(step) && step.restored.includes(target.id);
+        const rename = step.ops.rename;
+        if (
+          rename !== null &&
+          liveColumns(before).some(
+            (column) => (keepOld || column.id !== target.id) && key(column.name) === key(rename),
+          )
+        ) {
+          this.say(`${label} renames a column to "${rename}", which the card already has.`);
+        }
         if (cleanOnlyRenames(step)) {
           return {
             columns: before.columns.map((column) =>
@@ -463,7 +473,6 @@ export class PlanReader {
         if (step.ops.parseDate !== null && !isDatePattern(step.ops.parseDate)) {
           this.say(`${label} reads dates with a pattern that must use YYYY, MM, and DD once each.`);
         }
-        const keepOld = step.restored.includes(target.id);
         const live = liveColumns(before).map((column) => column.name);
         const name =
           step.ops.rename ?? (keepOld ? freeName(live, `${target.name} (cleaned)`) : target.name);

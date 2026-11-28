@@ -52,12 +52,32 @@ class _Files:
         self.hashes: dict[str, str] = {}
 
     def read(self, dataset: Dataset) -> pl.DataFrame:
-        return read_dataset(self.root, dataset)
+        """The dataset's rows, refused when its file changed while it was read.
+
+        So the file's SHA-256, which keys the cache and is kept in the run
+        record, is always that of the bytes the rows came from.
+        """
+        before = self.fingerprint(dataset)
+        frame = read_dataset(self.root, dataset)
+        if self._hash(dataset) != before:
+            raise PlanError(
+                f"{dataset.name} changed while it was being read. Save it, then try again."
+            )
+        return frame
 
     def fingerprint(self, dataset: Dataset) -> str:
         if dataset.path not in self.hashes:
-            self.hashes[dataset.path] = file_hash(locate(self.root, dataset))
+            self.hashes[dataset.path] = self._hash(dataset)
         return self.hashes[dataset.path]
+
+    def _hash(self, dataset: Dataset) -> str:
+        try:
+            return file_hash(locate(self.root, dataset))
+        except OSError:
+            raise PlanError(
+                f"{dataset.name} could not be read. "
+                "Check that the file is complete and not open in another program."
+            ) from None
 
     def size(self, dataset: Dataset) -> int:
         try:

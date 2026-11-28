@@ -35,7 +35,7 @@ A step sees a card's columns as they stand after the steps before it.
 
 - A dataset's column has its name in the file as its id.
 - A column a step makes has the step's id: a Clean's or a Formula's new column is the step's id, a Bring over's brought columns are `<step id>:0`, `<step id>:1`, and so on in the order brought, and its count of partners is `<step id>:count`.
-- A derived card keeps the ids of the columns it carries from its source, except Stack, whose columns are `<card id>:0`, `<card id>:1`, and so on in the order their names first appear, and `<card id>:source`.
+- A derived card keeps the ids of the columns it carries from its source, except Stack, whose columns are `<card id>:name:<column name>` for each name, in the order the names first appear, and `<card id>:source`.
 - A column a derived card makes has the card's id with a suffix: Spread over years makes `<card id>:year` and `<card id>:open`, a Bring over that makes a card numbers its brought columns as a step does, and a Count's summaries have their own ids.
 - Names on a card are compared trimmed and ignoring case, and two columns of one card with the same name are a problem, except for one going away beside its new column.
 - A derived card carries only its source's columns that are not going away, and none of the source's redirects, so a step on the derived card names a changed column by its new id.
@@ -168,6 +168,7 @@ These keep the card's rows, or only remove some of them.
   A blank cell stays blank, padding never fills a blank, and a cleaning that leaves nothing gives a blank.
   A Clean whose only operation is rename changes the column's name in place, without the old column beside it.
 - **Formula** adds one column, named by the user, whose value on each row is its formula, written as `text()` writes it.
+  Empty text is a blank, as an empty cell of a file is, so later steps treat the two alike.
 - **Classify** is switched off until AI steps arrive in v3, so a Plan holding a Classify step cannot be run before then.
   Once on, it adds a category column and a confidence column, filled by an AI model for each row from the categories the user named, from the columns the user agreed to send.
   Every row gets one of the named categories or `other`, so no row is left without an answer.
@@ -179,7 +180,7 @@ These keep the card's rows, or only remove some of them.
   Cells are compared as text, and two blanks are the same.
   With every column chosen, it removes rows equal in every column.
 - **Sample** keeps a seeded random set of rows, either a number of rows or a share of them, chosen without replacement, and keeps them in their order.
-  A share takes the share of the rows rounded half up, and a number larger than the card's rows keeps every row.
+  A share takes the share of the rows, worked out in decimal as the share is written, rounded half up, and a number larger than the card's rows keeps every row.
   The rows are chosen by Python's `random.Random(seed).sample` over the row positions, so the same seed always draws the same rows.
   The seed is part of the step, shown to the user, so the same sample can be drawn again.
 
@@ -189,7 +190,7 @@ These change what one row is, so each makes a new card.
 
 - **Split** turns each row into one row per value of the chosen column, whose values are separated by line feeds unless another separator is given.
   Each value is trimmed, and a value that is empty after trimming is blank.
-  A blank per-value cell is blank on every new row of its row, rather than a misalignment.
+  A blank per-value cell is blank on every new row of its row, rather than a misalignment, and when the chosen column's cell is blank the other per-value columns set how many rows it gives.
   Other columns chosen as per-value columns are split with it, slot by slot.
   A row whose per-value columns have different numbers of slots stops the run with an error naming the card and the row number, since they cannot be aligned.
   Columns not chosen are repeated on every new row.
@@ -197,7 +198,8 @@ These change what one row is, so each makes a new card.
 - **Count** has one row per distinct combination of the group columns, in the order each combination first appears, and two blanks are the same.
   With no group columns it has one row.
   Each summary is one column: the number of rows, the number of distinct values of a column that are not blank, or the sum, mean, smallest, or largest of a column read as numbers as formulas read them, skipping cells that are not numbers.
-  A summary with no number to work from is blank, and every value is written as `text()` writes it.
+  A summary with no number to work from is blank.
+  The smallest and largest are compared exactly as written and are the cell as the column holds it; the other summaries are written as `text()` writes them.
 - **Spread over years** turns each row into one row per calendar year from the year of its start date to the year of its end date, both included, and adds a `year` column.
   Both dates are read with the step's pattern, as a Clean parses a date.
   A start or end that does not read with the pattern gives no rows, as a blank start does, and so does an open row whose `openEndYear` is before its start.

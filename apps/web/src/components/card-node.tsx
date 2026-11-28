@@ -114,7 +114,7 @@ function kindWord(
 export function CardView({ data, dragging }: NodeProps<CardNode>) {
   const { cardId, dataset, arrived, onRemoveDataset, readOnly } = data;
   const reader = useReader();
-  const { datasets, applyToColumn, applyToCard, pickAll } = useWorkspace();
+  const { datasets, planDatasets, applyToColumn, applyToCard, pickAll } = useWorkspace();
   const change = usePlanChange();
   const tool = useCanvasUi((state) => state.tool);
   const picked = useCanvasUi((state) => state.picked);
@@ -525,7 +525,10 @@ export function CardView({ data, dragging }: NodeProps<CardNode>) {
             );
             const stepId = going ? (column.replacedBy?.split(":")[0] ?? null) : null;
             const canRestore =
-              stepId !== null && steps.some((step) => step.id === stepId) && !readOnly;
+              stepId !== null &&
+              (steps.some((step) => step.id === stepId) ||
+                (stepId === cardId && info?.card.origin.kind === "bring_over")) &&
+              !readOnly;
             return (
               <li key={column.id} className="group relative">
                 <button
@@ -606,7 +609,9 @@ export function CardView({ data, dragging }: NodeProps<CardNode>) {
                     type="button"
                     className="nodrag absolute top-1 right-2 h-[22px] px-1.5 text-xs font-semibold text-ink underline underline-offset-2 hover:text-rubric-deep"
                     aria-label={`Restore ${label}`}
-                    onClick={() => change((plan) => toggleRestore(plan, cardId, stepId, column.id))}
+                    onClick={() =>
+                      change((plan) => toggleRestore(plan, planDatasets, cardId, stepId, column.id))
+                    }
                   >
                     Restore
                   </button>
