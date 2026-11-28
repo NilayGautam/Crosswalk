@@ -6,6 +6,7 @@ import datetime as dt
 
 import pytest
 
+from conftest import carry, column, formula, plan, rows_of, where
 from crosswalk_runtime import check_formula, parse_formula
 from crosswalk_runtime.evaluate import evaluate_rows
 from crosswalk_runtime.formula import Col, Src
@@ -184,3 +185,15 @@ def test_names_with_brackets_round_trip_in_messages() -> None:
     assert check_formula("[a]]b]", [], DATASETS) == [
         "The formula uses [a]]b], which is not an output column before this one."
     ]
+
+
+def test_a_flat_sum_of_2000_columns_runs_end_to_end() -> None:
+    header = [f"q{number}" for number in range(1, 2001)]
+    total = " + ".join(f"[cases.csv].[{name}]" for name in header)
+    raw = plan(
+        "cases",
+        [column("q1", "cases", "q1"), formula("total", total)],
+        rows=[where(" and ".join(f"[cases.csv].[{name}] >= 0" for name in header[:400]))],
+    )
+    outcome, _log = carry(raw, {"cases": (header, [["1"] * 2000, ["2"] * 2000, ["-1"] * 2000])})
+    assert rows_of(outcome) == [("1", "2000"), ("2", "4000")]

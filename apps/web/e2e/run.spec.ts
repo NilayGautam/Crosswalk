@@ -1,9 +1,9 @@
 import { readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { emptyPlan, type Match, type Plan } from "@crosswalk/contract";
 import { expect, type Page, test } from "@playwright/test";
 import { SERVER_URL } from "../playwright.config";
-import { type Running, Terminal } from "./cli";
+import { type Running, Terminal, waitForOutput } from "./cli";
 import {
   createProject,
   expectNoAccessibilityViolations,
@@ -166,7 +166,7 @@ test.describe("running the plan", () => {
     await expect(button(page, "Run")).toHaveCount(0);
     await expect(button(page, "Write the file")).toBeEnabled();
     // Only the cache of its steps is kept, inside crosswalk_out; no run folder is made.
-    expect(readdirSync(join(folder.terminal.folder, "crosswalk_out"))).toEqual([".cache"]);
+    expect(readdirSync(join(folder.terminal.folder, "crosswalk_out"))).toEqual(["estimate-cache"]);
     await page.screenshot({ path: join(SCREENS, "estimate-1440.png") });
     await expectNoAccessibilityViolations(page);
 
@@ -179,6 +179,16 @@ test.describe("running the plan", () => {
     await expect(path).toHaveText(/^crosswalk_out\/\d{4}-\d{2}-\d{2}-\d{6}\/panel\.csv$/);
     const relative = (await path.textContent()) ?? "";
     const written = readFileSync(join(folder.terminal.folder, relative), "utf8");
+    // Once the file is written, no cache is left: neither the run's nor the estimate's.
+    expect(readdirSync(join(folder.terminal.folder, "crosswalk_out"))).toEqual([
+      relative.split("/")[1],
+    ]);
+    expect(readdirSync(join(folder.terminal.folder, dirname(relative))).sort()).toEqual([
+      "log.txt",
+      "panel.csv",
+      "run.json",
+      "script.py",
+    ]);
     expect(written.split("\n")).toEqual([
       "case_id,firm_name",
       "C-2,Contoso Ltd",
@@ -350,7 +360,7 @@ test.describe("running the plan", () => {
       await expect(figure(page, "Progress", "Time left")).toHaveText(/^About |^Working it out$/);
       await expect(figure(page, "Progress", "Written so far")).toHaveText(/ (bytes|KB|MB)$/);
       // The estimate worked out every step before writing, so the run reuses them.
-      await expect(figure(page, "Progress", "Reused from the last run")).toHaveText("5 steps");
+      await expect(figure(page, "Progress", "Reused from the cache")).toHaveText("5 steps");
       // The bar grows smoothly; the picture is taken once it has.
       await page.screenshot({
         path: join(SCREENS, "run-progress-1440.png"),
@@ -364,5 +374,71 @@ test.describe("running the plan", () => {
       outputArea(page).getByRole("heading", { name: "The file is written" }),
     ).toBeVisible({ timeout: 30_000 });
     await expect(figure(page, "The file", "Rows")).toHaveText("400,000");
+  });
+
+  test("a run stopped while it writes stays stopped, and the canvas offers to resume it", async ({
+    page,
+  }) => {
+    test.setTimeout(120_000);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const many = ["case_id,gvkey,filed_year"];
+    for (let row = 0; row < 600_000; row += 1) {
+      many.push(`C-${row},00${1001 + (row % 2)},${2019 + (row % 3)}`);
+    }
+    const folder = await connectedFolder(page, FIRMS, `${many.join("\n")}\n`);
+    running = folder.running;
+    // A workbook takes long enough to write that Ctrl+C lands while it is written.
+    const plan = panelPlan(folder.cases, folder.firms);
+    plan.output.format = "xlsx";
+    await savePlan(page, folder.projectId, plan);
+    await button(page, "Run").click();
+    await expect(button(page, "Write the file")).toBeEnabled({ timeout: 30_000 });
+
+    const frozen = folder.running.pauseAt(/Writing panel\.xlsx \(step 6 of 6\)\./);
+    await button(page, "Write the file").click();
+    await frozen;
+    const ended = folder.running.stop();
+    folder.running.resume();
+    const { output } = await ended;
+    running = null;
+    expect(output).toContain("Stopping the run before its next step.");
+    expect(output).not.toMatch(/Wrote crosswalk_out/);
+    await expect(outputArea(page).getByRole("heading", { name: "The run stopped" })).toBeVisible();
+    await expect(outputArea(page)).toContainText("Stopped in the terminal.");
+    const [stopped] = readdirSync(join(folder.terminal.folder, "crosswalk_out"));
+    const left = join(folder.terminal.folder, "crosswalk_out", stopped ?? "");
+    const record = JSON.parse(readFileSync(join(left, "run.json"), "utf8")) as {
+      state: string;
+      error: string;
+    };
+    expect(record).toMatchObject({ state: "stopped", error: "Stopped in the terminal." });
+    expect(readdirSync(left)).toContain("cache");
+
+    // Starting the command again says the run did not finish, and the canvas offers it.
+    running = folder.terminal.start(["--no-browser"]);
+    await waitForOutput(
+      running.output,
+      new RegExp(`The run in crosswalk_out/${stopped} did not finish\\.`),
+    );
+    await button(page, "Back to the plan").click();
+    await expect(outputArea(page)).toContainText(
+      `The run in crosswalk_out/${stopped} did not finish.`,
+    );
+    await page.screenshot({ path: join(SCREENS, "resume-offer-1440.png") });
+    await expectNoAccessibilityViolations(page);
+    await button(page, "Resume the run").click();
+    await expect(
+      outputArea(page).getByRole("heading", { name: "The file is written" }),
+    ).toBeVisible({ timeout: 30_000 });
+    await expect(outputArea(page).getByText(/^crosswalk_out\//)).toHaveText(
+      `crosswalk_out/${stopped}/panel.xlsx`,
+    );
+    await expect(figure(page, "The file", "Rows")).toHaveText("400,000");
+    expect(readdirSync(left).sort()).toEqual(["log.txt", "panel.xlsx", "run.json", "script.py"]);
+    expect(readFileSync(join(left, "log.txt"), "utf8")).toContain(
+      "Making the output columns: reused from the cache.",
+    );
+    await button(page, "Back to the plan").click();
+    await expect(button(page, "Resume the run")).toHaveCount(0);
   });
 });

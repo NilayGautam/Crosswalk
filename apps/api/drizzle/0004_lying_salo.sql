@@ -1,0 +1,1 @@
+ALTER TABLE "folder_session" ADD COLUMN "incomplete_run" text;

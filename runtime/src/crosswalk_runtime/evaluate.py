@@ -108,9 +108,8 @@ def compile_formula(formula: Formula, resolve: Resolve) -> Compiled:
         case Col() | Src():
             index = resolve(formula)
             return lambda row: row[index]
-        case Binary(op, left, right):
-            first, second = compile_formula(left, resolve), compile_formula(right, resolve)
-            return lambda row: _binary(op, first(row), second(row))
+        case Binary():
+            return _compile_chain(formula, resolve)
         case Neg(operand):
             inner = compile_formula(operand, resolve)
             return lambda row: _negate(inner(row))
@@ -121,6 +120,25 @@ def compile_formula(formula: Formula, resolve: Resolve) -> Compiled:
             apply = FUNCTIONS[name].apply
             parts = [compile_formula(arg, resolve) for arg in args]
             return lambda row: apply(*(part(row) for part in parts))
+
+
+def _compile_chain(formula: Binary, resolve: Resolve) -> Compiled:
+    """A chain of operators, worked out in a loop rather than a level deeper for each one."""
+    chain: list[Binary] = []
+    part: Formula = formula
+    while isinstance(part, Binary):
+        chain.append(part)
+        part = part.left
+    first = compile_formula(part, resolve)
+    links = [(link.op, compile_formula(link.right, resolve)) for link in reversed(chain)]
+
+    def apply(row: Row) -> Value:
+        value = first(row)
+        for op, right in links:
+            value = _binary(op, value, right(row))
+        return value
+
+    return apply
 
 
 def evaluate_rows(

@@ -140,6 +140,7 @@ export function folderRoutes(deps: FolderRouteDeps) {
       folderId: linked.id,
       datasets: body.datasets,
       notRead: body.notRead,
+      incompleteRun: body.incompleteRun,
       createdAt: now,
       // Nothing needs approving, so the scan counts as approved as it arrives.
       approvedAt: upToDate ? now : null,
@@ -242,6 +243,7 @@ export function folderRoutes(deps: FolderRouteDeps) {
         folderId: found.folder.id,
         folderName: found.folder.name,
         projectId: found.folder.projectId,
+        incompleteRun: found.session.incompleteRun,
         send: (command) => sink.send({ event: "command", data: JSON.stringify(command) }),
         close: sink.close,
       }),
@@ -274,7 +276,11 @@ export function folderRoutes(deps: FolderRouteDeps) {
     }
     const connection = hub.forProject(owned.id);
     if (connection !== null) {
-      const result: ProjectFolder = { connected: true, folderName: connection.folderName };
+      const result: ProjectFolder = {
+        connected: true,
+        folderName: connection.folderName,
+        incompleteRun: connection.incompleteRun,
+      };
       return c.json(result);
     }
     const [last] = await db
@@ -283,7 +289,11 @@ export function folderRoutes(deps: FolderRouteDeps) {
       .where(eq(folder.projectId, owned.id))
       .orderBy(desc(folder.updatedAt))
       .limit(1);
-    const result: ProjectFolder = { connected: false, folderName: last?.name ?? null };
+    const result: ProjectFolder = {
+      connected: false,
+      folderName: last?.name ?? null,
+      incompleteRun: null,
+    };
     return c.json(result);
   });
 

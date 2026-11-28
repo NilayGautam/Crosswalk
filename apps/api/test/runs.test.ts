@@ -1,5 +1,5 @@
 import { type Dataset, emptyPlan, type Plan } from "@crosswalk/contract";
-import type { Command, RunRecord } from "@crosswalk/contract/folder";
+import type { Command, ProjectFolder, RunRecord } from "@crosswalk/contract/folder";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   Browser,
@@ -26,12 +26,19 @@ afterEach(async () => {
 const FOLDER_KEY = "0b7e6c2a-4f1d-4a3b-8c9e-5d6f7a8b9c0d";
 
 /** A person with one approved folder whose command is listening for commands. */
-async function connected(email = "ada@example.com") {
+async function connected(email = "ada@example.com", incompleteRun: string | null = null) {
   const browser = new Browser(server);
   await browser.signUp(email);
   const projectId = await browser.createProject("Cases");
   const send = cliFetch(server, await linkCli(server, browser));
-  const opened = await openSession(send, [card("cases.csv", ["case_id", "gvkey"])], FOLDER_KEY);
+  const opened = await openSession(
+    send,
+    [card("cases.csv", ["case_id", "gvkey"])],
+    FOLDER_KEY,
+    [],
+    "survey data",
+    incompleteRun,
+  );
   await browser.json(`/api/folder-sessions/${opened.sessionId}/approve`, "POST", {
     projectId,
     confidentialKeys: [],
@@ -68,6 +75,90 @@ async function latest(browser: Browser, projectId: string): Promise<RunRecord | 
 function report(send: CliFetch, sessionId: string, body: unknown) {
   return send(`/api/folder-sessions/${sessionId}/reports`, "POST", body);
 }
+
+async function incompleteRunOf(browser: Browser, projectId: string): Promise<string | null> {
+  const response = await browser.fetch(`/api/projects/${projectId}/folder`);
+  return ((await response.json()) as ProjectFolder).incompleteRun;
+}
+
+describe("resuming a run that did not finish", () => {
+  const STOPPED = "2026-11-27-140205";
+
+  it("offers the folder's incomplete run until a run resumes it", async () => {
+    const { browser, projectId, commands, datasets } = await connected(undefined, STOPPED);
+    expect(await incompleteRunOf(browser, projectId)).toBe(STOPPED);
+    const plan = completePlan(datasets[0]?.id ?? "");
+    const estimated = await browser.json(`/api/projects/${projectId}/runs`, "POST", {
+      kind: "estimate",
+      plan,
+    });
+    expect(estimated.status).toBe(201);
+    // An estimate leaves the offer standing.
+    expect(await incompleteRunOf(browser, projectId)).toBe(STOPPED);
+    await commands.until("command");
+
+    const resumed = await browser.json(`/api/projects/${projectId}/runs`, "POST", {
+      kind: "run",
+      plan,
+      resume: STOPPED,
+    });
+    expect(resumed.status).toBe(201);
+    const command = JSON.parse((await commands.until("command")).data) as Command;
+    expect(command).toMatchObject({ type: "run", resume: STOPPED, plan });
+    expect(await incompleteRunOf(browser, projectId)).toBeNull();
+
+    const again = await browser.json(`/api/projects/${projectId}/runs`, "POST", {
+      kind: "run",
+      plan,
+      resume: STOPPED,
+    });
+    expect(again.status).toBe(409);
+    expect(await again.json()).toEqual({
+      error: "That run can no longer be resumed. Press Run to carry out the plan again.",
+    });
+    await commands.cancel();
+  });
+
+  it("drops the offer once a new run starts instead", async () => {
+    const { browser, projectId, commands, datasets } = await connected(undefined, STOPPED);
+    const plan = completePlan(datasets[0]?.id ?? "");
+    const fresh = await browser.json(`/api/projects/${projectId}/runs`, "POST", {
+      kind: "run",
+      plan,
+    });
+    expect(fresh.status).toBe(201);
+    const command = JSON.parse((await commands.until("command")).data) as Command;
+    expect(command).toMatchObject({ type: "run", resume: null });
+    expect(await incompleteRunOf(browser, projectId)).toBeNull();
+    await commands.cancel();
+  });
+
+  it("refuses to resume an estimate, or a run the folder does not offer", async () => {
+    const { browser, projectId, commands, datasets } = await connected();
+    const plan = completePlan(datasets[0]?.id ?? "");
+    expect(await incompleteRunOf(browser, projectId)).toBeNull();
+    const estimate = await browser.json(`/api/projects/${projectId}/runs`, "POST", {
+      kind: "estimate",
+      plan,
+      resume: STOPPED,
+    });
+    expect(estimate.status).toBe(400);
+    expect(await estimate.json()).toEqual({ error: "Only a run can be resumed, not an estimate." });
+    const unknown = await browser.json(`/api/projects/${projectId}/runs`, "POST", {
+      kind: "run",
+      plan,
+      resume: STOPPED,
+    });
+    expect(unknown.status).toBe(409);
+    const outside = await browser.json(`/api/projects/${projectId}/runs`, "POST", {
+      kind: "run",
+      plan,
+      resume: "../elsewhere",
+    });
+    expect(outside.status).toBe(400);
+    await commands.cancel();
+  });
+});
 
 describe("starting a run", () => {
   it("sends the plan and every dataset with its columns to the folder's command", async () => {

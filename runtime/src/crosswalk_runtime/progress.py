@@ -3,7 +3,9 @@
 The runtime calls `begin` as each step starts and `end` as it finishes. A
 watcher on another thread may read a `snapshot` at any time, and may ask the
 work to `stop`: the next step that begins raises `Stopped` instead, so the
-work only ever stops between two steps.
+work only ever stops between two steps. Work asked to stop stays stopped:
+when its last step finishes anyway, `finish` raises `Stopped` too, and once
+the work has finished it can no longer be stopped.
 
 Everything here is a count, a duration, or a step's name, which names a
 dataset or a match but never holds a cell value.
@@ -36,7 +38,7 @@ class Snapshot:
     seconds: float
     # An estimate of the time left, once a step that was worked out has finished.
     seconds_left: float | None
-    # The size on disk of what the run has written so far, or None for an estimate.
+    # The size on disk of what the run has written so far, but its cache, or None for an estimate.
     output_bytes: int | None
 
     def to_json(self) -> dict[str, object]:
@@ -52,10 +54,15 @@ class Snapshot:
         }
 
 
-def folder_size(folder: Path) -> int:
-    """The bytes of every file in the folder and below it, skipping any that go away meanwhile."""
+def folder_size(folder: Path, without: Path | None = None) -> int:
+    """The bytes of every file in the folder and below it but `without`.
+
+    Files that go away meanwhile are skipped.
+    """
     total = 0
-    for current, _folders, names in os.walk(folder):
+    for current, folders, names in os.walk(folder):
+        if without is not None:
+            folders[:] = [name for name in folders if Path(current) / name != without]
         for name in names:
             try:
                 total += (Path(current) / name).stat().st_size
@@ -96,11 +103,27 @@ class Progress:
         self._step_started: float | None = None
         self._rows: int | None = None
         self._output: Path | None = None
+        self._not_output: Path | None = None
+        self._finished = False
 
-    def stop(self, reason: str) -> None:
-        """Ask the work to stop before its next step, saying why in a sentence."""
-        self._reason = reason
-        self._stop.set()
+    def stop(self, reason: str) -> bool:
+        """Ask the work to stop before its next step, saying why in a sentence.
+
+        False when the work had finished already, so it did not stop.
+        """
+        with self._lock:
+            if self._finished:
+                return False
+            self._reason = reason
+            self._stop.set()
+        return True
+
+    def finish(self) -> None:
+        """The work is done. Raises Stopped instead when it was asked to stop before now."""
+        with self._lock:
+            if self._stop.is_set():
+                raise Stopped(self._reason)
+            self._finished = True
 
     @property
     def stopping(self) -> bool:
@@ -112,10 +135,11 @@ class Progress:
             self._total += len(weights)
             self._total_weight += sum(max(weight, 1) for weight in weights)
 
-    def writes_to(self, folder: Path) -> None:
-        """The folder the run writes its output in, whose size is part of every snapshot."""
+    def writes_to(self, folder: Path, without: Path | None = None) -> None:
+        """The folder the run writes its output in, measured but for `without` in each snapshot."""
         with self._lock:
             self._output = folder
+            self._not_output = without
 
     def begin(self, step: str, weight: int) -> None:
         """A step starts. Raises Stopped instead when the work was asked to stop."""
@@ -151,7 +175,7 @@ class Progress:
                 pace = self._worked_seconds / self._worked_weight
                 going = 0.0 if self._step_started is None else now - self._step_started
                 left = max(0.0, (self._total_weight - self._done_weight) * pace - going)
-            output = self._output
+            output, without = self._output, self._not_output
             snapshot = Snapshot(
                 step=self._step,
                 steps_done=self._done,
@@ -164,4 +188,4 @@ class Progress:
             )
         if output is None:
             return snapshot
-        return replace(snapshot, output_bytes=folder_size(output))
+        return replace(snapshot, output_bytes=folder_size(output, without))

@@ -168,9 +168,14 @@ export const api = {
 
   latestRun: async (projectId: string) =>
     (await request<{ run: RunRecord | null }>(`/api/projects/${projectId}/runs/latest`)).run,
-  startRun: async (projectId: string, kind: RunKind, plan: Plan) =>
-    (await request<{ run: RunRecord }>(`/api/projects/${projectId}/runs`, "POST", { kind, plan }))
-      .run,
+  startRun: async (projectId: string, kind: RunKind, plan: Plan, resume: string | null = null) =>
+    (
+      await request<{ run: RunRecord }>(`/api/projects/${projectId}/runs`, "POST", {
+        kind,
+        plan,
+        resume,
+      })
+    ).run,
 
   aiKeys: async () => (await request<{ keys: AiKeySummary[] }>("/api/ai-keys")).keys,
   putAiKey: (provider: AiProvider, key: string, workspaceId: string | null) =>

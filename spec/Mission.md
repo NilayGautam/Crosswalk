@@ -135,7 +135,9 @@ Changing a definition never changes a plan that already used it; the plan keeps 
 
 While a run works, the command shows where it is: the step, rows done, time so far and time left, the output's size on disk, and, once AI steps exist, the cost so far.
 Every step's result is cached on the user's machine, keyed by the input files, the part of the plan it carries out, and the runtime's version.
-Stopping a run with Ctrl+C leaves what it wrote in that run's own folder, and starting it again reuses every cached step instead of redoing it.
+Crosswalk is used once per task, so the cache lives in the run's own folder and is deleted as soon as the file is written.
+Stopping a run with Ctrl+C means it stays stopped, and its folder keeps the cache.
+The next time `crosswalk` starts there, it says the run did not finish, and the canvas offers to resume it, reusing every cached step instead of redoing it.
 Ending a run for good is as simple as deleting its folder.
 
 ### Templates, not generated code

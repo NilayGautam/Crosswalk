@@ -95,7 +95,7 @@ For `.dta` only, column names are changed to names Stata accepts, and the run re
 
 ## Caching
 
-Every step of an estimate or run is cached on the user's machine, in `crosswalk_out/.cache/`, and caching never changes a result.
+Every step of an estimate or run is cached on the user's machine while it is needed, and caching never changes a result.
 The same Plan and the same input files give byte-identical output with or without the cache, and with any entries in it.
 
 - The steps are: reading each dataset, each join or check, each row rule, and making the output columns, which also removes duplicates and sorts.
@@ -107,8 +107,15 @@ The same Plan and the same input files give byte-identical output with or withou
 - A step whose key is in the cache is not carried out again, so changing one output column does not read or join the files again, and changing a file redoes only the steps that depend on it.
 - An entry is written in a folder of its own and then renamed into place, so it is either whole or absent.
   An entry that does not read back exactly as it was written, by the SHA-256 of its table, is removed and the step is carried out again.
+- Estimates share one cache, `crosswalk_out/estimate-cache/`, which is emptied when it has not been used for a day.
+- A run's cache is the `cache/` folder in its own folder, `crosswalk_out/<run>/cache/`.
+  A new run starts it from the estimates' cache, which it takes over, and deletes the cache of every run before it.
+  It is deleted once the output file is written, and kept when the run stops or fails, so that run can be resumed.
+- Resuming a run carries it out again in its own folder, with the Plan as it is now, reusing its cache.
+  Only the most recent run that did not finish and still holds its cache can be resumed.
+- A run asked to stop stays stopped: when its last step finishes anyway, `run.json` has state `stopped` and the error "Stopped in the terminal.", and no result is reported.
 - The cache holds only what was read from the user's own files, and it is never sent anywhere.
-  Deleting `crosswalk_out/.cache/` removes it, and the next run builds it again.
+  Deleting a cache folder removes it, and the step is worked out again.
 
 ## Formulas
 
@@ -144,8 +151,9 @@ call        := function "(" ( formula ( "," formula )* )? ")"
   Whitespace is a space, a tab, a line feed, or a carriage return; any other character outside text and names, such as a non-breaking space, is an error.
 - A comparison does not chain: `a < b < c` is an error.
 - A formula nests at most 50 levels deep, and a deeper one is an error.
-  A value or a column is one level, and an operator, `not`, `-`, a function call, or a pair of brackets is one level more than the deepest part it holds.
-  So `1 + 2 * 3` is three levels, `(((1)))` is four, and `[a] & [b] & [c]` is three.
+  A value or a column is one level, and `not`, `-`, a function call, or a pair of brackets is one level more than the deepest part it holds.
+  Operators do not add a level, so a chain of them as long as a formula can hold is allowed.
+  So `1 + 2 * 3` is one level, `(((1)))` is four, `upper(trim([a]))` is three, and `[q1] + [q2] + ... + [q200]` is one.
 - `!=` means the same as `<>`.
 - In `[dataset].[column]`, the dataset is named as the canvas shows it, for example `[cases_2010.xls / Sheet1].[Filed On]`.
   When two datasets have that name, the reference is an error, because it could mean either.

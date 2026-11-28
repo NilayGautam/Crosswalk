@@ -5,6 +5,8 @@ import {
   checkFormula,
   FormulaError,
   formulaParts,
+  formulaSize,
+  formulaWarning,
   MOST_NESTED,
   parseFormula,
   planFormulaProblems,
@@ -145,15 +147,50 @@ describe("how deep a formula may nest", () => {
     }
     expect(thrown).toBeInstanceOf(FormulaError);
     expect((thrown as FormulaError).message).toBe(
-      "The formula nests too deeply. A formula can hold at most 50 levels of brackets, functions, and operators inside one another.",
+      "The formula nests too deeply. A formula can hold at most 50 levels of brackets, functions, not, and minus signs inside one another.",
     );
     expect((thrown as FormulaError).position).toBe(MOST_NESTED - 1);
   });
 
   it("is a problem checkFormula reports, not a crash", () => {
-    expect(checkFormula(`${"[case_id] & ".repeat(60)}1`, context)).toEqual([
-      "The formula nests too deeply. A formula can hold at most 50 levels of brackets, functions, and operators inside one another.",
+    expect(checkFormula(`${"upper(".repeat(60)}[case_id]${")".repeat(60)}`, context)).toEqual([
+      "The formula nests too deeply. A formula can hold at most 50 levels of brackets, functions, not, and minus signs inside one another.",
     ]);
+  });
+});
+
+describe("long operator chains", () => {
+  it("count as one level however long, so a 2000-term sum reads", () => {
+    const formula = parseFormula(Array.from({ length: 2000 }, (_, i) => `[q${i + 1}]`).join(" + "));
+    expect(formulaSize(formula)).toBe(1999);
+    expect(formulaParts(formula)).toHaveLength(3999);
+    expect(canonical(formula).startsWith(`${"(+ ".repeat(1999)}(col "q1") (col "q2"))`)).toBe(true);
+  });
+
+  it("still count the brackets, calls, not, and - they hold", () => {
+    expect(() =>
+      parseFormula(`[a] + ${"(".repeat(MOST_NESTED)}1${")".repeat(MOST_NESTED)}`),
+    ).toThrow(FormulaError);
+    expect(() =>
+      parseFormula(`[a] + ${"(".repeat(MOST_NESTED - 1)}1${")".repeat(MOST_NESTED - 1)}`),
+    ).not.toThrow();
+  });
+});
+
+describe("formulaWarning", () => {
+  const sum = (terms: number) => Array.from({ length: terms }, () => "[a]").join(" + ");
+
+  it("warns about a formula with more than 100 operators and functions, and not at 100", () => {
+    expect(formulaWarning(sum(101))).toBeNull();
+    expect(formulaWarning(sum(102))).toBe(
+      "This formula is large and may take a while on your computer.",
+    );
+    expect(formulaWarning(`${"upper(".repeat(40)}${sum(61)}${")".repeat(40)}`)).toBeNull();
+    expect(formulaWarning(`${"upper(".repeat(40)}${sum(62)}${")".repeat(40)}`)).not.toBeNull();
+  });
+
+  it("says nothing about a formula that does not read", () => {
+    expect(formulaWarning(`${sum(200)} +`)).toBeNull();
   });
 });
 

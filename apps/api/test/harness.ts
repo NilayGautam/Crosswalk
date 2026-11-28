@@ -218,12 +218,14 @@ export async function openSession(
   folderKey = "6f1c9a3e-2b7d-4c1e-9a8f-0d2e4b6c8a10",
   notRead: NotRead[] = [],
   folderName = "survey data",
+  incompleteRun: string | null = null,
 ): Promise<OpenSessionResponse> {
   const response = await send("/api/folder-sessions", "POST", {
     folderKey,
     folderName,
     datasets,
     notRead,
+    incompleteRun,
   });
   if (response.status !== 201) {
     throw new Error(`Opening a session failed: ${response.status} ${await response.text()}`);

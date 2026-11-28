@@ -188,6 +188,8 @@ export const folderSession = pgTable(
     notRead: jsonb("not_read").$type<NotRead[]>().notNull(),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     approvedAt: timestamp("approved_at", { withTimezone: true }),
+    /** The run the folder can resume, until a run is started. Never a cell value. */
+    incompleteRun: text("incomplete_run"),
   },
   (table) => [index("folder_session_folder_id_idx").on(table.folderId)],
 );

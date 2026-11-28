@@ -10,7 +10,7 @@ import { and, asc, desc, eq, notInArray } from "drizzle-orm";
 import { Hono } from "hono";
 import { ownedProject } from "../datasets";
 import type { Database } from "../db/client";
-import { dataset, run } from "../db/schema";
+import { dataset, folderSession, run } from "../db/schema";
 import type { ProjectEvents } from "../events";
 import type { FolderHub } from "../folder-hub";
 import { type AppEnv, firstIssue, readJson } from "../http";
@@ -89,7 +89,13 @@ export function runRoutes(deps: RunRouteDeps) {
     if (!parsed.success) {
       return c.json({ error: firstIssue(parsed.error) }, 400);
     }
-    const { kind, plan } = parsed.data;
+    const { kind, plan, resume } = parsed.data;
+    if (resume !== null && hub.forProject(owned.id)?.incompleteRun !== resume) {
+      return c.json(
+        { error: "That run can no longer be resumed. Press Run to carry out the plan again." },
+        409,
+      );
+    }
     const rows = await db
       .select()
       .from(dataset)
@@ -131,7 +137,12 @@ export function runRoutes(deps: RunRouteDeps) {
       name: row.name,
       columns: row.columns,
     }));
-    const sent = hub.send(owned.id, { type: kind, runId: created.id, plan, datasets });
+    const sent = hub.send(
+      owned.id,
+      kind === "run"
+        ? { type: "run", runId: created.id, plan, datasets, resume }
+        : { type: "estimate", runId: created.id, plan, datasets },
+    );
     if (!sent) {
       await db.delete(run).where(eq(run.id, created.id));
       return c.json(
@@ -141,6 +152,15 @@ export function runRoutes(deps: RunRouteDeps) {
         },
         409,
       );
+    }
+    if (kind === "run") {
+      const resumable = hub.ranOnce(owned.id);
+      if (resumable !== null) {
+        await db
+          .update(folderSession)
+          .set({ incompleteRun: null })
+          .where(eq(folderSession.id, resumable));
+      }
     }
     events.publish(owned.id, "runs");
     return c.json({ run: toRecord(created) }, 201);

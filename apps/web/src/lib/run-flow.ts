@@ -78,6 +78,10 @@ export interface RunFlow {
   write: () => void;
   /** Goes back to the plan. */
   close: () => void;
+  /** The run the connected folder can resume, as its folder in crosswalk_out, or null. */
+  incompleteRun: string | null;
+  /** Resumes that run with the plan as it is now, reusing what it worked out. */
+  resume: () => void;
 }
 
 /**
@@ -85,10 +89,34 @@ export interface RunFlow {
  * The server tells an open canvas when the folder's command reports, and
  * `signal` counts those messages; each one reads the latest run again.
  */
-export function useRunFlow(projectId: string, signal: number, store: PlanStore): RunFlow {
+export function useRunFlow(
+  projectId: string,
+  signal: number,
+  store: PlanStore,
+  folderSignal: number,
+): RunFlow {
   const [view, setView] = useState<RunView>(NO_RUN);
   const [starting, setStarting] = useState<RunKind | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
+  const [incompleteRun, setIncompleteRun] = useState<string | null>(null);
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: each folder signal is a reason to read the folder again
+  useEffect(() => {
+    let current = true;
+    api
+      .projectFolder(projectId)
+      .then((folder) => {
+        if (current) {
+          setIncompleteRun(folder.incompleteRun);
+        }
+      })
+      .catch(() => {
+        // The next signal tries again; a project that is gone is reported by the canvas.
+      });
+    return () => {
+      current = false;
+    };
+  }, [projectId, folderSignal]);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: each signal is a reason to read the latest run again
   useEffect(() => {
@@ -109,11 +137,14 @@ export function useRunFlow(projectId: string, signal: number, store: PlanStore):
   }, [projectId, signal]);
 
   const start = useCallback(
-    async (kind: RunKind, plan: Plan) => {
+    async (kind: RunKind, plan: Plan, resume: string | null = null) => {
       setStarting(kind);
       setProblem(null);
       try {
-        const run = await api.startRun(projectId, kind, plan);
+        const run = await api.startRun(projectId, kind, plan, resume);
+        if (kind === "run") {
+          setIncompleteRun(null);
+        }
         setView({ latest: run, shownId: run.id, closedId: null });
       } catch (error) {
         setProblem(error instanceof Error ? error.message : "Something went wrong. Try again.");
@@ -144,6 +175,12 @@ export function useRunFlow(projectId: string, signal: number, store: PlanStore):
     close: () => {
       setView(closed);
       setProblem(null);
+    },
+    incompleteRun,
+    resume: () => {
+      if (incompleteRun !== null) {
+        void start("run", store.getState().plan, incompleteRun);
+      }
     },
   };
 }

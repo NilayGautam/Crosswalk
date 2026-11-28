@@ -417,7 +417,11 @@ describe("the commands stream", () => {
 describe("the folder on the canvas", () => {
   it("says whether the folder's command is connected and tells an open canvas", async () => {
     const { browser, projectId, send } = await person();
-    expect(await folderOf(browser, projectId)).toEqual({ connected: false, folderName: null });
+    expect(await folderOf(browser, projectId)).toEqual({
+      connected: false,
+      folderName: null,
+      incompleteRun: null,
+    });
 
     const canvas = new EventReader(await browser.fetch(`/api/projects/${projectId}/events`));
     await canvas.until("ready");
@@ -428,6 +432,7 @@ describe("the folder on the canvas", () => {
     expect(await folderOf(browser, projectId)).toEqual({
       connected: true,
       folderName: "survey data",
+      incompleteRun: null,
     });
 
     await command.cancel();
@@ -435,6 +440,7 @@ describe("the folder on the canvas", () => {
     expect(await folderOf(browser, projectId)).toEqual({
       connected: false,
       folderName: "survey data",
+      incompleteRun: null,
     });
     await canvas.cancel();
   });

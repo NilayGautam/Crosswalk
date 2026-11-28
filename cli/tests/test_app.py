@@ -426,7 +426,8 @@ def test_show_prints_what_would_be_sent_and_contacts_nobody(folder: Path, monkey
         cli.app()
     assert stopped.value.code == 0
     body = json.loads(capsys.readouterr().out)
-    assert set(body) == {"folderKey", "folderName", "datasets", "notRead"}
+    assert set(body) == {"folderKey", "folderName", "datasets", "notRead", "incompleteRun"}
+    assert body["incompleteRun"] is None
     assert body["folderKey"] == store.folder_key(folder)
     assert [column["name"] for column in body["datasets"][0]["columns"]] == [
         "firm_id",
@@ -598,7 +599,7 @@ def test_an_estimate_reads_the_files_and_reports_counts(
     assert final["result"]["rowsAfterRules"] == [2]
     assert final["result"]["outputPath"] is None
     # Nothing is written but the cache of its steps.
-    assert [path.name for path in (folder / "crosswalk_out").iterdir()] == [".cache"]
+    assert [path.name for path in (folder / "crosswalk_out").iterdir()] == ["estimate-cache"]
 
 
 def test_a_run_writes_the_output_folder(folder: Path, monkeypatch, opened: list[str]):
@@ -864,8 +865,16 @@ def waiting_stream(
     return httpx.Response(200, headers={"content-type": "text/event-stream"}, content=chunks())
 
 
-def run_command(run_id: str, plan: dict | None = None) -> tuple[str, str]:
-    body = {"type": "run", "runId": run_id, "plan": plan or plan_keeping(), "datasets": [CASES]}
+def run_command(
+    run_id: str, plan: dict | None = None, resume: str | None = None
+) -> tuple[str, str]:
+    body = {
+        "type": "run",
+        "runId": run_id,
+        "plan": plan or plan_keeping(),
+        "datasets": [CASES],
+        "resume": resume,
+    }
     return ("command", json.dumps(body))
 
 
@@ -924,6 +933,7 @@ def test_ctrl_c_during_a_run_stops_it_tells_the_canvas_and_a_new_start_resumes(
     ]
     result = run(monkeypatch, server)
     assert result.exit_code == 130
+    assert server.scans[0]["incompleteRun"] is None
     assert "Stopping the run before its next step. Press Ctrl+C again" in result.output
     assert "Stopped. The folder is no longer connected." in result.output
     # The canvas is told the run failed, in these words, and nothing is reported after.
@@ -933,19 +943,27 @@ def test_ctrl_c_during_a_run_stops_it_tells_the_canvas_and_a_new_start_resumes(
         "failed",
         "Stopped in the terminal.",
     )
-    # What the run wrote stays in its own folder.
+    # The run's folder keeps the cache of what it worked out, and says it stopped.
     [left] = (folder / "crosswalk_out").glob("2*")
-    assert sorted(path.name for path in left.iterdir()) == ["log.txt", "run.json", "script.py"]
-    assert json.loads((left / "run.json").read_text("utf-8"))["error"] == (
-        "Stopped in the terminal."
-    )
+    assert sorted(path.name for path in left.iterdir()) == [
+        "cache",
+        "log.txt",
+        "run.json",
+        "script.py",
+    ]
+    record = json.loads((left / "run.json").read_text("utf-8"))
+    assert (record["state"], record["error"]) == ("stopped", "Stopped in the terminal.")
 
-    again = Server([stream(READY, run_command("run-31"), STOP)])
+    again = Server([stream(READY, run_command("run-31", resume=left.name), STOP)])
     result = run(monkeypatch, again)
     assert result.exit_code == 0, result.output
+    # The new start says the run did not finish, and tells the canvas which run to offer.
+    assert f"The run in crosswalk_out/{left.name} did not finish." in result.output
+    assert again.scans[0]["incompleteRun"] == left.name
     final = again.reports[-1][1]
     assert final["state"] == "succeeded"
     output = folder / final["result"]["outputPath"]
+    assert output.parent == left
     assert output.read_text("utf-8").splitlines() == ["case", "A-1", "A-2", "A-3"]
     steps = [body["progress"] for _, body in again.reports if body["progress"] is not None]
     # The step going on when Ctrl+C was pressed finished, so it and the read before it
@@ -954,6 +972,32 @@ def test_ctrl_c_during_a_run_stops_it_tells_the_canvas_and_a_new_start_resumes(
     log = (output.parent / "log.txt").read_text("utf-8")
     assert "Reading cases.csv: reused from the cache." in log
     assert "Making the output columns: reused from the cache." in log
+    assert not (left / "cache").exists()
+
+
+def test_ctrl_c_while_the_file_is_written_still_stops_the_run(
+    folder: Path, monkeypatch, opened: list[str]
+):
+    link()
+    (folder / "cases.csv").write_text(CASES_CSV, encoding="utf-8")
+    server = Server([])
+    server.hold_step = "Writing cases_out.csv"
+    server.streams = [
+        waiting_stream(READY, run_command("run-33"), until=server.held, then=KeyboardInterrupt())
+    ]
+    result = run(monkeypatch, server)
+    assert result.exit_code == 130
+    # The file may finish writing, but the run stays stopped: no success is said or sent.
+    assert "Wrote " not in result.output
+    assert [body["state"] for _, body in server.reports if body["runId"] == "run-33"][-1] == (
+        "failed"
+    )
+    assert all(body["state"] != "succeeded" for _, body in server.reports)
+    [left] = (folder / "crosswalk_out").glob("2*")
+    record = json.loads((left / "run.json").read_text("utf-8"))
+    assert (record["state"], record["error"]) == ("stopped", "Stopped in the terminal.")
+    assert "result" not in record
+    assert (left / "cache").is_dir()
 
 
 def test_a_second_ctrl_c_ends_the_command_at_once(folder: Path, monkeypatch, opened: list[str]):

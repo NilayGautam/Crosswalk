@@ -1,4 +1,4 @@
-"""Step results kept on this machine, so a later estimate or run reuses them.
+"""Step results kept on this machine, so the run after an estimate, or a resumed run, reuses them.
 
 Each entry is a folder named by its key, holding the step's table as Parquet
 and `entry.json` with what else the step gave. An entry is written whole in a
@@ -26,7 +26,6 @@ import polars as pl
 from crosswalk_runtime.templates.read import file_hash
 from crosswalk_runtime.version import VERSION
 
-CACHE_FOLDER = ".cache"
 _TABLE = "table.parquet"
 _ENTRY = "entry.json"
 _UNFINISHED = ".unfinished-"
@@ -50,7 +49,7 @@ def step_key(kind: str, part: Mapping[str, Any], inputs: list[str]) -> str:
 
 
 class Cache:
-    """The entries in one folder, normally crosswalk_out/.cache/."""
+    """The entries in one folder: a run's `cache/`, or `crosswalk_out/estimate-cache/`."""
 
     def __init__(self, folder: Path) -> None:
         self.folder = folder

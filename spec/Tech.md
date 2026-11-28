@@ -379,15 +379,23 @@ This is the same idea as the pointer tokens in `src/lex_machina_vault`, made gen
 
 ### Caching and resuming
 
-- Every step's result is cached in `crosswalk_out/.cache/`, keyed by the SHA-256 of the input files it reads, the part of the plan it carries out, and the runtime's version.
-- A later estimate or run of the same or a changed plan reuses every cached step whose key still matches, so only what changed is done again.
-- Ctrl+C stops the run in progress: the command tells the canvas the run was stopped in the terminal, leaves what was written in that run's own folder, and exits.
+- Every step's result is cached, keyed by the SHA-256 of the input files it reads, the part of the plan it carries out, and the runtime's version.
+- Crosswalk is used once per task, so the cache only lasts until the file is written.
+  Estimates keep their steps in `crosswalk_out/estimate-cache/`, which a new estimate of the same or a changed plan reuses, and which is deleted when it has not been used for a day.
+  A run takes that cache over into its own folder, `crosswalk_out/<run>/cache/`, and deletes the cache of every run before it.
+  The run's cache is deleted as soon as the output file is written, and kept when the run stops or fails.
+- Ctrl+C stops the run in progress: the command tells the canvas the run was stopped in the terminal and exits.
   The canvas is told at once, with the error "Stopped in the terminal.", and the work stops before its next step; `run.json` and `log.txt` say the same.
+  Stop means stop: when the last step finishes after Ctrl+C, the run is still recorded as stopped in `run.json` (state `stopped`), the terminal does not say it succeeded, and no succeeded report is sent.
+  A run that has finished can no longer be stopped, so the two never disagree.
   A second Ctrl+C exits at once.
+- When the command starts in a folder whose most recent run stopped or failed and still holds its cache, it says so in one plain line and sends that run's folder name with the scan.
+  The canvas then offers to resume it, until a run is started.
+  Resuming carries out the plan as it is now in that run's folder, reusing its cache, and deletes the cache once the file is written.
 - Reports go to the session the command holds at the time, so a run that started before the command reconnected still reaches the canvas.
 - Writing the output file is the one step that is not cached, since every run writes a new folder.
   How keys are made, and why caching never changes a result, is written down in `packages/contract/PLAN.md`.
-- Starting the command again and pressing Run resumes from the cache; deleting a run's folder removes that run, and deleting `crosswalk_out/.cache/` removes the cache.
+- Deleting a run's folder removes that run and its cache.
 - The cache only ever holds data that was already on the user's machine, and it never leaves it.
 
 The script is saved next to its output, so anyone can read what was done.

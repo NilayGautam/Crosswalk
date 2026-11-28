@@ -17,7 +17,7 @@ from typing import Annotated, Any
 
 import typer
 from crosswalk_runtime import Progress as RunProgress
-from crosswalk_runtime import Snapshot
+from crosswalk_runtime import Snapshot, incomplete_run
 from rich.console import Console, Group
 from rich.live import Live
 from rich.progress import BarColumn, MofNCompleteColumn, Progress, TextColumn
@@ -114,17 +114,23 @@ def crosswalk(
     except (KeyboardInterrupt, EOFError):
         errors.print("Stopped. Nothing was sent.")
         raise typer.Exit(130) from None
+    incomplete = incomplete_run(folder)
     body = {
         "folderKey": store.folder_key(folder),
         "folderName": _folder_name(folder),
         "datasets": [card.to_json() for card in fitted.cards],
         "notRead": [item.to_json() for item in fitted.not_read],
+        "incompleteRun": incomplete,
     }
     if show:
         # Printed plainly, so it can be piped to a file and read in full.
         print(json.dumps(body, indent=2, ensure_ascii=False))
         return
     _print_summary(fitted, unticked)
+    if incomplete is not None:
+        _say(
+            f"The run in crosswalk_out/{incomplete} did not finish. The canvas offers to resume it."
+        )
     connection = Connection(store.server_url(server), folder, body, browser=not no_browser)
     try:
         connection.run()

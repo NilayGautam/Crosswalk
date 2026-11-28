@@ -59,12 +59,20 @@ export const notReadSchema = z.object({
 });
 export type NotRead = z.infer<typeof notReadSchema>;
 
+/** The name of a run's folder in crosswalk_out: when it started, with -2, -3, ... when taken. */
+export const runFolderSchema = z.string().regex(/^\d{4}-\d{2}-\d{2}-\d{6}(-\d+)?$/);
+
 export const openSessionBodySchema = z.object({
   folderKey: z.string().uuid(),
   /** The folder's own name, shown to the user. Never its full path. */
   folderName: z.string().min(1).max(255),
   datasets: z.array(datasetCardSchema).max(MAX_DATASETS_PER_REQUEST),
   notRead: z.array(notReadSchema).max(5000),
+  /**
+   * The folder in crosswalk_out of the most recent run that stopped or failed
+   * and can be resumed, such as 2026-11-27-140205, or null when there is none.
+   */
+  incompleteRun: runFolderSchema.nullable().default(null),
 });
 export type OpenSessionBody = z.infer<typeof openSessionBodySchema>;
 
@@ -102,6 +110,11 @@ export interface ProjectFolder {
   connected: boolean;
   /** The connected folder, or else the folder last linked to the project. */
   folderName: string | null;
+  /**
+   * The run the connected folder can resume, as its folder in crosswalk_out,
+   * until a run is started; null when there is none or no folder is connected.
+   */
+  incompleteRun: string | null;
 }
 
 /** Where a dataset's file is, so the command can find it for a run. */
@@ -128,12 +141,17 @@ export const commandSchema = z.discriminatedUnion("type", [
     plan: planSchema,
     datasets: z.array(z.custom<RunDataset>()),
   }),
-  /** Carry out a run the user agreed to. */
+  /**
+   * Carry out a run the user agreed to. With `resume`, the run that did not
+   * finish in that folder of crosswalk_out is carried out again there,
+   * reusing what it worked out.
+   */
   z.object({
     type: z.literal("run"),
     runId: z.string(),
     plan: planSchema,
     datasets: z.array(z.custom<RunDataset>()),
+    resume: runFolderSchema.nullable(),
   }),
   /** Another session took over this folder, or the user unlinked the computer. */
   z.object({ type: z.literal("stop"), reason: z.string() }),
@@ -204,10 +222,16 @@ export const RUN_KINDS = ["estimate", "run"] as const;
 export type RunKind = (typeof RUN_KINDS)[number];
 
 /** Ask the folder's command to estimate or carry out the plan. */
-export const startRunBodySchema = z.object({
-  kind: z.enum(RUN_KINDS),
-  plan: planSchema,
-});
+export const startRunBodySchema = z
+  .object({
+    kind: z.enum(RUN_KINDS),
+    plan: planSchema,
+    /** The folder's incomplete run to resume, for a run; null or left out for a new one. */
+    resume: runFolderSchema.nullable().default(null),
+  })
+  .refine((body) => body.kind === "run" || body.resume === null, {
+    message: "Only a run can be resumed, not an estimate.",
+  });
 
 /** An estimate or run as the canvas shows it. */
 export interface RunRecord {

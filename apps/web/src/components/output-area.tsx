@@ -201,7 +201,7 @@ function FileSection() {
               onBlur={() => setDraftName(null)}
             />
           </label>
-          <label className="flex w-36 shrink-0 flex-col gap-1">
+          <label className="flex w-48 shrink-0 flex-col gap-1">
             <span className="text-xs font-semibold">Format</span>
             <select
               className={FIELD}
@@ -364,6 +364,22 @@ function RunFooter({ run, bodyShown }: { run: RunFlow; bodyShown: boolean }) {
       {run.problem !== null && (
         <div className="mb-3">
           <Problem>{run.problem}</Problem>
+        </div>
+      )}
+      {run.incompleteRun !== null && (
+        <div className="mb-3 flex flex-col items-start gap-2 border-l-2 border-ink pl-2.5">
+          <p className="text-sm">
+            The run in{" "}
+            <span className="font-mono font-bold break-all">crosswalk_out/{run.incompleteRun}</span>{" "}
+            did not finish. Resuming it reuses the steps it worked out.
+          </p>
+          <SmallButton
+            disabled={reason !== null}
+            aria-describedby="run-reason"
+            onClick={run.resume}
+          >
+            Resume the run
+          </SmallButton>
         </div>
       )}
       <div className="flex items-center gap-3">

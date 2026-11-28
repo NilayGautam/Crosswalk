@@ -10,6 +10,8 @@ export interface FolderConnection {
   folderName: string;
   /** The project the folder is linked to, or null before its first approval. */
   projectId: string | null;
+  /** The run the folder can resume, as its folder in crosswalk_out, until a run is started. */
+  incompleteRun: string | null;
   send: (command: Command) => void;
   /** Ends the stream once what was sent has been written. */
   close: () => void;
@@ -90,6 +92,21 @@ export class FolderHub {
     }
     connection.send(command);
     return true;
+  }
+
+  /**
+   * Records that a run was started on the project's folder, so the run it
+   * could resume is resumed or replaced. Gives the session that could resume
+   * one, or null when none could.
+   */
+  ranOnce(projectId: string): string | null {
+    const connection = this.forProject(projectId);
+    if (connection === null || connection.incompleteRun === null) {
+      return null;
+    }
+    connection.incompleteRun = null;
+    this.announce(projectId);
+    return connection.sessionId;
   }
 
   /** Sends a command to the folder's connected session. False when none is connected. */

@@ -206,22 +206,21 @@ function describe(token: Token): string {
 
 /**
  * How many levels deep a formula may nest, as PLAN.md sets it: a value or a
- * column is one level, and an operator, not, -, a call, or a pair of brackets
- * is one more than the deepest part it holds.
+ * column is one level, and each bracket, call, not, or - around it is one
+ * more. Operators do not nest, so a long chain such as [a] + [b] + [c] is one level.
  */
 export const MOST_NESTED = 50;
 
-const TOO_DEEP = `The formula nests too deeply. A formula can hold at most ${MOST_NESTED} levels of brackets, functions, and operators inside one another.`;
+const TOO_DEEP = `The formula nests too deeply. A formula can hold at most ${MOST_NESTED} levels of brackets, functions, not, and minus signs inside one another.`;
 
 /**
  * A recursive descent parser that keeps the formula within MOST_NESTED
- * levels. `height` is the number of levels of the part parsed last. `open`
- * counts the brackets, calls, not, and - the parser is inside, so a formula
- * that nests too deeply is refused before the parser itself goes too deep.
+ * levels. `open` counts the brackets, calls, not, and - the parser is
+ * inside, so a formula that nests too deeply is refused before the parser
+ * itself goes too deep. Operator chains are parsed in a loop, so they never go deeper.
  */
 class Parser {
   private index = 0;
-  private height = 0;
   private open = 0;
 
   constructor(private readonly tokens: Token[]) {}
@@ -234,27 +233,14 @@ class Parser {
     }
   }
 
-  /** Come back out of a level, whose deepest part was `height` levels. */
-  private leave(height: number, at: number): void {
+  /** Come back out of a level. */
+  private leave(): void {
     this.open -= 1;
-    this.rise(height, at);
   }
 
-  /** The part just made is one level above its deepest part, `height` levels. */
-  private rise(height: number, at: number): void {
-    this.height = height + 1;
-    if (this.height > MOST_NESTED) {
-      throw new FormulaError(TOO_DEEP, at);
-    }
-  }
-
-  /** The operator between `left`, parsed last, and the part `right` parses. */
-  private binary(operator: BinaryOperator, left: Formula, right: () => Formula): Formula {
-    const at = this.tokens[this.index - 1]?.at ?? 0;
-    const height = this.height;
-    const tree: Formula = { kind: "binary", operator, left, right: right() };
-    this.rise(Math.max(height, this.height), at);
-    return tree;
+  /** The operator between `left`, parsed last, and `right`. */
+  private binary(operator: BinaryOperator, left: Formula, right: Formula): Formula {
+    return { kind: "binary", operator, left, right };
   }
 
   private peek(): Token {
@@ -296,7 +282,7 @@ class Parser {
     let left = this.and();
     while (this.isWord("or")) {
       this.take();
-      left = this.binary("or", left, () => this.and());
+      left = this.binary("or", left, this.and());
     }
     return left;
   }
@@ -305,7 +291,7 @@ class Parser {
     let left = this.not();
     while (this.isWord("and")) {
       this.take();
-      left = this.binary("and", left, () => this.not());
+      left = this.binary("and", left, this.not());
     }
     return left;
   }
@@ -315,7 +301,7 @@ class Parser {
       const token = this.take();
       this.enter(token.at);
       const tree: Formula = { kind: "not", operand: this.not() };
-      this.leave(this.height, token.at);
+      this.leave();
       return tree;
     }
     return this.compare();
@@ -336,7 +322,7 @@ class Parser {
       return left;
     }
     this.take();
-    const tree = this.binary(operator, left, () => this.concat());
+    const tree = this.binary(operator, left, this.concat());
     const again = this.peek();
     if (this.compareOperator() !== null) {
       throw new FormulaError(
@@ -351,7 +337,7 @@ class Parser {
     let left = this.sum();
     while (this.isSymbol("&")) {
       this.take();
-      left = this.binary("&", left, () => this.sum());
+      left = this.binary("&", left, this.sum());
     }
     return left;
   }
@@ -360,7 +346,7 @@ class Parser {
     let left = this.product();
     while (this.isSymbol("+") || this.isSymbol("-")) {
       this.take();
-      left = this.binary(this.previousSymbol(), left, () => this.product());
+      left = this.binary(this.previousSymbol(), left, this.product());
     }
     return left;
   }
@@ -369,7 +355,7 @@ class Parser {
     let left = this.unary();
     while (this.isSymbol("*") || this.isSymbol("/")) {
       this.take();
-      left = this.binary(this.previousSymbol(), left, () => this.unary());
+      left = this.binary(this.previousSymbol(), left, this.unary());
     }
     return left;
   }
@@ -390,14 +376,13 @@ class Parser {
       const token = this.take();
       this.enter(token.at);
       const tree: Formula = { kind: "negate", operand: this.unary() };
-      this.leave(this.height, token.at);
+      this.leave();
       return tree;
     }
     return this.primary();
   }
 
   private primary(): Formula {
-    this.height = 1;
     const token = this.take();
     switch (token.type) {
       case "number":
@@ -413,7 +398,7 @@ class Parser {
           this.enter(token.at);
           const inner = this.or();
           this.expectClose("(", token.at);
-          this.leave(this.height, token.at);
+          this.leave();
           return inner;
         }
         throw new FormulaError(`Something is missing before ${describe(token)}.`, token.at);
@@ -468,18 +453,15 @@ class Parser {
     const open = this.take();
     this.enter(token.at);
     const args: Formula[] = [];
-    let height = 0;
     if (!this.isSymbol(")")) {
       args.push(this.or());
-      height = this.height;
       while (this.isSymbol(",")) {
         this.take();
         args.push(this.or());
-        height = Math.max(height, this.height);
       }
     }
     this.expectClose("(", open.at);
-    this.leave(height, token.at);
+    this.leave();
     if (args.length < arity.min || args.length > arity.max) {
       throw new FormulaError(
         `${lower} takes ${arityWords(arity)}, and was given ${args.length}.`,
@@ -568,8 +550,18 @@ export function canonical(formula: Formula): string {
       return `(col ${JSON.stringify(formula.name)})`;
     case "source":
       return `(src ${JSON.stringify(formula.dataset)} ${JSON.stringify(formula.column)})`;
-    case "binary":
-      return `(${formula.operator} ${canonical(formula.left)} ${canonical(formula.right)})`;
+    case "binary": {
+      const chain: (Formula & { kind: "binary" })[] = [];
+      let part: Formula = formula;
+      while (part.kind === "binary") {
+        chain.push(part);
+        part = part.left;
+      }
+      return chain.reduceRight(
+        (text, link) => `(${link.operator} ${text} ${canonical(link.right)})`,
+        canonical(part),
+      );
+    }
     case "negate":
       return `(neg ${canonical(formula.operand)})`;
     case "not":
@@ -591,17 +583,59 @@ export interface FormulaContext {
 
 /** Every part of a formula, the formula first. */
 export function formulaParts(formula: Formula): Formula[] {
-  switch (formula.kind) {
-    case "binary":
-      return [formula, ...formulaParts(formula.left), ...formulaParts(formula.right)];
-    case "negate":
-    case "not":
-      return [formula, ...formulaParts(formula.operand)];
-    case "call":
-      return [formula, ...formula.args.flatMap(formulaParts)];
-    default:
-      return [formula];
+  const parts: Formula[] = [];
+  const waiting: Formula[] = [formula];
+  for (let part = waiting.pop(); part !== undefined; part = waiting.pop()) {
+    parts.push(part);
+    switch (part.kind) {
+      case "binary":
+        waiting.push(part.right, part.left);
+        break;
+      case "negate":
+      case "not":
+        waiting.push(part.operand);
+        break;
+      case "call":
+        waiting.push(...[...part.args].reverse());
+        break;
+      default:
+        break;
+    }
   }
+  return parts;
+}
+
+/** How many operators and function calls a formula holds above which the canvas warns it may be slow. */
+export const LARGE_FORMULA = 100;
+
+/** The operators, not, -, and function calls in a formula. */
+export function formulaSize(formula: Formula): number {
+  return formulaParts(formula).filter(
+    (part) =>
+      part.kind === "binary" ||
+      part.kind === "negate" ||
+      part.kind === "not" ||
+      part.kind === "call",
+  ).length;
+}
+
+/**
+ * A warning for a formula that reads correctly but is large enough to be slow,
+ * with more than LARGE_FORMULA operators and function calls, or null.
+ */
+export function formulaWarning(source: string): string | null {
+  let formula: Formula;
+  try {
+    formula = parseFormula(source);
+  } catch (error) {
+    if (error instanceof FormulaError) {
+      return null;
+    }
+    throw error;
+  }
+  return formulaSize(formula) > LARGE_FORMULA
+    ? "This formula is large and may take a while on your computer."
+    : null;
 }
 
 /** The most characters `padleft` pads to, as PLAN.md sets it. A wider width gives blank. */

@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
+import contextlib
 import datetime as dt
 import json
+import os
+import re
+import shutil
 import time
 from collections.abc import Mapping, Sequence
 from pathlib import Path
@@ -11,7 +15,7 @@ from typing import Any
 
 import polars as pl
 
-from crosswalk_runtime.cache import CACHE_FOLDER, Cache
+from crosswalk_runtime.cache import Cache
 from crosswalk_runtime.compile import VERSION, check_plan, script_text
 from crosswalk_runtime.engine import carry_out, prepare, result
 from crosswalk_runtime.errors import PlanError, Stopped
@@ -24,6 +28,13 @@ from crosswalk_runtime.templates.write import write_output
 from crosswalk_runtime.work import Work
 
 OUT_FOLDER = "crosswalk_out"
+# A run's own cache, inside its folder. It is deleted once the run has written its file.
+RUN_CACHE = "cache"
+# The cache of the estimates since the last run, inside crosswalk_out. The next run takes it.
+ESTIMATE_CACHE = "estimate-cache"
+# An estimate's cache not used for this long is deleted instead of reused.
+ESTIMATE_CACHE_SECONDS = 24 * 60 * 60
+_RUN_NAME = re.compile(r"(\d{4}-\d{2}-\d{2}-\d{6})(?:-(\d+))?")
 
 
 class _Files:
@@ -48,9 +59,57 @@ class _Files:
             # Reading it says what is wrong, in its own step.
             return 0
 
-    def work(self, progress: Progress | None, cache: bool) -> Work:
-        kept = Cache(self.root / OUT_FOLDER / CACHE_FOLDER) if cache else None
+    def work(self, progress: Progress | None, cache: Path | None) -> Work:
+        kept = None if cache is None else Cache(cache)
         return Work(progress, kept, self.fingerprint, self.size)
+
+
+def _estimate_cache(out_root: Path) -> Path:
+    """The estimates' cache, emptied first when it has not been used for a day."""
+    folder = out_root / ESTIMATE_CACHE
+    with contextlib.suppress(OSError):
+        if time.time() - folder.stat().st_mtime > ESTIMATE_CACHE_SECONDS:
+            shutil.rmtree(folder, ignore_errors=True)
+        else:
+            os.utime(folder)
+    return folder
+
+
+def _runs(out_root: Path) -> list[Path]:
+    """The run folders in `out_root`, oldest first."""
+    try:
+        children = list(out_root.iterdir())
+    except OSError:
+        return []
+    named = [(_RUN_NAME.fullmatch(path.name), path) for path in children if path.is_dir()]
+    return [
+        path
+        for found, path in sorted(
+            ((found, path) for found, path in named if found is not None),
+            key=lambda item: (item[0][1], int(item[0][2] or 1)),
+        )
+    ]
+
+
+def _succeeded(run_folder: Path) -> bool:
+    try:
+        record = json.loads((run_folder / "run.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    return isinstance(record, dict) and record.get("state") == "succeeded"
+
+
+def incomplete_run(folder: Path) -> str | None:
+    """The name of the most recent run in `folder/crosswalk_out/` that can be resumed, if any.
+
+    That is a run that stopped or failed, or was ended at once, and still
+    holds its cache. Starting a run that is not a resume deletes the cache of
+    every run before it, so at most one run can be resumed.
+    """
+    for run_folder in reversed(_runs(folder.resolve() / OUT_FOLDER)):
+        if (run_folder / RUN_CACHE).is_dir() and not _succeeded(run_folder):
+            return run_folder.name
+    return None
 
 
 def estimate(
@@ -67,12 +126,15 @@ def estimate(
     Match reports are in the order the matches were applied. Each step is
     told to `progress`, which can stop the estimate before any step with
     Stopped. With `cache`, every step is kept in and reused from
-    `folder/crosswalk_out/.cache/`.
+    `folder/crosswalk_out/estimate-cache/`, which the next run takes over.
     """
     started = time.perf_counter()
     prepared = check_plan(plan, datasets)
     files = _Files(folder)
-    outcome = carry_out(prepared, files.read, RunLog(), files.work(progress, cache))
+    kept = _estimate_cache(files.root / OUT_FOLDER) if cache else None
+    outcome = carry_out(prepared, files.read, RunLog(), files.work(progress, kept))
+    if progress is not None:
+        progress.finish()
     return result(outcome, time.perf_counter() - started, None)
 
 
@@ -95,6 +157,19 @@ def _json(value: object) -> str:
     return json.dumps(value, indent=2, sort_keys=True, ensure_ascii=False) + "\n"
 
 
+def _start_cache(root: Path, out_root: Path, run_folder: Path) -> Path:
+    """A new run's cache: the estimates' cache, taken over. Every earlier run's cache is deleted."""
+    kept = run_folder / RUN_CACHE
+    for earlier in {*_runs(out_root), *_runs(root / OUT_FOLDER)}:
+        if earlier != run_folder:
+            shutil.rmtree(earlier / RUN_CACHE, ignore_errors=True)
+    # When there is no estimate to take over, the run starts with an empty cache.
+    with contextlib.suppress(OSError):
+        _estimate_cache(root / OUT_FOLDER).rename(kept)
+    kept.mkdir(exist_ok=True)
+    return kept
+
+
 def run(
     plan: Mapping[str, Any],
     datasets: Sequence[Mapping[str, Any]],
@@ -104,6 +179,7 @@ def run(
     *,
     progress: Progress | None = None,
     cache: bool = True,
+    resume: str | None = None,
 ) -> dict[str, object]:
     """Carry out the plan and write a new folder `out_root/<YYYY-MM-DD-HHMMSS>[-n]/`.
 
@@ -111,20 +187,41 @@ def run(
     `out_root` must be inside `folder`. Inputs are only read. Gives the
     RunResult with `outputPath` relative to `folder`. When the plan stops on
     the data, or `progress` is asked to stop, `run.json` and `log.txt` are
-    still written, and PlanError or Stopped is raised. With `cache`, every
-    step but writing is kept in and reused from `folder/crosswalk_out/.cache/`.
+    still written, and PlanError or Stopped is raised. A run asked to stop
+    stays stopped, even when its file was written meanwhile.
+
+    With `cache`, every step but writing is kept in and reused from the run
+    folder's `cache/`, which starts as the estimates' cache and is deleted
+    once the file is written. `resume` names the run folder of a run that
+    did not finish, as `incomplete_run` gives it: the run is carried out
+    again in that folder, in place of what it wrote before, reusing its cache.
     """
     started = time.perf_counter()
     prepared = check_plan(plan, datasets)
     root = folder.resolve()
-    if not out_root.resolve().is_relative_to(root):
+    out = out_root.resolve()
+    if not out.is_relative_to(root):
         raise PlanError("The output folder must be inside the linked folder.")
-    run_folder = _new_folder(out_root.resolve(), now)
+    if resume is None:
+        run_folder = _new_folder(out, now)
+        kept = _start_cache(root, out, run_folder) if cache else None
+    else:
+        if out != root / OUT_FOLDER or resume != incomplete_run(root):
+            raise PlanError(
+                "That run can no longer be resumed. Press Run to carry out the plan again."
+            )
+        run_folder = out / resume
+        # What the run wrote before it stopped is written again, so only its cache is kept.
+        for path in run_folder.iterdir():
+            if path.name != RUN_CACHE and not path.is_dir():
+                path.unlink()
+        kept = run_folder / RUN_CACHE if cache else None
     (run_folder / "script.py").write_text(script_text(plan, datasets), encoding="utf-8")
     log = RunLog()
-    log.write(f"Crosswalk runtime {VERSION}. Run started {now.isoformat()}.")
+    begun = "resumed" if resume is not None else "started"
+    log.write(f"Crosswalk runtime {VERSION}. Run {begun} {now.isoformat()}.")
     files = _Files(root)
-    work = files.work(progress, cache)
+    work = files.work(progress, kept)
 
     def read(dataset: Dataset) -> pl.DataFrame:
         files.fingerprint(dataset)
@@ -140,7 +237,7 @@ def run(
     # Writing is weighed by the inputs, as the steps before it are.
     writing = sum(files.size(prepared.datasets[key]) for key in prepared.needed)
     if progress is not None:
-        progress.writes_to(run_folder)
+        progress.writes_to(run_folder, without=kept)
         progress.expect([writing])
     try:
         outcome = carry_out(prepared, read, log, work)
@@ -149,6 +246,7 @@ def run(
         renamed = write_output(outcome.frame, output, prepared.plan.format, now)
         if progress is not None:
             progress.end(outcome.frame.height)
+            progress.finish()
         if renamed:
             record["stataNames"] = renamed
             log.write(f"Renamed {len(renamed)} columns to names Stata accepts; see run.json.")
@@ -156,19 +254,25 @@ def run(
         outcome.timings["total"] = round(time.perf_counter() - started, 6)
         record["timings"] = outcome.timings
         done = result(outcome, time.perf_counter() - started, output.relative_to(root).as_posix())
+        record["state"] = "succeeded"
         record["result"] = done
+        if kept is not None:
+            shutil.rmtree(kept, ignore_errors=True)
         return done
     except PlanError as error:
         log.write(f"Stopped: {error}")
+        record["state"] = "failed"
         record["error"] = str(error)
         raise
     except Stopped as stopped:
         log.write(stopped.reason)
+        record["state"] = "stopped"
         record["error"] = stopped.reason
         raise
     except Exception as error:
         # The message of an unexpected error may quote a cell, so only the log keeps it.
         log.write(f"Stopped by an internal error: {type(error).__name__}: {error}")
+        record["state"] = "failed"
         record["error"] = f"The run stopped with an internal error ({type(error).__name__})."
         raise
     finally:

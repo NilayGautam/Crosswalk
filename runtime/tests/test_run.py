@@ -163,7 +163,7 @@ def test_compile_refuses_a_formula_nested_too_deeply_in_plain_words() -> None:
         compile_plan(raw, DATASETS)
     assert str(refused.value) == (
         'Output column "year": The formula nests too deeply. A formula can hold at most 50 '
-        "levels of brackets, functions, and operators inside one another."
+        "levels of brackets, functions, not, and minus signs inside one another."
     )
 
 
@@ -172,7 +172,7 @@ def test_synthetic_check_reports_a_formula_nested_too_deeply() -> None:
     raw["output"]["rows"][1]["expression"] = "not " * 300 + "true"
     assert synthetic_check(raw, CARDS) == [
         "Row rule 2: The formula nests too deeply. A formula can hold at most 50 levels of "
-        "brackets, functions, and operators inside one another."
+        "brackets, functions, not, and minus signs inside one another."
     ]
 
 
@@ -180,7 +180,7 @@ def test_estimate_counts_everything_and_writes_nothing_but_the_cache(tmp_path: P
     folder = make_folder(tmp_path)
     before = sorted(path.relative_to(folder) for path in folder.rglob("*"))
     result = estimate(full_plan(), DATASETS, folder)
-    assert [path.name for path in (folder / "crosswalk_out").iterdir()] == [".cache"]
+    assert [path.name for path in (folder / "crosswalk_out").iterdir()] == ["estimate-cache"]
     shutil.rmtree(folder / "crosswalk_out")
     assert {key: value for key, value in result.items() if key != "seconds"} == {
         **EXPECTED_RESULT,
@@ -276,7 +276,13 @@ def test_run_refusing_several_partners_keeps_the_key_in_the_log_only(tmp_path: P
     )
     assert "1004" not in message
     out = folder / "crosswalk_out" / "2026-11-27-140205"
-    assert sorted(path.name for path in out.iterdir()) == ["log.txt", "run.json", "script.py"]
+    # A run that failed keeps the cache of what it worked out, so it can be resumed.
+    assert sorted(path.name for path in out.iterdir()) == [
+        "cache",
+        "log.txt",
+        "run.json",
+        "script.py",
+    ]
     log = (out / "log.txt").read_text(encoding="utf-8")
     assert "its key '1004' has 2 partners in firms.csv" in log
     record = json.loads((out / "run.json").read_text(encoding="utf-8"))

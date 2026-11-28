@@ -1,15 +1,21 @@
-"""Every step is cached by inputs, plan part, and runtime version, and never changes a result."""
+"""Every step is cached by inputs, plan part, and runtime version, and never changes a result.
+
+The cache lasts only until the file is written: estimates share one, the run
+after them takes it over, and it is kept only by a run that did not finish.
+"""
 
 from __future__ import annotations
 
 import datetime as dt
 import json
+import os
+import time
 from pathlib import Path
 
 import pytest
 
 from conftest import column, formula, write_csv
-from crosswalk_runtime import Progress, Snapshot, Stopped, estimate, run
+from crosswalk_runtime import PlanError, Progress, Snapshot, Stopped, estimate, incomplete_run, run
 from crosswalk_runtime import cache as cache_module
 from test_run import DATASETS, EXPECTED_CSV, EXPECTED_RESULT, full_plan, make_folder
 
@@ -39,7 +45,7 @@ class Watched:
 
 
 def entries(folder: Path) -> list[Path]:
-    return sorted((folder / "crosswalk_out" / ".cache").iterdir())
+    return sorted((folder / "crosswalk_out" / "estimate-cache").iterdir())
 
 
 def counts(result: dict) -> dict:
@@ -71,8 +77,17 @@ def test_changing_one_output_column_redoes_only_the_columns(tmp_path: Path) -> N
     run(changed, DATASETS, folder, folder / "crosswalk_out", NOW, progress=watched.progress)
     # Writing is never cached, so the columns and writing are the only steps worked out.
     assert (watched.last.steps_total, watched.last.cached_steps) == (8, 6)
-    written = (folder / "crosswalk_out" / "2026-11-27-140205" / "output.csv").read_text("utf-8")
+    run_folder = folder / "crosswalk_out" / "2026-11-27-140205"
+    written = (run_folder / "output.csv").read_text("utf-8")
     assert written.splitlines()[1] == "C5,Gamma,2022,Gamma/2022"
+    # The run took the estimates' cache over and deleted it once the file was written.
+    assert sorted(path.name for path in (folder / "crosswalk_out").iterdir()) == [run_folder.name]
+    assert sorted(path.name for path in run_folder.iterdir()) == [
+        "log.txt",
+        "output.csv",
+        "run.json",
+        "script.py",
+    ]
 
 
 def test_a_changed_input_file_redoes_what_reads_it(tmp_path: Path) -> None:
@@ -169,10 +184,14 @@ def test_the_output_is_byte_identical_with_and_without_the_cache(
     raw = full_plan(format=format)
     out = folder / "crosswalk_out"
     without = run(raw, DATASETS, folder, out, NOW, cache=False)
-    filling = run(raw, DATASETS, folder, out, NOW)
+    estimate(raw, DATASETS, folder)
     watched = Watched()
     cached = run(raw, DATASETS, folder, out, NOW, progress=watched.progress)
     assert watched.last.cached_steps == 7
+    # That run deleted its cache, so the next one works every step out again.
+    again = Watched()
+    filling = run(raw, DATASETS, folder, out, NOW, progress=again.progress)
+    assert again.last.cached_steps == 0
     outputs = [(folder / done["outputPath"]).read_bytes() for done in (without, filling, cached)]
     assert outputs[0] == outputs[1] == outputs[2]
     assert counts(without) == counts(filling) == counts(cached) == EXPECTED_RESULT
@@ -212,6 +231,23 @@ def test_progress_names_each_step_and_measures_the_output(tmp_path: Path) -> Non
     assert final.to_json()["stepsDone"] == 8
 
 
+def test_what_is_written_so_far_leaves_out_the_cache(tmp_path: Path) -> None:
+    folder = make_folder(tmp_path)
+    estimate(full_plan(), DATASETS, folder)
+    measured: list[int | None] = []
+
+    def measure(snapshot: Snapshot) -> None:
+        if snapshot.step == "Writing output.csv":
+            measured.append(snapshot.output_bytes)
+
+    done = run(
+        full_plan(), DATASETS, folder, folder / "crosswalk_out", NOW, progress=Progress(measure)
+    )
+    run_folder = (folder / str(done["outputPath"])).parent
+    # As writing began, the run folder held its script and the cache it took over.
+    assert measured == [(run_folder / "script.py").stat().st_size]
+
+
 def test_an_estimate_measures_no_output(tmp_path: Path) -> None:
     folder = make_folder(tmp_path)
     progress = Progress()
@@ -236,27 +272,140 @@ def test_time_left_follows_the_pace_of_the_steps_worked_out() -> None:
     assert progress.snapshot().seconds_left == pytest.approx(4.0)
 
 
-def test_a_stopped_run_leaves_its_folder_and_resumes_from_the_cache(tmp_path: Path) -> None:
-    folder = make_folder(tmp_path)
-    out = folder / "crosswalk_out"
+def stop_at(step: str) -> Progress:
+    """A Progress asked to stop, in the terminal's words, as soon as `step` begins."""
 
-    def stop_at_the_join(snapshot: Snapshot) -> None:
-        if snapshot.step == "Match 1: joining firms.csv":
+    def stop(snapshot: Snapshot) -> None:
+        if snapshot.step == step:
             progress.stop("Stopped in the terminal.")
 
-    progress = Progress(on_step=stop_at_the_join)
+    progress = Progress(on_step=stop)
+    return progress
+
+
+def test_a_stopped_run_keeps_its_cache_and_resumes_from_it(tmp_path: Path) -> None:
+    folder = make_folder(tmp_path)
+    out = folder / "crosswalk_out"
+    assert incomplete_run(folder) is None
+    progress = stop_at("Match 1: joining firms.csv")
     with pytest.raises(Stopped) as stopped:
         run(full_plan(), DATASETS, folder, out, NOW, progress=progress)
     assert stopped.value.reason == "Stopped in the terminal."
     # The join began and finished; the step after it did not begin.
     assert progress.snapshot().steps_done == 4
     left = out / "2026-11-27-140205"
-    assert sorted(path.name for path in left.iterdir()) == ["log.txt", "run.json", "script.py"]
+    assert sorted(path.name for path in left.iterdir()) == [
+        "cache",
+        "log.txt",
+        "run.json",
+        "script.py",
+    ]
+    assert len(list((left / "cache").iterdir())) == 4
     record = json.loads((left / "run.json").read_text(encoding="utf-8"))
-    assert record["error"] == "Stopped in the terminal."
+    assert (record["state"], record["error"]) == ("stopped", "Stopped in the terminal.")
     assert (left / "log.txt").read_text(encoding="utf-8").endswith("Stopped in the terminal.\n")
+    assert incomplete_run(folder) == left.name
 
     again = Watched()
-    done = run(full_plan(), DATASETS, folder, out, NOW, progress=again.progress)
+    later = NOW + dt.timedelta(minutes=5)
+    done = run(full_plan(), DATASETS, folder, out, later, progress=again.progress, resume=left.name)
     assert again.last.cached_steps == 4
+    assert done["outputPath"] == "crosswalk_out/2026-11-27-140205/output.csv"
     assert (folder / str(done["outputPath"])).read_text(encoding="utf-8") == EXPECTED_CSV
+    # The resumed run finished in the same folder, which no longer holds a cache.
+    assert sorted(path.name for path in out.iterdir()) == [left.name]
+    assert sorted(path.name for path in left.iterdir()) == [
+        "log.txt",
+        "output.csv",
+        "run.json",
+        "script.py",
+    ]
+    record = json.loads((left / "run.json").read_text(encoding="utf-8"))
+    assert (record["state"], "error" in record) == ("succeeded", False)
+    assert incomplete_run(folder) is None
+
+
+def test_a_stop_while_the_file_is_written_still_stops_the_run(tmp_path: Path) -> None:
+    folder = make_folder(tmp_path)
+    out = folder / "crosswalk_out"
+    progress = stop_at("Writing output.csv")
+    with pytest.raises(Stopped):
+        run(full_plan(), DATASETS, folder, out, NOW, progress=progress)
+    left = out / "2026-11-27-140205"
+    record = json.loads((left / "run.json").read_text(encoding="utf-8"))
+    assert (record["state"], record["error"]) == ("stopped", "Stopped in the terminal.")
+    assert "result" not in record
+    assert "Wrote output.csv" not in (left / "log.txt").read_text(encoding="utf-8")
+    assert incomplete_run(folder) == left.name
+
+    # Resuming writes the file again in place of the one the stopped run left.
+    again = Watched()
+    done = run(full_plan(), DATASETS, folder, out, NOW, progress=again.progress, resume=left.name)
+    assert again.last.cached_steps == 7
+    assert (folder / str(done["outputPath"])).read_text(encoding="utf-8") == EXPECTED_CSV
+
+
+def test_a_stop_during_the_last_step_of_an_estimate_still_stops_it(tmp_path: Path) -> None:
+    folder = make_folder(tmp_path)
+    with pytest.raises(Stopped):
+        estimate(full_plan(), DATASETS, folder, progress=stop_at("Making the output columns"))
+
+
+def test_work_that_has_finished_can_no_longer_be_stopped(tmp_path: Path) -> None:
+    folder = make_folder(tmp_path)
+    progress = Progress()
+    estimate(full_plan(), DATASETS, folder, progress=progress)
+    assert progress.stop("Stopped in the terminal.") is False
+    assert progress.stopping is False
+
+
+def test_a_new_run_deletes_the_cache_of_the_runs_before_it(tmp_path: Path) -> None:
+    folder = make_folder(tmp_path)
+    out = folder / "crosswalk_out"
+    with pytest.raises(Stopped):
+        run(full_plan(), DATASETS, folder, out, NOW, progress=stop_at("Row rule 1"))
+    stopped = out / "2026-11-27-140205"
+    watched = Watched()
+    run(full_plan(), DATASETS, folder, out, NOW, progress=watched.progress)
+    # Only a resume reuses a stopped run's cache; a new run starts with none.
+    assert watched.last.cached_steps == 0
+    assert not (stopped / "cache").exists()
+    assert incomplete_run(folder) is None
+    with pytest.raises(PlanError, match="can no longer be resumed"):
+        run(full_plan(), DATASETS, folder, out, NOW, resume=stopped.name)
+
+
+@pytest.mark.parametrize("name", ["2026-11-27-140205", "../outside", "estimate-cache"])
+def test_only_the_run_that_did_not_finish_can_be_resumed(tmp_path: Path, name: str) -> None:
+    folder = make_folder(tmp_path)
+    out = folder / "crosswalk_out"
+    run(full_plan(), DATASETS, folder, out, NOW)
+    estimate(full_plan(), DATASETS, folder)
+    with pytest.raises(PlanError, match="can no longer be resumed"):
+        run(full_plan(), DATASETS, folder, out, NOW, resume=name)
+
+
+def test_a_run_ended_at_once_can_be_resumed(tmp_path: Path) -> None:
+    folder = make_folder(tmp_path)
+    out = folder / "crosswalk_out"
+    estimate(full_plan(), DATASETS, folder)
+    # A command ended at once writes no run.json, and leaves the cache it took over.
+    ended = out / "2026-11-27-140205"
+    ended.mkdir()
+    (out / "estimate-cache").rename(ended / "cache")
+    assert incomplete_run(folder) == ended.name
+    watched = Watched()
+    run(full_plan(), DATASETS, folder, out, NOW, progress=watched.progress, resume=ended.name)
+    assert watched.last.cached_steps == 7
+
+
+def test_an_estimate_cache_unused_for_a_day_is_deleted(tmp_path: Path) -> None:
+    folder = make_folder(tmp_path)
+    estimate(full_plan(), DATASETS, folder)
+    kept = folder / "crosswalk_out" / "estimate-cache"
+    two_days_ago = time.time() - 2 * 24 * 60 * 60
+    os.utime(kept, (two_days_ago, two_days_ago))
+    watched = Watched()
+    estimate(full_plan(), DATASETS, folder, progress=watched.progress)
+    assert watched.last.cached_steps == 0
+    assert len(entries(folder)) == 7

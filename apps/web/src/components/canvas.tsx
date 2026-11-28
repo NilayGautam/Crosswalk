@@ -60,7 +60,7 @@ export function Canvas({ projectId, datasets, onRemoved, signals }: CanvasProps)
   useEffect(() => {
     void store.getState().load();
   }, [store, changes]);
-  const run = useRunFlow(projectId, signals.runs, store);
+  const run = useRunFlow(projectId, signals.runs, store, signals.folder);
 
   // A change still waiting to be saved is sent when the page goes away.
   useEffect(() => {

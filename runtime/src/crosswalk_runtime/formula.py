@@ -9,7 +9,7 @@ from __future__ import annotations
 import json
 import math
 import re
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -86,12 +86,12 @@ _WORD = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _WHITESPACE = frozenset(" \t\n\r")
 _SYMBOLS = ("<>", "!=", "<=", ">=", "=", "<", ">", "&", "+", "-", "*", "/", "(", ")", ",", ".")
 # How many levels deep a formula may nest, as PLAN.md sets it: a value or a
-# column is one level, and an operator, not, -, a call, or a pair of brackets
-# is one more than the deepest part it holds.
+# column is one level, and each bracket, call, not, or - around it is one more.
+# Operators do not nest, so a long chain such as [a] + [b] + [c] is one level.
 MOST_NESTED = 50
 _TOO_DEEP = (
     f"The formula nests too deeply. A formula can hold at most {MOST_NESTED} levels of "
-    "brackets, functions, and operators inside one another."
+    "brackets, functions, not, and minus signs inside one another."
 )
 
 
@@ -158,15 +158,14 @@ def _quoted(text: str, at: int, close: str, what: str) -> tuple[str, int]:
 class _Parser:
     """A recursive descent parser that keeps the formula within MOST_NESTED levels.
 
-    `height` is the number of levels of the part parsed last. `open` counts
-    the brackets, calls, not, and - the parser is inside, so a formula that
-    nests too deeply is refused before the parser itself goes too deep.
+    `open` counts the brackets, calls, not, and - the parser is inside, so a
+    formula that nests too deeply is refused before the parser itself goes
+    too deep. Operator chains are parsed in a loop, so they never go deeper.
     """
 
     def __init__(self, text: str) -> None:
         self.tokens = _tokens(text)
         self.at = 0
-        self.height = 0
         self.open = 0
 
     @property
@@ -212,16 +211,9 @@ class _Parser:
         if self.open >= MOST_NESTED:
             raise PlanError(_TOO_DEEP)
 
-    def leave(self, height: int) -> None:
-        """Come back out of a level, whose deepest part was `height` levels."""
+    def leave(self) -> None:
+        """Come back out of a level."""
         self.open -= 1
-        self.rise(height)
-
-    def rise(self, height: int) -> None:
-        """The part just made is one level above its deepest part, `height` levels."""
-        self.height = height + 1
-        if self.height > MOST_NESTED:
-            raise PlanError(_TOO_DEEP)
 
     def formula(self) -> Formula:
         if self.token.kind == "end":
@@ -231,30 +223,23 @@ class _Parser:
             raise self.unexpected("an operator or the end of the formula")
         return tree
 
-    def binary(self, op: str, left: Formula, right: Callable[[], Formula]) -> Formula:
-        """The operator `op` between `left`, parsed last, and the part `right` parses."""
-        height = self.height
-        tree = Binary(op, left, right())
-        self.rise(max(height, self.height))
-        return tree
-
     def disjunction(self) -> Formula:
         tree = self.conjunction()
         while self.accept("word", "or"):
-            tree = self.binary("or", tree, self.conjunction)
+            tree = Binary("or", tree, self.conjunction())
         return tree
 
     def conjunction(self) -> Formula:
         tree = self.negation()
         while self.accept("word", "and"):
-            tree = self.binary("and", tree, self.negation)
+            tree = Binary("and", tree, self.negation())
         return tree
 
     def negation(self) -> Formula:
         if self.accept("word", "not"):
             self.enter()
             tree = Not(self.negation())
-            self.leave(self.height)
+            self.leave()
             return tree
         return self.comparison()
 
@@ -263,7 +248,7 @@ class _Parser:
         operator = self.accept("symbol", *COMPARISONS)
         if operator is None:
             return tree
-        tree = self.binary(operator.value, tree, self.concatenation)
+        tree = Binary(operator.value, tree, self.concatenation())
         if self.token.kind == "symbol" and self.token.value in COMPARISONS:
             raise PlanError(
                 f"The formula chains comparisons {_where(self.token.at)}. "
@@ -274,31 +259,30 @@ class _Parser:
     def concatenation(self) -> Formula:
         tree = self.sum()
         while self.accept("symbol", "&"):
-            tree = self.binary("&", tree, self.sum)
+            tree = Binary("&", tree, self.sum())
         return tree
 
     def sum(self) -> Formula:
         tree = self.product()
         while operator := self.accept("symbol", "+", "-"):
-            tree = self.binary(operator.value, tree, self.product)
+            tree = Binary(operator.value, tree, self.product())
         return tree
 
     def product(self) -> Formula:
         tree = self.unary()
         while operator := self.accept("symbol", "*", "/"):
-            tree = self.binary(operator.value, tree, self.unary)
+            tree = Binary(operator.value, tree, self.unary())
         return tree
 
     def unary(self) -> Formula:
         if self.accept("symbol", "-"):
             self.enter()
             tree = Neg(self.unary())
-            self.leave(self.height)
+            self.leave()
             return tree
         return self.primary()
 
     def primary(self) -> Formula:
-        self.height = 1
         token = self.token
         if token.kind == "number":
             self.take()
@@ -323,7 +307,7 @@ class _Parser:
             self.enter()
             tree = self.disjunction()
             self.expect(")", 'a closing ")"')
-            self.leave(self.height)
+            self.leave()
             return tree
         if token.kind == "word" and token.value not in _OPERATOR_WORDS:
             self.take()
@@ -342,15 +326,12 @@ class _Parser:
             )
         self.enter()
         args: list[Formula] = []
-        height = 0
         if not self.accept("symbol", ")"):
             args.append(self.disjunction())
-            height = self.height
             while self.accept("symbol", ","):
                 args.append(self.disjunction())
-                height = max(height, self.height)
             self.expect(")", 'a "," or a closing ")"')
-        self.leave(height)
+        self.leave()
         function = FUNCTIONS.get(name.value)
         if function is None:
             raise PlanError(f"There is no function called {name.value}.")
@@ -394,14 +375,27 @@ def canonical(formula: Formula) -> str:
             return f"(col {_json(name)})"
         case Src(dataset, column):
             return f"(src {_json(dataset)} {_json(column)})"
-        case Binary(op, left, right):
-            return f"({op} {canonical(left)} {canonical(right)})"
+        case Binary():
+            return _canonical_chain(formula)
         case Neg(operand):
             return f"(neg {canonical(operand)})"
         case Not(operand):
             return f"(not {canonical(operand)})"
         case Call(name, args):
             return f"(call {' '.join([name, *map(canonical, args)])})"
+
+
+def _canonical_chain(formula: Binary) -> str:
+    """A chain of operators, written without going a level deeper for each one."""
+    chain: list[Binary] = []
+    part: Formula = formula
+    while isinstance(part, Binary):
+        chain.append(part)
+        part = part.left
+    text = canonical(part)
+    for link in reversed(chain):
+        text = f"({link.op} {text} {canonical(link.right)})"
+    return text
 
 
 def _json(text: str) -> str:
@@ -424,18 +418,19 @@ def column_key(name: str) -> str:
 
 def walk(formula: Formula) -> Iterator[Formula]:
     """Every part of the formula, the formula first."""
-    yield formula
-    match formula:
-        case Binary(_, left, right):
-            yield from walk(left)
-            yield from walk(right)
-        case Neg(operand) | Not(operand):
-            yield from walk(operand)
-        case Call(_, args):
-            for arg in args:
-                yield from walk(arg)
-        case _:
-            pass
+    waiting: list[Formula] = [formula]
+    while waiting:
+        part = waiting.pop()
+        yield part
+        match part:
+            case Binary(_, left, right):
+                waiting.extend((right, left))
+            case Neg(operand) | Not(operand):
+                waiting.append(operand)
+            case Call(_, args):
+                waiting.extend(reversed(args))
+            case _:
+                pass
 
 
 def show(ref: Col | Src) -> str:

@@ -153,7 +153,7 @@ function Going({ progress }: { progress: RunProgress }) {
           <Leader label="Written so far">{formatBytes(progress.outputBytes)}</Leader>
         )}
         {progress.cachedSteps > 0 && (
-          <Leader label="Reused from the last run">{plural(progress.cachedSteps, "step")}</Leader>
+          <Leader label="Reused from the cache">{plural(progress.cachedSteps, "step")}</Leader>
         )}
       </dl>
     </>

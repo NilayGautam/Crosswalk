@@ -7,7 +7,8 @@ during a run is answered at once instead of waiting.
 While the work goes, each step is reported as it begins, and the figures
 again every few seconds, so the canvas shows what the terminal shows. A
 stop asked for in the terminal is reported at once, and the work stops
-before its next step.
+before its next step. Work asked to stop stays stopped, even when its last
+step finishes meanwhile.
 
 Every report goes to the server, so nothing in one may quote a cell value:
 the runtime's `PlanError` messages are written for that, and progress is
@@ -131,9 +132,12 @@ class Job:
             self.say(f"Crosswalk could not be told the {self.what} {done}: {error}")
 
     def stop(self) -> None:
-        """Stop before the next step, and tell the canvas now."""
-        self.progress.stop(STOPPED)
-        self.send(_body(self.run_id, "failed", "", error=STOPPED), last=True)
+        """Stop before the next step, and tell the canvas now, unless the work has finished.
+
+        Work asked to stop stays stopped, so nothing it reports after this is sent.
+        """
+        if self.progress.stop(STOPPED):
+            self.send(_body(self.run_id, "failed", "", error=STOPPED), last=True)
 
     def carry_out(self) -> None:
         """Do the work on this thread, reporting as it goes, and send the last report."""
@@ -177,12 +181,17 @@ class Job:
                 self.folder / OUTPUT_FOLDER,
                 datetime.now(),
                 progress=self.progress,
+                resume=self.command.get("resume"),
             )
             self.say(f"Wrote {result['outputPath']}")
             return _body(run_id, "succeeded", "", result=result)
         except Stopped as stopped:
-            where = f" What it wrote is left in {OUTPUT_FOLDER}." if not self.estimating else ""
-            self.say(f"The {self.what} stopped before its next step.{where}")
+            where = (
+                ""
+                if self.estimating
+                else f" Its folder in {OUTPUT_FOLDER} keeps what it worked out, to resume it."
+            )
+            self.say(f"The {self.what} stopped.{where}")
             return _body(run_id, "failed", "", error=stopped.reason)
         except PlanError as error:
             return _body(run_id, "failed", "", error=" ".join(error.problems) or str(error))

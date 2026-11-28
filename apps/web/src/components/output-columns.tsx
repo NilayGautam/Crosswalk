@@ -1,6 +1,6 @@
 "use client";
 
-import { checkFormula, type OutputColumn, type Plan } from "@crosswalk/contract";
+import { checkFormula, formulaWarning, type OutputColumn, type Plan } from "@crosswalk/contract";
 import { type KeyboardEvent, type ReactNode, useId, useState } from "react";
 import {
   acceptPart,
@@ -362,6 +362,7 @@ export function FormulaField({
 }) {
   const id = useId();
   const ok = value.trim() !== "" && problems.length === 0;
+  const warning = ok ? formulaWarning(value) : null;
   return (
     <div className="flex flex-col gap-1">
       <label htmlFor={id} className="text-xs font-semibold">
@@ -388,7 +389,10 @@ export function FormulaField({
             ))}
           </ul>
         ) : ok ? (
-          <p className="text-ink">The formula reads correctly.</p>
+          <>
+            <p className="text-ink">The formula reads correctly.</p>
+            {warning !== null && <p className="font-medium text-ink">{warning}</p>}
+          </>
         ) : (
           <p className="text-mute">{hint}</p>
         )}

@@ -122,15 +122,20 @@ Leave `crosswalk` running in the folder, and press Run in the output area.
 While an estimate or run works, the terminal shows one line that keeps itself up to date: the step, a bar of the steps done, the rows so far, the time so far and the time left, and how much the run has written to disk.
 The output area shows the same step and figures, updated every few seconds.
 
-Every step's result is kept in `crosswalk_out/.cache/` on your computer, keyed by the input files' SHA-256, the part of the plan the step carries out, and the version of Crosswalk.
-A later estimate or run reuses every step whose key still matches, so changing one output column does not read and join the files again, and the run after an estimate only writes the file.
+Every step's result is kept on your computer while it is needed, keyed by the input files' SHA-256, the part of the plan the step carries out, and the version of Crosswalk.
+Estimates keep their steps in `crosswalk_out/estimate-cache/`, so changing one output column and estimating again does not read and join the files again.
+The run after an estimate takes that cache into its own folder, as `crosswalk_out/<date and time>/cache/`, so it only writes the file.
+Once the file is written, the run's cache is deleted; an estimate's cache not used for a day is deleted too.
 The cache never changes a result, holds only what was read from your own files, and is never sent anywhere.
-Delete `crosswalk_out/.cache/` to clear it, and delete a run's folder to remove that run.
 
 Press Ctrl+C in the terminal to stop an estimate or run.
-The output area says at once that it was stopped in the terminal, the work stops before its next step, what it wrote stays in that run's folder, and the command exits.
+The output area says at once that it was stopped in the terminal, the work stops before its next step, and the command exits.
+A stopped run stays stopped: even if its last step finishes meanwhile, `run.json` records it as stopped and the terminal does not say it was written.
 Press Ctrl+C a second time to exit without waiting for the step to finish.
-Start `crosswalk` again and press Run: it picks up from the cache instead of starting over.
+A run that stopped or failed keeps its cache in its folder.
+Start `crosswalk` again: it says in one line that the run did not finish, and the output area offers to resume it.
+Resuming carries out the plan again in that run's folder, reusing every step it worked out, and deletes the cache once the file is written.
+Starting a new run instead deletes the caches of the runs before it.
 
 If you change the plan after an estimate, the estimate no longer describes it: the output area says so, and you estimate again before writing.
 When something stops a run, the output area says why in a plain sentence and offers to try again.
