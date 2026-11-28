@@ -1,0 +1,462 @@
+import { randomUUID } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
+import {
+  CARD_WIDTH,
+  cardHeight,
+  type Dataset,
+  type DatasetCard,
+  placeCards,
+  sameCanvasName,
+  suggestCanvasName,
+} from "@crosswalk/contract";
+import type { CanvasChange, CanvasFile, ChangeAnswer } from "@crosswalk/contract/canvas";
+import type {
+  Command,
+  NotRead,
+  OpenSessionBody,
+  RunRecord,
+  SessionSummary,
+  SessionView,
+} from "@crosswalk/contract/folder";
+
+/**
+ * Live sessions, held in memory only.
+ *
+ * A session is one start of the `crosswalk` command: the scan it sent, and
+ * the canvas it saved in the data folder, while the command runs. Every
+ * change from the browser is passed to the command, which saves it and
+ * answers; only then is it taken here. Nothing in this file is ever written
+ * to the database or a log.
+ */
+
+/** What changed in a session, sent to its open browser tabs as an event of the same name. */
+export type SessionEvent = "session" | "plan" | "chat" | "folder" | "runs";
+
+/** How the server reaches a connected command: its commands stream. */
+export interface CommandLink {
+  /** The linked computer's sign-in session, which is what the Linked devices page unlinks. */
+  deviceId: string;
+  send: (command: Command) => void;
+  /** Ends the stream once what was sent has been written. */
+  close: () => void;
+}
+
+/** How a change ended, as the route that asked for it answers the browser. */
+export type ChangeOutcome<T> =
+  | { status: "saved"; value: T }
+  /** Refused before it reached the command, with the status and body to answer. */
+  | { status: "refused"; code: number; body: Record<string, unknown> }
+  /** The command refused it because it was made on an older revision. */
+  | { status: "stale" }
+  /** The command could not save it, in its own words. */
+  | { status: "failed"; error: string }
+  | { status: "disconnected" }
+  | { status: "timeout" };
+
+type Answered = Extract<ChangeAnswer, { ok: true }>;
+
+/** What a route builds a change from: the change to send, and what to do once it is saved. */
+export type Prepared<T> =
+  | { change: CanvasChange; commit: (answer: Answered) => T }
+  | { refused: { code: number; body: Record<string, unknown> } };
+
+interface Pending {
+  commit: (answer: Answered) => unknown;
+  settle: (outcome: ChangeOutcome<unknown>) => void;
+}
+
+/** An estimate or run as the server keeps it for the session. */
+export interface StoredRun extends Omit<RunRecord, "updatedAt"> {
+  updatedAt: Date;
+}
+
+/** A run that has not reported for this long is taken to have died with its command. */
+export const STALE_RUN_MS = 10 * 60 * 1000;
+const FINISHED_STATES = new Set(["estimated", "succeeded", "failed"]);
+
+export function runFinished(run: StoredRun): boolean {
+  return FINISHED_STATES.has(run.state);
+}
+
+export function runIsStale(run: StoredRun, now = Date.now()): boolean {
+  return !runFinished(run) && now - run.updatedAt.getTime() > STALE_RUN_MS;
+}
+
+export function toRecord(run: StoredRun, now = Date.now()): RunRecord {
+  const stale = runIsStale(run, now);
+  return {
+    ...run,
+    state: stale ? "failed" : run.state,
+    step: stale ? "" : run.step,
+    progress: stale || runFinished(run) ? null : run.progress,
+    error: stale
+      ? "The canvas's command stopped answering. Start crosswalk in the folder and try again."
+      : run.error,
+    updatedAt: run.updatedAt.toISOString(),
+  };
+}
+
+export class LiveSession {
+  folderName: string;
+  takenNames: string[];
+  scan: {
+    datasets: DatasetCard[];
+    notRead: NotRead[];
+    changedKeys: string[];
+    missingKeys: string[];
+  };
+  canvas: CanvasFile | null;
+  stage: "approve" | "canvas";
+  incompleteRun: string | null;
+  run: StoredRun | null = null;
+  link: CommandLink | null = null;
+  /** Set once the session is dropped, so nothing reaches it after. */
+  gone = false;
+  private readonly listeners = new Map<(event: SessionEvent) => void, () => void>();
+  private readonly pending = new Map<string, Pending>();
+  private queue: Promise<unknown> = Promise.resolve();
+
+  constructor(
+    readonly id: string,
+    readonly userId: string,
+    public deviceId: string,
+    body: OpenSessionBody,
+    private readonly changeTimeoutMs: number,
+  ) {
+    this.folderName = body.folderName;
+    this.takenNames = body.takenNames;
+    const known = new Set(body.canvas?.datasets.map((dataset) => dataset.key) ?? []);
+    this.scan = {
+      datasets: body.datasets,
+      notRead: body.notRead,
+      changedKeys: body.changedKeys.filter((key) => known.has(key)),
+      missingKeys: body.missingKeys.filter((key) => known.has(key)),
+    };
+    this.canvas = body.canvas;
+    this.incompleteRun = body.incompleteRun;
+    this.stage = body.canvas === null || this.hasMarks() ? "approve" : "canvas";
+  }
+
+  get connected(): boolean {
+    return this.link !== null;
+  }
+
+  /** Keys of the scan's datasets the canvas does not hold yet. */
+  newKeys(): string[] {
+    const known = new Set(this.canvas?.datasets.map((dataset) => dataset.key) ?? []);
+    return this.scan.datasets.map((card) => card.key).filter((key) => !known.has(key));
+  }
+
+  private hasMarks(): boolean {
+    return (
+      this.newKeys().length > 0 ||
+      this.scan.changedKeys.length > 0 ||
+      this.scan.missingKeys.length > 0
+    );
+  }
+
+  view(): SessionView {
+    const canvas = this.canvas;
+    return {
+      id: this.id,
+      folderName: this.folderName,
+      connected: this.connected,
+      stage: this.stage,
+      canvas:
+        canvas === null
+          ? null
+          : {
+              name: canvas.name,
+              createdAt: canvas.createdAt,
+              updatedAt: canvas.updatedAt,
+              datasets: canvas.datasets,
+            },
+      scan: { ...this.scan, newKeys: this.newKeys() },
+      suggestedName: suggestCanvasName(this.folderName, this.takenNames),
+      takenNames: this.takenNames,
+      incompleteRun: this.incompleteRun,
+    };
+  }
+
+  summary(): SessionSummary {
+    return {
+      id: this.id,
+      folderName: this.folderName,
+      name: this.canvas?.name ?? null,
+      connected: this.connected,
+    };
+  }
+
+  /** Whether a name is free among the folder's other canvases. */
+  nameIsFree(name: string): boolean {
+    return !this.takenNames.some((taken) => sameCanvasName(taken, name));
+  }
+
+  /** Tells `listener` what changes, and calls `gone` once the session is dropped. */
+  subscribe(listener: (event: SessionEvent) => void, gone: () => void): () => void {
+    if (this.gone) {
+      gone();
+      return () => undefined;
+    }
+    this.listeners.set(listener, gone);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  }
+
+  publish(event: SessionEvent): void {
+    for (const listener of [...this.listeners.keys()]) {
+      listener(event);
+    }
+  }
+
+  /**
+   * Sends a change to the command once every change before it has settled,
+   * and settles when the command answers. `prepare` runs at that moment, so
+   * it checks the state as the changes before it left it. A change the
+   * command answers after it was given up on is still taken, since the
+   * command saved it.
+   */
+  change<T>(prepare: () => Prepared<T>): Promise<ChangeOutcome<T>> {
+    const attempt = (): Promise<ChangeOutcome<T>> => {
+      if (this.gone) {
+        return Promise.resolve({ status: "disconnected" });
+      }
+      const prepared = prepare();
+      if ("refused" in prepared) {
+        return Promise.resolve({ status: "refused", ...prepared.refused });
+      }
+      const link = this.link;
+      if (link === null) {
+        return Promise.resolve({ status: "disconnected" });
+      }
+      const changeId = randomUUID();
+      return new Promise((resolve) => {
+        let settled = false;
+        const timer = setTimeout(() => settle({ status: "timeout" }), this.changeTimeoutMs);
+        const settle = (outcome: ChangeOutcome<unknown>) => {
+          if (!settled) {
+            settled = true;
+            clearTimeout(timer);
+            resolve(outcome as ChangeOutcome<T>);
+          }
+        };
+        this.pending.set(changeId, { commit: prepared.commit, settle });
+        link.send({ type: "change", changeId, change: prepared.change });
+      });
+    };
+    const outcome = this.queue.then(attempt, attempt);
+    this.queue = outcome;
+    return outcome;
+  }
+
+  /** The command's answer to a change. False when no change has that id. */
+  answer(changeId: string, answer: ChangeAnswer): boolean {
+    const pending = this.pending.get(changeId);
+    if (pending === undefined) {
+      return false;
+    }
+    this.pending.delete(changeId);
+    if (answer.ok) {
+      pending.settle({ status: "saved", value: pending.commit(answer) });
+    } else {
+      pending.settle(
+        answer.stale ? { status: "stale" } : { status: "failed", error: answer.error },
+      );
+    }
+    return true;
+  }
+
+  /** Settles every change waiting on a command that has gone. Their answers are still taken if they come. */
+  abandonPending(): void {
+    for (const pending of this.pending.values()) {
+      pending.settle({ status: "disconnected" });
+    }
+  }
+
+  drop(): void {
+    this.gone = true;
+    this.abandonPending();
+    this.pending.clear();
+    this.link = null;
+    for (const gone of [...this.listeners.values()]) {
+      gone();
+    }
+    this.listeners.clear();
+  }
+}
+
+/**
+ * A scan sent onto a canvas: a dataset the canvas has keeps its place and is
+ * brought up to date, a new one gets a free spot, and one the scan does not
+ * have stays as it is. Each card of the scan is confidential exactly when
+ * its key is in `confidentialKeys`. A card whose content changed, or a new
+ * one, is stamped `now`, so an estimate made before it is out of date.
+ */
+export function sendScan(
+  existing: Dataset[],
+  cards: DatasetCard[],
+  confidentialKeys: ReadonlySet<string>,
+  now: string,
+): Dataset[] {
+  const byKey = new Map(cards.map((card) => [card.key, card]));
+  const kept = existing.map((dataset): Dataset => {
+    const card = byKey.get(dataset.key);
+    if (card === undefined) {
+      return dataset;
+    }
+    const { id, x, y, confidential: _confidential, updatedAt, ...before } = dataset;
+    const changed = !isDeepStrictEqual(before, card);
+    return {
+      ...card,
+      id,
+      x,
+      y,
+      confidential: confidentialKeys.has(card.key),
+      updatedAt: changed ? now : updatedAt,
+    };
+  });
+  const known = new Set(existing.map((dataset) => dataset.key));
+  const fresh = cards.filter((card) => !known.has(card.key));
+  const spots = placeCards(
+    existing.map((dataset) => ({
+      x: dataset.x,
+      y: dataset.y,
+      width: CARD_WIDTH,
+      height: cardHeight(dataset.columns.length),
+    })),
+    fresh.map((card) => cardHeight(card.columns.length)),
+  );
+  return [
+    ...kept,
+    ...fresh.map((card, index): Dataset => {
+      const spot = spots[index] ?? { x: 0, y: 0 };
+      return {
+        ...card,
+        id: randomUUID(),
+        x: spot.x,
+        y: spot.y,
+        confidential: confidentialKeys.has(card.key),
+        updatedAt: now,
+      };
+    }),
+  ];
+}
+
+export interface HubOptions {
+  /** How long a session is kept after its command disconnects, or before it first connects. */
+  reconnectWindowMs: number;
+  /** How long a change waits for the command to answer. */
+  changeTimeoutMs: number;
+}
+
+export const DEFAULT_HUB_OPTIONS: HubOptions = {
+  reconnectWindowMs: 5 * 60 * 1000,
+  changeTimeoutMs: 30 * 1000,
+};
+
+const UNLINKED = "This computer was unlinked from Crosswalk.";
+
+/** Every live session, by id. It lives in memory, which is enough while one server process serves everyone. */
+export class SessionHub {
+  private readonly sessions = new Map<string, LiveSession>();
+  private readonly timers = new Map<string, ReturnType<typeof setTimeout>>();
+
+  constructor(private readonly options: HubOptions = DEFAULT_HUB_OPTIONS) {}
+
+  /**
+   * Opens a session for a command. A command that opens the session it held
+   * before, after the server forgot it, gets the same id back, so an open
+   * tab finds it again; an id another account uses is never given out.
+   */
+  open(userId: string, deviceId: string, body: OpenSessionBody): LiveSession {
+    const wanted = body.sessionId;
+    const before = wanted === null ? undefined : this.sessions.get(wanted);
+    const id =
+      wanted !== null && (before === undefined || before.userId === userId) ? wanted : randomUUID();
+    if (before !== undefined && before.userId === userId) {
+      before.link?.close();
+      this.forget(before);
+    }
+    const session = new LiveSession(id, userId, deviceId, body, this.options.changeTimeoutMs);
+    this.sessions.set(id, session);
+    this.expireLater(session);
+    return session;
+  }
+
+  /** The session, when it is live and belongs to the user. */
+  get(userId: string, id: string): LiveSession | null {
+    const session = this.sessions.get(id);
+    return session !== undefined && session.userId === userId ? session : null;
+  }
+
+  forUser(userId: string): LiveSession[] {
+    return [...this.sessions.values()].filter((session) => session.userId === userId);
+  }
+
+  /** Records that the session's command holds its stream open, and returns what to call when it ends. */
+  connect(session: LiveSession, link: CommandLink): () => void {
+    // The same command reconnected. Its old stream is already dead.
+    session.link?.close();
+    session.link = link;
+    session.deviceId = link.deviceId;
+    this.cancelExpiry(session.id);
+    session.publish("folder");
+    return () => {
+      if (session.link !== link) {
+        return;
+      }
+      session.link = null;
+      session.abandonPending();
+      session.publish("folder");
+      this.expireLater(session);
+    };
+  }
+
+  /** Stops every command a computer runs, once it has been unlinked, and drops its sessions. */
+  unlinkDevice(deviceId: string): void {
+    for (const session of [...this.sessions.values()]) {
+      if (session.deviceId === deviceId) {
+        session.link?.send({ type: "stop", reason: UNLINKED });
+        session.link?.close();
+        this.forget(session);
+      }
+    }
+  }
+
+  /** Drops every session, as a server that stops does. */
+  closeAll(): void {
+    for (const session of [...this.sessions.values()]) {
+      session.link?.close();
+      this.forget(session);
+    }
+  }
+
+  private expireLater(session: LiveSession): void {
+    this.cancelExpiry(session.id);
+    const timer = setTimeout(() => {
+      if (session.link === null) {
+        this.forget(session);
+      }
+    }, this.options.reconnectWindowMs);
+    // A session waiting to expire never keeps the server running.
+    timer.unref?.();
+    this.timers.set(session.id, timer);
+  }
+
+  private cancelExpiry(id: string): void {
+    const timer = this.timers.get(id);
+    if (timer !== undefined) {
+      clearTimeout(timer);
+      this.timers.delete(id);
+    }
+  }
+
+  private forget(session: LiveSession): void {
+    this.cancelExpiry(session.id);
+    if (this.sessions.get(session.id) === session) {
+      this.sessions.delete(session.id);
+    }
+    session.drop();
+  }
+}

@@ -1,21 +1,17 @@
-import {
-  type Dataset,
-  type DatasetCard,
-  emptyPlan,
-  type Plan,
-  type StoredPlan,
-} from "@crosswalk/contract";
-import type { AiKeySummary, ChatDone, PutKeyResponse } from "@crosswalk/contract/ai";
+import { type DatasetCard, emptyPlan, type Plan, type StoredPlan } from "@crosswalk/contract";
+import type { AiKeySummary, ChatDone, ChatEntry, PutKeyResponse } from "@crosswalk/contract/ai";
 import { afterEach, describe, expect, it } from "vitest";
 import { sse } from "./anthropic";
 import {
   type AnthropicFetch,
-  addDatasets,
   Browser,
   card,
   cliFetch,
   EventReader,
+  FakeCommand,
   linkCli,
+  placed,
+  savedCanvas,
   startTestServer,
   type TestServer,
 } from "./harness";
@@ -304,18 +300,22 @@ describe("AI keys", () => {
 });
 
 describe("the chat", () => {
-  /** A person with a project holding two datasets, and their Anthropic key added. */
+  /** A person with a canvas holding two datasets, its command running, and their Anthropic key added. */
   async function project(
-    options: { key?: boolean; workspaceId?: string; more?: DatasetCard[] } = {},
+    options: { key?: boolean; workspaceId?: string; more?: DatasetCard[]; chat?: ChatEntry[] } = {},
   ) {
     const browser = await signedIn();
-    const projectId = await browser.createProject("Cases");
     const send = cliFetch(server, await linkCli(server, browser));
-    await addDatasets(send, browser, projectId, [
+    const cards = [
       card("cases.csv", ["case_id", "gvkey"]),
       card("firms.csv", ["gvkey", "firm_name"]),
       ...(options.more ?? []),
-    ]);
+    ];
+    const canvas = savedCanvas({
+      datasets: cards.map((item, index) => ({ ...placed(item.key, []), ...item, x: index * 400 })),
+      chat: options.chat ?? [],
+    });
+    const { command, opened } = await FakeCommand.start(send, { canvas, datasets: cards });
     if (options.key !== false) {
       const saved = await browser.json("/api/ai-keys/anthropic", "PUT", {
         key: KEY,
@@ -323,15 +323,20 @@ describe("the chat", () => {
       });
       expect(saved.status).toBe(200);
     }
-    const listed = await browser.fetch(`/api/projects/${projectId}/datasets`);
-    const { datasets } = (await listed.json()) as { datasets: Dataset[] };
-    const id = (name: string) => datasets.find((item) => item.name === name)?.id ?? "";
-    return { browser, projectId, send, cases: id("cases.csv"), firms: id("firms.csv") };
+    const id = (name: string) => canvas.datasets.find((item) => item.name === name)?.id ?? "";
+    return {
+      browser,
+      sessionId: opened.sessionId,
+      projectId: opened.sessionId,
+      send,
+      command,
+      cases: id("cases.csv"),
+      firms: id("firms.csv"),
+    };
   }
 
-  function chat(browser: Browser, projectId: string, body: Record<string, unknown>) {
-    return browser.json(`/api/projects/${projectId}/chat`, "POST", {
-      history: [],
+  function chat(browser: Browser, sessionId: string, body: Record<string, unknown>) {
+    return browser.json(`/api/sessions/${sessionId}/chat`, "POST", {
       message: "Start from the cases and add their ids.",
       plan: emptyPlan(),
       revision: 0,
@@ -394,16 +399,17 @@ describe("the chat", () => {
       () => sse([{ type: "text", text: "I added the case ids." }], "end_turn"),
     ]);
     server = await startTestServer({ anthropicFetch: fake.fetch });
-    const { browser, projectId, cases } = await project();
+    const { browser, projectId, cases, command } = await project({
+      chat: [
+        { role: "user", text: "Hello" },
+        { role: "assistant", text: "Hello. What file do you want?" },
+        // A reply that was declined is not sent to the model again.
+        { role: "user", text: "Something else" },
+        { role: "assistant", text: "", refused: true },
+      ],
+    });
 
-    const seen = await events(
-      await chat(browser, projectId, {
-        history: [
-          { role: "user", text: "Hello" },
-          { role: "assistant", text: "Hello. What file do you want?" },
-        ],
-      }),
-    );
+    const seen = await events(await chat(browser, projectId, {}));
     expect(datasetId).toBe(cases);
     expect(seen.map((item) => item.event)).toEqual(["plan", "text", "done"]);
     const proposed = (seen[0]?.data as { plan: Plan } | undefined)?.plan.output.columns;
@@ -420,17 +426,36 @@ describe("the chat", () => {
     expect(done).toMatchObject({ changed: true, refused: false, reply: "I added the case ids." });
     expect(done.plan.output.columns).toEqual(proposed);
 
-    // The user's own key went to Anthropic, and the history came before the new message.
+    // The user's own key went to Anthropic, and the saved chat came before the new message.
     const messageCalls = fake.calls.filter((call) => call.url.includes("/v1/messages"));
     expect(messageCalls.map((call) => call.key)).toEqual([KEY, KEY]);
     const sent = messageCalls[0]?.body?.messages as { role: string }[];
     expect(sent.map((message) => message.role)).toEqual(["user", "assistant", "user"]);
 
-    // The chat proposes; it never saves.
+    // The chat proposes; it never saves the plan.
     const stored = (await (
-      await browser.fetch(`/api/projects/${projectId}/plan`)
+      await browser.fetch(`/api/sessions/${projectId}/plan`)
     ).json()) as StoredPlan;
     expect(stored.revision).toBe(0);
+
+    // The finished turn is sent to the command, which saves it in the canvas's chat.
+    await command.until(() => command.changes.some((change) => change.kind === "chat"));
+    const turn = {
+      kind: "chat",
+      entries: [
+        { role: "user", text: "Start from the cases and add their ids." },
+        { role: "assistant", text: "I added the case ids." },
+      ],
+    };
+    expect(command.changes.filter((change) => change.kind === "chat")).toEqual([turn]);
+    await expect
+      .poll(async () => {
+        const saved = (await (await browser.fetch(`/api/sessions/${projectId}/chat`)).json()) as {
+          entries: ChatEntry[];
+        };
+        return saved.entries.slice(-2);
+      })
+      .toEqual(turn.entries);
   });
 
   it("checks the AI's formulas by the canvas's rules before adding them", async () => {
@@ -637,10 +662,19 @@ describe("the chat", () => {
     expect(server.anthropicKeys).toEqual([]);
   });
 
+  it("is not started while the command is away, since it saves the turn", async () => {
+    server = await startTestServer({ anthropicFetch: scripted([]).fetch });
+    const { browser, projectId, command } = await project();
+    await command.disconnect();
+    await expect.poll(async () => (await chat(browser, projectId, {})).status).toBe(409);
+    const response = await chat(browser, projectId, {});
+    expect(((await response.json()) as { code: string }).code).toBe("disconnected");
+  });
+
   it("works only on the saved plan", async () => {
     server = await startTestServer({ anthropicFetch: scripted([]).fetch });
     const { browser, projectId } = await project();
-    const saved = await browser.json(`/api/projects/${projectId}/plan`, "PUT", {
+    const saved = await browser.json(`/api/sessions/${projectId}/plan`, "PUT", {
       plan: emptyPlan(),
       revision: 0,
     });
@@ -694,7 +728,7 @@ describe("the chat", () => {
       },
     ]);
     server = await startTestServer({ anthropicFetch: fake.fetch });
-    const { browser, projectId } = await project();
+    const { browser, projectId, command } = await project();
     const response = await chat(browser, projectId, {});
     const reader = new EventReader(response);
     expect(await reader.until("text")).toEqual({
@@ -704,45 +738,51 @@ describe("the chat", () => {
     await reader.cancel();
     await stopped;
     expect(fake.calls.at(-1)?.signal?.aborted).toBe(true);
+    // What the reply wrote before it stopped is kept, marked as stopped.
+    await command.until(() => command.changes.some((change) => change.kind === "chat"));
+    expect(command.changes.find((change) => change.kind === "chat")).toEqual({
+      kind: "chat",
+      entries: [
+        { role: "user", text: "Start from the cases and add their ids." },
+        { role: "assistant", text: "Let me look", stopped: true, proposed: 0 },
+      ],
+    });
   });
 
-  it("validates the message and the history", async () => {
+  it("validates the message and the plan", async () => {
     server = await startTestServer();
     const { browser, projectId } = await project({ key: false });
     const long = "x".repeat(8001);
     const bad: Record<string, unknown>[] = [
       { message: "   " },
       { message: long },
-      { history: [{ role: "user", text: long }] },
-      { history: Array.from({ length: 41 }, () => ({ role: "user", text: "hi" })) },
-      { history: [{ role: "system", text: "hi" }] },
       { plan: { version: 99 } },
+      { revision: -1 },
     ];
     for (const body of bad) {
       expect((await chat(browser, projectId, body)).status).toBe(400);
     }
   });
 
-  it("is for the project's owner, in a browser, on a trusted page", async () => {
+  it("is for the session's owner, in a browser, on a trusted page", async () => {
     server = await startTestServer();
     const { browser, projectId, send } = await project({ key: false });
     const other = await signedIn("grace@example.com");
     expect((await chat(other, projectId, {})).status).toBe(404);
-    const fromCommand = await send(`/api/projects/${projectId}/chat`, "POST", {
-      history: [],
+    const fromCommand = await send(`/api/sessions/${projectId}/chat`, "POST", {
       message: "hi",
       plan: emptyPlan(),
       revision: 0,
     });
     expect(fromCommand.status).toBe(403);
-    const untrusted = await server.request(`/api/projects/${projectId}/chat`, {
+    const untrusted = await server.request(`/api/sessions/${projectId}/chat`, {
       method: "POST",
       headers: {
         origin: "https://elsewhere.example",
         cookie: browser.cookieHeader(),
         "content-type": "application/json",
       },
-      body: JSON.stringify({ history: [], message: "hi", plan: emptyPlan(), revision: 0 }),
+      body: JSON.stringify({ message: "hi", plan: emptyPlan(), revision: 0 }),
     });
     expect(untrusted.status).toBe(403);
   });

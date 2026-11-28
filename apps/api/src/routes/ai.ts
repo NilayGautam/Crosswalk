@@ -4,18 +4,21 @@ import {
   type Formula,
   FormulaError,
   formulaParts,
+  newProposals,
+  type Plan,
   parseFormula,
 } from "@crosswalk/contract";
 import {
   type AiProvider,
+  type ChatEntry,
   type ChatRefusalCode,
   chatBodySchema,
+  historyFor,
   isProvider,
   type KeyRefusalCode,
   type PutKeyResponse,
   putKeyBodySchema,
 } from "@crosswalk/contract/ai";
-import { asc, eq } from "drizzle-orm";
 import type { Context } from "hono";
 import { Hono } from "hono";
 import { streamSSE } from "hono/streaming";
@@ -23,17 +26,18 @@ import { type AnthropicCredentials, needsWorkspace } from "../ai/anthropic";
 import { runChat } from "../ai/chat";
 import type { KeyStore } from "../ai/keys";
 import type { ChatDataset, FormulaChecker } from "../ai/plan-editor";
-import { ownedProject } from "../datasets";
 import type { Database } from "../db/client";
-import { dataset, projectPlan } from "../db/schema";
-import { type AppEnv, firstIssue, readJson } from "../http";
+import { type AppEnv, firstIssue, logError, readJson } from "../http";
+import type { LiveSession, SessionHub } from "../live";
 import { fromCli } from "../sessions";
+import { DISCONNECTED, NO_SESSION } from "./sessions";
 
 /** Makes an Anthropic client that calls the API with the user's own key, in its workspace. */
 export type AnthropicFactory = (credentials: AnthropicCredentials) => Anthropic;
 
 export interface AiRouteDeps {
   db: Database;
+  hub: SessionHub;
   keys: KeyStore;
   anthropic: AnthropicFactory;
 }
@@ -114,7 +118,7 @@ function chatErrorMessage(error: unknown): string {
     return "Anthropic is overloaded right now. Wait a moment, then send your message again.";
   }
   if (!(error instanceof Anthropic.APIError)) {
-    console.error(error);
+    logError("The chat", error);
   }
   return "The reply stopped because of a problem reaching Anthropic. Send your message again.";
 }
@@ -193,6 +197,28 @@ function formulaChecker(datasets: ChatDataset[]): FormulaChecker {
  * AI keys and the planning chat. Mounted inside the signed-in API. Both are
  * for a person in a browser, so a linked CLI is refused.
  */
+/**
+ * Sends a finished chat turn to the canvas's command, which saves it in the
+ * canvas's chat. It is not waited for: the reply has already reached the
+ * browser, and the tab may have closed.
+ */
+function saveTurn(session: LiveSession, entries: ChatEntry[]): void {
+  void session.change(() => ({
+    change: { kind: "chat", entries },
+    commit: (answer) => {
+      const canvas = session.canvas;
+      if (canvas !== null) {
+        session.canvas = {
+          ...canvas,
+          chat: [...canvas.chat, ...entries],
+          updatedAt: answer.updatedAt,
+        };
+        session.publish("chat");
+      }
+    },
+  }));
+}
+
 export function aiRoutes(deps: AiRouteDeps) {
   const { db, keys } = deps;
   const routes = new Hono<AppEnv>();
@@ -258,15 +284,15 @@ export function aiRoutes(deps: AiRouteDeps) {
     return c.json({ ok: true });
   });
 
-  routes.post("/projects/:projectId/chat", async (c) => {
+  routes.post("/sessions/:sessionId/chat", async (c) => {
     const refused = await refuseCli(c, "The chat is used");
     if (refused !== null) {
       return refused;
     }
     const userId = c.get("userId");
-    const owned = await ownedProject(db, userId, c.req.param("projectId"));
-    if (owned === null) {
-      return c.json({ error: "That project does not exist." }, 404);
+    const session = deps.hub.get(userId, c.req.param("sessionId"));
+    if (session === null) {
+      return c.json({ error: NO_SESSION }, 404);
     }
     const parsed = chatBodySchema.safeParse(await readJson(c));
     if (!parsed.success) {
@@ -275,12 +301,15 @@ export function aiRoutes(deps: AiRouteDeps) {
     const body = parsed.data;
     const refuse = (error: string, code: ChatRefusalCode) => c.json({ error, code }, 409);
 
-    const [stored] = await db
-      .select({ revision: projectPlan.revision })
-      .from(projectPlan)
-      .where(eq(projectPlan.projectId, owned.id))
-      .limit(1);
-    if (body.revision !== (stored?.revision ?? 0)) {
+    const canvas = session.canvas;
+    if (canvas === null || session.stage !== "canvas") {
+      return c.json({ error: "Send the datasets onto the canvas first." }, 409);
+    }
+    // The finished turn is saved by the command, so a chat with no command to save it is not started.
+    if (!session.connected) {
+      return refuse(DISCONNECTED, "disconnected");
+    }
+    if (body.revision !== canvas.revision) {
       return refuse(
         "The plan changed in another window. Wait a moment for it to arrive, then send your message again.",
         "plan_moved",
@@ -300,19 +329,14 @@ export function aiRoutes(deps: AiRouteDeps) {
       return refuse(NO_KEY, "no_key");
     }
 
-    const rows = await db
-      .select()
-      .from(dataset)
-      .where(eq(dataset.projectId, owned.id))
-      .orderBy(asc(dataset.createdAt), asc(dataset.key));
     // Names, types, and shapes only: no cell value ever reaches the server, so none can reach the model.
-    const datasets: ChatDataset[] = rows.map((row) => ({
-      id: row.id,
-      name: row.name,
-      path: row.path,
-      rowCount: row.rowCount,
-      confidential: row.confidential,
-      columns: row.columns.map((column) => ({
+    const datasets: ChatDataset[] = canvas.datasets.map((dataset) => ({
+      id: dataset.id,
+      name: dataset.name,
+      path: dataset.path,
+      rowCount: dataset.rowCount,
+      confidential: dataset.confidential,
+      columns: dataset.columns.map((column) => ({
         name: column.name,
         type: column.type,
         shape: column.shape,
@@ -320,6 +344,7 @@ export function aiRoutes(deps: AiRouteDeps) {
         uniqueRate: column.uniqueRate,
       })),
     }));
+    const history = historyFor(canvas.chat);
     const client = deps.anthropic(credentials);
 
     c.header("Cache-Control", "no-cache, no-transform");
@@ -336,22 +361,44 @@ export function aiRoutes(deps: AiRouteDeps) {
             // The browser is gone, so there is no one left to tell.
           });
       };
+      let text = "";
+      let latest: Plan | null = null;
       try {
         const result = await runChat({
           client,
           plan: body.plan,
           datasets,
-          history: body.history,
+          history,
           message: body.message,
           checkFormula: formulaChecker(datasets),
-          onText: (delta) => send("text", { delta }),
-          onPlan: (plan) => send("plan", { plan }),
+          onText: (delta) => {
+            text += delta;
+            send("text", { delta });
+          },
+          onPlan: (plan) => {
+            latest = plan;
+            send("plan", { plan });
+          },
           signal: controller.signal,
         });
         send("done", result);
+        saveTurn(session, [
+          { role: "user", text: body.message },
+          result.refused
+            ? { role: "assistant", text: result.reply, refused: true }
+            : { role: "assistant", text: result.reply },
+        ]);
       } catch (error) {
         if (!controller.signal.aborted) {
           send("error", { message: chatErrorMessage(error) });
+        }
+        // A reply that stopped after it wrote or proposed something is kept as far as it got.
+        const proposed = latest === null ? 0 : newProposals(body.plan, latest);
+        if (text.trim() !== "" || proposed > 0) {
+          saveTurn(session, [
+            { role: "user", text: body.message },
+            { role: "assistant", text, stopped: true, proposed },
+          ]);
         }
       }
       await writing;

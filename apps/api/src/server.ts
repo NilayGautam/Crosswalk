@@ -5,8 +5,7 @@ import { createApp } from "./app";
 import { createAuth } from "./auth";
 import { openDatabase } from "./db/client";
 import type { Config } from "./env";
-import { ProjectEvents } from "./events";
-import { FolderHub } from "./folder-hub";
+import { SessionHub } from "./live";
 
 export interface RunningServer {
   url: string;
@@ -17,12 +16,11 @@ export interface RunningServer {
 export async function startServer(config: Config, dataDir?: string): Promise<RunningServer> {
   const database = await openDatabase(dataDir);
   const auth = createAuth(database.db, config);
-  const events = new ProjectEvents();
+  const hub = new SessionHub();
   const app = createApp({
     db: database.db,
     auth,
-    events,
-    hub: new FolderHub(events),
+    hub,
     keys: new KeyStore(database.db, new KeySealer(config.aiKeySecret)),
     anthropic: (credentials) =>
       anthropicClient(credentials, { baseURL: config.anthropicBaseUrl ?? undefined }),
@@ -39,6 +37,7 @@ export async function startServer(config: Config, dataDir?: string): Promise<Run
   return {
     url: `http://localhost:${config.port}`,
     close: async () => {
+      hub.closeAll();
       await new Promise<void>((resolve, reject) => {
         server.close((error) => (error ? reject(error) : resolve()));
         // Open event streams would otherwise keep the server alive forever.

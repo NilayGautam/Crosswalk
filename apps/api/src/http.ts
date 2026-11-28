@@ -31,3 +31,17 @@ export async function readJson(c: { req: { json: () => Promise<unknown> } }): Pr
     return undefined;
   }
 }
+
+/**
+ * Logs an unexpected error by its kind and where it was raised. Its message is
+ * left out, because it may quote what a request held, and nothing about a
+ * canvas is ever written to the server's logs.
+ */
+export function logError(where: string, error: unknown): void {
+  if (error instanceof Error) {
+    const frames = (error.stack ?? "").split("\n").filter((line) => /^\s+at /.test(line));
+    console.error(`${where}: ${error.name}\n${frames.join("\n")}`);
+  } else {
+    console.error(`${where}: a thrown ${typeof error}`);
+  }
+}

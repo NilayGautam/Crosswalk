@@ -1,20 +1,25 @@
 import { randomBytes } from "node:crypto";
-import { CLI_CLIENT_ID, type DatasetCard } from "@crosswalk/contract";
-import type { NotRead, OpenSessionResponse } from "@crosswalk/contract/folder";
+import { join } from "node:path";
+import { CLI_CLIENT_ID, type Dataset, type DatasetCard } from "@crosswalk/contract";
+import type { CanvasChange, CanvasFile, ChangeAnswer } from "@crosswalk/contract/canvas";
+import type { Command, OpenSessionResponse } from "@crosswalk/contract/folder";
+import { PGlite } from "@electric-sql/pglite";
+import { drizzle } from "drizzle-orm/pglite";
+import { migrate } from "drizzle-orm/pglite/migrator";
 import { anthropicClient } from "../src/ai/anthropic";
 import { KeySealer, KeyStore } from "../src/ai/keys";
 import { createApp } from "../src/app";
 import { createAuth } from "../src/auth";
 import { type Database, openDatabase } from "../src/db/client";
-import { ProjectEvents } from "../src/events";
-import { FolderHub } from "../src/folder-hub";
+import * as schema from "../src/db/schema";
+import { DEFAULT_HUB_OPTIONS, type HubOptions, SessionHub } from "../src/live";
 
 export const ORIGIN = "http://localhost:8787";
+const MIGRATIONS = join(import.meta.dirname, "..", "drizzle");
 
 export interface TestServer {
   request: (path: string, init?: RequestInit) => Promise<Response>;
-  events: ProjectEvents;
-  hub: FolderHub;
+  hub: SessionHub;
   db: Database;
   /** The keys of every Anthropic client the server made, in order. */
   anthropicKeys: string[];
@@ -28,10 +33,22 @@ const noAnthropic: AnthropicFetch = async () => {
   throw new Error("This test did not expect a call to Anthropic.");
 };
 
+let template: Promise<PGlite> | null = null;
+
+/** One database migrated once per test file, which every test's database is copied from. */
+function migratedTemplate(): Promise<PGlite> {
+  template ??= (async () => {
+    const client = new PGlite();
+    await migrate(drizzle(client, { schema }), { migrationsFolder: MIGRATIONS });
+    return client;
+  })();
+  return template;
+}
+
 export async function startTestServer(
-  options: { anthropicFetch?: AnthropicFetch } = {},
+  options: { anthropicFetch?: AnthropicFetch; hub?: Partial<HubOptions> } = {},
 ): Promise<TestServer> {
-  const database = await openDatabase();
+  const database = await openDatabase(undefined, await migratedTemplate());
   const settings = {
     publicUrl: ORIGIN,
     trustedOrigins: [ORIGIN],
@@ -39,14 +56,12 @@ export async function startTestServer(
     google: null,
   };
   const auth = createAuth(database.db, settings);
-  const events = new ProjectEvents();
-  const hub = new FolderHub(events);
+  const hub = new SessionHub({ ...DEFAULT_HUB_OPTIONS, ...options.hub });
   const anthropicKeys: string[] = [];
   const anthropicFetch = options.anthropicFetch ?? noAnthropic;
   const app = createApp({
     db: database.db,
     auth,
-    events,
     hub,
     keys: new KeyStore(database.db, new KeySealer(randomBytes(32).toString("base64url"))),
     anthropic: (credentials) => {
@@ -63,11 +78,13 @@ export async function startTestServer(
   });
   return {
     request: async (path, init) => app.fetch(new Request(`${ORIGIN}${path}`, init)),
-    events,
     hub,
     db: database.db,
     anthropicKeys,
-    close: database.close,
+    close: async () => {
+      hub.closeAll();
+      await database.close();
+    },
   };
 }
 
@@ -125,12 +142,6 @@ export class Browser {
     if (!response.ok) {
       throw new Error(`Sign up failed: ${response.status} ${await response.text()}`);
     }
-  }
-
-  async createProject(name: string): Promise<string> {
-    const response = await this.json("/api/projects", "POST", { name });
-    const body = (await response.json()) as { project: { id: string } };
-    return body.project.id;
   }
 }
 
@@ -211,47 +222,251 @@ export function cliFetch(server: TestServer, token: string): CliFetch {
     });
 }
 
-/** Opens a folder session the way `crosswalk` does. */
+/** What `crosswalk` sends to open a session, with nothing found unless the test says. */
+export function openBody(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    folderName: "survey data",
+    takenNames: [],
+    datasets: [],
+    notRead: [],
+    canvas: null,
+    changedKeys: [],
+    missingKeys: [],
+    incompleteRun: null,
+    ...overrides,
+  };
+}
+
+/** Opens a session the way `crosswalk` does. */
 export async function openSession(
   send: CliFetch,
-  datasets: DatasetCard[],
-  folderKey = "6f1c9a3e-2b7d-4c1e-9a8f-0d2e4b6c8a10",
-  notRead: NotRead[] = [],
-  folderName = "survey data",
-  incompleteRun: string | null = null,
+  overrides: Record<string, unknown> = {},
 ): Promise<OpenSessionResponse> {
-  const response = await send("/api/folder-sessions", "POST", {
-    folderKey,
-    folderName,
-    datasets,
-    notRead,
-    incompleteRun,
-  });
+  const response = await send("/api/sessions", "POST", openBody(overrides));
   if (response.status !== 201) {
     throw new Error(`Opening a session failed: ${response.status} ${await response.text()}`);
   }
   return (await response.json()) as OpenSessionResponse;
 }
 
-/** Puts cards on a project the way a person does: the CLI scans and the browser approves. */
-export async function addDatasets(
-  send: CliFetch,
-  browser: Browser,
-  projectId: string,
-  datasets: DatasetCard[],
-  folderKey?: string,
-): Promise<void> {
-  const opened = await openSession(send, datasets, folderKey);
-  if (opened.upToDate) {
-    return;
+/** A canvas as the command saves it. */
+export function savedCanvas(overrides: Partial<CanvasFile> = {}): CanvasFile {
+  return {
+    schemaVersion: 1,
+    name: "Cases",
+    createdAt: "2026-11-27T09:00:00.000Z",
+    updatedAt: "2026-11-27T09:00:00.000Z",
+    datasets: [],
+    plan: {
+      version: 1,
+      matches: [],
+      output: {
+        mainDatasetId: null,
+        rowUnit: "",
+        columns: [],
+        rows: [],
+        removeDuplicates: false,
+        order: [],
+        fileName: "output",
+        format: "csv",
+      },
+    },
+    revision: 0,
+    chat: [],
+    templateRequests: [],
+    ...overrides,
+  };
+}
+
+/** A dataset on a saved canvas. */
+export function placed(key: string, columns: string[], at: Partial<Dataset> = {}): Dataset {
+  return {
+    ...card(key, columns),
+    id: `id-${key}`,
+    x: 0,
+    y: 0,
+    confidential: false,
+    updatedAt: "2026-11-27T09:00:00.000Z",
+    ...at,
+  };
+}
+
+/**
+ * Stands in for a running `crosswalk` command: it holds the commands stream
+ * open and, like the real command, saves each change to its canvas and
+ * answers it. With `hold`, changes wait until the test answers them.
+ */
+export class FakeCommand {
+  canvas: CanvasFile | null;
+  /** Every change the server asked for, in order. */
+  readonly changes: CanvasChange[] = [];
+  /** Every other command, in order. */
+  readonly commands: Command[] = [];
+  /** Changes waiting for the test to answer, when held. */
+  readonly held: { changeId: string; change: CanvasChange }[] = [];
+  hold = false;
+  private reader: EventReader | null = null;
+  private loop: Promise<void> = Promise.resolve();
+  private waiters: (() => void)[] = [];
+
+  constructor(
+    readonly send: CliFetch,
+    readonly sessionId: string,
+    canvas: CanvasFile | null,
+  ) {
+    this.canvas = canvas;
   }
-  const approved = await browser.json(`/api/folder-sessions/${opened.sessionId}/approve`, "POST", {
-    projectId,
+
+  /** Opens a session and connects, as the command does when it starts. */
+  static async start(
+    send: CliFetch,
+    overrides: Record<string, unknown> = {},
+  ): Promise<{ command: FakeCommand; opened: OpenSessionResponse }> {
+    const opened = await openSession(send, overrides);
+    const canvas = (overrides.canvas as CanvasFile | null | undefined) ?? null;
+    const command = new FakeCommand(send, opened.sessionId, canvas);
+    await command.connect();
+    return { command, opened };
+  }
+
+  async connect(): Promise<void> {
+    const response = await this.send(`/api/sessions/${this.sessionId}/commands`, "GET");
+    if (response.status !== 200) {
+      throw new Error(`Listening failed: ${response.status} ${await response.text()}`);
+    }
+    const reader = new EventReader(response);
+    await reader.until("ready");
+    this.reader = reader;
+    this.loop = this.follow(reader);
+  }
+
+  /** Ends the commands stream, as a command that stopped or lost its connection. */
+  async disconnect(): Promise<void> {
+    await this.reader?.cancel();
+    this.reader = null;
+    await this.loop;
+  }
+
+  private async follow(reader: EventReader): Promise<void> {
+    for (;;) {
+      let next: { event: string; data: string } | null;
+      try {
+        next = await reader.next();
+      } catch {
+        return;
+      }
+      if (next === null) {
+        return;
+      }
+      if (next.event !== "command") {
+        continue;
+      }
+      const command = JSON.parse(next.data) as Command;
+      if (command.type === "change") {
+        this.changes.push(command.change);
+        if (this.hold) {
+          this.held.push({ changeId: command.changeId, change: command.change });
+        } else {
+          await this.answer(command.changeId, this.save(command.change));
+        }
+      } else {
+        this.commands.push(command);
+      }
+      for (const wake of this.waiters.splice(0)) {
+        wake();
+      }
+    }
+  }
+
+  /** Saves a change as the command does, or refuses one made on an older revision. */
+  save(change: CanvasChange): ChangeAnswer {
+    const now = new Date().toISOString();
+    if (change.kind === "create") {
+      this.canvas = { ...change.canvas, updatedAt: now };
+      return { ok: true, revision: 0, updatedAt: now };
+    }
+    const canvas = this.canvas;
+    if (canvas === null) {
+      return { ok: false, error: "There is no canvas to change.", stale: false };
+    }
+    if (change.kind === "plan") {
+      if (change.revision !== canvas.revision) {
+        return { ok: false, error: "The plan moved on.", stale: true };
+      }
+      this.canvas = { ...canvas, plan: change.plan, revision: canvas.revision + 1, updatedAt: now };
+    } else if (change.kind === "datasets") {
+      this.canvas = { ...canvas, datasets: change.datasets, updatedAt: now };
+    } else if (change.kind === "move") {
+      this.canvas = {
+        ...canvas,
+        datasets: canvas.datasets.map((dataset) =>
+          dataset.id === change.datasetId ? { ...dataset, x: change.x, y: change.y } : dataset,
+        ),
+        updatedAt: now,
+      };
+    } else {
+      this.canvas = { ...canvas, chat: [...canvas.chat, ...change.entries], updatedAt: now };
+    }
+    return { ok: true, revision: this.canvas?.revision ?? 0, updatedAt: now };
+  }
+
+  answer(changeId: string, answer: ChangeAnswer): Promise<Response> {
+    return this.send(`/api/sessions/${this.sessionId}/changes/${changeId}`, "POST", answer);
+  }
+
+  /** Waits until the server has sent this many changes, or other commands. */
+  async until(check: () => boolean): Promise<void> {
+    while (!check()) {
+      await new Promise<void>((resolve) => this.waiters.push(resolve));
+    }
+  }
+
+  /** The command the server sent at this place in order, other than a change, once it has. */
+  async nextCommand(index: number): Promise<Command> {
+    await this.until(() => this.commands.length > index);
+    return this.commands[index] as Command;
+  }
+
+  report(body: unknown): Promise<Response> {
+    return this.send(`/api/sessions/${this.sessionId}/reports`, "POST", body);
+  }
+}
+
+/**
+ * A person signed in, with their computer linked and a command running on a
+ * new canvas, named and sent with these datasets. Returns the canvas's
+ * dataset ids by key.
+ */
+export async function openCanvas(
+  server: TestServer,
+  datasets: DatasetCard[] = [card("cases.csv", ["case_id", "gvkey"])],
+  options: {
+    email?: string;
+    browser?: Browser;
+    incompleteRun?: string | null;
+    name?: string;
+  } = {},
+) {
+  const browser = options.browser ?? new Browser(server);
+  if (options.browser === undefined) {
+    await browser.signUp(options.email ?? "ada@example.com");
+  }
+  const send = cliFetch(server, await linkCli(server, browser));
+  const { command, opened } = await FakeCommand.start(send, {
+    datasets,
+    incompleteRun: options.incompleteRun ?? null,
+  });
+  const approved = await browser.json(`/api/sessions/${opened.sessionId}/approve`, "POST", {
+    name: options.name ?? "Cases",
     confidentialKeys: [],
   });
   if (!approved.ok) {
     throw new Error(`Approving failed: ${approved.status} ${await approved.text()}`);
   }
+  const ids = Object.fromEntries(
+    (command.canvas?.datasets ?? []).map((dataset) => [dataset.key, dataset.id]),
+  );
+  return { browser, send, command, sessionId: opened.sessionId, ids };
 }
 
 /** Reads a server-sent event stream as it arrives. */

@@ -1,15 +1,13 @@
-import { CLI_CLIENT_ID, type Dataset } from "@crosswalk/contract";
+import { CLI_CLIENT_ID } from "@crosswalk/contract";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { describeDevice } from "../src/app";
 import {
-  addDatasets,
   Browser,
   card,
   cliFetch,
-  EventReader,
   linkCli,
   ORIGIN,
-  openSession,
+  openBody,
   startTestServer,
   type TestServer,
 } from "./harness";
@@ -23,12 +21,6 @@ beforeEach(async () => {
 afterEach(async () => {
   await server.close();
 });
-
-async function datasetsOf(browser: Browser, projectId: string): Promise<Dataset[]> {
-  const response = await browser.fetch(`/api/projects/${projectId}/datasets`);
-  expect(response.status).toBe(200);
-  return ((await response.json()) as { datasets: Dataset[] }).datasets;
-}
 
 function cli(token: string) {
   return cliFetch(server, token);
@@ -95,56 +87,21 @@ describe("accounts", () => {
   });
 });
 
-describe("projects", () => {
-  it("creates, lists, renames, and deletes", async () => {
+describe("what the account holds", () => {
+  it("is sign-in, linked devices, and AI keys: there are no projects or saved canvases", async () => {
     const browser = new Browser(server);
     await browser.signUp("ada@example.com");
-
-    const id = await browser.createProject("  Supplier litigation  ");
-    let list = (await (await browser.fetch("/api/projects")).json()) as {
-      projects: { id: string; name: string; datasetCount: number }[];
-    };
-    expect(list.projects).toMatchObject([{ id, name: "Supplier litigation", datasetCount: 0 }]);
-
-    const renamed = await browser.json(`/api/projects/${id}`, "PATCH", { name: "Panel" });
-    expect(renamed.status).toBe(200);
-
-    const removed = await browser.json(`/api/projects/${id}`, "DELETE");
-    expect(removed.status).toBe(200);
-    list = (await (await browser.fetch("/api/projects")).json()) as typeof list;
-    expect(list.projects).toEqual([]);
-  });
-
-  it("refuses an empty or very long name", async () => {
-    const browser = new Browser(server);
-    await browser.signUp("ada@example.com");
-    expect((await browser.json("/api/projects", "POST", { name: "   " })).status).toBe(400);
-    expect((await browser.json("/api/projects", "POST", { name: "x".repeat(81) })).status).toBe(
-      400,
-    );
-    expect((await browser.json("/api/projects", "POST", {})).status).toBe(400);
-  });
-
-  it("hides a project from everyone but its owner", async () => {
-    const ada = new Browser(server);
-    await ada.signUp("ada@example.com");
-    const id = await ada.createProject("Private");
-
-    const grace = new Browser(server);
-    await grace.signUp("grace@example.com");
-    expect((await grace.fetch(`/api/projects/${id}`)).status).toBe(404);
-    expect((await grace.fetch(`/api/projects/${id}/datasets`)).status).toBe(404);
-    expect((await grace.json(`/api/projects/${id}`, "PATCH", { name: "Mine" })).status).toBe(404);
-    expect((await grace.json(`/api/projects/${id}`, "DELETE")).status).toBe(404);
-    expect((await grace.fetch(`/api/projects/${id}/events`)).status).toBe(404);
-    expect((await ada.fetch(`/api/projects/${id}`)).status).toBe(200);
+    for (const path of ["/api/projects", "/api/projects/p1/datasets", "/api/folder-sessions"]) {
+      expect((await browser.fetch(path)).status).toBe(404);
+    }
+    expect((await browser.fetch("/api/sessions")).status).toBe(200);
   });
 
   it("refuses a state-changing request from another site", async () => {
-    const direct = await server.request("/api/projects", {
-      method: "POST",
+    const direct = await server.request("/api/ai-keys/openai", {
+      method: "PUT",
       headers: { origin: "https://evil.example", "content-type": "application/json" },
-      body: JSON.stringify({ name: "Nope" }),
+      body: JSON.stringify({ key: "sk-made-up-key-for-tests-0000" }),
     });
     expect(direct.status).toBe(403);
   });
@@ -242,141 +199,28 @@ describe("linking the CLI", () => {
   });
 });
 
-describe("datasets", () => {
+describe("a scan", () => {
   async function linked() {
     const browser = new Browser(server);
     await browser.signUp("ada@example.com");
-    const projectId = await browser.createProject("Cases");
-    const token = await linkCli(server, browser);
-    return { browser, projectId, send: cli(token) };
+    return { browser, send: cli(await linkCli(server, browser)) };
   }
 
-  it("puts approved datasets on the canvas without overlap", async () => {
-    const { browser, projectId, send } = await linked();
-    const opened = await openSession(send, [card("a.csv"), card("b.csv"), card("c.csv")]);
-    const response = await browser.json(
-      `/api/folder-sessions/${opened.sessionId}/approve`,
-      "POST",
-      {
-        projectId,
-        confidentialKeys: [],
-      },
-    );
-    expect(response.status).toBe(200);
-    expect(await response.json()).toEqual({ projectId, added: 3, updated: 0 });
-
-    const datasets = await datasetsOf(browser, projectId);
-    expect(datasets.map((dataset) => dataset.key)).toEqual(["a.csv", "b.csv", "c.csv"]);
-    const spots = new Set(datasets.map((dataset) => `${dataset.x},${dataset.y}`));
-    expect(spots.size).toBe(3);
-    expect(datasets[0]?.columns[0]).toMatchObject({ name: "id", type: "text", uniqueRate: 1 });
-  });
-
-  it("updates a dataset it already has and keeps where the user put it", async () => {
-    const { browser, projectId, send } = await linked();
-    await addDatasets(send, browser, projectId, [card("a.csv")]);
-    const [first] = await datasetsOf(browser, projectId);
-    const moved = await browser.json(`/api/projects/${projectId}/datasets/${first?.id}`, "PATCH", {
-      x: 512.5,
-      y: -40,
-    });
-    expect(moved.status).toBe(200);
-
-    const again = await openSession(send, [card("a.csv", ["id", "name", "year"]), card("b.csv")]);
-    const approved = await browser.json(`/api/folder-sessions/${again.sessionId}/approve`, "POST", {
-      projectId,
-      confidentialKeys: [],
-    });
-    expect(await approved.json()).toEqual({ projectId, added: 1, updated: 1 });
-
-    const datasets = await datasetsOf(browser, projectId);
-    expect(datasets).toHaveLength(2);
-    const a = datasets.find((dataset) => dataset.key === "a.csv");
-    expect(a).toMatchObject({ id: first?.id, x: 512.5, y: -40 });
-    expect(a?.columns.map((column) => column.name)).toEqual(["id", "name", "year"]);
-  });
-
-  it("removes a card", async () => {
-    const { browser, projectId, send } = await linked();
-    await addDatasets(send, browser, projectId, [card("a.csv")]);
-    const [first] = await datasetsOf(browser, projectId);
-    const removed = await browser.json(
-      `/api/projects/${projectId}/datasets/${first?.id}`,
-      "DELETE",
-    );
-    expect(removed.status).toBe(200);
-    expect(await datasetsOf(browser, projectId)).toEqual([]);
-    const missing = await browser.json(
-      `/api/projects/${projectId}/datasets/${first?.id}`,
-      "DELETE",
-    );
-    expect(missing.status).toBe(404);
-  });
-
   it("refuses a NUL character with a message instead of a server error", async () => {
-    const { send, browser } = await linked();
+    const { send } = await linked();
     const bad = card("a.csv", ["ok", "bro\u0000ken"]);
-    const response = await send("/api/folder-sessions", "POST", {
-      folderKey: "6f1c9a3e-2b7d-4c1e-9a8f-0d2e4b6c8a10",
-      folderName: "data",
-      datasets: [bad],
-      notRead: [],
-    });
+    const response = await send("/api/sessions", "POST", openBody({ datasets: [bad] }));
     expect(response.status).toBe(400);
     expect(await response.json()).toMatchObject({ error: expect.stringContaining("NUL") });
-    expect((await browser.json("/api/projects", "POST", { name: "a\u0000b" })).status).toBe(400);
   });
 
   it("refuses a malformed scan", async () => {
     const { send } = await linked();
-    const scan = (datasets: unknown[]) =>
-      send("/api/folder-sessions", "POST", {
-        folderKey: "6f1c9a3e-2b7d-4c1e-9a8f-0d2e4b6c8a10",
-        folderName: "data",
-        datasets,
-        notRead: [],
-      });
-    // Row counts are stored as 32-bit integers, so a larger one is refused, not a crash.
+    const scan = (datasets: unknown[]) => send("/api/sessions", "POST", openBody({ datasets }));
     expect((await scan([{ ...card("a.csv"), rowCount: 2_147_483_648 }])).status).toBe(400);
     expect((await scan([{ ...card("a.csv"), rowCount: -1 }])).status).toBe(400);
     expect((await scan([card("a.csv"), card("a.csv")])).status).toBe(400);
-    expect((await send("/api/folder-sessions", "POST", "nonsense")).status).toBe(400);
-  });
-
-  it("refuses a position that is not a number", async () => {
-    const { browser, projectId, send } = await linked();
-    await addDatasets(send, browser, projectId, [card("a.csv")]);
-    const [first] = await datasetsOf(browser, projectId);
-    const response = await browser.json(
-      `/api/projects/${projectId}/datasets/${first?.id}`,
-      "PATCH",
-      { x: "left", y: 0 },
-    );
-    expect(response.status).toBe(400);
-  });
-
-  it("counts datasets in the project list", async () => {
-    const { browser, projectId, send } = await linked();
-    await addDatasets(send, browser, projectId, [card("a.csv"), card("b.csv")]);
-    const list = (await (await browser.fetch("/api/projects")).json()) as {
-      projects: { datasetCount: number }[];
-    };
-    expect(list.projects[0]?.datasetCount).toBe(2);
-  });
-
-  it("tells an open canvas when datasets are approved", async () => {
-    const { browser, projectId, send } = await linked();
-    const stream = await browser.fetch(`/api/projects/${projectId}/events`);
-    expect(stream.headers.get("content-type")).toContain("text/event-stream");
-    const reader = new EventReader(stream);
-    await reader.until("ready");
-    expect(server.events.listenerCount(projectId)).toBe(1);
-
-    await addDatasets(send, browser, projectId, [card("a.csv")]);
-    await reader.until("datasets");
-
-    await reader.cancel();
-    await expect.poll(() => server.events.listenerCount(projectId)).toBe(0);
+    expect((await send("/api/sessions", "POST", "nonsense")).status).toBe(400);
   });
 });
 
