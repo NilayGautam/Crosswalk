@@ -36,6 +36,8 @@ A Plan with any problem from `planProblems` cannot be run.
 The output starts from the rows of the main dataset.
 Other datasets are joined to it one match at a time.
 
+Every match has its own number, and no two matches join the same pair of columns, in either direction; `planProblems` reports a plan that breaks either rule.
+
 1. Order the confirmed matches by their number.
 2. Repeat until no match can be applied: take the lowest-numbered unapplied match that has exactly one side in the datasets already joined, and apply it.
    The side already joined is the **near** side and the other is the **far** side.

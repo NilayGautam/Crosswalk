@@ -8,6 +8,7 @@ import {
   type OutputColumn,
   type Plan,
   type RowRule,
+  sameColumns,
 } from "@crosswalk/contract";
 
 /** What the chat knows about one dataset: never a cell value. */
@@ -157,11 +158,7 @@ export class PlanEditor {
         "The confirming columns must be on the two datasets the match joins: confirmWith.left on the left key's dataset and confirmWith.right on the right key's.",
       );
     }
-    const duplicate = this.plan.matches.find(
-      (match) =>
-        (sameRef(match.left, left) && sameRef(match.right, right)) ||
-        (sameRef(match.left, right) && sameRef(match.right, left)),
-    );
+    const duplicate = this.plan.matches.find((match) => sameColumns(match, { left, right }));
     if (duplicate !== undefined) {
       throw new EditRefused(`Match ${duplicate.number} already links these two columns.`);
     }
@@ -314,8 +311,4 @@ export class PlanEditor {
       1,
     );
   }
-}
-
-function sameRef(a: ColumnRef, b: ColumnRef): boolean {
-  return a.datasetId === b.datasetId && a.column === b.column;
 }

@@ -145,6 +145,32 @@ describe("planProblems", () => {
     expect(problems).toContain('The output is sorted by "missing", which is not an output column.');
   });
 
+  it("refuses two matches with the same number, since joins are ordered by it", () => {
+    const plan = planWith((p) => {
+      p.matches.push(match("m1", 1, "cases", "firms"));
+      p.matches.push(match("m2", 1, "firms", "sp500"));
+    });
+    expect(planProblems(plan, datasets)).toEqual(["Two matches have the same number."]);
+  });
+
+  it("refuses two matches that join the same two columns, in either direction", () => {
+    const plan = planWith((p) => {
+      p.matches.push(match("m1", 1, "cases", "firms"));
+      p.matches.push({ ...match("m2", 2, "firms", "cases"), status: "proposed" });
+      // The same two datasets on other columns is a different match.
+      p.matches.push({
+        ...match("m3", 3, "cases", "firms"),
+        left: { datasetId: "cases", column: "case_id" },
+        right: { datasetId: "firms", column: "name" },
+      });
+      p.matches.push(match("m4", 4, "cases", "firms"));
+    });
+    expect(planProblems(plan, datasets)).toEqual([
+      "Match 1 and match 2 join the same two columns.",
+      "Match 1 and match 4 join the same two columns.",
+    ]);
+  });
+
   it("keeps exact matches free of cleaning, and makes normalized ones say how", () => {
     const plan = planWith((p) => {
       p.matches.push({

@@ -12,6 +12,7 @@ import {
   type PlanOutput,
   type RowRule,
   replaceColumnReferences,
+  sameColumns,
 } from "@crosswalk/contract";
 
 /**
@@ -80,10 +81,6 @@ function withOutput(plan: Plan, output: Partial<PlanOutput>): Plan {
   return { ...plan, output: { ...plan.output, ...output } };
 }
 
-function sameRef(a: ColumnRef, b: ColumnRef): boolean {
-  return a.datasetId === b.datasetId && a.column === b.column;
-}
-
 /**
  * Adds a match between two columns of different datasets, exact by default,
  * with the next free number and colour. Joining the same two columns again
@@ -98,11 +95,7 @@ export function addMatch(
   if (left.datasetId === right.datasetId) {
     return { plan, id: null };
   }
-  const existing = plan.matches.find(
-    (match) =>
-      (sameRef(match.left, left) && sameRef(match.right, right)) ||
-      (sameRef(match.left, right) && sameRef(match.right, left)),
-  );
+  const existing = plan.matches.find((match) => sameColumns(match, { left, right }));
   if (existing !== undefined) {
     return { plan, id: existing.id };
   }

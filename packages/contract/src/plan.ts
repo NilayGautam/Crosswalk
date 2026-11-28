@@ -11,6 +11,7 @@ import { z } from "zod";
  * - Every id is unique within its list.
  * - Every dataset id refers to a dataset of the project.
  * - Every match joins two different datasets.
+ * - Match numbers are unique, and no two matches join the same pair of columns.
  * - Every dataset an output column, a row rule, or a match uses is reachable
  *   from the main dataset through confirmed matches, where each match is
  *   walked from the side already reached to the other side.
@@ -282,6 +283,18 @@ export function planProblems(plan: Plan, datasets: PlanDataset[]): string[] {
     plan.output.rows.map((rule) => rule.id),
     "row rules",
   );
+  // Joins are ordered by number and reports name each match by it, so a tie has no one meaning.
+  const numbers = plan.matches.map((match) => match.number);
+  if (new Set(numbers).size !== numbers.length) {
+    problems.push("Two matches have the same number.");
+  }
+  // Each match that repeats an earlier one's columns is named once, beside the first of them.
+  plan.matches.forEach((match, index) => {
+    const first = plan.matches.slice(0, index).find((earlier) => sameColumns(earlier, match));
+    if (first !== undefined) {
+      problems.push(`Match ${first.number} and match ${match.number} join the same two columns.`);
+    }
+  });
 
   const confirmedMatches = plan.matches.filter((match) => match.status === "confirmed");
   for (const match of plan.matches) {
@@ -358,6 +371,18 @@ export function planProblems(plan: Plan, datasets: PlanDataset[]): string[] {
   }
 
   return problems;
+}
+
+function sameRef(a: ColumnRef, b: ColumnRef): boolean {
+  return a.datasetId === b.datasetId && a.column === b.column;
+}
+
+/** Whether two matches join the same pair of columns, in either direction. */
+export function sameColumns(a: Pick<Match, "left" | "right">, b: Pick<Match, "left" | "right">) {
+  return (
+    (sameRef(a.left, b.left) && sameRef(a.right, b.right)) ||
+    (sameRef(a.left, b.right) && sameRef(a.right, b.left))
+  );
 }
 
 /** The datasets reachable from the main one through the given matches. */
