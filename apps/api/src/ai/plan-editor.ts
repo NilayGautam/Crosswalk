@@ -38,7 +38,8 @@ export class EditRefused extends Error {}
 /**
  * Applies the chat's edits to a working copy of a plan. Every part it adds is
  * `proposed` and made by the AI, so the canvas draws it dashed until the user
- * accepts it. It never changes or removes a part the user confirmed.
+ * accepts it, and so is a main dataset, a row unit, or a file name it names.
+ * It never changes or removes a part the user confirmed.
  */
 export class PlanEditor {
   readonly plan: Plan;
@@ -77,28 +78,38 @@ export class PlanEditor {
     return `${this.byId.get(ref.datasetId)?.name ?? ref.datasetId} / ${ref.column}`;
   }
 
+  /**
+   * Proposes the dataset the output starts from, while the user has chosen
+   * none. Nothing starts from it until they accept; a later proposal replaces
+   * this one.
+   */
   setMainDataset(datasetId: string): string {
-    if (!this.byId.has(datasetId)) {
+    const dataset = this.byId.get(datasetId);
+    if (dataset === undefined) {
       throw new EditRefused(`There is no dataset with the id ${datasetId}.`);
     }
-    const current = this.plan.output.mainDatasetId;
-    if (current !== null && current !== datasetId) {
+    if (this.plan.output.mainDatasetId !== null) {
       throw new EditRefused(
         "The user already chose a main dataset. Ask them before changing it; you cannot change it yourself.",
       );
     }
-    this.plan.output.mainDatasetId = datasetId;
+    this.plan.output.proposedMainDataset = { status: "proposed", createdBy: "ai", datasetId };
     this.edits += 1;
-    return `The output now starts from every row of ${this.byId.get(datasetId)?.name}.`;
+    return `Proposed starting the output from every row of ${dataset.name}. Nothing starts from it until the researcher accepts.`;
   }
 
+  /** Proposes what one row is, while the user has not said. A later proposal replaces this one. */
   setRowUnit(text: string): string {
     if (this.plan.output.rowUnit.trim() !== "") {
       throw new EditRefused("The user already said what one row is. Ask before changing it.");
     }
-    this.plan.output.rowUnit = text.trim().slice(0, 200);
+    const rowUnit = text.trim().slice(0, 200);
+    if (rowUnit === "") {
+      throw new EditRefused("Say in a few words what one row of the output is.");
+    }
+    this.plan.output.proposedRowUnit = { status: "proposed", createdBy: "ai", rowUnit };
     this.edits += 1;
-    return `One row of the output is: ${this.plan.output.rowUnit}.`;
+    return `Proposed "${rowUnit}" as what one row of the output is. It is not set until the researcher accepts.`;
   }
 
   /**
@@ -283,9 +294,15 @@ export class PlanEditor {
     throw new EditRefused("There is no part with that id.");
   }
 
-  /** The match a column of this dataset is brought across, in the join order PLAN.md defines. */
+  /**
+   * The match a column of this dataset is brought across, in the join order
+   * PLAN.md defines, from the main dataset or, while none is chosen, the
+   * proposed one.
+   */
   private viaMatch(datasetId: string): string | null {
-    return joinedVia(this.plan.output.mainDatasetId, this.plan.matches).get(datasetId) ?? null;
+    const { mainDatasetId, proposedMainDataset } = this.plan.output;
+    const main = mainDatasetId ?? proposedMainDataset?.datasetId ?? null;
+    return joinedVia(main, this.plan.matches).get(datasetId) ?? null;
   }
 
   /** The canvas as the model sees it: datasets with their columns, and the plan. */

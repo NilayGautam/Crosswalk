@@ -57,8 +57,20 @@ export function readPlan(plan: Plan, datasets: NamedDataset[]): string[] {
   } else {
     sentences.push(`Start from every row of ${nameOf(main)}.`);
   }
+  const proposedMain = plan.output.proposedMainDataset;
+  if (proposedMain !== undefined) {
+    sentences.push(
+      `Starting from every row of ${nameOf(proposedMain.datasetId)} (recommended) is proposed and not yet accepted.`,
+    );
+  }
   if (plan.output.rowUnit.trim() !== "") {
     sentences.push(`One row of the file is ${plan.output.rowUnit.trim()}.`);
+  }
+  const proposedRowUnit = plan.output.proposedRowUnit;
+  if (proposedRowUnit !== undefined) {
+    sentences.push(
+      `One row of the file being ${proposedRowUnit.rowUnit} (recommended) is proposed and not yet accepted.`,
+    );
   }
 
   const joins = joinedVia(main, plan.matches);

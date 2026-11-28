@@ -169,6 +169,29 @@ export const fileProposalSchema = z.object({
 });
 export type FileProposal = z.infer<typeof fileProposalSchema>;
 
+/**
+ * A main dataset someone else, such as the chat, proposed while none was
+ * chosen. It changes nothing until the user accepts it, which writes it into
+ * `mainDatasetId` and removes the proposal.
+ */
+export const mainDatasetProposalSchema = z.object({
+  status: z.literal("proposed"),
+  createdBy: z.enum(AUTHORS),
+  datasetId: id,
+});
+export type MainDatasetProposal = z.infer<typeof mainDatasetProposalSchema>;
+
+/**
+ * What one row is, in words someone else, such as the chat, proposed while
+ * the user had said nothing. Accepting it writes it into `rowUnit`.
+ */
+export const rowUnitProposalSchema = z.object({
+  status: z.literal("proposed"),
+  createdBy: z.enum(AUTHORS),
+  rowUnit: z.string().min(1).max(200),
+});
+export type RowUnitProposal = z.infer<typeof rowUnitProposalSchema>;
+
 export const outputSchema = z.object({
   /** The dataset whose rows the output starts from. Null until chosen. */
   mainDatasetId: id.nullable(),
@@ -183,6 +206,10 @@ export const outputSchema = z.object({
   format: z.enum(OUTPUT_FORMATS),
   /** A proposed new name and format for the file, waiting to be accepted. Absent when none is. */
   proposedFile: fileProposalSchema.optional(),
+  /** A proposed main dataset, waiting to be accepted. Absent when none is. */
+  proposedMainDataset: mainDatasetProposalSchema.optional(),
+  /** A proposed row unit, waiting to be accepted. Absent when none is. */
+  proposedRowUnit: rowUnitProposalSchema.optional(),
 });
 export type PlanOutput = z.infer<typeof outputSchema>;
 
@@ -233,13 +260,17 @@ export const putPlanBodySchema = z.object({
 
 /**
  * How many parts are still waiting to be accepted or rejected: proposed
- * matches, output columns, and row rules, and a proposed file name. A plan
- * with any cannot run.
+ * matches, output columns, and row rules, and a proposed file name, main
+ * dataset, or row unit. A plan with any cannot run.
  */
 export function proposedCount(plan: Plan): number {
-  const parts = [...plan.matches, ...plan.output.columns, ...plan.output.rows];
-  const file = plan.output.proposedFile === undefined ? 0 : 1;
-  return parts.filter((part) => part.status === "proposed").length + file;
+  const { output } = plan;
+  const parts = [...plan.matches, ...output.columns, ...output.rows];
+  const settings = [output.proposedFile, output.proposedMainDataset, output.proposedRowUnit];
+  return (
+    parts.filter((part) => part.status === "proposed").length +
+    settings.filter((proposal) => proposal !== undefined).length
+  );
 }
 
 /** What a plan's datasets look like, for checking references. */

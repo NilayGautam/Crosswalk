@@ -41,6 +41,17 @@ describe("readPlan", () => {
     ]);
   });
 
+  it("reads a proposed main dataset and row unit as proposed and recommended", () => {
+    const plan = emptyPlan();
+    plan.output.proposedMainDataset = { status: "proposed", createdBy: "ai", datasetId: "cases" };
+    plan.output.proposedRowUnit = { status: "proposed", createdBy: "ai", rowUnit: "one case" };
+    expect(readPlan(plan, DATASETS).slice(0, 3)).toEqual([
+      "No main dataset is chosen yet, so the file has no rows to start from.",
+      "Starting from every row of cases.csv (recommended) is proposed and not yet accepted.",
+      "One row of the file being one case (recommended) is proposed and not yet accepted.",
+    ]);
+  });
+
   it("reads a join, a rule, the columns, and the file in order", () => {
     let plan = setMainDataset(emptyPlan(), "cases");
     plan = setOutput(plan, { rowUnit: "one case", fileName: "panel", format: "dta" });

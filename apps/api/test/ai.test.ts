@@ -272,6 +272,47 @@ describe("PlanEditor", () => {
     );
   });
 
+  it("only proposes a main dataset and a row unit, and only while none is chosen", () => {
+    const edit = editor();
+    expect(edit.setMainDataset("cases")).toBe(
+      "Proposed starting the output from every row of cases.csv. Nothing starts from it until the researcher accepts.",
+    );
+    expect(edit.setRowUnit("  one case  ")).toBe(
+      'Proposed "one case" as what one row of the output is. It is not set until the researcher accepts.',
+    );
+    expect(edit.plan.output).toMatchObject({
+      mainDatasetId: null,
+      rowUnit: "",
+      proposedMainDataset: { status: "proposed", createdBy: "ai", datasetId: "cases" },
+      proposedRowUnit: { status: "proposed", createdBy: "ai", rowUnit: "one case" },
+    });
+    // A later proposal replaces the earlier one.
+    edit.setMainDataset("firms");
+    expect(edit.plan.output.proposedMainDataset).toMatchObject({ datasetId: "firms" });
+    expect(() => edit.setRowUnit("   ")).toThrow(EditRefused);
+
+    // A column the chat brings across a proposed match is routed from the proposed main dataset.
+    edit.setMainDataset("cases");
+    edit.addMatch({
+      left: { datasetId: "cases", column: "gvkey" },
+      right: { datasetId: "firms", column: "gvkey" },
+      kind: "exact",
+      normalize: null,
+      confirmWith: null,
+      note: "",
+      unmatched: "keep",
+      multiple: "all",
+    });
+    edit.addOutputColumn({
+      name: "firm",
+      from: { datasetId: "firms", column: "name" },
+      formula: null,
+    });
+    expect(edit.plan.output.columns[0]?.source).toMatchObject({
+      viaMatch: edit.plan.matches[0]?.id,
+    });
+  });
+
   it("only proposes a file name and format, and never writes over the ones chosen", () => {
     const edit = editor((plan) => {
       plan.output.fileName = "my_panel";
@@ -410,8 +451,9 @@ describe("runChat", () => {
     expect(result.reply).toBe("I started the output from cases.csv.");
     expect(streamed).toBe(result.reply);
     expect(result.changed).toBe(true);
-    expect(result.plan.output.mainDatasetId).toBe("cases");
-    expect(original.output.mainDatasetId).toBeNull();
+    expect(result.plan.output.mainDatasetId).toBeNull();
+    expect(result.plan.output.proposedMainDataset).toMatchObject({ datasetId: "cases" });
+    expect(original.output.proposedMainDataset).toBeUndefined();
     expect(plans).toHaveLength(1);
 
     const first = requests[0] as { model: string; messages: { role: string; content: unknown }[] };

@@ -212,6 +212,15 @@ def _load(raw: Mapping[str, Any]) -> Plan:
             "The new file name and format are still proposed. Accept or reject them on the "
             "canvas before running."
         )
+    if output.get("proposedMainDataset") is not None:
+        problems.append(
+            "The main dataset is still proposed. Accept or reject it on the canvas before running."
+        )
+    if output.get("proposedRowUnit") is not None:
+        problems.append(
+            "The words for what one row is are still proposed. Accept or reject them on the "
+            "canvas before running."
+        )
     if problems:
         raise PlanError(*problems)
     if output["mainDatasetId"] is None:

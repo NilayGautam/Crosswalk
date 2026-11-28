@@ -63,7 +63,8 @@ function mergeParts<T extends Part>(current: T[], base: T[], proposed: T[]): T[]
   ];
 }
 
-const SETTINGS = ["mainDatasetId", "rowUnit"] as const;
+/** What the chat can only propose: the file's name and format, the main dataset, and what one row is. */
+const PROPOSALS = ["proposedFile", "proposedMainDataset", "proposedRowUnit"] as const;
 
 /**
  * Applies what the chat proposed to the plan as it is now, which may have
@@ -71,15 +72,15 @@ const SETTINGS = ["mainDatasetId", "rowUnit"] as const;
  *
  * `base` is the plan the chat was sent and `proposed` the plan it answered
  * with. Parts with new ids are added, and a part the AI withdrew is removed
- * if it is still only proposed. The main dataset and what one row is are
- * taken from the chat only where the person has not changed them since the
- * chat started. The file's name and format never come from the chat: only
- * its proposal does, and only while the person has not accepted or rejected
- * the one there was when the chat started. A new match on two columns that
- * a match of the plan as it is now already joins is left out. A new match
- * whose number was taken in the meantime gets the next free one. Every column brought from a
- * dataset is then pointed at the match it now comes through. Answers
- * `current` itself when nothing changes.
+ * if it is still only proposed. The file's name and format, the main
+ * dataset, and what one row is never come from the chat: only its proposals
+ * of them do, each only while the person has not accepted or rejected the one
+ * there was when the chat started. A proposed main dataset or row unit is
+ * left out once the person has chosen one. A new match on two columns that a
+ * match of the plan as it is now already joins is left out. A new match whose
+ * number was taken in the meantime gets the next free one. Every column
+ * brought from a dataset is then pointed at the match it now comes through.
+ * Answers `current` itself when nothing changes.
  */
 export function mergeChatPlan(current: Plan, base: Plan, proposed: Plan): Plan {
   // A new match on two columns a match now joins, such as one the person drew
@@ -107,25 +108,35 @@ export function mergeChatPlan(current: Plan, base: Plan, proposed: Plan): Plan {
     return { ...match, number, color: (number - 1) % MATCH_COLOR_COUNT };
   });
 
-  const { proposedFile: _now, ...settled } = current.output;
+  const {
+    proposedFile: _file,
+    proposedMainDataset: _main,
+    proposedRowUnit: _rowUnit,
+    ...settled
+  } = current.output;
   const output: PlanOutput = { ...settled, columns, rows };
-  let settingsChanged = false;
-  for (const key of SETTINGS) {
-    if (proposed.output[key] !== base.output[key] && current.output[key] === base.output[key]) {
-      Object.assign(output, { [key]: proposed.output[key] });
-      settingsChanged = true;
+  let proposalsChanged = false;
+  for (const key of PROPOSALS) {
+    const of = (from: Plan) => JSON.stringify(from.output[key] ?? null);
+    const fresh = of(proposed) !== of(base) && of(current) === of(base);
+    const proposal = fresh ? proposed.output[key] : current.output[key];
+    if (proposal !== undefined) {
+      Object.assign(output, { [key]: proposal });
     }
+    proposalsChanged ||= fresh;
   }
-  const file = (from: Plan) => JSON.stringify(from.output.proposedFile ?? null);
-  const fileProposed = file(proposed) !== file(base) && file(current) === file(base);
-  const proposal = fileProposed ? proposed.output.proposedFile : current.output.proposedFile;
-  if (proposal !== undefined) {
-    output.proposedFile = proposal;
+  // A proposal for a value the person has chosen meanwhile has nothing left to fill.
+  if (output.mainDatasetId !== null && output.proposedMainDataset !== undefined) {
+    delete output.proposedMainDataset;
+    proposalsChanged = true;
+  }
+  if (output.rowUnit.trim() !== "" && output.proposedRowUnit !== undefined) {
+    delete output.proposedRowUnit;
+    proposalsChanged = true;
   }
 
   const changed =
-    settingsChanged ||
-    fileProposed ||
+    proposalsChanged ||
     !sameItems(numbered, current.matches) ||
     !sameItems(columns, current.output.columns) ||
     !sameItems(rows, current.output.rows);

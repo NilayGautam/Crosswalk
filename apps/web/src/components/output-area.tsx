@@ -11,7 +11,17 @@ import {
 import type { RunRecord } from "@crosswalk/contract/folder";
 import { useEffect, useMemo, useState } from "react";
 import { plural } from "@/lib/format";
-import { acceptFile, rejectFile, removeMatch, setMainDataset, setOutput } from "@/lib/plan-edit";
+import {
+  acceptFile,
+  acceptMainDataset,
+  acceptRowUnit,
+  rejectFile,
+  rejectMainDataset,
+  rejectRowUnit,
+  removeMatch,
+  setMainDataset,
+  setOutput,
+} from "@/lib/plan-edit";
 import { readPlan } from "@/lib/plan-reading";
 import type { RunFlow } from "@/lib/run-flow";
 import { useCanvasUi, usePlan, usePlanChange, useWorkspace } from "@/lib/workspace";
@@ -185,6 +195,7 @@ function FileSection() {
         : null;
   const mainMissing =
     output.mainDatasetId !== null && !datasets.some((item) => item.id === output.mainDatasetId);
+  const recommended = output.proposedMainDataset?.datasetId ?? null;
 
   return (
     <Section id="output-file" title="The file">
@@ -231,7 +242,7 @@ function FileSection() {
         <label className="flex flex-col gap-1">
           <span className="text-xs font-semibold">Rows start from</span>
           <select
-            className={`${FIELD} font-mono`}
+            className={`${FIELD} font-mono ${recommended === null ? "" : "border-dashed"}`}
             value={output.mainDatasetId ?? ""}
             onChange={(event) =>
               change((plan) =>
@@ -245,7 +256,7 @@ function FileSection() {
             )}
             {datasets.map((dataset) => (
               <option key={dataset.id} value={dataset.id}>
-                {dataset.name}
+                {dataset.id === recommended ? `${dataset.name} (recommended)` : dataset.name}
               </option>
             ))}
           </select>
@@ -253,16 +264,18 @@ function FileSection() {
             The main dataset. Every other dataset is joined to its rows.
           </span>
         </label>
+        <MainDatasetProposal />
         <label className="flex flex-col gap-1">
           <span className="text-xs font-semibold">One row is</span>
           <input
-            className={FIELD}
+            className={`${FIELD} ${output.proposedRowUnit === undefined ? "" : "border-dashed"}`}
             maxLength={200}
             placeholder="For example, one case, or one firm in one year"
             value={output.rowUnit}
             onChange={(event) => change((plan) => setOutput(plan, { rowUnit: event.target.value }))}
           />
         </label>
+        <RowUnitProposal />
       </div>
     </Section>
   );
@@ -286,6 +299,54 @@ function FileProposal() {
           what="the file name and format"
           onAccept={() => change(acceptFile)}
           onReject={() => change(rejectFile)}
+        />
+      </div>
+    </div>
+  );
+}
+
+/** The main dataset someone else proposed while none was chosen, dashed until it is settled. */
+function MainDatasetProposal() {
+  const { datasets } = useWorkspace();
+  const proposal = usePlan((state) => state.plan.output.proposedMainDataset);
+  const change = usePlanChange();
+  if (proposal === undefined) {
+    return null;
+  }
+  const name =
+    datasets.find((item) => item.id === proposal.datasetId)?.name ??
+    "A dataset that is no longer on the canvas";
+  return (
+    <div data-main-proposal className="-mt-1 border border-dashed border-ink px-2.5 py-2">
+      <p className="text-sm break-words">
+        Start from every row of <span className="font-mono">{name}</span> (recommended).
+      </p>
+      <div className="mt-1.5">
+        <ProposedControls
+          what="the main dataset"
+          onAccept={() => change(acceptMainDataset)}
+          onReject={() => change(rejectMainDataset)}
+        />
+      </div>
+    </div>
+  );
+}
+
+/** What one row is, in words someone else proposed, dashed until it is settled. */
+function RowUnitProposal() {
+  const proposal = usePlan((state) => state.plan.output.proposedRowUnit);
+  const change = usePlanChange();
+  if (proposal === undefined) {
+    return null;
+  }
+  return (
+    <div data-row-unit-proposal className="-mt-1 border border-dashed border-ink px-2.5 py-2">
+      <p className="text-sm break-words">One row is {proposal.rowUnit} (recommended).</p>
+      <div className="mt-1.5">
+        <ProposedControls
+          what="what one row is"
+          onAccept={() => change(acceptRowUnit)}
+          onReject={() => change(rejectRowUnit)}
         />
       </div>
     </div>

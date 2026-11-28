@@ -560,6 +560,60 @@
             "format"
           ],
           "additionalProperties": false
+        },
+        "proposedMainDataset": {
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string",
+              "const": "proposed"
+            },
+            "createdBy": {
+              "type": "string",
+              "enum": [
+                "user",
+                "ai"
+              ]
+            },
+            "datasetId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            }
+          },
+          "required": [
+            "status",
+            "createdBy",
+            "datasetId"
+          ],
+          "additionalProperties": false
+        },
+        "proposedRowUnit": {
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string",
+              "const": "proposed"
+            },
+            "createdBy": {
+              "type": "string",
+              "enum": [
+                "user",
+                "ai"
+              ]
+            },
+            "rowUnit": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            }
+          },
+          "required": [
+            "status",
+            "createdBy",
+            "rowUnit"
+          ],
+          "additionalProperties": false
         }
       },
       "required": [

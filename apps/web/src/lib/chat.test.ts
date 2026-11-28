@@ -74,18 +74,45 @@ describe("mergeChatPlan", () => {
     expect(merged.output.rows.map((item) => item.id)).toEqual(["r1"]);
   });
 
-  it("takes the AI's settings only where the person has not changed them since", () => {
+  it("brings a main dataset and row unit from the chat only as proposals", () => {
     const base = emptyPlan();
     const proposed = plan((p) => {
-      p.output.mainDatasetId = "cases";
-      p.output.rowUnit = "one case";
+      // Even a reply that sets them outright cannot write over the person's choice.
+      p.output.mainDatasetId = "firms";
+      p.output.rowUnit = "overwritten";
+      p.output.proposedMainDataset = { status: "proposed", createdBy: "ai", datasetId: "cases" };
+      p.output.proposedRowUnit = { status: "proposed", createdBy: "ai", rowUnit: "one case" };
+    });
+    const merged = mergeChatPlan(structuredClone(base), base, proposed);
+    expect(merged.output).toMatchObject({
+      mainDatasetId: null,
+      rowUnit: "",
+      proposedMainDataset: { datasetId: "cases" },
+      proposedRowUnit: { rowUnit: "one case" },
+    });
+  });
+
+  it("drops a proposed main dataset or row unit once the person chose one meanwhile", () => {
+    const base = emptyPlan();
+    const proposed = plan((p) => {
+      p.output.proposedMainDataset = { status: "proposed", createdBy: "ai", datasetId: "cases" };
+      p.output.proposedRowUnit = { status: "proposed", createdBy: "ai", rowUnit: "one case" };
     });
     const current = plan((p) => {
       p.output.mainDatasetId = "firms";
+      p.output.rowUnit = "one firm";
     });
-
     const merged = mergeChatPlan(current, base, proposed);
-    expect(merged.output).toMatchObject({ mainDatasetId: "firms", rowUnit: "one case" });
+    expect(merged.output).toMatchObject({ mainDatasetId: "firms", rowUnit: "one firm" });
+    expect(merged.output.proposedMainDataset).toBeUndefined();
+    expect(merged.output.proposedRowUnit).toBeUndefined();
+
+    // And keeps how the person settled a proposal that was there when the chat started.
+    const pending = plan((p) => {
+      p.output.proposedMainDataset = { status: "proposed", createdBy: "ai", datasetId: "cases" };
+    });
+    const rejected = mergeChatPlan(emptyPlan(), pending, structuredClone(pending));
+    expect(rejected.output.proposedMainDataset).toBeUndefined();
   });
 
   it("brings a file name and format from the chat only as a proposal", () => {

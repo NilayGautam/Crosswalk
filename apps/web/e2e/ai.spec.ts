@@ -247,13 +247,22 @@ test.describe("the chat", () => {
       .getByRole("listitem")
       .filter({ hasText: "case_id" });
     await expect(proposedColumn).toHaveClass(/border-dashed/);
-    await expect(outputArea(page).getByLabel("Rows start from")).toHaveValue(
-      ids["cases.csv"] ?? "",
-    );
-    await expect(outputArea(page)).toContainText("Accept or reject the dashed part first.");
+    // The main dataset it chose is only recommended: nothing starts from it until it is accepted.
+    const rowsStartFrom = outputArea(page).getByLabel("Rows start from");
+    await expect(rowsStartFrom).toHaveValue("");
+    await expect(
+      rowsStartFrom.locator("option", { hasText: "cases.csv (recommended)" }),
+    ).toHaveCount(1);
+    const mainProposal = outputArea(page).locator("[data-main-proposal]");
+    await expect(mainProposal).toContainText("Start from every row of cases.csv (recommended).");
+    await expect(outputArea(page)).toContainText("Accept or reject the 2 dashed parts first.");
     await page.screenshot({ path: join(SCREENS, "chat-1440.png") });
     await expectNoAccessibilityViolations(page);
 
+    await outputArea(page).getByRole("button", { name: "Accept the main dataset" }).click();
+    await expect(mainProposal).toHaveCount(0);
+    await expect(rowsStartFrom).toHaveValue(ids["cases.csv"] ?? "");
+    await expect(outputArea(page)).toContainText("Accept or reject the dashed part first.");
     await outputArea(page).getByRole("button", { name: "Accept the column case_id" }).click();
     await expect(proposedColumn).not.toHaveClass(/border-dashed/);
     await expect(outputArea(page)).toContainText("The plan is complete and ready to run.");

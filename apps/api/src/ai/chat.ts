@@ -85,7 +85,7 @@ function tools(editor: PlanEditor, onPlan: (plan: Plan) => void) {
     betaZodTool({
       name: "set_main_dataset",
       description:
-        "Choose the dataset whose rows the output starts from. Only when none is chosen yet.",
+        "Propose the dataset whose rows the output starts from. Only when none is chosen yet; the researcher accepts or rejects it, and a later proposal replaces an earlier one.",
       inputSchema: z.object({ datasetId: z.string() }),
       run: ({ datasetId }) => apply(() => editor.setMainDataset(datasetId)),
       eager_input_streaming: true,
@@ -93,7 +93,7 @@ function tools(editor: PlanEditor, onPlan: (plan: Plan) => void) {
     betaZodTool({
       name: "set_row_unit",
       description:
-        'Say in plain words what one row of the output is, for example "one case per firm". Only when it is not set yet.',
+        'Propose in plain words what one row of the output is, for example "one case per firm". Only when it is not set yet; the researcher accepts or rejects it.',
       inputSchema: z.object({ text: z.string().max(200) }),
       run: ({ text }) => apply(() => editor.setRowUnit(text)),
       eager_input_streaming: true,

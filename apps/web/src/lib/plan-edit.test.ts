@@ -8,18 +8,23 @@ import {
 import { describe, expect, it } from "vitest";
 import {
   acceptFile,
+  acceptMainDataset,
   acceptPart,
+  acceptRowUnit,
   addFormulaColumn,
   addMatch,
   addSourceColumn,
   moveColumn,
   rejectFile,
+  rejectMainDataset,
   rejectPart,
+  rejectRowUnit,
   removeColumn,
   removeMatch,
   renameColumn,
   setMainDataset,
   setOrder,
+  setOutput,
   updateMatch,
 } from "./plan-edit";
 
@@ -263,5 +268,55 @@ describe("proposed parts", () => {
     expect(rejected.output).toMatchObject({ fileName: "mine", format: "csv" });
     expect("proposedFile" in rejected.output).toBe(false);
     expect(plan.output.proposedFile?.fileName).toBe("panel");
+  });
+
+  it("starts from a proposed main dataset only once it is accepted, and reroutes to it", () => {
+    let plan = emptyPlan();
+    plan = addMatch(plan, ref("cases", "gvkey"), ref("firms", "gvkey")).plan;
+    plan.output.columns.push({
+      id: "c1",
+      status: "confirmed",
+      createdBy: "user",
+      name: "firm",
+      source: { kind: "column", from: ref("firms", "name"), viaMatch: null },
+    });
+    plan.output.proposedMainDataset = { status: "proposed", createdBy: "ai", datasetId: "cases" };
+    expect(proposedCount(plan)).toBe(1);
+
+    const accepted = acceptMainDataset(plan);
+    expect(accepted.output.mainDatasetId).toBe("cases");
+    expect("proposedMainDataset" in accepted.output).toBe(false);
+    expect(accepted.output.columns[0]?.source).toMatchObject({ viaMatch: plan.matches[0]?.id });
+    expect(proposedCount(accepted)).toBe(0);
+
+    const rejected = rejectMainDataset(plan);
+    expect(rejected.output.mainDatasetId).toBeNull();
+    expect("proposedMainDataset" in rejected.output).toBe(false);
+    expect(plan.output.proposedMainDataset?.datasetId).toBe("cases");
+
+    // Choosing a main dataset settles the proposal, whichever dataset the person chose.
+    const chosen = setMainDataset(plan, "firms");
+    expect(chosen.output.mainDatasetId).toBe("firms");
+    expect("proposedMainDataset" in chosen.output).toBe(false);
+  });
+
+  it("says what one row is with a proposed row unit only once it is accepted", () => {
+    const plan = started();
+    plan.output.proposedRowUnit = { status: "proposed", createdBy: "ai", rowUnit: "one case" };
+    expect(proposedCount(plan)).toBe(1);
+
+    const accepted = acceptRowUnit(plan);
+    expect(accepted.output.rowUnit).toBe("one case");
+    expect("proposedRowUnit" in accepted.output).toBe(false);
+
+    const rejected = rejectRowUnit(plan);
+    expect(rejected.output.rowUnit).toBe("");
+    expect("proposedRowUnit" in rejected.output).toBe(false);
+
+    // Writing what one row is settles the proposal; other settings leave it waiting.
+    const typed = setOutput(plan, { rowUnit: "one firm" });
+    expect(typed.output.rowUnit).toBe("one firm");
+    expect("proposedRowUnit" in typed.output).toBe(false);
+    expect(setOutput(plan, { fileName: "panel" }).output.proposedRowUnit).toBeDefined();
   });
 });

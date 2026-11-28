@@ -106,6 +106,38 @@ describe("a proposed file name", () => {
   });
 });
 
+describe("a proposed main dataset and row unit", () => {
+  it("are stored with the plan, only as proposals", () => {
+    const plan = emptyPlan();
+    plan.output.proposedMainDataset = { status: "proposed", createdBy: "ai", datasetId: "cases" };
+    plan.output.proposedRowUnit = { status: "proposed", createdBy: "ai", rowUnit: "one case" };
+    expect(planSchema.parse(plan).output).toMatchObject({
+      mainDatasetId: null,
+      rowUnit: "",
+      proposedMainDataset: { datasetId: "cases" },
+      proposedRowUnit: { rowUnit: "one case" },
+    });
+    const confirmed = { ...plan.output.proposedMainDataset, status: "confirmed" };
+    expect(
+      planSchema.safeParse({ ...plan, output: { ...plan.output, proposedMainDataset: confirmed } })
+        .success,
+    ).toBe(false);
+    const empty = { ...plan.output.proposedRowUnit, rowUnit: "" };
+    expect(
+      planSchema.safeParse({ ...plan, output: { ...plan.output, proposedRowUnit: empty } }).success,
+    ).toBe(false);
+  });
+
+  it("are counted with the other parts waiting to be accepted, so the plan cannot run", () => {
+    const plan = planWith(() => {});
+    expect(proposedCount(plan)).toBe(0);
+    plan.output.proposedMainDataset = { status: "proposed", createdBy: "ai", datasetId: "firms" };
+    expect(proposedCount(plan)).toBe(1);
+    plan.output.proposedRowUnit = { status: "proposed", createdBy: "ai", rowUnit: "one case" };
+    expect(proposedCount(plan)).toBe(2);
+  });
+});
+
 describe("planProblems", () => {
   it("passes a complete plan", () => {
     const plan = planWith((p) => {

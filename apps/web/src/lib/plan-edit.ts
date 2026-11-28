@@ -45,10 +45,11 @@ function newId(prefix: string): string {
  * The match a column of this dataset is brought across: the confirmed join
  * when there is one, else the join that proposed matches would make, else
  * null, which is right for the main dataset and flagged by planProblems for
- * any other.
+ * any other. While no main dataset is chosen, a proposed one stands in.
  */
 export function routeTo(plan: Plan, datasetId: string): string | null {
-  const main = plan.output.mainDatasetId;
+  const { mainDatasetId, proposedMainDataset } = plan.output;
+  const main = mainDatasetId ?? proposedMainDataset?.datasetId ?? null;
   if (datasetId === main) {
     return null;
   }
@@ -147,9 +148,13 @@ export function removeMatch(plan: Plan, id: string): Plan {
   return reroute({ ...plan, matches: plan.matches.filter((match) => match.id !== id) });
 }
 
-/** Chooses the dataset whose rows the output starts from. */
+/**
+ * Chooses the dataset whose rows the output starts from. A proposed main
+ * dataset is settled by the choice, whichever dataset it is.
+ */
 export function setMainDataset(plan: Plan, datasetId: string | null): Plan {
-  return reroute(withOutput(plan, { mainDatasetId: datasetId }));
+  const { proposedMainDataset: _settled, ...output } = plan.output;
+  return reroute({ ...plan, output: { ...output, mainDatasetId: datasetId } });
 }
 
 function uniqueName(plan: Plan, wanted: string, alternative: string | null): string {
@@ -323,12 +328,19 @@ export function removeRowRule(plan: Plan, id: string): Plan {
   return withOutput(plan, { rows: plan.output.rows.filter((rule) => rule.id !== id) });
 }
 
-/** Changes what the file is called, what one row is, and whether duplicates go. */
+/**
+ * Changes what the file is called, what one row is, and whether duplicates
+ * go. Saying what one row is settles a proposed row unit.
+ */
 export function setOutput(
   plan: Plan,
   settings: Partial<Pick<PlanOutput, "fileName" | "format" | "rowUnit" | "removeDuplicates">>,
 ): Plan {
-  return withOutput(plan, settings);
+  if (settings.rowUnit === undefined) {
+    return withOutput(plan, settings);
+  }
+  const { proposedRowUnit: _settled, ...output } = plan.output;
+  return { ...plan, output: { ...output, ...settings } };
 }
 
 export function setOrder(plan: Plan, order: PlanOutput["order"]): Plan {
@@ -382,4 +394,34 @@ export function acceptFile(plan: Plan): Plan {
 /** Rejects the proposed file name and format, which leaves the file as it was. */
 export function rejectFile(plan: Plan): Plan {
   return plan.output.proposedFile === undefined ? plan : { ...plan, output: settled(plan.output) };
+}
+
+/** Starts the output from the proposed main dataset. */
+export function acceptMainDataset(plan: Plan): Plan {
+  const proposal = plan.output.proposedMainDataset;
+  return proposal === undefined ? plan : setMainDataset(plan, proposal.datasetId);
+}
+
+/** Rejects the proposed main dataset, which leaves none chosen. */
+export function rejectMainDataset(plan: Plan): Plan {
+  if (plan.output.proposedMainDataset === undefined) {
+    return plan;
+  }
+  const { proposedMainDataset: _rejected, ...output } = plan.output;
+  return reroute({ ...plan, output });
+}
+
+/** Says what one row is in the proposed words. */
+export function acceptRowUnit(plan: Plan): Plan {
+  const proposal = plan.output.proposedRowUnit;
+  return proposal === undefined ? plan : setOutput(plan, { rowUnit: proposal.rowUnit });
+}
+
+/** Rejects the proposed row unit, which leaves what one row is unsaid. */
+export function rejectRowUnit(plan: Plan): Plan {
+  if (plan.output.proposedRowUnit === undefined) {
+    return plan;
+  }
+  const { proposedRowUnit: _rejected, ...output } = plan.output;
+  return { ...plan, output };
 }

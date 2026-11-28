@@ -13,6 +13,9 @@ A Plan with any `proposed` part cannot be run: the canvas asks the user to accep
 A file name and format someone else proposed, such as the chat, is held apart in `output.proposedFile`, and the file keeps its `fileName` and `format` until the user accepts it.
 Accepting it writes it into `fileName` and `format` and removes it; rejecting it removes it.
 While it is there it is a proposed part like the others, so the Plan cannot be run.
+A main dataset or a row unit someone else proposed while the user had chosen none is held apart the same way, in `output.proposedMainDataset` and `output.proposedRowUnit`.
+Accepting one writes it into `mainDatasetId` or `rowUnit` and removes it, rejecting it removes it, and choosing a value directly settles it too.
+While either is there, the Plan cannot be run.
 A Plan with any problem from `planProblems` cannot be run.
 
 ## Reading datasets

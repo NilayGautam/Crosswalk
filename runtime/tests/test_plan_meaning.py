@@ -498,6 +498,19 @@ def test_text_that_is_not_all_numbers_sorts_as_text() -> None:
             "The new file name and format are still proposed. Accept or reject them on the "
             "canvas before running.",
         ),
+        (
+            lambda raw: raw["output"].update(
+                proposedMainDataset={"status": "proposed", "createdBy": "ai", "datasetId": "firms"}
+            ),
+            "The main dataset is still proposed. Accept or reject it on the canvas before running.",
+        ),
+        (
+            lambda raw: raw["output"].update(
+                proposedRowUnit={"status": "proposed", "createdBy": "ai", "rowUnit": "one firm"}
+            ),
+            "The words for what one row is are still proposed. Accept or reject them on the "
+            "canvas before running.",
+        ),
     ],
 )
 def test_a_proposed_part_is_refused(change, expected: str) -> None:
