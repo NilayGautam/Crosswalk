@@ -1,8 +1,7 @@
 """Where the CLI keeps what it has to remember.
 
-The access token goes in the operating system's keychain. A folder's own key
-goes in a small file inside that folder, and the server remembers which
-project the folder belongs to.
+The access token goes in the operating system's keychain. What the command
+keeps about a data folder's canvases is in that folder, as workspace.py says.
 """
 
 from __future__ import annotations
@@ -11,7 +10,6 @@ import contextlib
 import json
 import os
 import tempfile
-import uuid
 from collections.abc import Callable
 from pathlib import Path
 
@@ -22,8 +20,6 @@ from crosswalk_cli.api import ApiError
 
 DEFAULT_SERVER = "http://localhost:8787"
 KEYCHAIN_SERVICE = "crosswalk"
-STATE_FOLDER = ".crosswalk"
-FOLDER_FILE = "folder.json"
 
 
 def server_url(explicit: str | None = None) -> str:
@@ -98,23 +94,3 @@ def delete_token(server: str) -> None:
         return
     with contextlib.suppress(keyring.errors.PasswordDeleteError):
         _keychain(lambda: keyring.delete_password(KEYCHAIN_SERVICE, server))
-
-
-def folder_file(folder: Path) -> Path:
-    return folder / STATE_FOLDER / FOLDER_FILE
-
-
-def folder_key(folder: Path) -> str:
-    """The folder's own random key, made the first time crosswalk runs in it.
-
-    The server knows a folder by this key, so a folder that is renamed or
-    moved keeps its project. A damaged file is replaced with a new key.
-    """
-    path = folder_file(folder)
-    with contextlib.suppress(OSError, ValueError, TypeError, KeyError, AttributeError):
-        key = json.loads(path.read_text(encoding="utf-8"))["folderKey"]
-        return str(uuid.UUID(key))
-    key = str(uuid.uuid4())
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps({"folderKey": key}, indent=2) + "\n", encoding="utf-8")
-    return key

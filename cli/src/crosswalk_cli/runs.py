@@ -10,6 +10,13 @@ stop asked for in the terminal is reported at once, and the work stops
 before its next step. Work asked to stop stays stopped, even when its last
 step finishes meanwhile.
 
+Runs are written in the canvas's own folder, crosswalk/<canvas>/runs/, and
+estimates keep their steps in crosswalk/<canvas>/estimate-cache/.
+
+The last report of an estimate or run that could not reach the server, as
+during a restart of it, is kept and sent again once the command is connected
+again, so a file that was written is never shown as lost.
+
 Every report goes to the server, so nothing in one may quote a cell value:
 the runtime's `PlanError` messages are written for that, and progress is
 counts and times only. Any other failure is described by what was being
@@ -40,7 +47,6 @@ from crosswalk_cli.limits import shorten
 Report = Callable[[dict[str, Any]], None]
 Say = Callable[[str], None]
 
-OUTPUT_FOLDER = "crosswalk_out"
 STOPPED = "Stopped in the terminal."
 # How often the figures of the work going on are reported between its steps.
 HEARTBEAT_SECONDS = 2.0
@@ -99,10 +105,19 @@ class Job:
     """One estimate or run, from the command that asked for it to its last report."""
 
     def __init__(
-        self, command: dict[str, Any], folder: Path, report: Report, say: Say, watch: Watch
+        self,
+        command: dict[str, Any],
+        folder: Path,
+        work: Path,
+        report: Report,
+        say: Say,
+        watch: Watch,
+        keep: Callable[[dict[str, Any]], None] = lambda _body: None,
     ) -> None:
         self.command = command
         self.folder = folder
+        self.work = work
+        self._keep = keep
         self.say = say
         self.watch = watch
         self.run_id = command["runId"]
@@ -130,6 +145,9 @@ class Job:
         except Exception as error:
             done = "finished" if last else "moved on"
             self.say(f"Crosswalk could not be told the {self.what} {done}: {error}")
+            if last:
+                # Sent again once the command is connected again.
+                self._keep(body)
 
     def stop(self) -> None:
         """Stop before the next step, and tell the canvas now, unless the work has finished.
@@ -172,13 +190,13 @@ class Job:
             if problems:
                 return _body(run_id, "failed", "", error=" ".join(problems))
             if self.estimating:
-                result = estimate(plan, datasets, self.folder, progress=self.progress)
+                result = estimate(plan, datasets, self.folder, self.work, progress=self.progress)
                 return _body(run_id, "estimated", "", result=result)
             result = run(
                 plan,
                 datasets,
                 self.folder,
-                self.folder / OUTPUT_FOLDER,
+                self.work,
                 datetime.now(),
                 progress=self.progress,
                 resume=self.command.get("resume"),
@@ -189,7 +207,7 @@ class Job:
             where = (
                 ""
                 if self.estimating
-                else f" Its folder in {OUTPUT_FOLDER} keeps what it worked out, to resume it."
+                else " Its folder in the canvas's runs keeps what it worked out, to resume it."
             )
             self.say(f"The {self.what} stopped.{where}")
             return _body(run_id, "failed", "", error=stopped.reason)
@@ -208,34 +226,65 @@ class Job:
 
 
 class PlanWorker:
-    """Runs one plan at a time on a background thread."""
+    """Runs one plan at a time on a background thread, in the canvas's folder."""
 
-    def __init__(self, folder: Path, say: Say = print, watch: Watch | None = None) -> None:
+    def __init__(
+        self,
+        folder: Path,
+        work: Callable[[], Path | None],
+        say: Say = print,
+        watch: Watch | None = None,
+    ) -> None:
         self.folder = folder
+        self.work = work
         self.say = say
         self.watch = PlainWatch(say) if watch is None else watch
         self._lock = threading.Lock()
         self._thread: threading.Thread | None = None
         self._job: Job | None = None
+        self._unsent: list[dict[str, Any]] = []
+
+    def resend(self, report: Report) -> None:
+        """Sends again the last reports that could not be sent. Those that still fail are kept."""
+        with self._lock:
+            waiting, self._unsent = self._unsent, []
+        for body in waiting:
+            try:
+                report(body)
+            except Exception:
+                with self._lock:
+                    self._unsent.append(body)
+
+    def _keep(self, body: dict[str, Any]) -> None:
+        with self._lock:
+            self._unsent.append(body)
 
     def submit(self, command: dict[str, Any], report: Report) -> bool:
         """Start the command, or report that another one is still going. True when started."""
+        work = self.work()
         with self._lock:
-            if self.busy:
+            if work is None or self.busy:
+                error = (
+                    "Send the datasets onto the canvas first."
+                    if work is None
+                    else "Another estimate or run is still going in this canvas. "
+                    "Wait for it to finish, then try again."
+                )
                 try:
                     report(
                         _body(
                             command["runId"],
                             "failed",
                             "",
-                            error="Another estimate or run is still going in this folder. "
-                            "Wait for it to finish, then try again.",
+                            error=error,
                         )
                     )
                 except Exception as error:
                     self.say(f"Crosswalk could not be told the folder is busy: {error}")
                 return False
-            self._job = Job(command, self.folder, report, self.say, self.watch)
+            self._job = Job(
+                command, self.folder, work, report, self.say, self.watch, keep=self._keep
+            )
             self._thread = threading.Thread(
                 target=self._job.carry_out, name="crosswalk-run", daemon=True
             )

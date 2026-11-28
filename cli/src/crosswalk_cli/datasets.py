@@ -6,12 +6,13 @@ import os
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 import polars as pl
 
 from crosswalk_cli.headers import HeaderLooksLikeData, HeaderMayBeData, check_header
 from crosswalk_cli.profile import ColumnProfile, profile_frame
-from crosswalk_cli.store import STATE_FOLDER
+from crosswalk_cli.workspace import CROSSWALK, Workspace
 
 # Profiles are computed from at most this many rows, so huge files stay fast.
 # The row count is always the real one.
@@ -54,7 +55,6 @@ WORKBOOK_SUFFIXES = {".xlsx", ".xlsm", ".xls", ".csv", ".tsv"}
 SKIPPED_FOLDERS = {
     "node_modules",
     "__pycache__",
-    "crosswalk_out",
     "site-packages",
 }
 
@@ -151,8 +151,10 @@ def find_files(root: Path, *, follow_links: bool = False) -> FoundFiles:
 
     Hidden files, Office lock files, hidden folders, tool folders, files of
     other types, and, unless asked, folders and files that are links are left
-    out and reported, except the folder that holds this folder's own key, so
-    nothing is passed over without the user seeing it. A followed link is
+    out and reported, except Crosswalk's own `crosswalk/` folder at the top,
+    so nothing is passed over without the user seeing it. A folder named
+    crosswalk deeper down, or one at the top that is not Crosswalk's, is read
+    like any other. A followed link is
     read only when it leads somewhere inside the folder, because a run reads
     only files inside it. A link to a folder the walk reads anyway, or has
     entered already, is left out, so nothing is read twice and a link back up
@@ -162,6 +164,7 @@ def find_files(root: Path, *, follow_links: bool = False) -> FoundFiles:
     not_read: list[NotRead] = []
     inside = root.resolve()
     entered = {inside}
+    ours = Workspace(root).is_ours()
 
     def unlistable(error: OSError) -> None:
         relative = Path(error.filename).relative_to(root).as_posix()
@@ -185,7 +188,7 @@ def find_files(root: Path, *, follow_links: bool = False) -> FoundFiles:
         here = Path(current)
         kept = []
         for folder in sorted(folders):
-            if here == root and folder == STATE_FOLDER:
+            if here == root and folder == CROSSWALK and ours:
                 continue
             path = here / folder
             relative = path.relative_to(root).as_posix()
@@ -379,16 +382,35 @@ def _read_stata(file: Path) -> tuple[pl.DataFrame, int]:
     return pl.from_pandas(frame), int(rows)
 
 
+def _typed_first_row(reader: Any, sheet_name: str) -> list[str]:
+    """The cells of a sheet's first row that the workbook stores as something other than text.
+
+    The reader would name such a column __UNNAMED__ and hide the cell, so the
+    row is read again as it is, with no header.
+    """
+    row = reader.load_sheet(sheet_name, header_row=None, n_rows=1).to_polars()
+    if row.height == 0:
+        return []
+    return [
+        str(row.get_column(name)[0])
+        for name in row.columns
+        if row.get_column(name).dtype not in (pl.String, pl.Null)
+        and row.get_column(name)[0] is not None
+    ]
+
+
 def _read_workbook(file: Path, relative: str, kind: str) -> list[Outcome]:
     import fastexcel
 
     reader = fastexcel.read_excel(file)
     tables: list[tuple[str, pl.DataFrame, int]] = []
+    typed_names: dict[str, list[str]] = {}
     for sheet_name in reader.sheet_names:
         sheet = reader.load_sheet(sheet_name, n_rows=PROFILE_ROW_LIMIT)
         if sheet.width == 0:
             continue
         tables.append((sheet_name, sheet.to_polars(), int(sheet.total_height)))
+        typed_names[sheet_name] = _typed_first_row(reader, sheet_name)
     file_name = Path(relative).name
     # A workbook with one table is known by its file name alone.
     single = len(tables) == 1
@@ -407,5 +429,10 @@ def _read_workbook(file: Path, relative: str, kind: str) -> list[Outcome]:
             )
 
         path = relative if single else f"{relative} / {sheet_name}"
-        outcomes.append(_checked(path, frame, card))
+        typed = typed_names.get(sheet_name, [])
+        if typed:
+            # Names are text, so a first row holding a date, a number, or true or false is data.
+            outcomes.append(_held(path, HeaderLooksLikeData(typed)))
+        else:
+            outcomes.append(_checked(path, frame, card))
     return outcomes

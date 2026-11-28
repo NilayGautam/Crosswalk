@@ -248,3 +248,39 @@ def test_an_unsure_single_sheet_workbook_is_named_by_its_file_as_a_held_one_is(t
     assert unsure.label == "book.xlsx"
     assert unsure.settle(None).path == "book.xlsx"
     assert unsure.settle(True).sheet == "Codes"
+
+
+@pytest.mark.parametrize(
+    "first",
+    [
+        lambda sheet, book: sheet.write_datetime(
+            0,
+            0,
+            __import__("datetime").datetime(2020, 1, 5),
+            book.add_format({"num_format": "yyyy-mm-dd"}),
+        ),
+        lambda sheet, book: sheet.write_boolean(0, 0, True),
+        lambda sheet, book: sheet.write_number(0, 0, 12.5),
+    ],
+    ids=["a date", "true or false", "a number"],
+)
+def test_a_workbook_sheet_whose_first_row_holds_a_cell_that_is_not_text_is_held_back(
+    tmp_path: Path, first
+):
+    import xlsxwriter
+
+    with xlsxwriter.Workbook(tmp_path / "notes.xlsx") as book:
+        sheet = book.add_worksheet("Calls")
+        first(sheet, book)
+        sheet.write_string(0, 1, "Called Ada about invoice")
+        sheet.write_string(1, 0, "later")
+        sheet.write_string(1, 1, "Sent reminder to Bob")
+    held = outcome(tmp_path, "notes.xlsx")
+    assert isinstance(held, NotRead)
+    assert held.reason == "header"
+    # Nothing of the row is sent, not even the text beside the date.
+    assert "Ada" not in json.dumps(held.to_json())
+
+
+def test_whole_numbers_too_large_for_64_bits_are_compared_without_failing():
+    check_header(pl.DataFrame({"amount": [1e20, 3e20], "label": ["a", "b"]}))

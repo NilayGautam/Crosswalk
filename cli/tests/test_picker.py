@@ -249,3 +249,74 @@ def test_ctrl_c_while_choosing_sends_nothing(folder: Path, monkeypatch):
     assert result.exit_code == 130
     assert "Stopped. Nothing was sent." in result.output
     assert server.scans == []
+
+
+def saved(name: str, datasets: int = 1, updated: str = "2026-11-28T10:00:00.000Z"):
+    from crosswalk_cli.workspace import Saved
+
+    canvas = {"name": name, "updatedAt": updated, "datasets": [{}] * datasets}
+    return Saved(Path("/data/crosswalk") / name.lower(), canvas, None)
+
+
+def test_saved_canvases_are_listed_with_a_new_one_last_and_enter_opens_the_first():
+    from crosswalk_cli.workspace import Saved
+
+    newest, older = saved("Firm panel", 2), saved("Pilot")
+    broken = Saved(Path("/data/crosswalk/broken"), None, "Its canvas.json cannot be opened.")
+    choices = picker.canvas_choices([newest, older, broken], open_elsewhere=[older])
+    assert [(choice.label, choice.note, choice.can_choose) for choice in choices] == [
+        ("Firm panel", "2 datasets", True),
+        ("Pilot", "Open in another terminal.", False),
+        ("broken", "Its canvas.json cannot be opened.", False),
+        ("Start a new canvas", "", True),
+    ]
+    assert picker.choose_canvas(choices, iter(["enter"]), screen()) == newest
+    # The arrows pass over what cannot be opened.
+    assert picker.choose_canvas(choices, iter(["down", "enter"]), screen()) is None
+    assert picker.choose_canvas(choices, iter(["down", "down", "up", "enter"]), screen()) == newest
+    assert picker.choose_canvas(choices, iter(["end", "home", "enter"]), screen()) == newest
+
+
+def test_choosing_a_canvas_with_keys_that_end_before_enter_opens_nothing():
+    with pytest.raises(EOFError):
+        picker.choose_canvas(picker.canvas_choices([saved("Pilot")]), iter(["down"]), screen())
+
+
+def test_a_resumed_canvas_marks_changed_files_and_lists_missing_ones():
+    choices = picker.file_choices(
+        [card("a.csv"), card("b.csv")], [], changed=["b.csv"], missing=["gone.csv / Sheet1"]
+    )
+    notes = {choice.label: (choice.note, choice.can_tick) for choice in choices}
+    assert notes["a.csv"] == ("3 rows, 1 column", True)
+    assert notes["b.csv"] == ("Changed since the canvas was saved. 3 rows, 1 column", True)
+    assert notes["gone.csv / Sheet1"] == ("Missing since the canvas was saved.", False)
+
+
+def test_the_canvas_is_chosen_in_the_terminal_and_its_changed_files_are_marked(
+    folder: Path, monkeypatch
+):
+    from test_app import saved_canvas
+
+    link()
+    saved_canvas(folder, "Older")
+    (folder / "firms.csv").write_text("firm_id,firm_name,sector\nF1,Acme,x\n", encoding="utf-8")
+    (folder / "judges.csv").unlink()
+    seen: list[list[picker.Choice]] = []
+    choose = picker.choose
+
+    def watched(choices, keys, console):
+        seen.append(list(choices))
+        return choose(choices, keys, console)
+
+    monkeypatch.setattr(picker, "choose", watched)
+    # Enter on the canvas list resumes the most recent; Enter on the file list sends them all.
+    pressing(monkeypatch, ["enter", "enter"])
+    server = Server([stream(READY, STOP)])
+    result = run(monkeypatch, server)
+    assert result.exit_code == 0, result.output
+    notes = {choice.label: choice.note for choice in seen[0]}
+    assert notes["firms.csv"].startswith("Changed since the canvas was saved.")
+    assert notes["judges.csv"] == "Missing since the canvas was saved."
+    [sent] = server.scans
+    assert sent["canvas"]["name"] == "Older"
+    assert (sent["changedKeys"], sent["missingKeys"]) == (["firms.csv"], ["judges.csv"])

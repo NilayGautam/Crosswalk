@@ -31,7 +31,7 @@ class NotSignedIn(ApiError):
 
 
 class SessionGone(ApiError):
-    """The server no longer holds this folder session."""
+    """The server no longer holds this session."""
 
 
 class Disconnected(ApiError):
@@ -60,7 +60,8 @@ class DeviceCode:
 class Session:
     id: str
     url: str
-    up_to_date: bool
+    # True when the browser names the canvas or sends changed files before it opens.
+    needs_approval: bool
 
 
 @dataclass(frozen=True)
@@ -104,7 +105,15 @@ class Client:
     def _json(self, method: str, path: str, body: object | None = None) -> dict:
         response = self._send(method, path, body)
         _raise_for(response)
-        return response.json()
+        try:
+            answer = response.json()
+        except ValueError:
+            raise Disconnected(
+                f"Crosswalk at {self.server} answered with something that is not Crosswalk's."
+            ) from None
+        if not isinstance(answer, dict):
+            raise Disconnected(f"Crosswalk at {self.server} answered in an unexpected form.")
+        return answer
 
     # Linking
 
@@ -152,11 +161,16 @@ class Client:
     def me(self) -> dict:
         return self._json("GET", "/api/me")
 
-    # The folder session, as packages/contract/src/folder.ts describes it
+    # The live session, as packages/contract/src/folder.ts describes it
 
     def open_session(self, body: dict) -> Session:
-        answer = self._json("POST", "/api/folder-sessions", body)
-        return Session(answer["sessionId"], answer["url"], answer["upToDate"])
+        answer = self._json("POST", "/api/sessions", body)
+        try:
+            return Session(
+                str(answer["sessionId"]), str(answer["url"]), bool(answer["needsApproval"])
+            )
+        except KeyError:
+            raise Disconnected("Crosswalk answered in an unexpected form.") from None
 
     def commands(self, session_id: str) -> Iterator[Event]:
         """The session's events, as they arrive, until the stream ends.
@@ -165,7 +179,7 @@ class Client:
         NotSignedIn or SessionGone when the server refuses it.
         """
         timeout = httpx.Timeout(TIMEOUT_SECONDS, read=STREAM_SILENCE_SECONDS)
-        path = f"/api/folder-sessions/{session_id}/commands"
+        path = f"/api/sessions/{session_id}/commands"
         try:
             with self._http.stream("GET", path, timeout=timeout) as response:
                 if response.is_error:
@@ -176,7 +190,11 @@ class Client:
             raise Disconnected(f"The connection to Crosswalk at {self.server} dropped.") from error
 
     def report(self, session_id: str, body: dict) -> None:
-        self._json("POST", f"/api/folder-sessions/{session_id}/reports", body)
+        self._json("POST", f"/api/sessions/{session_id}/reports", body)
+
+    def answer(self, session_id: str, change_id: str, body: dict) -> None:
+        """Tells the server a change was saved, or why it was not."""
+        self._json("POST", f"/api/sessions/{session_id}/changes/{change_id}", body)
 
 
 def read_events(lines: Iterable[str]) -> Iterator[Event]:
@@ -199,18 +217,34 @@ def read_events(lines: Iterable[str]) -> Iterator[Event]:
                 data.append(value)
 
 
+# The fields each command must carry, as commandSchema in folder.ts gives them.
+_COMMAND_FIELDS: dict[str, dict[str, type | tuple[type, ...]]] = {
+    "change": {"changeId": str, "change": dict},
+    "estimate": {"runId": str, "plan": dict, "datasets": list},
+    "run": {"runId": str, "plan": dict, "datasets": list, "resume": (str, type(None))},
+    "stop": {"reason": str},
+}
+
+
 def parse_command(data: str) -> dict:
-    """The command a `command` event carries. Raises ValueError when it is not one."""
+    """The command a `command` event carries, with the fields its type needs.
+
+    Raises ValueError when it is not one, or when a field is missing or of the
+    wrong kind. A type this version does not know is given back as it is.
+    """
     command = json.loads(data)
     if not isinstance(command, dict) or not isinstance(command.get("type"), str):
         raise ValueError("A command has no type.")
+    for field, kind in _COMMAND_FIELDS.get(command["type"], {}).items():
+        if field not in command or not isinstance(command[field], kind):
+            raise ValueError(f"A {command['type']} command has no {field}.")
     return command
 
 
 def _raise_for(response: httpx.Response) -> None:
     if response.status_code == 401:
         raise NotSignedIn("This computer is not linked to Crosswalk.")
-    if response.status_code == 404 and "/folder-sessions/" in response.request.url.path:
+    if response.status_code == 404 and "/api/sessions/" in response.request.url.path:
         raise SessionGone(_message(response))
     if response.status_code >= 500 or response.status_code in (408, 429):
         raise Disconnected(_message(response))

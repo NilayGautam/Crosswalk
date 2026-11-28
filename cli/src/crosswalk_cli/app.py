@@ -1,12 +1,15 @@
 """The `crosswalk` command.
 
 It is the only thing a person types. It links the computer when it needs to,
-scans the folder, lets the person choose which files to send, opens the
-browser where the person approves what is sent, and then waits for the
-server's commands until it is stopped. Choosing the files, and saying whether
-a table's first row is column names when only the person can tell, are the
-only things it asks in the terminal, and only when a person is there to press
-keys.
+lets the person choose a saved canvas or a new one, scans the folder, lets
+them choose which files to send, opens the browser on the canvas, and then
+waits for the server's commands until it is stopped.
+
+The command is the source of truth: it saves the canvas in the data folder's
+crosswalk/ folder, and the server only passes on what the browser asks for.
+Choosing the canvas, choosing the files, and saying whether a table's first
+row is column names when only the person can tell, are the only things it
+asks in the terminal, and only when a person is there to press keys.
 """
 
 from __future__ import annotations
@@ -15,6 +18,7 @@ import json
 import time
 import webbrowser
 from contextlib import closing
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Annotated, Any
 
@@ -40,9 +44,18 @@ from crosswalk_cli.api import (
 )
 from crosswalk_cli.datasets import LIMITS, DatasetCard, NotRead, Unsure, find_files, scan
 from crosswalk_cli.runs import PlainWatch, PlanWorker, Watch
+from crosswalk_cli.workspace import (
+    CanvasFolder,
+    Damaged,
+    Marks,
+    Saved,
+    Workspace,
+    compare,
+    in_use,
+)
 
 app = typer.Typer(
-    help="Put the datasets in this folder on a Crosswalk canvas, and keep the folder connected.",
+    help="Open the datasets in this folder on a Crosswalk canvas, and keep the canvas connected.",
     add_completion=False,
     rich_markup_mode=None,
 )
@@ -103,50 +116,116 @@ def crosswalk(
         bool,
         typer.Option("--no-browser", help="Print the pages to open instead of opening them."),
     ] = False,
+    new: Annotated[
+        bool,
+        typer.Option("--new", help="Start a new canvas, without choosing among the saved ones."),
+    ] = False,
     version: Annotated[
         bool,
         typer.Option("--version", callback=_version, is_eager=True, help="Print the version."),
     ] = False,
 ) -> None:
-    """Scan this folder, approve what is sent in the browser, and stay connected."""
+    """Choose a canvas, send the files you choose to it, and stay connected."""
     folder = Path.cwd()
+    workspace = Workspace(folder)
+    workspace.check()
     try:
-        fitted, unticked = _scan_folder(
+        opened = _choose_canvas(workspace, new=new, ask=picker.interactive())
+    except (KeyboardInterrupt, EOFError):
+        errors.print("Stopped. Nothing was sent.")
+        raise typer.Exit(130) from None
+    try:
+        _crosswalk(
             folder,
-            follow_links,
+            workspace,
+            opened,
+            server=server,
+            show=show,
+            follow_links=follow_links,
             choose=not all_files and picker.interactive(),
-            ask=picker.interactive(),
+            browser=not no_browser,
+        )
+    finally:
+        if opened is not None:
+            opened.release()
+
+
+def _crosswalk(
+    folder: Path,
+    workspace: Workspace,
+    opened: CanvasFolder | None,
+    *,
+    server: str | None,
+    show: bool,
+    follow_links: bool,
+    choose: bool,
+    browser: bool,
+) -> None:
+    canvas = None if opened is None else opened.canvas
+    try:
+        scanned = _scan_folder(
+            folder, follow_links, choose=choose, ask=picker.interactive(), canvas=canvas
         )
     except (KeyboardInterrupt, EOFError):
         errors.print("Stopped. Nothing was sent.")
         raise typer.Exit(130) from None
-    incomplete = incomplete_run(folder)
-    body = {
-        "folderKey": store.folder_key(folder),
-        "folderName": _folder_name(folder),
-        "datasets": [card.to_json() for card in fitted.cards],
-        "notRead": [item.to_json() for item in fitted.not_read],
-        "incompleteRun": incomplete,
-    }
+    connection = Connection(
+        store.server_url(server), folder, workspace, opened, scanned, browser=browser
+    )
     if show:
         # Printed plainly, so it can be piped to a file and read in full.
-        print(json.dumps(body, indent=2, ensure_ascii=False))
+        print(json.dumps(connection.body(), indent=2, ensure_ascii=False))
         return
-    _print_summary(fitted, unticked)
-    if incomplete is not None:
+    if opened is not None:
+        _say("Opening the canvas ", (str(opened.canvas["name"]), "bold"), ".")
+    else:
+        _say("Starting a new canvas." if workspace.names() else "Starting the first canvas here.")
+    _print_summary(scanned.fitted, scanned.unticked)
+    incomplete = None if opened is None else incomplete_run(opened.path)
+    if opened is not None and incomplete is not None:
         _say(
-            f"The run in crosswalk_out/{incomplete} did not finish. The canvas offers to resume it."
+            f"The run in {_shown_path(folder, opened.path / 'runs' / incomplete)} did not finish. "
+            "The canvas offers to resume it."
         )
-    connection = Connection(store.server_url(server), folder, body, browser=not no_browser)
     try:
         connection.run()
     except KeyboardInterrupt:
         connection.interrupted()
-        errors.print("Stopped. The folder is no longer connected.")
+        errors.print("Stopped. The canvas is no longer connected.")
         raise typer.Exit(130) from None
     except ApiError:
         connection.interrupted()
         raise
+
+
+def _shown_path(folder: Path, path: Path) -> str:
+    return path.relative_to(folder).as_posix()
+
+
+def _choose_canvas(workspace: Workspace, *, new: bool, ask: bool) -> CanvasFolder | None:
+    """The saved canvas to open, held open, or None for a new one.
+
+    With saved canvases and someone at the terminal, they choose; without, the
+    most recent is opened. `--new`, or a folder with none, starts a new one.
+    """
+    saved = workspace.saved()
+    readable = [item for item in saved if item.canvas is not None]
+    if new or not readable:
+        return None
+    chosen: Saved | None
+    if ask:
+        busy = [item for item in readable if in_use(item.path)]
+        with closing(picker.terminal_keys()) as keys:
+            chosen = picker.choose_canvas(picker.canvas_choices(saved, busy), keys, console)
+    else:
+        chosen = readable[0]
+    if chosen is None:
+        return None
+    try:
+        opened = CanvasFolder.open(chosen.path)
+    except Damaged as damaged:
+        raise ApiError(f"The canvas {chosen.name} cannot be opened. {damaged}") from None
+    return opened
 
 
 def _client(server: str, token: str | None = None) -> Client:
@@ -242,22 +321,55 @@ def _progress_lines(heading: str, snapshot: Snapshot, width: int) -> list[Text |
 
 
 class Connection:
-    """One folder held open against the server until a stop or Ctrl+C."""
+    """One canvas held open against the server until a stop or Ctrl+C."""
 
-    def __init__(self, server: str, folder: Path, body: dict[str, Any], *, browser: bool) -> None:
+    def __init__(
+        self,
+        server: str,
+        folder: Path,
+        workspace: Workspace,
+        canvas: CanvasFolder | None,
+        scanned: Scanned,
+        *,
+        browser: bool,
+    ) -> None:
         self.server = server
         self.folder = folder
+        self.workspace = workspace
+        # The canvas this command holds open, once there is one.
+        self.canvas = canvas
+        self.scanned = scanned
         # A display that redraws itself needs a terminal that can move the cursor back.
         redraws = console.is_terminal and not console.is_dumb_terminal
         watch: Watch = LiveWatch() if redraws else PlainWatch(_say)
-        self.worker = PlanWorker(folder, say=_say, watch=watch)
-        self.body = body
+        self.worker = PlanWorker(
+            folder, lambda: None if self.canvas is None else self.canvas.path, say=_say, watch=watch
+        )
         self.browser = browser
         self.backoff = Backoff()
         # The client and session the command holds now, which every report goes to,
         # including those of a run that started before the command reconnected.
         self.client: Client | None = None
         self.session: Session | None = None
+
+    def body(self) -> dict[str, Any]:
+        """What opening the session sends: the scan, and the canvas as it is saved now."""
+        canvas = None if self.canvas is None else self.canvas.canvas
+        marks = compare(canvas, self.scanned.sendable)
+        chosen = {card.key for card in self.scanned.fitted.cards}
+        names = self.workspace.names()
+        mine = None if canvas is None else str(canvas["name"])
+        return {
+            "sessionId": None if self.session is None else self.session.id,
+            "folderName": _folder_name(self.folder),
+            "takenNames": [name for name in names if name != mine],
+            "datasets": [card.to_json() for card in self.scanned.fitted.cards],
+            "notRead": [item.to_json() for item in self.scanned.fitted.not_read],
+            "canvas": canvas,
+            "changedKeys": [key for key in marks.changed if key in chosen],
+            "missingKeys": marks.missing,
+            "incompleteRun": None if self.canvas is None else incomplete_run(self.canvas.path),
+        }
 
     def report(self, body: dict[str, Any]) -> None:
         if self.client is None or self.session is None:
@@ -285,12 +397,7 @@ class Connection:
         while True:
             try:
                 client = self._linked_client()
-                # The run the worker is carrying out is not stopped, so it is
-                # never offered as one to resume, even though its cache exists.
-                self.body["incompleteRun"] = (
-                    None if self.worker.doing == "run" else incomplete_run(self.folder)
-                )
-                session = client.open_session(self.body)
+                session = client.open_session(self.body())
                 self.client, self.session = client, session
                 self._announce(session, first)
                 first = False
@@ -299,7 +406,7 @@ class Connection:
             except NotSignedIn:
                 store.delete_token(self.server)
             except SessionGone:
-                _say("The server no longer holds this scan, so it is sent again.")
+                _say("The server no longer holds this canvas, so it is sent again.")
                 self.backoff.wait()
             except Disconnected as error:
                 _say(str(error))
@@ -334,13 +441,15 @@ class Connection:
         return token
 
     def _announce(self, session: Session, first: bool) -> None:
-        if session.up_to_date:
-            _say(f"Every dataset is already on the canvas: {session.url}")
-            if first:
-                self._open(session.url)
-            return
-        _say(f"Choose a project and send the datasets in the browser: {session.url}")
-        self._open(session.url)
+        if not session.needs_approval:
+            _say(f"The canvas is open in the browser: {session.url}")
+        elif self.canvas is None:
+            _say(f"Name the canvas and send the datasets in the browser: {session.url}")
+        else:
+            _say(f"Some files changed. Send them onto the canvas in the browser: {session.url}")
+        # A tab is open already when the command opens its session again.
+        if first:
+            self._open(session.url)
 
     def _follow(self, client: Client, session: Session) -> None:
         """Hold the commands stream open, reconnecting when it drops, until told to stop."""
@@ -356,6 +465,8 @@ class Connection:
                             else "Connected. Keep this running, and press Ctrl+C to stop."
                         )
                         connected_before = True
+                        # A run that finished while the server could not be told is told now.
+                        self.worker.resend(self.report)
                     elif event.name == "command" and self._obey(client, session, event.data):
                         return
                 raise Disconnected("The connection to Crosswalk ended.")
@@ -368,10 +479,15 @@ class Connection:
         try:
             command = parse_command(data)
         except ValueError:
-            command = {"type": "unknown"}
+            _say("Crosswalk sent a command this version cannot read. Update crosswalk.")
+            return False
         kind = command["type"]
-        if kind == "approved":
-            _say(f"Sent. The datasets are on the canvas: {command['url']}")
+        if kind == "change":
+            answer = self._save(command["change"])
+            try:
+                client.answer(session.id, command["changeId"], answer)
+            except ApiError as error:
+                _say(f"Crosswalk could not be told the change was saved: {error}")
         elif kind in ("estimate", "run"):
             _say(f"The canvas asked for {'an estimate' if kind == 'estimate' else 'a run'}.")
             self.worker.submit(command, self.report)
@@ -385,20 +501,73 @@ class Connection:
             _say("Crosswalk asked for something this version does not know. Update crosswalk.")
         return False
 
+    def _save(self, change: dict[str, Any]) -> dict[str, Any]:
+        """Saves a change in canvas.json, and gives the answer for the server."""
+        if change.get("kind") == "create":
+            return self._create(change.get("canvas"))
+        if self.canvas is None:
+            return {"ok": False, "error": "This canvas has not been made yet.", "stale": False}
+        answer = self.canvas.apply(change)
+        if answer["ok"] and change.get("kind") == "datasets":
+            _say("Saved the datasets on the canvas.")
+        return answer
+
+    def _create(self, canvas: object) -> dict[str, Any]:
+        if self.canvas is not None:
+            return {"ok": False, "error": "This canvas has been made already.", "stale": False}
+        try:
+            made = self.workspace.create(canvas if isinstance(canvas, dict) else {})
+        except Damaged as damaged:
+            return {"ok": False, "error": str(damaged), "stale": False}
+        except OSError as error:
+            return {
+                "ok": False,
+                "error": f"The canvas's folder could not be made ({error.strerror}).",
+                "stale": False,
+            }
+        self.canvas = made
+        _say(
+            "Saved the canvas ",
+            (str(made.canvas["name"]), "bold"),
+            f" in {_shown_path(self.folder, made.path)}.",
+        )
+        return {
+            "ok": True,
+            "revision": made.canvas["revision"],
+            "updatedAt": made.canvas["updatedAt"],
+        }
+
 
 def _folder_name(folder: Path) -> str:
     return limits.shorten(folder.name or "Folder", MAX_FOLDER_NAME_LENGTH)
 
 
+@dataclass(frozen=True)
+class Scanned:
+    """What the scan found and the person chose."""
+
+    fitted: limits.Fitted
+    # Every card that could be sent, ticked or not, which the canvas's datasets are compared with.
+    sendable: list[dict[str, Any]]
+    unticked: int
+
+
 def _scan_folder(
-    folder: Path, follow_links: bool, *, choose: bool, ask: bool = False
-) -> tuple[limits.Fitted, int]:
+    folder: Path,
+    follow_links: bool,
+    *,
+    choose: bool,
+    ask: bool = False,
+    canvas: dict[str, Any] | None = None,
+) -> Scanned:
     """Read the folder, let the person choose what to send when `choose`, and fit it to a request.
 
     A table whose first row may be data is asked about when `ask`, and held
     back otherwise. A card the server would refuse whatever else is sent
     cannot be chosen; it is listed as not read. Files the person unticks are
-    left out entirely, and only their number is given back, beside what is sent.
+    left out entirely, and only their number is given back, beside what is
+    sent. For a resumed `canvas`, the list marks the files that changed and
+    lists those that are gone.
     """
     found = find_files(folder, follow_links=follow_links)
     cards: list[DatasetCard] = []
@@ -435,12 +604,32 @@ def _scan_folder(
             sendable.append(card)
         else:
             not_read.append(NotRead(card.label, LIMITS, reason))
+    sent = [card.to_json() for card in sendable]
+    marks = compare(canvas, sent)
     chosen = sendable
-    if choose and sendable:
+    if choose and (sendable or marks.missing):
         chosen = picker.choose(
-            picker.file_choices(sendable, not_read), picker.terminal_keys(), console
+            picker.file_choices(
+                sendable,
+                not_read,
+                changed=marks.changed,
+                missing=_missing_labels(canvas, marks),
+            ),
+            picker.terminal_keys(),
+            console,
         )
-    return limits.fit(chosen, not_read), len(sendable) - len(chosen)
+    return Scanned(limits.fit(chosen, not_read), sent, len(sendable) - len(chosen))
+
+
+def _missing_labels(canvas: dict[str, Any] | None, marks: Marks) -> list[str]:
+    """The canvas's datasets that are gone, named as the file list names files."""
+    gone = set(marks.missing)
+    datasets = [] if canvas is None else canvas["datasets"]
+    return [
+        dataset["path"] if dataset["sheet"] is None else f"{dataset['path']} / {dataset['sheet']}"
+        for dataset in datasets
+        if dataset["key"] in gone
+    ]
 
 
 def _ask_header(item: Unsure) -> bool:

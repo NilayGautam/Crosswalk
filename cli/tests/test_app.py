@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 import re
 import threading
-import uuid
 import webbrowser
 from collections.abc import Iterator
 from pathlib import Path
@@ -16,15 +15,80 @@ from typer.testing import CliRunner
 
 from crosswalk_cli import app as cli
 from crosswalk_cli import store
-from crosswalk_cli.api import Client
+from crosswalk_cli.api import ApiError, Client
+from crosswalk_cli.datasets import find_files, scan
+from crosswalk_cli.workspace import CanvasFolder, Workspace, in_use, read_canvas
 
 SERVER = "http://crosswalk.test"
 DEVICE_URL = f"{SERVER}/device?user_code=ABCD1234"
-CANVAS_URL = f"{SERVER}/project/?id=p1"
+
+
+def canvas_url(session: str = "s1") -> str:
+    return f"{SERVER}/canvas/?session={session}"
+
 
 READY = ("ready", "")
 STOP = ("command", json.dumps({"type": "stop", "reason": "Testing is over."}))
-APPROVED = ("command", json.dumps({"type": "approved", "projectId": "p1", "url": CANVAS_URL}))
+NOW = "2026-11-28T10:00:00.000Z"
+
+
+def empty_plan() -> dict:
+    return {
+        "version": 1,
+        "matches": [],
+        "output": {
+            "mainDatasetId": None,
+            "rowUnit": "",
+            "columns": [],
+            "rows": [],
+            "removeDuplicates": False,
+            "order": [],
+            "fileName": "output",
+            "format": "csv",
+        },
+    }
+
+
+def cards_in(folder: Path) -> list[dict]:
+    """The cards the command sends for the folder as it is now."""
+    found = find_files(folder)
+    return [item.to_json() for _file, outcome in scan(folder, found.files) for item in outcome]
+
+
+def new_canvas(folder: Path, name: str = "Survey panel", cards: list[dict] | None = None) -> dict:
+    """A canvas as the browser makes it from the folder's cards."""
+    return {
+        "schemaVersion": 1,
+        "name": name,
+        "createdAt": NOW,
+        "updatedAt": NOW,
+        "datasets": [
+            {
+                **card,
+                "id": f"d{index}",
+                "x": 0,
+                "y": 360 * index,
+                "confidential": False,
+                "updatedAt": NOW,
+            }
+            for index, card in enumerate(cards_in(folder) if cards is None else cards, start=1)
+        ],
+        "plan": empty_plan(),
+        "revision": 0,
+        "chat": [],
+        "templateRequests": [],
+    }
+
+
+def saved_canvas(folder: Path, name: str = "Survey panel", cards: list[dict] | None = None) -> Path:
+    """Saves a canvas in the folder as an earlier start of the command did, and gives its folder."""
+    made = Workspace(folder).create(new_canvas(folder, name, cards))
+    made.release()
+    return made.path
+
+
+def change(change_id: str, body: dict) -> tuple[str, str]:
+    return ("command", json.dumps({"type": "change", "changeId": change_id, "change": body}))
 
 
 def stream(*events: tuple[str, str], then: Exception | None = None) -> httpx.Response:
@@ -103,12 +167,13 @@ class Server:
     def __init__(
         self,
         streams: list[httpx.Response | Exception],
-        up_to_date: bool = False,
         failing_states: frozenset[str] = frozenset(),
     ) -> None:
         self.streams = streams
-        self.up_to_date = up_to_date
         self.failing_states = failing_states
+        # Fail a report in failing_states only the first time, as a server that restarted does.
+        self.fail_once = False
+        self.answers: list[tuple[str, str, dict]] = []
         self.refused: list[dict] = []
         self.valid_tokens = {"good-token"}
         self.issued = 0
@@ -144,18 +209,33 @@ class Server:
             return httpx.Response(401, json={"error": "You are not signed in."})
         if path == "/api/me":
             return httpx.Response(200, json={"email": "ada@example.com"})
-        if path == "/api/folder-sessions" and request.method == "POST":
-            self.scans.append(json.loads(request.content))
-            session = f"s{len(self.scans)}"
-            url = CANVAS_URL if self.up_to_date else f"{SERVER}/folder/?session={session}"
-            return httpx.Response(
-                201, json={"sessionId": session, "url": url, "upToDate": self.up_to_date}
+        if path == "/api/sessions" and request.method == "POST":
+            body = json.loads(request.content)
+            self.scans.append(body)
+            # A session opened again keeps its id, as the real server gives it back.
+            session = body.get("sessionId") or f"s{len(self.scans)}"
+            if body.get("sessionId"):
+                self.gone.discard(session)
+            canvas = body.get("canvas")
+            known = {dataset["key"] for dataset in canvas["datasets"]} if canvas else set()
+            needs = (
+                canvas is None
+                or bool(body.get("changedKeys") or body.get("missingKeys"))
+                or any(card["key"] not in known for card in body.get("datasets", []))
             )
-        match = re.fullmatch(r"/api/folder-sessions/(\w+)/(commands|reports)", path)
+            return httpx.Response(
+                201, json={"sessionId": session, "url": canvas_url(session), "needsApproval": needs}
+            )
+        match = re.fullmatch(r"/api/sessions/(\w+)/(commands|reports|changes/\w+)", path)
         if match is not None:
             session, kind = match.groups()
             if session in self.gone:
-                return httpx.Response(404, json={"error": "This scan is not waiting."})
+                return httpx.Response(404, json={"error": "This canvas is not open."})
+            if kind.startswith("changes/"):
+                self.answers.append(
+                    (session, kind.removeprefix("changes/"), json.loads(request.content))
+                )
+                return httpx.Response(200, json={"ok": True})
             if kind == "reports":
                 body = json.loads(request.content)
                 problem = report_problem(body)
@@ -163,6 +243,8 @@ class Server:
                     self.refused.append(body)
                     return httpx.Response(400, json={"error": problem})
                 if body["state"] in self.failing_states:
+                    if self.fail_once:
+                        self.failing_states = frozenset()
                     return httpx.Response(503, json={"error": "Crosswalk is restarting."})
                 self.reports.append((session, body))
                 if body["state"] == "failed":
@@ -232,27 +314,39 @@ def test_a_first_start_links_the_computer_then_opens_the_approval_page(
     folder: Path, monkeypatch, opened: list[str], sleeps: list[float]
 ):
     write_csv(folder / "firms.csv")
-    server = Server([stream(READY, APPROVED, STOP)])
+    made = new_canvas(folder, "Survey panel")
+    server = Server([stream(READY, change("c1", {"kind": "create", "canvas": made}), STOP)])
     result = run(monkeypatch, server)
     assert result.exit_code == 0, result.output
-    assert opened == [DEVICE_URL, f"{SERVER}/folder/?session=s1"]
+    assert opened == [DEVICE_URL, canvas_url()]
     assert store.load_token(SERVER) == "linked-token-1"
     lines = result.output.splitlines()
+    assert "Starting the first canvas here." in lines
     assert f"Confirm the code ABCD-1234 in the browser to link it: {DEVICE_URL}" in lines
     assert "Linked to ada@example.com." in lines
-    assert (
-        f"Choose a project and send the datasets in the browser: {SERVER}/folder/?session=s1"
-        in lines
-    )
+    assert f"Name the canvas and send the datasets in the browser: {canvas_url()}" in lines
     assert "Connected. Keep this running, and press Ctrl+C to stop." in lines
-    assert f"Sent. The datasets are on the canvas: {CANVAS_URL}" in lines
+    assert "Saved the canvas Survey panel in crosswalk/survey-panel." in lines
     assert lines[-1] == "Stopped. Testing is over."
     assert sleeps == []
 
-    [scan] = server.scans
-    assert scan["folderName"] == "survey data"
-    assert [card["key"] for card in scan["datasets"]] == ["firms.csv"]
-    assert scan["notRead"] == []
+    [sent] = server.scans
+    assert sent["folderName"] == "survey data"
+    assert sent["canvas"] is None
+    assert sent["takenNames"] == []
+    assert [card["key"] for card in sent["datasets"]] == ["firms.csv"]
+    assert sent["notRead"] == []
+    # The canvas is saved in the data folder, and only then is the change confirmed.
+    [(session, change_id, answer)] = server.answers
+    assert (session, change_id, answer) == (
+        "s1",
+        "c1",
+        {"ok": True, "revision": 0, "updatedAt": NOW},
+    )
+    saved = read_canvas(folder / "crosswalk" / "survey-panel")
+    assert saved == made
+    assert Workspace(folder).is_ours()
+    assert len(Workspace(folder).token_key()) == 32
 
 
 def test_a_damaged_token_file_is_read_as_no_token_and_the_computer_links_again(
@@ -299,7 +393,7 @@ def test_no_browser_prints_the_pages_and_opens_none(folder: Path, monkeypatch, o
     assert result.exit_code == 0, result.output
     assert opened == []
     assert DEVICE_URL in result.output
-    assert f"{SERVER}/folder/?session=s1" in result.output
+    assert canvas_url() in result.output
 
 
 def test_an_address_is_never_broken_across_lines(folder: Path, monkeypatch, opened: list[str]):
@@ -309,36 +403,86 @@ def test_an_address_is_never_broken_across_lines(folder: Path, monkeypatch, open
     assert any(line.endswith(f": {DEVICE_URL}") for line in result.output.splitlines())
 
 
-def test_a_folder_already_on_its_canvas_opens_the_canvas(
+def test_a_resumed_canvas_whose_files_are_unchanged_opens_on_the_canvas(
     folder: Path, monkeypatch, opened: list[str]
 ):
     link()
     write_csv(folder / "firms.csv")
-    result = run(monkeypatch, Server([stream(READY, STOP)], up_to_date=True))
+    saved_canvas(folder, "Survey panel")
+    server = Server([stream(READY, STOP)])
+    result = run(monkeypatch, server)
     assert result.exit_code == 0, result.output
-    assert opened == [CANVAS_URL]
-    assert f"Every dataset is already on the canvas: {CANVAS_URL}" in result.output
+    assert opened == [canvas_url()]
+    assert "Opening the canvas Survey panel." in result.output
+    assert f"The canvas is open in the browser: {canvas_url()}" in result.output
+    [sent] = server.scans
+    assert sent["canvas"]["name"] == "Survey panel"
+    assert (sent["changedKeys"], sent["missingKeys"]) == ([], [])
 
 
-def test_the_folder_keeps_its_key_between_starts(folder: Path, monkeypatch, opened: list[str]):
+def test_without_a_terminal_the_most_recent_canvas_is_resumed(
+    folder: Path, monkeypatch, opened: list[str]
+):
     link()
-    server = Server([stream(READY, STOP), stream(READY, STOP)])
+    write_csv(folder / "firms.csv")
+    older = saved_canvas(folder, "Older")
+    newer = saved_canvas(folder, "Newer")
+    canvas = read_canvas(older)
+    (older / "canvas.json").write_text(
+        json.dumps({**canvas, "updatedAt": "2026-11-27T10:00:00.000Z"}), encoding="utf-8"
+    )
+    later = read_canvas(newer)
+    (newer / "canvas.json").write_text(
+        json.dumps({**later, "updatedAt": "2026-11-28T11:00:00.000Z"}), encoding="utf-8"
+    )
+    server = Server([stream(READY, STOP)])
     assert run(monkeypatch, server).exit_code == 0
-    assert run(monkeypatch, server).exit_code == 0
-    saved = json.loads((folder / ".crosswalk" / "folder.json").read_text(encoding="utf-8"))
-    assert str(uuid.UUID(saved["folderKey"])) == saved["folderKey"]
-    assert [scan["folderKey"] for scan in server.scans] == [saved["folderKey"]] * 2
+    [sent] = server.scans
+    assert sent["canvas"]["name"] == "Newer"
+    assert sent["takenNames"] == ["Older"]
 
 
-def test_a_damaged_folder_file_is_replaced_with_a_new_key(folder: Path):
-    path = folder / ".crosswalk" / "folder.json"
-    path.parent.mkdir()
-    path.write_text("{not json", encoding="utf-8")
-    key = store.folder_key(folder)
-    assert str(uuid.UUID(key)) == key
-    assert store.folder_key(folder) == key
-    path.write_text(json.dumps({"folderKey": "not-a-uuid"}), encoding="utf-8")
-    assert store.folder_key(folder) != key
+def test_new_starts_a_new_canvas_and_names_the_ones_taken(
+    folder: Path, monkeypatch, opened: list[str]
+):
+    link()
+    write_csv(folder / "firms.csv")
+    saved_canvas(folder, "Survey panel")
+    server = Server([stream(READY, STOP)])
+    result = run(monkeypatch, server, ["--new"])
+    assert result.exit_code == 0, result.output
+    assert "Starting a new canvas." in result.output
+    [sent] = server.scans
+    assert sent["canvas"] is None
+    assert sent["takenNames"] == ["Survey panel"]
+
+
+def test_a_canvas_open_in_another_command_is_refused_in_plain_words(
+    folder: Path, monkeypatch, opened: list[str]
+):
+    link()
+    write_csv(folder / "firms.csv")
+    path = saved_canvas(folder, "Survey panel")
+    held = CanvasFolder.open(path)
+    try:
+        result = run(monkeypatch, Server([]))
+    finally:
+        held.release()
+    # main() prints an ApiError's sentence alone, with no traceback.
+    assert isinstance(result.exception, ApiError)
+    assert "This canvas is open in another crosswalk command." in str(result.exception)
+    assert not in_use(path)
+
+
+def test_a_crosswalk_folder_that_is_not_crosswalks_stops_the_command(
+    folder: Path, monkeypatch, opened: list[str]
+):
+    link()
+    write_csv(folder / "crosswalk" / "mine.csv")
+    result = run(monkeypatch, Server([]))
+    assert isinstance(result.exception, ApiError)
+    assert "rename yours, then run crosswalk again" in str(result.exception)
+    assert sorted(path.name for path in (folder / "crosswalk").iterdir()) == ["mine.csv"]
 
 
 def test_everything_left_out_is_listed_with_its_reason(
@@ -426,9 +570,20 @@ def test_show_prints_what_would_be_sent_and_contacts_nobody(folder: Path, monkey
         cli.app()
     assert stopped.value.code == 0
     body = json.loads(capsys.readouterr().out)
-    assert set(body) == {"folderKey", "folderName", "datasets", "notRead", "incompleteRun"}
-    assert body["incompleteRun"] is None
-    assert body["folderKey"] == store.folder_key(folder)
+    assert set(body) == {
+        "sessionId",
+        "folderName",
+        "takenNames",
+        "datasets",
+        "notRead",
+        "canvas",
+        "changedKeys",
+        "missingKeys",
+        "incompleteRun",
+    }
+    assert (body["sessionId"], body["canvas"], body["incompleteRun"]) == (None, None, None)
+    # Nothing is written in the folder either.
+    assert not (folder / "crosswalk").exists()
     assert [column["name"] for column in body["datasets"][0]["columns"]] == [
         "firm_id",
         "firm_name",
@@ -489,8 +644,10 @@ def test_a_token_revoked_while_running_links_again_and_sends_the_scan_again(
     )
     result = run(monkeypatch, server)
     assert result.exit_code == 0, result.output
-    assert opened == [f"{SERVER}/folder/?session=s1", DEVICE_URL, f"{SERVER}/folder/?session=s2"]
-    assert server.commands_asked == ["s1", "s2"]
+    # The tab is open already, so the session opened again is not opened in another.
+    assert opened == [canvas_url(), DEVICE_URL]
+    assert server.commands_asked == ["s1", "s1"]
+    assert server.scans[1]["sessionId"] == "s1"
     assert store.load_token(SERVER) == "linked-token-1"
 
 
@@ -503,7 +660,9 @@ def test_a_scan_the_server_dropped_is_sent_again(
     result = run(monkeypatch, server)
     assert result.exit_code == 0, result.output
     assert len(server.scans) == 2
-    assert server.commands_asked == ["s2"]
+    # It asks for its old session back, so an open tab finds the canvas again.
+    assert server.scans[1]["sessionId"] == "s1"
+    assert server.commands_asked == ["s1"]
     assert sleeps == [1]
 
 
@@ -583,6 +742,7 @@ def test_an_estimate_reads_the_files_and_reports_counts(
 ):
     link()
     (folder / "cases.csv").write_text(CASES_CSV, encoding="utf-8")
+    saved_canvas(folder)
     command = {
         "type": "estimate",
         "runId": "run-7",
@@ -599,13 +759,22 @@ def test_an_estimate_reads_the_files_and_reports_counts(
     assert final["result"]["rowsAfterRules"] == [2]
     assert final["result"]["outputPath"] is None
     # Nothing is written but the cache of its steps.
-    assert [path.name for path in (folder / "crosswalk_out").iterdir()] == ["estimate-cache"]
+    canvas = folder / "crosswalk" / "survey-panel"
+    # The lock is let go when the command stops.
+    assert sorted(path.name for path in canvas.iterdir()) == ["canvas.json", "estimate-cache"]
 
 
 def test_a_run_writes_the_output_folder(folder: Path, monkeypatch, opened: list[str]):
     link()
     (folder / "cases.csv").write_text(CASES_CSV, encoding="utf-8")
-    command = {"type": "run", "runId": "run-8", "plan": plan_keeping(), "datasets": [CASES]}
+    saved_canvas(folder)
+    command = {
+        "type": "run",
+        "resume": None,
+        "runId": "run-8",
+        "plan": plan_keeping(),
+        "datasets": [CASES],
+    }
     server = Server([stream(READY, ("command", json.dumps(command)), STOP)])
     result = run(monkeypatch, server)
     assert result.exit_code == 0, result.output
@@ -656,6 +825,7 @@ def test_a_failed_run_reports_plain_words_and_never_a_cell(
 ):
     link()
     (folder / "cases.csv").write_text(CASES_CSV, encoding="utf-8")
+    saved_canvas(folder)
     # Two firms share the key 001004, and the match is set to refuse a row with two partners.
     (folder / "firms.csv").write_text(FIRMS_CSV, encoding="utf-8")
     plan = plan_keeping()
@@ -676,7 +846,13 @@ def test_a_failed_run_reports_plain_words_and_never_a_cell(
             "multiple": "refuse",
         }
     ]
-    command = {"type": "run", "runId": "run-9", "plan": plan, "datasets": [CASES, FIRMS]}
+    command = {
+        "type": "run",
+        "resume": None,
+        "runId": "run-9",
+        "plan": plan,
+        "datasets": [CASES, FIRMS],
+    }
     server = Server([stream(READY, ("command", json.dumps(command)), STOP)])
     result = run(monkeypatch, server)
     assert result.exit_code == 0, result.output
@@ -690,7 +866,7 @@ def test_a_failed_run_reports_plain_words_and_never_a_cell(
     for value in ("A-1", "001004", "Northwind"):
         assert value not in sent
     # The files were read: the key that stopped the run is in the run's own log, on this machine.
-    [log] = (folder / "crosswalk_out").glob("*/log.txt")
+    [log] = (folder / "crosswalk" / "survey-panel").glob("runs/*/log.txt")
     assert "'001004' has 2 partners in firms.csv" in log.read_text(encoding="utf-8")
 
 
@@ -699,6 +875,7 @@ def test_a_plan_with_many_problems_is_reported_within_the_servers_limits(
 ):
     link()
     (folder / "cases.csv").write_text(CASES_CSV, encoding="utf-8")
+    saved_canvas(folder)
     plan = plan_keeping()
     template = plan["output"]["columns"][0]
     plan["output"]["columns"] = [
@@ -713,7 +890,7 @@ def test_a_plan_with_many_problems_is_reported_within_the_servers_limits(
         }
         for number in range(30)
     ]
-    command = {"type": "run", "runId": "run-10", "plan": plan, "datasets": [CASES]}
+    command = {"type": "run", "resume": None, "runId": "run-10", "plan": plan, "datasets": [CASES]}
     server = Server([stream(READY, ("command", json.dumps(command)), STOP)])
     result = run(monkeypatch, server)
     assert result.exit_code == 0, result.output
@@ -729,6 +906,7 @@ def test_a_long_error_is_cut_by_how_the_server_counts_characters(
 ):
     link()
     (folder / "cases.csv").write_text(CASES_CSV, encoding="utf-8")
+    saved_canvas(folder)
     plan = plan_keeping()
     template = plan["output"]["columns"][0]
     # Each face takes two UTF-16 units, which is how the server counts a report's error.
@@ -744,7 +922,7 @@ def test_a_long_error_is_cut_by_how_the_server_counts_characters(
         }
         for number in range(30)
     ]
-    command = {"type": "run", "runId": "run-12", "plan": plan, "datasets": [CASES]}
+    command = {"type": "run", "resume": None, "runId": "run-12", "plan": plan, "datasets": [CASES]}
     server = Server([stream(READY, ("command", json.dumps(command)), STOP)])
     result = run(monkeypatch, server)
     assert result.exit_code == 0, result.output
@@ -767,7 +945,14 @@ def test_a_report_that_fails_after_the_file_is_written_is_not_turned_into_a_fail
 ):
     link()
     (folder / "cases.csv").write_text(CASES_CSV, encoding="utf-8")
-    command = {"type": "run", "runId": "run-11", "plan": plan_keeping(), "datasets": [CASES]}
+    saved_canvas(folder)
+    command = {
+        "type": "run",
+        "resume": None,
+        "runId": "run-11",
+        "plan": plan_keeping(),
+        "datasets": [CASES],
+    }
     server = Server(
         [stream(READY, ("command", json.dumps(command)), STOP)],
         failing_states=frozenset({"succeeded"}),
@@ -777,8 +962,40 @@ def test_a_report_that_fails_after_the_file_is_written_is_not_turned_into_a_fail
     states = [body["state"] for _, body in server.reports]
     assert states and set(states) == {"running"}
     assert "Crosswalk could not be told the run finished" in result.output
-    assert "Wrote crosswalk_out/" in result.output
-    assert len(list((folder / "crosswalk_out").glob("*/cases_out.csv"))) == 1
+    assert "Wrote crosswalk/survey-panel/runs/" in result.output
+    assert len(list((folder / "crosswalk" / "survey-panel").glob("runs/*/cases_out.csv"))) == 1
+
+
+def test_a_last_report_that_could_not_be_sent_is_sent_again_once_connected_again(
+    folder: Path, monkeypatch, opened: list[str], sleeps: list[float]
+):
+    link()
+    (folder / "cases.csv").write_text(CASES_CSV, encoding="utf-8")
+    saved_canvas(folder)
+    server = Server([], failing_states=frozenset({"succeeded"}))
+    server.fail_once = True
+
+    def finished_then_dropped() -> Iterator[bytes]:
+        command = run_command("run-13")[1]
+        yield f"event: ready\ndata: \n\nevent: command\ndata: {command}\n\n".encode()
+        pause = threading.Event()
+        for _ in range(1000):
+            if server.failing_states == frozenset():
+                break
+            pause.wait(0.01)
+        raise httpx.ReadError("The connection dropped.")
+
+    server.streams = [
+        httpx.Response(
+            200, headers={"content-type": "text/event-stream"}, content=finished_then_dropped()
+        ),
+        stream(READY, STOP),
+    ]
+    result = run(monkeypatch, server)
+    assert result.exit_code == 0, result.output
+    final = server.reports[-1][1]
+    assert (final["runId"], final["state"]) == ("run-13", "succeeded")
+    assert final["result"]["outputPath"].startswith("crosswalk/survey-panel/runs/")
 
 
 def test_a_command_it_does_not_know_is_named_and_passed_over(
@@ -788,7 +1005,8 @@ def test_a_command_it_does_not_know_is_named_and_passed_over(
     server = Server([stream(READY, ("command", '{"type": "dance"}'), ("command", "{"), STOP)])
     result = run(monkeypatch, server)
     assert result.exit_code == 0, result.output
-    assert result.output.count("does not know") == 2
+    assert result.output.count("does not know") == 1
+    assert result.output.count("cannot read") == 1
 
 
 def test_names_with_brackets_and_colons_are_printed_as_they_are(
@@ -848,7 +1066,7 @@ def test_ctrl_c_says_the_folder_is_no_longer_connected(
     link()
     result = run(monkeypatch, Server([stream(READY, then=KeyboardInterrupt())]))
     assert result.exit_code == 130
-    assert "Stopped. The folder is no longer connected." in result.output
+    assert "Stopped. The canvas is no longer connected." in result.output
 
 
 def waiting_stream(
@@ -883,6 +1101,7 @@ def test_a_run_reports_each_step_with_its_progress_in_counts_only(
 ):
     link()
     (folder / "cases.csv").write_text(CASES_CSV, encoding="utf-8")
+    saved_canvas(folder)
     server = Server([stream(READY, run_command("run-20"), STOP)])
     result = run(monkeypatch, server)
     assert result.exit_code == 0, result.output
@@ -910,6 +1129,7 @@ def test_a_step_named_after_a_long_dataset_name_is_cut_to_the_servers_limit(
 ):
     link()
     (folder / "cases.csv").write_text(CASES_CSV, encoding="utf-8")
+    saved_canvas(folder)
     dataset = {**CASES, "name": f"{'very long name ' * 20}.csv"}
     plan = plan_keeping()
     body = {"type": "estimate", "runId": "run-21", "plan": plan, "datasets": [dataset]}
@@ -926,6 +1146,7 @@ def test_ctrl_c_during_a_run_stops_it_tells_the_canvas_and_a_new_start_resumes(
 ):
     link()
     (folder / "cases.csv").write_text(CASES_CSV, encoding="utf-8")
+    saved_canvas(folder)
     server = Server([])
     server.hold_step = "Making the output columns"
     server.streams = [
@@ -935,7 +1156,7 @@ def test_ctrl_c_during_a_run_stops_it_tells_the_canvas_and_a_new_start_resumes(
     assert result.exit_code == 130
     assert server.scans[0]["incompleteRun"] is None
     assert "Stopping the run before its next step. Press Ctrl+C again" in result.output
-    assert "Stopped. The folder is no longer connected." in result.output
+    assert "Stopped. The canvas is no longer connected." in result.output
     # The canvas is told the run failed, in these words, and nothing is reported after.
     last = server.reports[-1][1]
     assert (last["runId"], last["state"], last["error"]) == (
@@ -944,7 +1165,7 @@ def test_ctrl_c_during_a_run_stops_it_tells_the_canvas_and_a_new_start_resumes(
         "Stopped in the terminal.",
     )
     # The run's folder keeps the cache of what it worked out, and says it stopped.
-    [left] = (folder / "crosswalk_out").glob("2*")
+    [left] = (folder / "crosswalk" / "survey-panel" / "runs").glob("2*")
     assert sorted(path.name for path in left.iterdir()) == [
         "cache",
         "log.txt",
@@ -958,7 +1179,7 @@ def test_ctrl_c_during_a_run_stops_it_tells_the_canvas_and_a_new_start_resumes(
     result = run(monkeypatch, again)
     assert result.exit_code == 0, result.output
     # The new start says the run did not finish, and tells the canvas which run to offer.
-    assert f"The run in crosswalk_out/{left.name} did not finish." in result.output
+    assert f"The run in crosswalk/survey-panel/runs/{left.name} did not finish." in result.output
     assert again.scans[0]["incompleteRun"] == left.name
     final = again.reports[-1][1]
     assert final["state"] == "succeeded"
@@ -980,6 +1201,7 @@ def test_a_link_refused_while_running_stops_the_run_so_it_can_resume(
 ):
     link()
     (folder / "cases.csv").write_text(CASES_CSV, encoding="utf-8")
+    saved_canvas(folder)
 
     class Refusing(Server):
         def __call__(self, request: httpx.Request) -> httpx.Response:
@@ -1009,7 +1231,7 @@ def test_a_link_refused_while_running_stops_the_run_so_it_can_resume(
     assert opened[-1] == DEVICE_URL
     assert "Stopping the run before its next step." in result.output
     assert "Wrote " not in result.output
-    [left] = (folder / "crosswalk_out").glob("2*")
+    [left] = (folder / "crosswalk" / "survey-panel" / "runs").glob("2*")
     record = json.loads((left / "run.json").read_text("utf-8"))
     assert (record["state"], record["error"]) == ("stopped", "Stopped in the terminal.")
     assert (left / "cache").is_dir()
@@ -1020,6 +1242,7 @@ def test_ctrl_c_while_the_file_is_written_still_stops_the_run(
 ):
     link()
     (folder / "cases.csv").write_text(CASES_CSV, encoding="utf-8")
+    saved_canvas(folder)
     server = Server([])
     server.hold_step = "Writing cases_out.csv"
     server.streams = [
@@ -1033,7 +1256,7 @@ def test_ctrl_c_while_the_file_is_written_still_stops_the_run(
         "failed"
     )
     assert all(body["state"] != "succeeded" for _, body in server.reports)
-    [left] = (folder / "crosswalk_out").glob("2*")
+    [left] = (folder / "crosswalk" / "survey-panel" / "runs").glob("2*")
     record = json.loads((left / "run.json").read_text("utf-8"))
     assert (record["state"], record["error"]) == ("stopped", "Stopped in the terminal.")
     assert "result" not in record
@@ -1043,6 +1266,7 @@ def test_ctrl_c_while_the_file_is_written_still_stops_the_run(
 def test_a_second_ctrl_c_ends_the_command_at_once(folder: Path, monkeypatch, opened: list[str]):
     link()
     (folder / "cases.csv").write_text(CASES_CSV, encoding="utf-8")
+    saved_canvas(folder)
     server = Server([])
     server.hold_step = "Reading cases.csv"
     server.streams = [
@@ -1059,7 +1283,7 @@ def test_a_second_ctrl_c_ends_the_command_at_once(folder: Path, monkeypatch, ope
     try:
         result = run(monkeypatch, server)
         assert result.exit_code == 130
-        assert "Stopped. The folder is no longer connected." in result.output
+        assert "Stopped. The canvas is no longer connected." in result.output
         assert server.reports[-1][1]["error"] == "Stopped in the terminal."
     finally:
         server.release.set()
@@ -1070,8 +1294,9 @@ def test_a_scan_sent_again_offers_only_a_run_that_can_still_be_resumed(
 ):
     link()
     (folder / "cases.csv").write_text(CASES_CSV, encoding="utf-8")
+    saved_canvas(folder)
     # A run ended at once: its folder holds its cache and no record of finishing.
-    ended = folder / "crosswalk_out" / "2026-11-27-140205"
+    ended = folder / "crosswalk" / "survey-panel" / "runs" / "2026-11-27-140205"
     (ended / "cache").mkdir(parents=True)
     server = Server([])
 
@@ -1104,6 +1329,7 @@ def test_reports_follow_the_command_to_the_session_it_reconnects_with(
 ):
     link()
     (folder / "cases.csv").write_text(CASES_CSV, encoding="utf-8")
+    saved_canvas(folder)
     server = Server([])
     server.hold_step = "Making the output columns"
 
@@ -1130,7 +1356,8 @@ def test_reports_follow_the_command_to_the_session_it_reconnects_with(
     # The run still going is not stopped, so the new scan offers nothing to resume.
     assert server.scans[1]["incompleteRun"] is None
     session, final = server.reports[-1]
-    assert (session, final["runId"], final["state"]) == ("s2", "run-40", "succeeded")
+    # The session opened again keeps its id, so the canvas's tab sees the run finish.
+    assert (session, final["runId"], final["state"]) == ("s1", "run-40", "succeeded")
 
 
 def test_a_scan_sent_again_during_an_estimate_still_offers_the_stopped_run(
@@ -1138,8 +1365,9 @@ def test_a_scan_sent_again_during_an_estimate_still_offers_the_stopped_run(
 ):
     link()
     (folder / "cases.csv").write_text(CASES_CSV, encoding="utf-8")
+    saved_canvas(folder)
     # A run stopped earlier: its folder holds its cache and no record of finishing.
-    stopped = folder / "crosswalk_out" / "2026-11-27-140205"
+    stopped = folder / "crosswalk" / "survey-panel" / "runs" / "2026-11-27-140205"
     (stopped / "cache").mkdir(parents=True)
     server = Server([])
     server.hold_step = "Making the output columns"
@@ -1242,3 +1470,53 @@ def test_with_no_terminal_a_table_whose_first_row_may_be_data_is_held_back(
     assert "E11" not in json.dumps(scan)
     # The names that might be values are shown on this machine only.
     assert "These names may be values: E11, AB12." in result.output
+
+
+def test_every_change_from_the_browser_is_saved_then_answered(
+    folder: Path, monkeypatch, opened: list[str]
+):
+    link()
+    write_csv(folder / "firms.csv")
+    path = saved_canvas(folder, "Survey panel")
+    plan = empty_plan()
+    plan["output"]["rowUnit"] = "one firm"
+    entries = [{"role": "user", "text": "one row per firm"}, {"role": "assistant", "text": "Done."}]
+    server = Server(
+        [
+            stream(
+                READY,
+                change("c1", {"kind": "plan", "plan": plan, "revision": 0}),
+                change("c2", {"kind": "plan", "plan": empty_plan(), "revision": 0}),
+                change("c3", {"kind": "move", "datasetId": "d1", "x": 640, "y": 80}),
+                change("c4", {"kind": "chat", "entries": entries}),
+                change("c5", {"kind": "create", "canvas": new_canvas(folder, "Another")}),
+                ("command", json.dumps({"type": "change", "changeId": "c6"})),
+                STOP,
+            )
+        ]
+    )
+    result = run(monkeypatch, server)
+    assert result.exit_code == 0, result.output
+    answers = {change_id: answer for _session, change_id, answer in server.answers}
+    assert answers["c1"]["ok"] is True
+    assert answers["c1"]["revision"] == 1
+    assert answers["c2"] == {
+        "ok": False,
+        "error": "The plan was changed somewhere else first.",
+        "stale": True,
+    }
+    assert answers["c3"]["ok"] is True
+    assert answers["c4"]["ok"] is True
+    assert answers["c5"] == {
+        "ok": False,
+        "error": "This canvas has been made already.",
+        "stale": False,
+    }
+    # A change it cannot read is passed over, and the command keeps going.
+    assert "c6" not in answers
+    assert "cannot read" in result.output
+    canvas = read_canvas(path)
+    assert (canvas["revision"], canvas["plan"]["output"]["rowUnit"]) == (1, "one firm")
+    assert (canvas["datasets"][0]["x"], canvas["datasets"][0]["y"]) == (640, 80)
+    assert canvas["chat"] == entries
+    assert [item.name for item in Workspace(folder).saved()] == ["Survey panel"]

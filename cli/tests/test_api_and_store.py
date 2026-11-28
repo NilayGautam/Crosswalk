@@ -115,18 +115,18 @@ def test_a_token_the_server_does_not_know_is_not_signed_in():
 
 def test_server_errors_are_shown_in_the_servers_words():
     def handler(_request: httpx.Request) -> httpx.Response:
-        return httpx.Response(400, json={"error": "folderKey: Invalid UUID"})
+        return httpx.Response(400, json={"error": "folderName: Too small"})
 
-    with pytest.raises(ApiError, match="folderKey: Invalid UUID") as raised:
+    with pytest.raises(ApiError, match="folderName: Too small") as raised:
         client(handler, "t").open_session({})
     assert type(raised.value) is ApiError
 
 
 def test_a_session_the_server_dropped_is_gone_and_a_busy_server_is_worth_retrying():
     def gone(_request: httpx.Request) -> httpx.Response:
-        return httpx.Response(404, json={"error": "This scan is not waiting."})
+        return httpx.Response(404, json={"error": "This canvas is not open."})
 
-    with pytest.raises(SessionGone, match="not waiting"):
+    with pytest.raises(SessionGone, match="not open"):
         client(gone, "t").report("s1", {})
 
     def busy(_request: httpx.Request) -> httpx.Response:
@@ -139,12 +139,38 @@ def test_a_session_the_server_dropped_is_gone_and_a_busy_server_is_worth_retryin
 def test_opening_a_session():
     def handler(request: httpx.Request) -> httpx.Response:
         assert request.method == "POST"
-        assert request.url.path == "/api/folder-sessions"
-        assert json.loads(request.content) == {"folderKey": "k"}
-        return httpx.Response(201, json={"sessionId": "s1", "url": "u", "upToDate": True})
+        assert request.url.path == "/api/sessions"
+        assert json.loads(request.content) == {"folderName": "data"}
+        return httpx.Response(201, json={"sessionId": "s1", "url": "u", "needsApproval": True})
 
-    session = client(handler, "t").open_session({"folderKey": "k"})
-    assert (session.id, session.url, session.up_to_date) == ("s1", "u", True)
+    session = client(handler, "t").open_session({"folderName": "data"})
+    assert (session.id, session.url, session.needs_approval) == ("s1", "u", True)
+
+
+def test_a_change_is_answered_by_its_id():
+    seen: list[tuple[str, object]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append((request.url.path, json.loads(request.content)))
+        return httpx.Response(200, json={"ok": True})
+
+    client(handler, "t").answer("s1", "c1", {"ok": True, "revision": 2, "updatedAt": "x"})
+    assert seen == [("/api/sessions/s1/changes/c1", {"ok": True, "revision": 2, "updatedAt": "x"})]
+
+
+def test_an_answer_that_is_not_crosswalks_is_a_connection_problem_not_a_crash():
+    # A proxy or captive portal can answer with a page of its own.
+    def page(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, text="<html>Sign in to the Wi-Fi</html>")
+
+    with pytest.raises(Disconnected, match="not Crosswalk's"):
+        client(page, "t").open_session({})
+
+    def odd(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(201, json={"sessionId": "s1"})
+
+    with pytest.raises(Disconnected, match="unexpected form"):
+        client(odd, "t").open_session({})
 
 
 def test_server_sent_events_are_read_from_their_lines():
@@ -168,9 +194,19 @@ def test_server_sent_events_are_read_from_their_lines():
     ]
 
 
-def test_a_command_must_have_a_type():
+def test_a_command_must_have_a_type_and_the_fields_its_type_needs():
     assert parse_command('{"type": "stop", "reason": "x"}') == {"type": "stop", "reason": "x"}
-    for data in ("[]", '{"reason": "x"}', "{"):
+    # A type this version does not know is given back, for the command to say so.
+    assert parse_command('{"type": "later"}') == {"type": "later"}
+    for data in (
+        "[]",
+        '{"reason": "x"}',
+        "{",
+        '{"type": "stop"}',
+        '{"type": "change", "changeId": "c1"}',
+        '{"type": "run", "runId": "r", "plan": {}, "datasets": []}',
+        '{"type": "estimate", "runId": 4, "plan": {}, "datasets": []}',
+    ):
         with pytest.raises(ValueError):
             parse_command(data)
 

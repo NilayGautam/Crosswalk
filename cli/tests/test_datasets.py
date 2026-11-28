@@ -5,8 +5,9 @@ import pytest
 import xlwt
 
 from conftest import HEADERS, ROWS, sample_frame
-from crosswalk_cli import datasets, store
+from crosswalk_cli import datasets
 from crosswalk_cli.datasets import NotRead, find_files, read_cards, scan
+from crosswalk_cli.workspace import Workspace
 
 
 def cards_in(folder: Path):
@@ -112,7 +113,7 @@ def test_find_files_lists_everything_that_is_not_a_dataset(tmp_path: Path):
     (tmp_path / "notes.txt").write_text("hello", encoding="utf-8")
     (tmp_path / "~$keep.xlsx").write_text("lock", encoding="utf-8")
     (tmp_path / ".hidden.csv").write_text("a\n1\n", encoding="utf-8")
-    for folder in (".git", "node_modules", "crosswalk_out", "nested", "nested/__pycache__"):
+    for folder in (".git", "node_modules", "nested", "nested/__pycache__"):
         (tmp_path / folder).mkdir()
         (tmp_path / folder / "inner.CSV").write_text("a\n1\n", encoding="utf-8")
     found = find_files(tmp_path)
@@ -125,7 +126,6 @@ def test_find_files_lists_everything_that_is_not_a_dataset(tmp_path: Path):
     assert [(item.path, item.reason) for item in found.not_read] == [
         (".git", "folder"),
         (".hidden.csv", "hidden"),
-        ("crosswalk_out", "folder"),
         ("nested/__pycache__", "folder"),
         ("node_modules", "folder"),
         ("notes.txt", "format"),
@@ -160,12 +160,29 @@ def test_folders_named_env_and_venv_are_read(tmp_path: Path):
     assert found.not_read == []
 
 
-def test_the_folder_holding_the_folder_key_is_not_reported(tmp_path: Path):
-    store.folder_key(tmp_path)
+def test_crosswalks_own_folder_is_never_scanned_or_listed(tmp_path: Path):
+    Workspace(tmp_path).ensure()
+    (tmp_path / "crosswalk" / "panel" / "runs" / "2026-11-27-140205").mkdir(parents=True)
+    (tmp_path / "crosswalk" / "panel" / "runs" / "2026-11-27-140205" / "output.csv").write_text(
+        "a\n1\n", encoding="utf-8"
+    )
     (tmp_path / "keep.csv").write_text("a\n1\n", encoding="utf-8")
     found = find_files(tmp_path)
     assert [file.name for file in found.files] == ["keep.csv"]
     assert found.not_read == []
+
+
+def test_a_folder_named_crosswalk_that_is_not_crosswalks_is_read_like_any_other(tmp_path: Path):
+    # Deeper down, and at the top without the marker, it is the person's own data.
+    for folder in ("crosswalk", "studies/crosswalk", "crosswalk_out"):
+        (tmp_path / folder).mkdir(parents=True)
+        (tmp_path / folder / "rows.csv").write_text("a\n1\n", encoding="utf-8")
+    found = find_files(tmp_path)
+    assert [file.relative_to(tmp_path).as_posix() for file in found.files] == [
+        "crosswalk/rows.csv",
+        "crosswalk_out/rows.csv",
+        "studies/crosswalk/rows.csv",
+    ]
 
 
 def test_linked_folders_are_named_and_only_entered_when_asked(tmp_path: Path):

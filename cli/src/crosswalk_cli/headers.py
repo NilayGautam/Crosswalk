@@ -156,7 +156,10 @@ def _texts(values: pl.Series) -> list[str]:
     present = values.drop_nulls().head(SAMPLE_SIZE)
     if present.dtype.is_float():
         finite = present.filter(present.is_finite())
-        if finite.len() > 0 and bool((finite == finite.round(0)).all()):
+        # Whole numbers are compared as integers, which only those that fit 64 bits can be.
+        fits = finite.filter(finite.abs() < 2.0**63)
+        whole = finite.len() > 0 and fits.len() == finite.len()
+        if whole and bool((finite == finite.round(0)).all()):
             present = finite.cast(pl.Int64)
     if present.dtype in (pl.Date, pl.Datetime):
         present = present.dt.strftime("%Y-%m-%d")
