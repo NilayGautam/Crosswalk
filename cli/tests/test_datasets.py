@@ -75,10 +75,17 @@ def test_workbook_gives_one_card_per_sheet_and_skips_empty_ones(tmp_path: Path):
 
 
 def test_headers_without_rows(tmp_path: Path):
-    (tmp_path / "empty.csv").write_text("a,b\n", encoding="utf-8")
-    [card] = read_cards(tmp_path / "empty.csv", "empty.csv")
+    # A file whose schema holds its names is read with no rows; a CSV's only row could be data.
+    pl.DataFrame({"a": [], "b": []}, schema={"a": pl.String, "b": pl.Int64}).write_parquet(
+        tmp_path / "empty.parquet"
+    )
+    [card] = read_cards(tmp_path / "empty.parquet", "empty.parquet")
     assert card.row_count == 0
     assert [column.type for column in card.columns] == ["empty", "empty"]
+    (tmp_path / "empty.csv").write_text("a,b\n", encoding="utf-8")
+    [held] = read_cards(tmp_path / "empty.csv", "empty.csv")
+    assert isinstance(held, NotRead)
+    assert held.reason == "header"
 
 
 def test_large_file_is_profiled_from_a_sample_but_counted_in_full(tmp_path, monkeypatch):

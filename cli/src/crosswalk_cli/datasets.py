@@ -240,6 +240,8 @@ def _reason(error: Exception) -> str:
 
 
 def _held(path: str, held: HeaderLooksLikeData) -> NotRead:
+    if not held.suspects:
+        return NotRead(path, HEADER, str(held))
     shown = ", ".join(held.suspects[:3]) + (", ..." if len(held.suspects) > 3 else "")
     return NotRead(path, HEADER, str(held), f"These names look like values: {shown}.")
 

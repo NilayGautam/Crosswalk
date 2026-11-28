@@ -240,12 +240,13 @@ The planning models in the first two AI rows are paid for with the user's own An
 - It changes the Plan only through tools: `set_main_dataset`, `set_row_unit`, `set_output_file`, `add_match`, `add_output_column`, `add_row_rule`, and `withdraw` for its own proposals.
   Every part it adds is `proposed`, it cannot change or remove a part the user confirmed, and its formulas pass the same checks as the canvas's.
   `set_output_file` only proposes a name and format, held in `output.proposedFile`; the file keeps the user's until they accept it.
+  `set_main_dataset` and `set_row_unit` only propose, held in `output.proposedMainDataset` and `output.proposedRowUnit`, and only while the user has chosen none; the output area shows them dashed and marked "(recommended)", and they count as parts to accept, so the Plan cannot run until they are settled.
   When a request is ambiguous it asks a question in its reply instead of guessing.
 - The reply streams to the browser as server-sent events: the text as it is written, the Plan after each change, and a final result or a plain sentence about what went wrong.
   Closing the reply, or pressing Stop, ends the model call.
 - The chat never saves.
-  The canvas merges the result into the Plan as it is now: parts with new ids are added, parts it withdrew are removed while still proposed, and the main dataset and what one row is are taken only where the user has not changed them since the message was sent.
-  A proposed file name is taken only while the user has not accepted or rejected the one there was when the message was sent.
+  The canvas merges the result into the Plan as it is now: parts with new ids are added, parts it withdrew are removed while still proposed, and a new match on two columns a match already joins is left out.
+  A proposed file name, main dataset, or row unit is taken only while the user has not accepted or rejected the one there was when the message was sent, and a proposed main dataset or row unit is dropped once the user has chosen one.
 
 ### Model registry
 
@@ -312,6 +313,8 @@ A file whose first row is really data would leak cell values that way.
 - The command checks each file's first row before offering it.
   Names that look like values mark the file as suspect: a decimal number, a whole number or a date with the very shape of the values beneath it, an email address over email addresses, a name holding a digit with the same outline as the values beneath it (a code such as `A-001`), or a name that appears again among its own column's values.
   A year over counts, as in a wide panel, and names made only of words are kept as names.
+  Over a column with no values, an email address, a whole number, or a date is taken for a value, since nothing shows it is a name.
+  A file with no rows beneath its first row is suspect whatever its names are.
 - A suspect file is held back and shown on the approval page with the reason.
   What is sent about it never quotes the row; the names that looked like values are printed in the terminal only.
   The user can say which row holds the headers, or that the file has none, in which case its columns are named by position.

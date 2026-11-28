@@ -77,7 +77,8 @@ Everything it does not read is listed on the approval page with the reason:
 - a file that could not be opened,
 - a hidden file, whose name starts with a dot,
 - an Office lock file, whose name starts with `~$`, which means a workbook or document is open,
-- a file, or a single workbook sheet, whose first row looks like data rather than column names, because column names are sent: for example a name that appears again in its own column, an email address over email addresses, or a code such as `A-001` over codes of the same shape,
+- a file, or a single workbook sheet, whose first row looks like data rather than column names, because column names are sent: for example a name that appears again in its own column, an email address over email addresses, a code such as `A-001` over codes of the same shape, or an email address, a number, or a date over a column with no values,
+- a file, or a single workbook sheet, with no rows beneath its first row, since nothing then tells that row apart from data,
 - a table the server would refuse, for example one with more than 5,000 columns.
 
 The other sheets of a workbook are still read.
@@ -156,12 +157,14 @@ The chat uses your own Anthropic key.
 3. Describe the file the way you would in an email, for example "one row per case, with the firm's name from firms.csv".
    The reply streams in, and Stop ends it early.
 4. What the assistant proposes appears dashed on the canvas: matches, output columns, formulas, and row rules.
+   A main dataset, what one row is, and a file name and format it proposes appear dashed in the output area, marked "(recommended)", for example "cases.csv (recommended)".
    Accept or reject each one.
 
 The chat runs on the server, with the model `claude-opus-5-5`.
 When the model declines a request, the API's server-side fallback tries again on a model suited to it, and a reply that is still declined is shown as declined.
 The assistant sees dataset names, column names, and column profiles, never a cell value.
-It cannot change or remove anything you confirmed, and it takes the main dataset, what one row is, and the file's name and format only where you have not changed them while it was replying.
+It cannot change or remove anything you confirmed.
+It only proposes a main dataset or what one row is while you have not chosen one, and a proposal you settle, or a value you choose, while it is replying stays as you left it.
 The conversation is kept for each project while the browser tab is open.
 
 Keys for OpenAI and TypeSafe can be added too, for the AI steps of later versions.

@@ -15,6 +15,11 @@ A name is taken for a value when:
   compared by shape; or
 - it appears again, exactly, among the values beneath it.
 
+A name over a column with no values is taken for a value when it is an email
+address, a whole number, or a date. A table with no rows beneath its first row
+is held back whatever its names are, since nothing tells that row apart from
+data.
+
 Parquet and Stata files carry their column names in the file's schema, so only
 CSV, TSV, and Excel files are checked.
 """
@@ -48,16 +53,27 @@ class HeaderLooksLikeData(Exception):
     that gave it away are kept in `suspects`, to be shown on this machine only.
     """
 
-    def __init__(self, suspects: list[str]) -> None:
+    def __init__(self, suspects: list[str], message: str | None = None) -> None:
         super().__init__(
-            "Its first row looks like data rather than column names. "
+            message
+            or "Its first row looks like data rather than column names. "
             "Column names are sent, so add a header row and run crosswalk again."
         )
         self.suspects = suspects
 
 
+# A table with nothing beneath its first row gives no values to tell names by.
+NO_ROWS = (
+    "It has no rows beneath its first row, so Crosswalk cannot tell whether that row is "
+    "column names or data. Column names are sent, so add a header row over the data and "
+    "run crosswalk again."
+)
+
+
 def check_header(frame: pl.DataFrame) -> None:
     """Raise HeaderLooksLikeData when the column names look like cell values."""
+    if frame.height == 0:
+        raise HeaderLooksLikeData([], NO_ROWS)
     suspects = [name for name in frame.columns if _looks_like_value(name, frame.get_column(name))]
     if suspects:
         raise HeaderLooksLikeData(suspects)
@@ -69,7 +85,8 @@ def _looks_like_value(name: str, values: pl.Series) -> bool:
         return True
     texts = _texts(values)
     if not texts:
-        return False
+        # With no values to compare it with, a name with the shape of a value is taken for one.
+        return bool(_EMAIL.match(name) or _DIGITS.match(name) or _DATE.match(name))
     if _DIGITS.match(name) or _DATE.match(name):
         # A number or a date can be a real name, such as a year in a wide panel.
         return _share_shaped(name, texts, mask)

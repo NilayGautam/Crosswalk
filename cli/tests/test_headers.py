@@ -147,3 +147,38 @@ def test_the_other_files_are_still_read(tmp_path: Path):
     (tmp_path / "good.csv").write_text("a,b\n1,2\n", encoding="utf-8")
     assert isinstance(outcome(tmp_path, "bad.csv"), NotRead)
     assert not isinstance(outcome(tmp_path, "good.csv"), NotRead)
+
+
+def test_a_table_that_is_only_one_row_of_data_is_held_back(tmp_path: Path):
+    (tmp_path / "one.csv").write_text("jane@x.com,Jane Smith,42,555-1234\n", encoding="utf-8")
+    held = outcome(tmp_path, "one.csv")
+    assert isinstance(held, NotRead)
+    assert held.reason == "header"
+    sent = json.dumps(held.to_json())
+    for value in ("jane@x.com", "Jane Smith", "42", "555-1234"):
+        assert value not in sent
+
+
+def test_a_header_row_with_no_rows_beneath_it_is_held_back(tmp_path: Path):
+    (tmp_path / "empty.csv").write_text("firm_id,firm_name\n", encoding="utf-8")
+    held = outcome(tmp_path, "empty.csv")
+    assert isinstance(held, NotRead)
+    assert held.reason == "header"
+    assert "no rows beneath its first row" in held.detail
+
+
+@pytest.mark.parametrize(
+    ("first", "shown"),
+    [("ada@example.com", "ada@example.com"), ("2020-01-05", "2020-01-05"), ("42", "42")],
+    ids=["email", "date", "number"],
+)
+def test_a_value_shaped_name_over_a_blank_column_is_held_back(
+    tmp_path: Path, first: str, shown: str
+):
+    text = f"{first},firm_name\n,Northwind\n,Contoso\n"
+    assert held_names(tmp_path, "blank.csv", text) == f"These names look like values: {shown}."
+
+
+def test_an_ordinary_name_over_a_blank_column_is_read(tmp_path: Path):
+    text = "q1,firm_name,notes\n,Northwind,\n,Contoso,\n"
+    assert held_names(tmp_path, "survey.csv", text) is None
