@@ -67,6 +67,10 @@ resource "azurerm_container_app" "main" {
     name  = "ai-key-secret"
     value = var.ai_key_secret
   }
+  secret {
+    name  = "email-connection"
+    value = azurerm_communication_service.main.primary_connection_string
+  }
 
   ingress {
     external_enabled = true
@@ -104,6 +108,14 @@ resource "azurerm_container_app" "main" {
       env {
         name        = "CROSSWALK_AI_KEY_SECRET"
         secret_name = "ai-key-secret"
+      }
+      env {
+        name        = "CROSSWALK_EMAIL_CONNECTION"
+        secret_name = "email-connection"
+      }
+      env {
+        name  = "CROSSWALK_EMAIL_FROM"
+        value = "crosswalk@${var.mail_domain}"
       }
     }
   }
