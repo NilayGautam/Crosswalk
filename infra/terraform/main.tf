@@ -68,8 +68,8 @@ resource "azurerm_container_app" "main" {
     value = var.ai_key_secret
   }
   secret {
-    name  = "email-connection"
-    value = azurerm_communication_service.main.primary_connection_string
+    name  = "resend-api-key"
+    value = var.resend_api_key
   }
 
   ingress {
@@ -110,12 +110,12 @@ resource "azurerm_container_app" "main" {
         secret_name = "ai-key-secret"
       }
       env {
-        name        = "CROSSWALK_EMAIL_CONNECTION"
-        secret_name = "email-connection"
+        name        = "CROSSWALK_RESEND_API_KEY"
+        secret_name = "resend-api-key"
       }
       env {
         name  = "CROSSWALK_EMAIL_FROM"
-        value = "crosswalk@${var.mail_domain}"
+        value = var.email_from
       }
     }
   }

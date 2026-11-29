@@ -82,15 +82,15 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   };
   const secret = secretFrom("CROSSWALK_AUTH_SECRET", "auth-secret");
   const aiKeySecret = secretFrom("CROSSWALK_AI_KEY_SECRET", "ai-key-secret");
-  const emailConnection = env.CROSSWALK_EMAIL_CONNECTION?.trim() || null;
+  const resendApiKey = env.CROSSWALK_RESEND_API_KEY?.trim() || null;
   const emailFrom = env.CROSSWALK_EMAIL_FROM?.trim() || null;
-  if (emailConnection === null && databaseUrl !== null) {
+  if (resendApiKey === null && databaseUrl !== null) {
     // Without email a hosted site could not confirm who owns an address or
     // send a forgotten password's reset link.
-    throw new Error("CROSSWALK_EMAIL_CONNECTION must be set when DATABASE_URL is set.");
+    throw new Error("CROSSWALK_RESEND_API_KEY must be set when DATABASE_URL is set.");
   }
-  if (emailConnection !== null && emailFrom === null) {
-    throw new Error("CROSSWALK_EMAIL_FROM must be set when CROSSWALK_EMAIL_CONNECTION is set.");
+  if (resendApiKey !== null && emailFrom === null) {
+    throw new Error("CROSSWALK_EMAIL_FROM must be set when CROSSWALK_RESEND_API_KEY is set.");
   }
   const clientId = env.GOOGLE_CLIENT_ID?.trim();
   const clientSecret = env.GOOGLE_CLIENT_SECRET?.trim();
@@ -105,8 +105,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     aiKeySecret,
     google: clientId && clientSecret ? { clientId, clientSecret } : null,
     email:
-      emailConnection !== null && emailFrom !== null
-        ? { connection: emailConnection, from: emailFrom }
+      resendApiKey !== null && emailFrom !== null
+        ? { apiKey: resendApiKey, from: emailFrom }
         : null,
     mailOutbox: env.CROSSWALK_MAIL_OUTBOX?.trim()
       ? resolve(env.CROSSWALK_MAIL_OUTBOX.trim())

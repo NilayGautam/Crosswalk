@@ -1,5 +1,5 @@
 import { appendFileSync } from "node:fs";
-import { EmailClient, KnownEmailSendStatus } from "@azure/communication-email";
+import { Resend } from "resend";
 
 /** One email, with a plain text part and a minimal HTML part saying the same. */
 export interface Email {
@@ -15,33 +15,32 @@ export interface Mailer {
 
 /** The email settings of a hosted server. */
 export interface EmailSettings {
-  /** The Azure Communication Services connection string. */
-  connection: string;
-  /** The address the email comes from, on a domain the service has verified. */
+  /** The Resend API key. It only needs permission to send. */
+  apiKey: string;
+  /** The address the email comes from, on a domain Resend has verified. */
   from: string;
 }
 
-/** Sends email through Azure Communication Services, and waits until the service has sent it. */
-export class AzureMailer implements Mailer {
-  private readonly client: EmailClient;
+/** Sends email through Resend, and fails when Resend does not accept it. */
+export class ResendMailer implements Mailer {
+  private readonly client: Resend;
 
   constructor(private readonly settings: EmailSettings) {
-    this.client = new EmailClient(settings.connection);
+    this.client = new Resend(settings.apiKey);
   }
 
   async send(email: Email): Promise<void> {
-    const poller = await this.client.beginSend({
-      senderAddress: this.settings.from,
-      recipients: { to: [{ address: email.to }] },
-      content: { subject: email.subject, plainText: email.text, html: email.html },
-      // A confirmation link must reach the person as written, not rewritten to count clicks.
-      disableUserEngagementTracking: true,
+    const { error } = await this.client.emails.send({
+      from: this.settings.from,
+      to: [email.to],
+      subject: email.subject,
+      text: email.text,
+      html: email.html,
     });
-    const result = await poller.pollUntilDone();
-    if (result.status !== KnownEmailSendStatus.Succeeded) {
-      throw new Error(
-        `The email service answered ${result.status} (${result.error?.code ?? "no code"}).`,
-      );
+    if (error !== null) {
+      throw Object.assign(new Error(`Resend refused the email (${error.name}).`), {
+        code: error.name,
+      });
     }
   }
 }
@@ -63,9 +62,9 @@ export class LoggingMailer implements Mailer {
   }
 }
 
-/** The mailer the settings call for: Azure when hosted, the console otherwise. */
+/** The mailer the settings call for: Resend when hosted, the console otherwise. */
 export function createMailer(settings: EmailSettings | null, outbox: string | null = null): Mailer {
-  return settings === null ? new LoggingMailer(outbox) : new AzureMailer(settings);
+  return settings === null ? new LoggingMailer(outbox) : new ResendMailer(settings);
 }
 
 /**

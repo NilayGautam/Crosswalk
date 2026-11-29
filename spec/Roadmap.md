@@ -298,7 +298,7 @@ Design and checks:
       Built early, so a version is live: one container on Azure Container Apps, sharing Stepwise's environment and Postgres server, at `crosswalk.nilaygautam.com`.
 - [x] Deploy on merge to `main`.
 - [x] Email verification and password reset.
-      Email goes through Azure Communication Services from `mail.nilaygautam.com`; on a laptop each email is printed to the console and no confirmation is needed.
+      Email goes through Resend from `crosswalk.nilaygautam.com`; on a laptop each email is printed to the console and no confirmation is needed.
 - [ ] Shared projects.
       Replaced by Local-first: the server stores no projects, so how a canvas is shared is still to be decided.
 - [ ] Saved definitions: save a confirmed link, Formula step, or Keep rule with a name and description, on the user's machine, and reuse it in another canvas by choosing which column plays each role.

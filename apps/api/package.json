@@ -13,7 +13,6 @@
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.14.0",
-    "@azure/communication-email": "^1.1.0",
     "@crosswalk/contract": "workspace:*",
     "@electric-sql/pglite": "^0.6.0",
     "@hono/node-server": "^2.1.11",
@@ -21,6 +20,7 @@
     "drizzle-orm": "^0.45.4",
     "hono": "^4.13.23",
     "pg": "^8.23.1",
+    "resend": "^6.41.0",
     "tsx": "^4.23.15",
     "zod": "^4.6.7"
   },

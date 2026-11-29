@@ -84,7 +84,7 @@ There are three parts.
 ### Accounts
 
 - Email and password works with no outside service.
-- Email is sent through Azure Communication Services, from `crosswalk@mail.nilaygautam.com`, when `CROSSWALK_EMAIL_CONNECTION` and `CROSSWALK_EMAIL_FROM` are set.
+- Email is sent through Resend, from `noreply@crosswalk.nilaygautam.com`, when `CROSSWALK_RESEND_API_KEY` and `CROSSWALK_EMAIL_FROM` are set.
   A hosted server refuses to start without them.
   Without them, on a laptop, each email is printed to the server's console instead, so its link can still be opened.
 - Email verification is on only where email really leaves the server.

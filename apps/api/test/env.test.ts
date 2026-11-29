@@ -27,11 +27,11 @@ describe("loadConfig", () => {
       CROSSWALK_HOST: "0.0.0.0",
       CROSSWALK_AUTH_SECRET: "auth-from-env",
       CROSSWALK_AI_KEY_SECRET: "seal-from-env",
-      CROSSWALK_EMAIL_CONNECTION: "endpoint=https://mail.example/;accesskey=c2VjcmV0",
+      CROSSWALK_RESEND_API_KEY: "re_test_key",
       CROSSWALK_EMAIL_FROM: "crosswalk@mail.example",
     });
     expect(config.email).toEqual({
-      connection: "endpoint=https://mail.example/;accesskey=c2VjcmV0",
+      apiKey: "re_test_key",
       from: "crosswalk@mail.example",
     });
     expect(config.databaseUrl).toBe("postgres://user:pass@db.example:5432/crosswalk");
@@ -58,15 +58,15 @@ describe("loadConfig", () => {
         CROSSWALK_AUTH_SECRET: "auth-from-env",
         CROSSWALK_AI_KEY_SECRET: "seal-from-env",
       }),
-    ).toThrow("CROSSWALK_EMAIL_CONNECTION must be set when DATABASE_URL is set.");
+    ).toThrow("CROSSWALK_RESEND_API_KEY must be set when DATABASE_URL is set.");
   });
 
-  it("refuses an email connection without the address the email comes from", () => {
+  it("refuses a Resend key without the address the email comes from", () => {
     expect(() =>
       loadConfig({
         CROSSWALK_DATA_DIR: folder(),
-        CROSSWALK_EMAIL_CONNECTION: "endpoint=https://mail.example/;accesskey=c2VjcmV0",
+        CROSSWALK_RESEND_API_KEY: "re_test_key",
       }),
-    ).toThrow("CROSSWALK_EMAIL_FROM must be set when CROSSWALK_EMAIL_CONNECTION is set.");
+    ).toThrow("CROSSWALK_EMAIL_FROM must be set when CROSSWALK_RESEND_API_KEY is set.");
   });
 });

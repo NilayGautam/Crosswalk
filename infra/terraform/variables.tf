@@ -61,3 +61,15 @@ variable "shared_postgres_server" {
   type    = string
   default = "psql-stepwise-q1umj6"
 }
+
+variable "resend_api_key" {
+  description = "A Resend API key allowed to send email. Kept in the macOS Keychain as resend-api-key."
+  type        = string
+  sensitive   = true
+}
+
+variable "email_from" {
+  description = "Where Crosswalk's email comes from, on a domain verified in Resend."
+  type        = string
+  default     = "Crosswalk <noreply@crosswalk.nilaygautam.com>"
+}
