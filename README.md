@@ -74,7 +74,8 @@ pnpm install-cli
 6. The cards appear on the canvas, and the top bar says the command is connected.
    Drag the cards where you want them.
 7. Leave `crosswalk` running.
-   Press Ctrl+C to stop it, which disconnects the canvas; the browser then says so and nothing can be changed.
+   In a terminal it clears the screen, shows what it found, and keeps a status box at the bottom; press Enter or `o` to open the page in the browser again.
+   Press `q` or Ctrl+C to stop it, which disconnects the canvas; the browser then says so and nothing can be changed.
 
 Everything about a canvas is saved in the folder, in `crosswalk/<canvas name>/`, and nothing about it is kept on the server.
 Running `crosswalk` again in the folder resumes it, and a resumed canvas whose files are unchanged opens straight on the canvas.
@@ -192,7 +193,7 @@ Leave `crosswalk` running in the folder, and press Run in the Files pane.
 3. Each run writes every file into one new folder, `crosswalk/<canvas name>/runs/<date and time>/`, beside the `script.py` that made them, `run.json` with the plan and the input files' hashes, and `log.txt`.
    The input files are only read.
 
-While an estimate or run works, the terminal shows one line that keeps itself up to date: the step, a bar of the steps done, the rows so far, the time so far and the time left, and how much the run has written to disk.
+While an estimate or run works, the terminal's status box keeps itself up to date with the step, a bar of the steps done, the rows so far, the time so far and the time left, and how much the run has written to disk.
 The Files pane shows the same step and figures, updated every few seconds.
 
 Every step's result is kept on your computer while it is needed, keyed by the input files' SHA-256, the part of the plan the step carries out, and the version of Crosswalk.
@@ -201,7 +202,7 @@ The run after an estimate takes that cache into its own folder, as `crosswalk/<c
 Once every file is written, the run's cache is deleted; an estimate's cache not used for a day is deleted too.
 The cache never changes a result, holds only what was read from your own files, and is never sent anywhere.
 
-Press Ctrl+C in the terminal to stop an estimate or run.
+Press `q` or Ctrl+C in the terminal to stop an estimate or run.
 The pane says at once that it was stopped in the terminal, the work stops before its next step, and the command exits.
 A stopped run stays stopped: even if its last step finishes meanwhile, `run.json` records it as stopped and the terminal does not say it was written.
 Press Ctrl+C a second time to exit without waiting for the step to finish.
