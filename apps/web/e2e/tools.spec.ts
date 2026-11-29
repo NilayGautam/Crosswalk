@@ -280,6 +280,12 @@ test.describe("shaping cards with the tools", () => {
     await bring.getByLabel("Key in cases.csv").selectOption({ label: "gvkey" });
     await bring.getByLabel("Key in firms.csv").selectOption({ label: "gvkey" });
     await bring.getByLabel("Pad with zeros to").fill("6");
+    // The match evidence finds padding is in use, and a key on two firm rows is not a merge.
+    const evidence = bring.getByRole("table", { name: "Rows with a partner under each cleaning" });
+    await expect(evidence.getByRole("row", { name: /^All of these/ })).toContainText(/4\s*0/);
+    await expect(bring).toContainText("Suggested: Padded with zeros to 6.");
+    await evidence.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: join(SCREENS, "bring-evidence-1440.png") });
     await bring.getByLabel("Keep them all as extra rows").check();
     await expect(bring.getByRole("img", { name: /a new card beside it has 4/ })).toBeVisible();
     await expect(bring.getByRole("img", { name: /the same card has 4/ })).toBeVisible();
@@ -369,6 +375,36 @@ test.describe("shaping cards with the tools", () => {
     await expect(dialog(page)).toContainText("Do you expect exact matches?");
     await page.setViewportSize({ width: 390, height: 844 });
     await page.screenshot({ path: join(SCREENS, "name-match-390.png") });
+  });
+
+  test("a link's panel shows the match evidence and applies the suggested cleaning in one click", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await signUp(page);
+    await openCanvas(page, "Evidence", { "cases.csv": CASES, "firms.csv": FIRMS });
+    await page.keyboard.press("l");
+    await row(page, "Dataset cases.csv", "gvkey").click();
+    await row(page, "Dataset firms.csv", "gvkey").click();
+    const panel = dialog(page);
+    await panel.getByLabel(/^Normalized ID/).check();
+    const table = panel.getByRole("table", { name: "Rows with a partner under each cleaning" });
+    // Only padding the keys to six digits pairs every case with a firm, so it is suggested.
+    await expect(table.getByRole("row", { name: /^Padded with zeros to 6/ })).toContainText("4");
+    await expect(table.getByRole("row", { name: /^As written/ })).toContainText("2");
+    await expect(panel).toContainText("Suggested: Padded with zeros to 6.");
+    await table.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: join(SCREENS, "match-evidence-1440.png") });
+    await expectNoAccessibilityViolations(page);
+    await panel.getByRole("button", { name: "Use this cleaning" }).click();
+    await expect(panel.getByLabel("Pad with zeros to")).toHaveValue("6");
+    await expect(panel.getByRole("button", { name: "Use this cleaning" })).toHaveCount(0);
+    await expect(
+      table.getByRole("row", { name: /^Padded with zeros to 6\s*in use/ }),
+    ).toBeVisible();
+    await page.setViewportSize({ width: 390, height: 844 });
+    await table.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: join(SCREENS, "match-evidence-390.png") });
   });
 
   test("Confidential marks a column and a card, and Split, Stack, Dedupe, and Sample are steps or cards", async ({

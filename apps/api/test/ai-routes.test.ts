@@ -683,6 +683,92 @@ describe("the chat", () => {
     }
   });
 
+  it("shows the chat the latest match evidence, counts only, and keeps the system prompt the same", async () => {
+    const fake = scripted([
+      () => sse([{ type: "text", text: "Hello." }], "end_turn"),
+      () => sse([{ type: "text", text: "Trim and fold case." }], "end_turn"),
+    ]);
+    server = await startTestServer({ anthropicFetch: fake.fetch });
+    const { browser, projectId, command, cases, firms } = await project();
+    await events(await chat(browser, projectId, {}));
+
+    const exact = {
+      kind: "exact",
+      normalize: null,
+      confirmWith: null,
+      nameMatch: null,
+      window: null,
+    };
+    const rule = { ...exact, kind: "normalized_id", normalize: null };
+    const measuring = browser.json(`/api/sessions/${projectId}/measure`, "POST", {
+      near: cases,
+      far: firms,
+      options: [{ kind: "columns", left: "gvkey", right: "gvkey", rule }],
+      cleanings: true,
+      plan: emptyPlan(),
+    });
+    const asked = await command.nextCommand(0);
+    if (asked.type !== "measure") {
+      throw new Error(`Expected a measure, got ${asked.type}.`);
+    }
+    const counted = (cleaning: string, matchedRows: number, multipleKeys: number) => ({
+      nearRows: 100,
+      farRows: 10,
+      pairs: matchedRows,
+      matchedRows,
+      multipleRows: 0,
+      unmatchedRows: 100 - matchedRows,
+      rowsWithAll: 100,
+      nearKeys: 40,
+      farKeys: 10,
+      matchedKeys: 4,
+      multipleKeys,
+      cleaning: {
+        cleaning,
+        normalize: { trim: true, stripPunctuation: false, case: "upper", padZerosTo: null },
+        names: null,
+      },
+      error: null,
+    });
+    const counts = [counted("as_is", 10, 0), counted("trim_case", 60, 0), counted("all", 90, 5)];
+    expect((await command.answerMeasure(asked.measureId, { ok: true, counts })).status).toBe(200);
+    expect((await measuring).status).toBe(200);
+
+    await events(await chat(browser, projectId, { message: "How well do the gvkeys pair?" }));
+    const calls = fake.calls.filter((call) => new URL(call.url).pathname === "/v1/messages");
+    expect(calls).toHaveLength(2);
+    expect(JSON.stringify(calls[0]?.body?.system)).toBe(JSON.stringify(calls[1]?.body?.system));
+    expect(JSON.stringify(calls[0]?.body?.system)).toContain("match_evidence");
+    expect("match_evidence" in canvasOf(calls[0])).toBe(false);
+    const evidence = (canvasOf(calls[1]) as unknown as { match_evidence: unknown[] })
+      .match_evidence;
+    expect(evidence).toEqual([
+      {
+        near_card: cases,
+        near_column: "gvkey",
+        far_card: firms,
+        far_column: "gvkey",
+        kind: "normalized_id",
+        used_by: [],
+        cleanings: [
+          expect.objectContaining({
+            cleaning: "as_is",
+            matched_rows: 10,
+            keys_meeting_several_far_keys: 0,
+          }),
+          expect.objectContaining({ cleaning: "trim_case", matched_rows: 60, near_rows: 100 }),
+          expect.objectContaining({
+            cleaning: "all",
+            matched_rows: 90,
+            keys_meeting_several_far_keys: 5,
+          }),
+        ],
+        suggested: "trim_case",
+        merges_names: ["all"],
+      },
+    ]);
+  });
+
   it("answers 409 with a way to the AI keys page when no Anthropic key is added", async () => {
     server = await startTestServer();
     const { browser, projectId } = await project({ key: false });

@@ -248,10 +248,11 @@ Decided with the user on 2026-11-29:
 
 - [ ] Name match template: clean, match exactly, retrieve candidates, AI picks only from candidates.
       Moved in part to Canvas tools: v2's name match is rules only, cleaning names as its settings say and pairing the ones that come out equal, and the AI choosing among close candidates stays here.
-- [ ] Match evidence: the folder's command measures how many keys find a partner under each cleaning, and sends back counts only.
-      Moved in part to Canvas tools: the measuring of counts per pairing option, for the Bring over dialog and the name match settings; showing evidence on the match panel and to the chat stays here.
-- [ ] The match panel shows the evidence and suggests the cleaning that fits best.
-- [ ] The chat sees match evidence when it proposes or explains a match.
+- [x] Match evidence: the folder's command measures how many keys find a partner under each cleaning, and sends back counts only.
+      The measuring of counts per pairing option, for the Bring over dialog and the name match settings, came with Canvas tools.
+- [x] The match panel shows the evidence and suggests the cleaning that fits best.
+- [x] The chat sees match evidence when it proposes or explains a match.
+      It sees the latest evidence measured on the canvas for each pair of columns; it does not ask for new measures itself.
 - [ ] Time-aware match template.
       Moved to Canvas tools: Bring over pairs rows within a date window, and Link has the time-aware kind.
 - [ ] AI classify and AI extract templates, with their prompts shown and editable through the nuance note.

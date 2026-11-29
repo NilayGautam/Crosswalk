@@ -435,8 +435,9 @@ export function sessionRoutes(deps: SessionRouteDeps) {
     );
   });
 
-  // Measuring how two cards' rows pair. Only counts come back, and nothing
-  // about a measure is kept once it is answered.
+  // Measuring how two cards' rows pair. Only counts come back. Match evidence,
+  // the counts under each cleaning, is kept for the live session so the chat
+  // sees it; nothing else about a measure is kept once it is answered.
   routes.post("/sessions/:sessionId/measure", async (c) => {
     const refused = await browserOnly(c);
     if (refused !== null) {
@@ -463,8 +464,20 @@ export function sessionRoutes(deps: SessionRouteDeps) {
       request,
     }));
     switch (outcome.status) {
-      case "answered":
+      case "answered": {
+        const option = request.options[0];
+        if (request.cleanings === true && outcome.answer.ok && option?.kind === "columns") {
+          session.keepEvidence({
+            near: request.near,
+            far: request.far,
+            left: option.left,
+            right: option.right,
+            kind: option.rule.kind,
+            counts: outcome.answer.counts,
+          });
+        }
         return c.json({ answer: outcome.answer });
+      }
       case "disconnected":
         return c.json({ error: DISCONNECTED, code: "disconnected" }, 409);
       case "timeout":

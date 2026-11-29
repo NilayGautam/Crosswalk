@@ -17,6 +17,7 @@ import {
   TEMPLATE_REQUEST_MAX,
   TEMPLATE_REQUESTS_PER_TURN,
 } from "@crosswalk/contract/ai";
+import type { MatchEvidence } from "@crosswalk/contract/folder";
 import { z } from "zod";
 import { type ChatDataset, EditRefused, type FormulaChecker, PlanEditor } from "./plan-editor";
 
@@ -33,6 +34,8 @@ export interface ChatRequest {
   history: ChatTurn[];
   message: string;
   checkFormula: FormulaChecker;
+  /** The latest match evidence measured in the live session, counts only; none when left out. */
+  evidence?: readonly MatchEvidence[];
   /** Called with each piece of the reply as it is written. */
   onText: (delta: string) => void;
   /** Called after each change the model makes, with the plan as it now stands. */
@@ -65,6 +68,7 @@ How the plan works:
 How to work:
 - Use the tools to propose changes. Everything you add is shown dashed until the researcher accepts it, so propose freely, but only what they asked for. Each tool answers with the id of what it proposed, which later calls can use.
 - Look at each column's type and what its values look like before choosing how to pair rows. Identifiers that lose leading zeros or differ in punctuation need normalized_id with the right cleaning; names written differently need name_match.
+- The canvas JSON may hold match_evidence: for two columns the researcher measured, the rows and distinct keys that find a partner under each cleaning (as_is, trim_case, punctuation, legal_suffixes, pad_zeros, all), the links and Bring overs (used_by) that pair by them, the suggested cleaning, and the cleanings that merge keys written apart (merges_names). These are counts only. Use them to explain how well a match works or to choose its cleaning, and say which counts you relied on; never pick a cleaning in merges_names without saying it merges names.
 - The way rows pair and what to do with several partners are settings you state in the proposal. Never recommend a pairing beyond what the request says; when the request does not say, ask.
 - year, month, and day read text as YYYY-MM-DD. A column whose values look like dates in any other order, such as "dates like MM-DD-YYYY", must first be read with date and the pattern from its description, or cleaned with a Clean that parses the date. When the description gives two orders, ask which one it is.
 - You can mark a column or a card confidential, but never remove a mark.
@@ -288,7 +292,12 @@ class TruncatedToolInput extends Error {}
 
 /** One turn of the planning chat. The plan comes back changed only through proposed parts. */
 export async function runChat(request: ChatRequest): Promise<ChatResult> {
-  const editor = new PlanEditor(request.plan, request.datasets, request.checkFormula);
+  const editor = new PlanEditor(
+    request.plan,
+    request.datasets,
+    request.checkFormula,
+    request.evidence ?? [],
+  );
   const requested: string[] = [];
   const messages: Anthropic.Beta.BetaMessageParam[] = request.history.map((turn) => ({
     role: turn.role,

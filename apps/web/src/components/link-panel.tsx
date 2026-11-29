@@ -23,6 +23,7 @@ import {
   useWorkspace,
 } from "@/lib/workspace";
 import { NormalizeFields } from "./bring-dialog";
+import { MatchEvidence } from "./match-evidence";
 import { NameMatchSettings } from "./name-match";
 import { Check, Choice, Counts, Input, MeasuredNote, Pick, Question, ToolPanel } from "./panel";
 import { Chip, ProposedControls } from "./plan-ui";
@@ -245,6 +246,16 @@ function LinkForm({ link }: { link: Link }) {
               </div>
             )}
           </Question>
+        )}
+
+        {rule.kind === "normalized_id" && (
+          <MatchEvidence
+            near={link.left.cardId}
+            far={link.right.cardId}
+            pairing={pairingFor(rule)}
+            rule={rule}
+            onApply={setRule}
+          />
         )}
 
         {rule.kind === "name_match" && (

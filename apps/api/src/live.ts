@@ -19,6 +19,7 @@ import {
 import type {
   Command,
   ExamplesAnswer,
+  MatchEvidence,
   MeasureAnswer,
   NotRead,
   OpenSessionBody,
@@ -79,6 +80,9 @@ export type AskOutcome<A> =
   | { status: "answered"; answer: A }
   | { status: "disconnected" }
   | { status: "timeout" };
+
+/** The most pairs of columns whose match evidence a session keeps for the chat. */
+export const EVIDENCE_KEPT = 20;
 
 /** What the server asks the command and waits for: a measure's counts, or examples drawn. */
 type AskKind = "measure" | "examples";
@@ -149,6 +153,11 @@ export class LiveSession {
     { kind: AskKind; settle: (outcome: AskOutcome<unknown>) => void }
   >();
   private queue: Promise<unknown> = Promise.resolve();
+  /**
+   * The latest match evidence measured for each pair of columns, newest
+   * last, for the chat. Counts only, held for the live session like the rest.
+   */
+  private readonly measuredEvidence = new Map<string, MatchEvidence>();
 
   constructor(
     readonly id: string,
@@ -178,6 +187,25 @@ export class LiveSession {
         ? null
         : { ...body.run, progress: body.run.progress ?? null, updatedAt: new Date() };
     this.stage = body.canvas === null || this.hasMarks() ? "approve" : "canvas";
+  }
+
+  /** Keeps the latest match evidence for its two columns, in place of any before it. */
+  keepEvidence(evidence: MatchEvidence): void {
+    const key = JSON.stringify([evidence.near, evidence.left, evidence.far, evidence.right]);
+    this.measuredEvidence.delete(key);
+    this.measuredEvidence.set(key, evidence);
+    while (this.measuredEvidence.size > EVIDENCE_KEPT) {
+      const oldest = this.measuredEvidence.keys().next().value;
+      if (oldest === undefined) {
+        break;
+      }
+      this.measuredEvidence.delete(oldest);
+    }
+  }
+
+  /** The match evidence measured in this session, oldest first. */
+  get evidence(): MatchEvidence[] {
+    return [...this.measuredEvidence.values()];
   }
 
   get connected(): boolean {

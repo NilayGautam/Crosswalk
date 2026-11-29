@@ -456,16 +456,25 @@ A file whose first row is really data would leak cell values that way.
 ### Match evidence
 
 When a match line is drawn or suggested, or a Bring over's pairing is being chosen, the server asks the folder's command to measure it.
-The measuring needed by the Bring over dialog and the name match settings is in v2; showing evidence on a match's panel and to the chat stays in Phase 8.
 
 - The command reads both columns in full, on the user's machine.
-- For each cleaning the match could use (as is, trimmed, punctuation stripped, padded with zeros to the common width), it counts the distinct keys on each side, the keys that find a partner, and the keys with more than one partner.
 - For each pairing option in the Bring over dialog, and each way of combining names and identifiers in the name match settings, it counts the pairs found, the near rows with more than one partner, and the near rows with none.
+- For each option it also counts the distinct keys on each side as read, the near keys that find a partner, and the near keys whose partners hold more than one distinct far key, which is what a cleaning that merges names written apart does.
 - For keeping every partner, it counts the near card's rows now and the rows it would have, for a new card and for growing in place.
-- It sends back only those counts and the share they make, never a key or a cell.
+- For a name match or a normalized ID by its own columns, it measures match evidence: the same counts under each cleaning, as read, trimmed and case-folded, punctuation stripped, legal suffixes stripped for names, padded with zeros to the longest key for identifiers, and all of them together.
+- Each cleaning's counts come back with the settings it measured, so the canvas can apply it as it is.
+- It sends back only those counts, the share they make, and the settings, never a key or a cell.
 - A confidential dataset is measured the same way, since only counts leave the machine.
-- The canvas shows the best cleaning on the match's panel, and the chat sees the counts when it proposes or explains a match.
 - Measuring is deterministic and uses no AI.
+
+The panel of a link, the Bring over dialog, and the name match settings show the match evidence as a table of cleaning against near rows with a partner and keys merged.
+They suggest the cleaning with the most near rows with a partner, among those whose merged keys rise above the as-read count by no more than 1% of the distinct near keys, or by no more than one when that is less.
+At equal counts the fewer cleanings win.
+A cleaning passed over for merging keys is named with how many more rows it would pair, and one click applies the suggested one.
+
+The server keeps the latest match evidence for each pair of columns, up to 20, in memory for the live session, as counts only.
+The chat's canvas JSON carries it as `match_evidence`, with the links and Bring overs that pair by those columns, the suggested cleaning, and the cleanings that merge keys.
+The system prompt says once that it may be there and how to use it, and stays the same from request to request so it can be cached.
 
 ### What is sent to the server
 
@@ -476,6 +485,7 @@ The measuring needed by the Bring over dialog and the name match settings is in 
 | Column profiles | Inferred type, null rate, uniqueness, and value shape.                                       |
 | Run status      | Step reached, row counts, match rates, time, cost, and the audit result.                     |
 | Canvas state    | For a resumed canvas: its cards, Plan, confidential marks, card positions, and chat history. |
+| Match evidence  | Rows and distinct keys that find a partner under each cleaning, and the settings measured.   |
 
 Value shape describes form, not content, for example "six digits", "date as MM-DD-YYYY", or "several lines per cell".
 A profile is computed from the first 100,000 rows of a file, and the row count is always the real one.

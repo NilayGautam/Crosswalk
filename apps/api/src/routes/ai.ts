@@ -371,6 +371,7 @@ export function aiRoutes(deps: AiRouteDeps) {
           history,
           message: body.message,
           checkFormula: formulaChecker,
+          evidence: session.evidence,
           onText: (delta) => {
             text += delta;
             send("text", { delta });

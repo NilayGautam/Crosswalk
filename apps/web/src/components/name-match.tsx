@@ -12,6 +12,7 @@ import {
 import { useMeasure } from "@/lib/measure";
 import { moveReviewed, pairsCards, startReviewed } from "@/lib/reviewed";
 import { columnName, usePlan, useReader, useWorkspace } from "@/lib/workspace";
+import { MatchEvidence } from "./match-evidence";
 import { Check, Choice, Counts, MeasuredNote, Pick, Question } from "./panel";
 import { SmallButton } from "./plan-ui";
 
@@ -38,7 +39,8 @@ export const MODE_WORDS: Record<IdentifierMode, { label: string; hint: string }>
  * The name match settings, as the Bring over dialog and a link's panel ask
  * them, in plain words. Each way of combining the name and the identifiers
  * shows the counts the folder's command measured, so they can be compared
- * before one is chosen. Nothing is recommended.
+ * before one is chosen, and none is recommended. The cleaning is suggested
+ * from match evidence, measured under each cleaning.
  *
  * `left` and `right` are the two cards: the near and far cards of a Bring
  * over, or a link's two ends. `pairing` makes the option measured for a
@@ -79,6 +81,13 @@ export function NameMatchSettings({
   const ready = options.every((option) => option !== null);
   const measured = useMeasure(sessionId, plan, near, far, ready ? (options as Pairing[]) : null);
   const set = (change: Partial<NameMatch>) => onChange({ ...settings, ...change });
+  const current: MatchRule = {
+    kind: "name_match",
+    normalize: null,
+    confirmWith: null,
+    nameMatch: settings,
+    window: null,
+  };
   const columnOptions = (columns: CardColumn[]) =>
     columns.map((column) => ({ value: column.id, label: columnName(column.name) }));
   const cards = pairsCards(reader);
@@ -126,6 +135,17 @@ export function NameMatchSettings({
           />
         ))}
       </Question>
+
+      <MatchEvidence
+        near={near}
+        far={far}
+        pairing={pairing(current)}
+        rule={current}
+        onApply={(made) =>
+          made.nameMatch !== null &&
+          set({ expectExact: made.nameMatch.expectExact, clean: made.nameMatch.clean })
+        }
+      />
 
       <Question
         title="Are there other identifiers in both datasets that can confirm a match?"
@@ -204,7 +224,7 @@ export function NameMatchSettings({
             ? "What the name match finds"
             : "How should the name and the identifiers combine?"
         }
-        hint="Compare the counts before you choose. Crosswalk does not recommend one."
+        hint="Compare the counts before you choose. Crosswalk does not recommend a way of combining."
       >
         {modes.map((mode, index) =>
           settings.identifiers.length === 0 ? (

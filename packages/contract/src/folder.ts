@@ -9,7 +9,15 @@ import {
   datasetCardSchema,
   MAX_DATASETS_PER_REQUEST,
 } from "./index";
-import { type Plan, pairingSchema, planSchema } from "./plan";
+import {
+  type MatchKind,
+  nameMatchSchema,
+  normalizeSchema,
+  type Pairing,
+  type Plan,
+  pairingSchema,
+  planSchema,
+} from "./plan";
 
 /**
  * The live session between a running `crosswalk` command and the server.
@@ -41,7 +49,8 @@ import { type Plan, pairingSchema, planSchema } from "./plan";
  *    name match settings, is a `measure` command, which the command answers
  *    with counts only, with `POST /api/sessions/:id/measures/:measureId`.
  *    The browser asks for it with `POST /api/sessions/:id/measure`, which
- *    answers `{ answer }` once the command has.
+ *    answers `{ answer }` once the command has. Match evidence, a measure
+ *    under each cleaning, is kept in the session for the chat, counts only.
  * 7. Seeing examples of a finished run's name match is an `examples`
  *    command: the command draws them from the run's decisions, writes them
  *    to a file in the run's folder, opens it on the person's computer, and
@@ -456,15 +465,72 @@ export const MEASURE_OPTIONS_MAX = 12;
  * What to measure: how the rows of the near card, as it stands after all
  * its steps, pair with the far card's under each option.
  */
-export const measureRequestSchema = z.object({
+const measureRequestShape = {
   near: z.string().min(1).max(64),
   far: z.string().min(1).max(64),
   options: z.array(pairingSchema).min(1).max(MEASURE_OPTIONS_MAX),
-});
+  /**
+   * Measure the one option, a name match or normalized ID by its own
+   * columns, under each cleaning of CLEANINGS that fits its kind instead:
+   * match evidence. Left out, each option is measured as it is.
+   */
+  cleanings: z.boolean().optional(),
+};
+
+const ONE_OPTION_TO_CLEAN = "Cleanings are measured for one option that pairs by its own columns.";
+
+function cleaningsOfOne(request: { options: Pairing[]; cleanings?: boolean | undefined }): boolean {
+  return (
+    request.cleanings !== true ||
+    (request.options.length === 1 && request.options[0]?.kind === "columns")
+  );
+}
+
+export const measureRequestSchema = z
+  .object(measureRequestShape)
+  .refine(cleaningsOfOne, { message: ONE_OPTION_TO_CLEAN });
 export type MeasureRequest = z.infer<typeof measureRequestSchema>;
 
 /** The browser asks the canvas's command to measure, on the Plan as it is on screen. */
-export const measureBodySchema = measureRequestSchema.extend({ plan: planSchema });
+export const measureBodySchema = z
+  .object({ ...measureRequestShape, plan: planSchema })
+  .refine(cleaningsOfOne, { message: ONE_OPTION_TO_CLEAN });
+
+/**
+ * The cleanings match evidence is measured under, weakest first: as read,
+ * trimmed and case-folded, punctuation stripped, legal suffixes stripped
+ * (names only), padded with zeros to the longest key (identifiers only),
+ * and all of them together.
+ */
+export const CLEANINGS = [
+  "as_is",
+  "trim_case",
+  "punctuation",
+  "legal_suffixes",
+  "pad_zeros",
+  "all",
+] as const;
+export type Cleaning = (typeof CLEANINGS)[number];
+
+/** How many cleanings each is made of, so fewer win at equal counts. */
+export const CLEANING_STRENGTH: Record<Cleaning, number> = {
+  as_is: 0,
+  trim_case: 1,
+  punctuation: 1,
+  legal_suffixes: 1,
+  pad_zeros: 1,
+  all: 3,
+};
+
+/** The settings one cleaning measured, to apply it with one click. Settings only, never a key. */
+export const measuredCleaningSchema = z.object({
+  cleaning: z.enum(CLEANINGS),
+  /** A normalized ID's key cleaning, or null for a name match. */
+  normalize: normalizeSchema.nullable(),
+  /** A name match's cleaning, or null for a normalized ID. */
+  names: nameMatchSchema.pick({ expectExact: true, clean: true }).nullable(),
+});
+export type MeasuredCleaning = z.infer<typeof measuredCleaningSchema>;
 
 /** How one option pairs the rows, in counts. Never a key or a cell. */
 export const measureCountSchema = z.object({
@@ -481,6 +547,18 @@ export const measureCountSchema = z.object({
   unmatchedRows: z.number().int().min(0),
   /** The rows the near card would have keeping every partner: one per pair, and one per near row with none. */
   rowsWithAll: z.number().int().min(0),
+  /** Distinct key values on each side, as read: blank keys are not counted. */
+  nearKeys: z.number().int().min(0).optional(),
+  farKeys: z.number().int().min(0).optional(),
+  /** Distinct near keys with at least one partner. */
+  matchedKeys: z.number().int().min(0).optional(),
+  /**
+   * Distinct near keys whose partners hold more than one distinct far key:
+   * names or identifiers a cleaning merged that were written apart.
+   */
+  multipleKeys: z.number().int().min(0).optional(),
+  /** For match evidence, the cleaning these counts are for. */
+  cleaning: measuredCleaningSchema.optional(),
   /** Why this option could not be measured, in a plain sentence, or null. */
   error: z.string().max(1000).nullable(),
 });
@@ -492,3 +570,71 @@ export const measureAnswerSchema = z.discriminatedUnion("ok", [
   z.object({ ok: z.literal(false), error: z.string().min(1).max(1000) }),
 ]);
 export type MeasureAnswer = z.infer<typeof measureAnswerSchema>;
+
+/**
+ * How far the distinct near keys with more than one far key may rise above
+ * the as-read count before a cleaning is said to merge names written apart:
+ * more than 1% of the distinct near keys, and always more than one.
+ */
+export function collisionLimit(count: MeasureCount): number {
+  return Math.max(1, Math.floor((count.nearKeys ?? count.nearRows) / 100));
+}
+
+/** What the match evidence suggests. */
+export interface CleaningSuggestion {
+  /** The cleaning that pairs the most near rows without merging names, or null when none pairs any. */
+  best: Cleaning | null;
+  /** The cleanings that merge keys written apart, compared with measuring them as read. */
+  merging: Cleaning[];
+  /** A merging cleaning that would pair more rows than the best, or null. */
+  passedOver: Cleaning | null;
+}
+
+/**
+ * The cleaning that fits best, from match evidence: the most near rows with
+ * a partner, among the cleanings whose many-to-one collisions (distinct near
+ * keys meeting more than one distinct far key) do not jump above the
+ * as-read count by more than collisionLimit. At equal counts, the fewer
+ * cleanings win, then the earlier in CLEANINGS. Counts only, deterministic.
+ */
+export function suggestCleaning(counts: readonly MeasureCount[]): CleaningSuggestion {
+  const measured = counts.filter(
+    (count): count is MeasureCount & { cleaning: MeasuredCleaning } =>
+      count.cleaning !== undefined && count.error === null,
+  );
+  const collisions = (count: MeasureCount) => count.multipleKeys ?? count.multipleRows;
+  const baseline = measured.find((count) => count.cleaning.cleaning === "as_is");
+  const merges = (count: MeasureCount) =>
+    baseline !== undefined && collisions(count) - collisions(baseline) > collisionLimit(baseline);
+  const order = (a: (typeof measured)[number], b: (typeof measured)[number]) =>
+    b.matchedRows - a.matchedRows ||
+    CLEANING_STRENGTH[a.cleaning.cleaning] - CLEANING_STRENGTH[b.cleaning.cleaning] ||
+    CLEANINGS.indexOf(a.cleaning.cleaning) - CLEANINGS.indexOf(b.cleaning.cleaning);
+  const merging = measured.filter(merges);
+  const kept = measured.filter((count) => !merges(count)).sort(order);
+  const top = kept[0];
+  const best = top === undefined || top.matchedRows === 0 ? null : top;
+  const tempting = [...merging].sort(order)[0];
+  return {
+    best: best?.cleaning.cleaning ?? null,
+    merging: merging.map((count) => count.cleaning.cleaning),
+    passedOver:
+      tempting !== undefined && tempting.matchedRows > (best?.matchedRows ?? 0)
+        ? tempting.cleaning.cleaning
+        : null,
+  };
+}
+
+/**
+ * The latest match evidence measured for two columns, as the server keeps
+ * it for the live session, so the chat can explain or choose a cleaning.
+ * Counts only: `left` and `right` are column ids, never a key or a cell.
+ */
+export interface MatchEvidence {
+  near: string;
+  far: string;
+  left: string;
+  right: string;
+  kind: MatchKind;
+  counts: MeasureCount[];
+}

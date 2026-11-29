@@ -37,7 +37,7 @@ from crosswalk_runtime.progress import Progress
 from crosswalk_runtime.synthetic import synthetic_frame
 from crosswalk_runtime.table import RunLog
 from crosswalk_runtime.templates.bring import find_partners, reviewed_pairs
-from crosswalk_runtime.templates.match import ReviewedPair
+from crosswalk_runtime.templates.match import ReviewedPair, normalize_cell
 from crosswalk_runtime.templates.read import file_hash, locate, read_dataset
 from crosswalk_runtime.templates.write import write_output
 from crosswalk_runtime.work import Work
@@ -524,6 +524,102 @@ def _count(found: Sequence[Sequence[int]], near_rows: int, far_rows: int) -> dic
     }
 
 
+def _key_count(
+    found: Sequence[Sequence[int]],
+    near_keys: Sequence[str | None],
+    far_keys: Sequence[str | None],
+) -> dict[str, int]:
+    """How the distinct keys pair, as read: never a key, only how many.
+
+    A near key is matched when any of its rows has a partner, and counted
+    among the multiple when its partners hold more than one distinct far key,
+    which is what a cleaning that merges names written apart does.
+    """
+    met: dict[str, set[str]] = {}
+    for row, rows in enumerate(found):
+        key = near_keys[row]
+        if key is None or not rows:
+            continue
+        met.setdefault(key, set()).update(
+            far for far in (far_keys[other] for other in rows) if far is not None
+        )
+    return {
+        "nearKeys": len({key for key in near_keys if key is not None}),
+        "farKeys": len({key for key in far_keys if key is not None}),
+        "matchedKeys": len(met),
+        "multipleKeys": sum(1 for fars in met.values() if len(fars) > 1),
+    }
+
+
+# The cleanings match evidence is measured under for each kind, weakest
+# first, as CLEANINGS in folder.ts names them.
+CLEANINGS_OF: dict[str, tuple[str, ...]] = {
+    "normalized_id": ("as_is", "trim_case", "punctuation", "pad_zeros", "all"),
+    "name_match": ("as_is", "trim_case", "punctuation", "legal_suffixes", "all"),
+}
+# The widest a key is padded to (normalizeSchema in plan.ts).
+MOST_PAD = 64
+
+
+def _id_cleaning(cleaning: str, width: int | None) -> dict[str, Any]:
+    """A normalized ID's key cleaning for one cleaning of CLEANINGS_OF."""
+    return {
+        "trim": cleaning in ("trim_case", "pad_zeros", "all"),
+        "stripPunctuation": cleaning in ("punctuation", "all"),
+        "case": "upper" if cleaning in ("trim_case", "all") else "keep",
+        "padZerosTo": width if cleaning in ("pad_zeros", "all") else None,
+    }
+
+
+def _name_cleaning(cleaning: str) -> dict[str, Any]:
+    """A name match's cleaning for one cleaning of CLEANINGS_OF; extra spaces always go."""
+    return {
+        "expectExact": cleaning == "as_is",
+        "clean": {
+            "case": cleaning in ("trim_case", "all"),
+            "punctuation": cleaning in ("punctuation", "all"),
+            "legalSuffixes": cleaning in ("legal_suffixes", "all"),
+            "spaces": True,
+        },
+    }
+
+
+def _pad_width(cells: Sequence[str | None], strip: bool) -> int | None:
+    """The longest key once trimmed (and stripped), to pad to: a length, never a key."""
+    settings = {"trim": True, "stripPunctuation": strip, "case": "keep", "padZerosTo": None}
+    widths = [len(key) for key in (normalize_cell(cell, settings) for cell in cells) if key]
+    return min(max(widths), MOST_PAD) if widths else None
+
+
+def _cleaned_options(
+    option: Mapping[str, Any], near_cells: Sequence[str | None], far_cells: Sequence[str | None]
+) -> list[tuple[dict[str, Any], dict[str, Any]]]:
+    """The option under each cleaning of its kind, with the settings each measured."""
+    rule = option.get("rule") if option.get("kind") == "columns" else None
+    kind = None if rule is None else rule["kind"]
+    if rule is None or kind not in CLEANINGS_OF:
+        raise PlanError("Cleanings are measured for a name match or a normalized ID.")
+    made: list[tuple[dict[str, Any], dict[str, Any]]] = []
+    for cleaning in CLEANINGS_OF[kind]:
+        if kind == "name_match":
+            names = _name_cleaning(cleaning)
+            cleaned = {**rule, "nameMatch": {**rule["nameMatch"], **names}}
+            measured = {"cleaning": cleaning, "normalize": None, "names": names}
+        else:
+            width = None
+            if cleaning in ("pad_zeros", "all"):
+                strip = cleaning == "all"
+                widths = [
+                    w for w in (_pad_width(near_cells, strip), _pad_width(far_cells, strip)) if w
+                ]
+                width = max(widths) if widths else 1
+            normalize = _id_cleaning(cleaning, width)
+            cleaned = {**rule, "normalize": normalize}
+            measured = {"cleaning": cleaning, "normalize": normalize, "names": None}
+        made.append(({**option, "rule": cleaned}, measured))
+    return made
+
+
 def measure(
     plan: Mapping[str, Any],
     datasets: Sequence[Mapping[str, Any]],
@@ -540,9 +636,13 @@ def measure(
     `folder` as they stand after all their steps, with the plan's proposed
     parts read as if accepted, reusing the estimates' cache in `work`.
     Gives `{"counts": [...]}`, one measureCountSchema for each option in
-    order; an option that cannot be measured has a plain sentence as its
-    `error` and zero counts. Never a key or a cell. Raises PlanError when the
-    cards cannot be worked out at all.
+    order, with how many distinct keys pair as well as rows; an option that
+    cannot be measured has a plain sentence as its `error` and zero counts.
+    With `cleanings`, the one option, a name match or normalized ID by its
+    own columns, is measured under each cleaning of CLEANINGS_OF instead,
+    each count saying which cleaning and the settings it measured: match
+    evidence. Never a key or a cell. Raises PlanError when the cards cannot
+    be worked out at all.
     """
     loaded = load_datasets(datasets)
     raw_plan = load_plan(plan, loaded, proposed=True)
@@ -571,8 +671,8 @@ def measure(
     engine = Engine(prepared, files.read, RunLog(), files.work(None, kept))
     near = engine.final(near_id).state
     far = engine.final(far_id).state
-    counts: list[dict[str, object]] = []
-    for option in request["options"]:
+
+    def counted(option: Mapping[str, Any]) -> dict[str, object]:
         try:
             left, right, rule, _link = resolve_pairing(
                 raw_plan, option, near_id, far_id, near, far, "This option"
@@ -591,12 +691,26 @@ def measure(
                 pairs = reviewed_pairs(state, *columns, "This option", raw_plan.name(reviewed_id))
             found = find_partners(near, far, left, right, rule, pairs)
         except PlanError as error:
-            counts.append(
-                {
-                    **_count([[] for _ in range(near.height)], near.height, far.height),
-                    "error": str(error),
-                }
-            )
-            continue
-        counts.append(_count(found, near.height, far.height))
+            return {
+                **_count([[] for _ in range(near.height)], near.height, far.height),
+                "error": str(error),
+            }
+        return {
+            **_count(found, near.height, far.height),
+            **_key_count(found, near.values(left), far.values(right)),
+        }
+
+    if not request.get("cleanings"):
+        return {"counts": [counted(option) for option in request["options"]]}
+    (option,) = request["options"]
+    # The key columns' cells, for the width to pad to; a column no longer on its card
+    # leaves every cleaning to say so in its own count.
+    left = near.resolve(str(option.get("left")))
+    right = far.resolve(str(option.get("right")))
+    near_cells = [] if left is None else near.values(left)
+    far_cells = [] if right is None else far.values(right)
+    counts = [
+        {**counted(cleaned), "cleaning": measured}
+        for cleaned, measured in _cleaned_options(option, near_cells, far_cells)
+    ]
     return {"counts": counts}

@@ -24,6 +24,7 @@ import {
   useReader,
   useWorkspace,
 } from "@/lib/workspace";
+import { MatchEvidence } from "./match-evidence";
 import { NameMatchSettings } from "./name-match";
 import { Check, Choice, Counts, Input, MeasuredNote, Pick, Question, ToolPanel } from "./panel";
 import { Chip } from "./plan-ui";
@@ -170,6 +171,13 @@ export function BringDialog({
         };
       }
     }
+  };
+  const idRule: MatchRule = {
+    kind: "normalized_id",
+    normalize,
+    confirmWith: null,
+    nameMatch: null,
+    window: null,
   };
   const pairingFor = (made: MatchRule | null): Pairing | null =>
     made === null || left === "" || right === ""
@@ -332,7 +340,16 @@ export function BringDialog({
                 <div className="flex flex-col gap-3">
                   {keys}
                   {item.way === "normalized_id" && (
-                    <NormalizeFields value={normalize} onChange={setNormalize} />
+                    <>
+                      <NormalizeFields value={normalize} onChange={setNormalize} />
+                      <MatchEvidence
+                        near={near}
+                        far={far}
+                        pairing={pairingFor(idRule)}
+                        rule={idRule}
+                        onApply={(made) => made.normalize !== null && setNormalize(made.normalize)}
+                      />
+                    </>
                   )}
                   {item.way === "time_aware" && (
                     <div className="grid grid-cols-2 gap-2">

@@ -585,6 +585,83 @@ describe("PlanEditor", () => {
   });
 });
 
+describe("match evidence in the canvas JSON", () => {
+  const counted = (cleaning: "as_is" | "trim_case", matchedRows: number) => ({
+    nearRows: 100,
+    farRows: 10,
+    pairs: matchedRows,
+    matchedRows,
+    multipleRows: 0,
+    unmatchedRows: 100 - matchedRows,
+    rowsWithAll: 100,
+    cleaning: { cleaning, normalize: null, names: null },
+    error: null,
+  });
+  const evidence = {
+    near: "cases",
+    far: "firms",
+    left: "gvkey",
+    right: "gvkey",
+    kind: "normalized_id" as const,
+    counts: [counted("as_is", 5), { ...counted("trim_case", 0), error: "No key." }],
+  };
+
+  it("names the links and Bring overs that pair by the measured columns", () => {
+    const edit = new PlanEditor(emptyPlan(), DATASETS, noFormulaProblems, [
+      evidence,
+      { ...evidence, near: "gone" },
+    ]);
+    edit.addLink({
+      left: { cardId: "firms", columnId: "gvkey" },
+      right: { cardId: "cases", columnId: "gvkey" },
+      rule: EXACT,
+      note: "",
+    });
+    edit.addStep("cases", {
+      tool: "bring_over",
+      far: "firms",
+      columns: ["name"],
+      pairing: { kind: "columns", left: "gvkey", right: "gvkey", rule: EXACT },
+      multiple: "first",
+      allRows: null,
+    });
+    const linkId = edit.plan.links[0]?.id;
+    const stepId = edit.plan.cards.find((card) => card.id === "cases")?.steps[0]?.id;
+    const described = JSON.parse(edit.describe()) as { match_evidence: object[] };
+    // Evidence for a card no longer on the canvas is left out.
+    expect(described.match_evidence).toEqual([
+      {
+        near_card: "cases",
+        near_column: "gvkey",
+        far_card: "firms",
+        far_column: "gvkey",
+        kind: "normalized_id",
+        used_by: [linkId, stepId],
+        cleanings: [
+          {
+            cleaning: "as_is",
+            near_rows: 100,
+            matched_rows: 5,
+            rows_with_several_partners: 0,
+            unmatched_rows: 95,
+            near_keys: null,
+            far_keys: null,
+            matched_keys: null,
+            keys_meeting_several_far_keys: null,
+          },
+          { cleaning: "trim_case", error: "No key." },
+        ],
+        suggested: "as_is",
+        merges_names: [],
+      },
+    ]);
+  });
+
+  it("is left out when nothing was measured", () => {
+    expect("match_evidence" in JSON.parse(editor().describe())).toBe(false);
+  });
+});
+
 describe("runChat", () => {
   it("runs the model's tool calls on a copy of the plan and streams the reply", async () => {
     const requests: Record<string, unknown>[] = [];
