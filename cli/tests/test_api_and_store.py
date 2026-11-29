@@ -260,7 +260,7 @@ def test_tokens_in_a_file_are_kept_per_server(tmp_path: Path, monkeypatch):
 
 def test_server_url_precedence(monkeypatch):
     monkeypatch.delenv("CROSSWALK_SERVER", raising=False)
-    assert store.server_url() == "http://localhost:8787"
+    assert store.server_url() == "https://crosswalk.nilaygautam.com"
     monkeypatch.setenv("CROSSWALK_SERVER", "http://env.test/")
     assert store.server_url() == "http://env.test"
     assert store.server_url("http://flag.test/") == "http://flag.test"
