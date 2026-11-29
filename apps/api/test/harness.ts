@@ -19,7 +19,7 @@ import { drizzle } from "drizzle-orm/pglite";
 import { migrate } from "drizzle-orm/pglite/migrator";
 import { anthropicClient } from "../src/ai/anthropic";
 import { KeySealer, KeyStore } from "../src/ai/keys";
-import { createApp } from "../src/app";
+import { type AppDeps, createApp } from "../src/app";
 import { createAuth } from "../src/auth";
 import { type Database, openDatabase } from "../src/db/client";
 import * as schema from "../src/db/schema";
@@ -33,6 +33,8 @@ export interface TestServer {
   request: (path: string, init?: RequestInit) => Promise<Response>;
   hub: SessionHub;
   db: Database;
+  /** The users' sealed AI keys, for a test to put a key in place without the key check. */
+  keys: KeyStore;
   /** The keys of every Anthropic client the server made, in order. */
   anthropicKeys: string[];
   /** Every email the server sent, in order. */
@@ -87,6 +89,8 @@ export async function startTestServer(
   options: {
     anthropicFetch?: AnthropicFetch;
     hub?: Partial<HubOptions>;
+    /** Checks a plan before a run in place of planProblems. */
+    checkPlan?: AppDeps["checkPlan"];
     /** Whether a new account must confirm its email, as on the hosted site. Off, as on a laptop, by default. */
     emailVerification?: boolean;
   } = {},
@@ -104,11 +108,13 @@ export async function startTestServer(
   const hub = new SessionHub({ ...DEFAULT_HUB_OPTIONS, ...options.hub });
   const anthropicKeys: string[] = [];
   const anthropicFetch = options.anthropicFetch ?? noAnthropic;
+  const keys = new KeyStore(database.db, new KeySealer(randomBytes(32).toString("base64url")));
   const app = createApp({
     db: database.db,
     auth,
     hub,
-    keys: new KeyStore(database.db, new KeySealer(randomBytes(32).toString("base64url"))),
+    keys,
+    ...(options.checkPlan === undefined ? {} : { checkPlan: options.checkPlan }),
     anthropic: (credentials) => {
       anthropicKeys.push(credentials.apiKey);
       return anthropicClient(credentials, {
@@ -126,6 +132,7 @@ export async function startTestServer(
     request: async (path, init) => app.fetch(new Request(`${ORIGIN}${path}`, init)),
     hub,
     db: database.db,
+    keys,
     anthropicKeys,
     mail,
     close: async () => {

@@ -20,6 +20,7 @@ import {
   type PutKeyResponse,
   putKeyBodySchema,
 } from "@crosswalk/contract/ai";
+import { registryFor } from "@crosswalk/contract/models";
 import type { Context } from "hono";
 import { Hono } from "hono";
 import { streamSSE } from "hono/streaming";
@@ -270,6 +271,17 @@ export function aiRoutes(deps: AiRouteDeps) {
       note,
     };
     return c.json(answer);
+  });
+
+  // The run-time models the estimate screen offers: only those of providers
+  // the user has a key for. It says nothing about the keys but which exist.
+  routes.get("/ai-models", async (c) => {
+    const refused = await refuseCli(c, "Models are chosen");
+    if (refused !== null) {
+      return refused;
+    }
+    const saved = await keys.list(c.get("userId"));
+    return c.json(registryFor(saved.map((key) => key.provider)));
   });
 
   routes.delete("/ai-keys/:provider", async (c) => {
