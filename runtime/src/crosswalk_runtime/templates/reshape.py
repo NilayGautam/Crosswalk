@@ -8,7 +8,7 @@ from typing import Any
 
 from crosswalk_runtime.errors import PlanError
 from crosswalk_runtime.table import State, free_name, text_frame
-from crosswalk_runtime.values import number_text, read_date, read_number
+from crosswalk_runtime.values import finite, number_text, read_date, read_number
 
 
 def _values(cell: str | None, separator: str) -> list[str | None]:
@@ -68,8 +68,9 @@ def _summary(kind: str, cells: list[str | None]) -> str | None:
     if kind in ("min", "max"):
         pick = min if kind == "min" else max
         return pick(numbers, key=lambda found: Decimal(found[0]))[0]
-    total = sum(number for _, number in numbers)
-    return number_text(total if kind == "sum" else total / len(numbers))
+    total = sum((Decimal(repr(number)) for _, number in numbers), Decimal(0))
+    result = finite(float(total if kind == "sum" else total / len(numbers)))
+    return None if result is None else number_text(result)
 
 
 def count(

@@ -417,7 +417,8 @@ A file whose first row is really data would leak cell values that way.
   A file with no rows beneath its first row is suspect whatever its names are.
 - A suspect file is held back and shown on the approval page with the reason.
   What is sent about it never quotes the row; the names that looked like values are printed in the terminal only.
-  The user can say which row holds the headers, or that the file has none, in which case its columns are named by position.
+  For now the user adds a header row to the file and runs `crosswalk` again.
+  Saying which row holds the headers, or that the file has none so its columns are named by position, is later work.
 
 ### Match evidence
 

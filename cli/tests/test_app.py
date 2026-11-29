@@ -382,6 +382,8 @@ def test_a_first_start_links_the_computer_then_opens_the_approval_page(
     )
     saved = read_canvas(folder / "crosswalk" / "survey-panel")
     assert saved == made
+    # The command let go of the canvas it made once it stopped.
+    assert not (folder / "crosswalk" / "survey-panel" / "canvas.lock").exists()
     assert Workspace(folder).is_ours()
     assert len(Workspace(folder).token_key()) == 32
 

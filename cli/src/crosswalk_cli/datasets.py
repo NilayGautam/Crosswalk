@@ -412,6 +412,8 @@ def _read_workbook(file: Path, relative: str, kind: str) -> list[Outcome]:
             continue
         tables.append((sheet_name, sheet.to_polars(), int(sheet.total_height)))
         typed_names[sheet_name] = _typed_first_row(reader, sheet_name)
+    if not tables:
+        return [NotRead(relative, UNREADABLE, "Every sheet in it is empty.")]
     file_name = Path(relative).name
     # A workbook with one table is known by its file name alone.
     single = len(tables) == 1

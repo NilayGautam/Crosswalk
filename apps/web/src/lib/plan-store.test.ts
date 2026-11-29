@@ -292,4 +292,38 @@ describe("the plan store", () => {
     expect(store.getState()).toMatchObject({ dirty: false, error: null, revision: 1 });
     expect(nameOf(server.stored.plan)).toBe("kept");
   });
+
+  it("takes a save whose answer was lost for saved, and keeps the change made after it", async () => {
+    const server = new FakeServer();
+    let first = true;
+    const store = createPlanStore(
+      {
+        load: server.load,
+        save: async (plan, revision, keepalive) => {
+          const answer = await server.save(plan, revision, keepalive);
+          if (first) {
+            first = false;
+            // The command saved the change, but its answer came after the server gave up waiting.
+            throw new ApiError("The folder's command did not answer in time.", 504);
+          }
+          return answer;
+        },
+      },
+      0,
+      1000,
+    );
+    await store.getState().load();
+    store.getState().change(named("first"));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    store.getState().change(named("second"));
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    expect(store.getState()).toMatchObject({
+      dirty: false,
+      error: null,
+      notice: null,
+      revision: 2,
+    });
+    expect(nameOf(store.getState().plan)).toBe("second");
+    expect(nameOf(server.stored.plan)).toBe("second");
+  });
 });

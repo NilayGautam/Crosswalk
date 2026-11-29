@@ -286,6 +286,17 @@ def test_count_groups_in_first_appearance_order_with_its_summaries() -> None:
     assert whole.frame.rows() == [("5",)]
 
 
+def test_count_sum_too_large_for_a_number_is_blank_and_its_mean_is_not_lost() -> None:
+    # Two cells of 10 to the power 308 add up to more than a float holds; their mean does not.
+    big = "1" + "0" * 308
+    card = state(["v"], [[big], [big]])
+    summaries = [
+        {"id": kind, "kind": kind, "column": "v", "name": kind} for kind in ("sum", "mean")
+    ]
+    made = reshape.count(card, [], summaries, ["v", "v"])
+    assert made.frame.rows() == [(None, "1e+308")]
+
+
 def test_count_gives_the_smallest_and_largest_cell_as_the_column_holds_it() -> None:
     # 2**53 + 1 and 2**53 + 2 are one float apart from 2**53, so a float would lose them.
     card = state(["v"], [["9007199254740995"], ["9007199254740993"], ["007"], ["9007199254740994"]])

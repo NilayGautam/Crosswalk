@@ -30,6 +30,7 @@ import json
 import os
 import secrets
 import tempfile
+import time
 import unicodedata
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -48,6 +49,8 @@ TOKEN_KEY = "token-key"
 CANVAS_FILE = "canvas.json"
 LEGACY_FILE = "canvas.v1.json"
 LOCK = "canvas.lock"
+# How long opening a canvas waits for a command that only checks whether it is open.
+LOCK_WAIT_SECONDS = 0.5
 # The version of the marker file.
 SCHEMA_VERSION = 1
 # The version of canvas.json this command writes, and the one before it, which it reads.
@@ -281,7 +284,7 @@ def _take_lock(path: Path) -> int:
     while True:
         handle = os.open(lock, os.O_RDWR | os.O_CREAT, 0o644)
         try:
-            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            _lock_soon(handle)
         except BlockingIOError:
             os.close(handle)
             raise CanvasInUse(
@@ -303,6 +306,19 @@ def _take_lock(path: Path) -> int:
     os.ftruncate(handle, 0)
     os.write(handle, f"{os.getpid()}\n".encode())
     return handle
+
+
+def _lock_soon(handle: int) -> None:
+    """Locks the file, waiting a moment for another command that is only looking at the lock."""
+    deadline = time.monotonic() + LOCK_WAIT_SECONDS
+    while True:
+        try:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return
+        except BlockingIOError:
+            if time.monotonic() >= deadline:
+                raise
+            time.sleep(0.02)
 
 
 def in_use(path: Path) -> bool:

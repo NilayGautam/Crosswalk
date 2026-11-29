@@ -108,7 +108,7 @@ function misalignedPlan(cases: string, aligned: boolean): Plan {
   plan.cards.push({
     id: "split",
     ...by,
-    name: "cases by part",
+    name: aligned ? "aligned parts" : "cases by part",
     origin: {
       kind: "split",
       from: { cardId: cases, afterStep: null },
@@ -266,12 +266,7 @@ test.describe("running the plan", () => {
 
     // Fixed on the canvas, the same button tries again.
     await savePlan(page, folder.sessionId, misalignedPlan(folder.cases, true));
-    await expect
-      .poll(async () => {
-        const stored = await page.request.get(`/api/sessions/${folder.sessionId}/plan`);
-        return ((await stored.json()) as { plan: Plan }).plan.outputs[0]?.fileName;
-      })
-      .toBe("parts_aligned");
+    await expect(page.getByRole("article", { name: "Card aligned parts" })).toBeVisible();
     await button(page, "Try again").click();
     await expect(
       files(page).getByRole("heading", { name: "The estimate", exact: true }),

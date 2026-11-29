@@ -1,6 +1,7 @@
 import { emptyPlan, type Plan, type StoredPlan } from "@crosswalk/contract";
 import { createStore, type StoreApi } from "zustand/vanilla";
 import { ApiError } from "./api";
+import { samePlan } from "./run-flow";
 
 /** What saving a plan can come back with. */
 export type SaveResult = { ok: true; stored: StoredPlan } | { ok: false; current: StoredPlan };
@@ -80,6 +81,8 @@ export function createPlanStore(
   let timer: ReturnType<typeof setTimeout> | null = null;
   let inFlight: Promise<void> | null = null;
   let failures = 0;
+  /** Saves whose answer never came, any of which the command may still have saved. */
+  let unanswered: { plan: Plan; revision: number }[] = [];
 
   const store = createStore<PlanState>((set, get) => {
     async function send(keepalive = false): Promise<void> {
@@ -94,7 +97,22 @@ export function createPlanStore(
         try {
           const result = await backend.save(plan, revision, keepalive);
           failures = 0;
-          if (result.ok) {
+          const lost = unanswered;
+          unanswered = [];
+          if (
+            !result.ok &&
+            lost.some(
+              (item) =>
+                result.current.revision === item.revision + 1 &&
+                samePlan(result.current.plan, item.plan),
+            )
+          ) {
+            const saved = samePlan(get().plan, result.current.plan);
+            set({ revision: result.current.revision, dirty: !saved, error: null });
+            if (!saved) {
+              schedule();
+            }
+          } else if (result.ok) {
             const unchanged = get().plan === plan;
             set({ revision: result.stored.revision, dirty: !unchanged, error: null });
             if (!unchanged) {
@@ -112,6 +130,9 @@ export function createPlanStore(
         } catch (error) {
           set({ error: `The plan was not saved. ${messageOf(error)}` });
           failures += 1;
+          if (transient(error)) {
+            unanswered.push({ plan, revision });
+          }
           if (get().writable && transient(error)) {
             schedule(Math.min(MAX_RETRY_MS, retryMs * 2 ** (failures - 1)));
           }

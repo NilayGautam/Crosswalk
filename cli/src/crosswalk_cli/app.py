@@ -196,6 +196,9 @@ def _crosswalk(
     except ApiError:
         connection.interrupted()
         raise
+    finally:
+        if connection.canvas is not None:
+            connection.canvas.release()
 
 
 def _shown_path(folder: Path, path: Path) -> str:

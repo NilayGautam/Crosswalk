@@ -154,9 +154,14 @@ export function NameMatchSettings({
             </div>
             <SmallButton
               className="mb-1"
-              onClick={() =>
-                set({ identifiers: settings.identifiers.filter((_, at) => at !== index) })
-              }
+              onClick={() => {
+                const identifiers = settings.identifiers.filter((_, at) => at !== index);
+                set(
+                  identifiers.length === 0
+                    ? { identifiers, identifierMode: "name_no_conflict" }
+                    : { identifiers },
+                );
+              }}
               aria-label={`Remove identifier ${index + 1}`}
             >
               Remove

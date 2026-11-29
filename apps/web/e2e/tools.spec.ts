@@ -352,6 +352,12 @@ test.describe("shaping cards with the tools", () => {
     ]) {
       await expect(panel.getByLabel(mode)).toBeVisible();
     }
+    await panel.getByLabel("The identifiers alone, with no name match").check();
+    await panel.getByRole("button", { name: "Remove identifier 1" }).click();
+    await panel.getByRole("button", { name: "Add an identifier" }).click();
+    await expect(panel.getByLabel("The name agrees and no identifier disagrees")).toBeChecked();
+    await panel.getByLabel("In people.csv").selectOption({ label: "state" });
+    await panel.getByLabel("In firms.csv").selectOption({ label: "state" });
     await expect(panel).toContainText(/Pairs found\s*\d/);
     await page.screenshot({ path: join(SCREENS, "name-match-1440.png") });
     await expectNoAccessibilityViolations(page);

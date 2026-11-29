@@ -152,6 +152,10 @@ export function CardView({ data, dragging }: NodeProps<CardNode>) {
     }
     return found;
   }, [root, datasets]);
+  const profileOf = (column: CardColumn | undefined): ColumnProfile | undefined =>
+    column === undefined || column.madeBy !== null
+      ? undefined
+      : (profiles.get(column.id) ?? profiles.get(column.name));
   const steps = info?.card.steps ?? [];
   // The italic word a made column wears in place of a type: what made it.
   const madeBy = useMemo(() => {
@@ -512,10 +516,7 @@ export function CardView({ data, dragging }: NodeProps<CardNode>) {
             const isChosen = chosen(column);
             const isActive = !going && (active === index || isPicked);
             const label = columnName(column.name);
-            const profile =
-              column.madeBy === null
-                ? (profiles.get(column.id) ?? profiles.get(column.name))
-                : undefined;
+            const profile = profileOf(column);
             const word = kindWord(
               column,
               profile,
@@ -668,26 +669,22 @@ export function CardView({ data, dragging }: NodeProps<CardNode>) {
         ));
       })}
 
-      {tool === "move" &&
-        active !== null &&
-        columns[active] !== undefined &&
-        profiles.get(columns[active]?.id ?? "") !== undefined &&
-        columns[active]?.madeBy === null && (
-          <ColumnEntry
-            id={`profile-${cardId}`}
-            column={profiles.get(columns[active]?.id ?? "") as ColumnProfile}
-            position={active + 1}
-            total={columns.length}
-            top={Math.max(
-              listTop,
-              Math.min(
-                listTop + active * CARD_ROW_HEIGHT - scrollTop,
-                listTop + listHeight - CARD_ROW_HEIGHT,
-              ),
-            )}
-            sampled={root !== null && root.profiledRows < root.rowCount ? root.profiledRows : null}
-          />
-        )}
+      {tool === "move" && active !== null && profileOf(columns[active]) !== undefined && (
+        <ColumnEntry
+          id={`profile-${cardId}`}
+          column={profileOf(columns[active]) as ColumnProfile}
+          position={active + 1}
+          total={columns.length}
+          top={Math.max(
+            listTop,
+            Math.min(
+              listTop + active * CARD_ROW_HEIGHT - scrollTop,
+              listTop + listHeight - CARD_ROW_HEIGHT,
+            ),
+          )}
+          sampled={root !== null && root.profiledRows < root.rowCount ? root.profiledRows : null}
+        />
+      )}
     </article>
   );
 }

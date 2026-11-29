@@ -75,6 +75,17 @@ def test_workbook_gives_one_card_per_sheet_and_skips_empty_ones(tmp_path: Path):
     assert [card.row_count for card in cards] == [3, 1]
 
 
+def test_a_workbook_with_only_empty_sheets_is_listed_as_not_read(tmp_path: Path):
+    path = tmp_path / "blank.xls"
+    book = xlwt.Workbook()
+    book.add_sheet("One")
+    book.add_sheet("Two")
+    book.save(str(path))
+
+    [outcome] = read_cards(path, "blank.xls")
+    assert outcome == NotRead("blank.xls", datasets.UNREADABLE, "Every sheet in it is empty.")
+
+
 def test_headers_without_rows(tmp_path: Path):
     # A file whose schema holds its names is read with no rows; a CSV's only row could be data.
     pl.DataFrame({"a": [], "b": []}, schema={"a": pl.String, "b": pl.Int64}).write_parquet(

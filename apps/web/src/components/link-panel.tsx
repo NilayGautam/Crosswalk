@@ -68,6 +68,7 @@ function LinkForm({ link }: { link: Link }) {
   const reader = useReader();
   const { sessionId } = useWorkspace();
   const plan = usePlan((state) => state.plan);
+  const writable = usePlan((state) => state.writable);
   const change = usePlanChange();
   const [deleting, setDeleting] = useState(false);
   const close = () => {
@@ -139,7 +140,11 @@ function LinkForm({ link }: { link: Link }) {
       }
       onClose={close}
       foot={
-        deleting ? (
+        !writable ? (
+          <Button kind="primary" className="ml-auto" onClick={close}>
+            Done
+          </Button>
+        ) : deleting ? (
           <div className="flex w-full items-center gap-2 bg-rubric-wash px-2 py-1.5">
             <span className="mr-auto text-sm font-semibold">Delete link {link.number}?</span>
             <Button
@@ -165,166 +170,176 @@ function LinkForm({ link }: { link: Link }) {
         )
       }
     >
-      {link.status === "proposed" && (
-        <div className="mb-4 border border-dashed border-ink px-3 py-2">
-          <ProposedControls
-            what={`link ${link.number}`}
-            onAccept={() => change((current) => acceptPart(current, link.id))}
-            onReject={() => {
-              change((current) => rejectPart(current, link.id));
-              useCanvasUi.getState().openPanel(null);
-            }}
-          />
-        </div>
+      {!writable && (
+        <p className="mb-4 text-sm text-mute" role="status">
+          The folder's command is not connected, so this link cannot be changed now.
+        </p>
       )}
-      <Question title="What kind of link is it?">
-        {KINDS.map((item) => (
-          <Choice
-            key={item.kind}
-            name={`kind-${link.id}`}
-            label={item.label}
-            hint={item.hint}
-            checked={rule.kind === item.kind}
-            onChange={() => chooseKind(item.kind)}
-          />
-        ))}
-      </Question>
+      <fieldset disabled={!writable} className="contents">
+        {writable && link.status === "proposed" && (
+          <div className="mb-4 border border-dashed border-ink px-3 py-2">
+            <ProposedControls
+              what={`link ${link.number}`}
+              onAccept={() => change((current) => acceptPart(current, link.id))}
+              onReject={() => {
+                change((current) => rejectPart(current, link.id));
+                useCanvasUi.getState().openPanel(null);
+              }}
+            />
+          </div>
+        )}
+        <Question title="What kind of link is it?">
+          {KINDS.map((item) => (
+            <Choice
+              key={item.kind}
+              name={`kind-${link.id}`}
+              label={item.label}
+              hint={item.hint}
+              checked={rule.kind === item.kind}
+              onChange={() => chooseKind(item.kind)}
+            />
+          ))}
+        </Question>
 
-      {rule.kind === "normalized_id" && (
-        <Question title="How are the keys cleaned?">
-          <NormalizeFields
-            value={rule.normalize ?? DEFAULT_NORMALIZE}
-            onChange={(normalize) => setRule({ ...rule, normalize })}
-          />
-          <Check
-            label="Also check a second pair of columns, to catch keys shared by different things"
-            checked={rule.confirmWith !== null}
-            onChange={(on) =>
-              setRule({
-                ...rule,
-                confirmWith: on
-                  ? { left: leftColumns[0]?.id ?? "", right: rightColumns[0]?.id ?? "" }
-                  : null,
-              })
-            }
-          />
-          {rule.confirmWith !== null && (
+        {rule.kind === "normalized_id" && (
+          <Question title="How are the keys cleaned?">
+            <NormalizeFields
+              value={rule.normalize ?? DEFAULT_NORMALIZE}
+              onChange={(normalize) => setRule({ ...rule, normalize })}
+            />
+            <Check
+              label="Also check a second pair of columns, to catch keys shared by different things"
+              checked={rule.confirmWith !== null}
+              onChange={(on) =>
+                setRule({
+                  ...rule,
+                  confirmWith: on
+                    ? { left: leftColumns[0]?.id ?? "", right: rightColumns[0]?.id ?? "" }
+                    : null,
+                })
+              }
+            />
+            {rule.confirmWith !== null && (
+              <div className="grid grid-cols-2 gap-2">
+                <Pick
+                  label={`In ${leftName}`}
+                  mono
+                  value={rule.confirmWith.left}
+                  options={options(leftColumns)}
+                  onChange={(left) =>
+                    setRule({
+                      ...rule,
+                      confirmWith: { left, right: rule.confirmWith?.right ?? "" },
+                    })
+                  }
+                />
+                <Pick
+                  label={`In ${rightName}`}
+                  mono
+                  value={rule.confirmWith.right}
+                  options={options(rightColumns)}
+                  onChange={(right) =>
+                    setRule({ ...rule, confirmWith: { left: rule.confirmWith?.left ?? "", right } })
+                  }
+                />
+              </div>
+            )}
+          </Question>
+        )}
+
+        {rule.kind === "name_match" && (
+          <div className="mt-4">
+            <NameMatchSettings
+              settings={rule.nameMatch ?? DEFAULT_NAME_MATCH}
+              onChange={(nameMatch) => setRule({ ...rule, nameMatch })}
+              left={{ name: leftName, columns: leftColumns }}
+              right={{ name: rightName, columns: rightColumns }}
+              near={link.left.cardId}
+              far={link.right.cardId}
+              pairing={pairingFor}
+            />
+          </div>
+        )}
+
+        {rule.kind === "time_aware" && rule.window !== null && (
+          <Question
+            title="Within which window?"
+            hint={`The date in ${rightName} falls within a window around the date in ${leftName}.`}
+          >
             <div className="grid grid-cols-2 gap-2">
               <Pick
-                label={`In ${leftName}`}
+                label={`Date in ${leftName}`}
                 mono
-                value={rule.confirmWith.left}
+                value={rule.window.leftDate}
                 options={options(leftColumns)}
-                onChange={(left) =>
-                  setRule({ ...rule, confirmWith: { left, right: rule.confirmWith?.right ?? "" } })
+                onChange={(leftDate) =>
+                  rule.window && setRule({ ...rule, window: { ...rule.window, leftDate } })
                 }
               />
               <Pick
-                label={`In ${rightName}`}
+                label={`Date in ${rightName}`}
                 mono
-                value={rule.confirmWith.right}
+                value={rule.window.rightDate}
                 options={options(rightColumns)}
-                onChange={(right) =>
-                  setRule({ ...rule, confirmWith: { left: rule.confirmWith?.left ?? "", right } })
+                onChange={(rightDate) =>
+                  rule.window && setRule({ ...rule, window: { ...rule.window, rightDate } })
+                }
+              />
+              <DaysInput
+                label="Days before"
+                days={rule.window.daysBefore}
+                onChange={(daysBefore) =>
+                  rule.window && setRule({ ...rule, window: { ...rule.window, daysBefore } })
+                }
+              />
+              <DaysInput
+                label="Days after"
+                days={rule.window.daysAfter}
+                onChange={(daysAfter) =>
+                  rule.window && setRule({ ...rule, window: { ...rule.window, daysAfter } })
                 }
               />
             </div>
-          )}
-        </Question>
-      )}
+            <Check
+              label="A date on either end of the window is inside it"
+              checked={rule.window.includeEnds}
+              onChange={(includeEnds) =>
+                rule.window && setRule({ ...rule, window: { ...rule.window, includeEnds } })
+              }
+            />
+          </Question>
+        )}
 
-      {rule.kind === "name_match" && (
-        <div className="mt-4">
-          <NameMatchSettings
-            settings={rule.nameMatch ?? DEFAULT_NAME_MATCH}
-            onChange={(nameMatch) => setRule({ ...rule, nameMatch })}
-            left={{ name: leftName, columns: leftColumns }}
-            right={{ name: rightName, columns: rightColumns }}
-            near={link.left.cardId}
-            far={link.right.cardId}
-            pairing={pairingFor}
+        {rule.kind !== "name_match" && (
+          <Question title="How many keys find a partner">
+            <div className="border border-hair px-3 py-2">
+              <Counts
+                measured={measured}
+                rows={["nearRows", "matchedRows", "multipleRows", "unmatchedRows"]}
+              />
+              <MeasuredNote />
+            </div>
+          </Question>
+        )}
+
+        <div className="mt-4 flex flex-col gap-1">
+          <label htmlFor={`note-${link.id}`} className="text-xs font-semibold">
+            Note
+          </label>
+          <textarea
+            id={`note-${link.id}`}
+            value={link.note}
+            rows={2}
+            placeholder="What makes this link tricky, in your words."
+            onChange={(event) =>
+              change((current) =>
+                updateLink(current, link.id, { note: event.target.value.slice(0, 2000) }),
+              )
+            }
+            className="border border-ink bg-leaf px-2 py-1.5 text-sm"
           />
         </div>
-      )}
-
-      {rule.kind === "time_aware" && rule.window !== null && (
-        <Question
-          title="Within which window?"
-          hint={`The date in ${rightName} falls within a window around the date in ${leftName}.`}
-        >
-          <div className="grid grid-cols-2 gap-2">
-            <Pick
-              label={`Date in ${leftName}`}
-              mono
-              value={rule.window.leftDate}
-              options={options(leftColumns)}
-              onChange={(leftDate) =>
-                rule.window && setRule({ ...rule, window: { ...rule.window, leftDate } })
-              }
-            />
-            <Pick
-              label={`Date in ${rightName}`}
-              mono
-              value={rule.window.rightDate}
-              options={options(rightColumns)}
-              onChange={(rightDate) =>
-                rule.window && setRule({ ...rule, window: { ...rule.window, rightDate } })
-              }
-            />
-            <DaysInput
-              label="Days before"
-              days={rule.window.daysBefore}
-              onChange={(daysBefore) =>
-                rule.window && setRule({ ...rule, window: { ...rule.window, daysBefore } })
-              }
-            />
-            <DaysInput
-              label="Days after"
-              days={rule.window.daysAfter}
-              onChange={(daysAfter) =>
-                rule.window && setRule({ ...rule, window: { ...rule.window, daysAfter } })
-              }
-            />
-          </div>
-          <Check
-            label="A date on either end of the window is inside it"
-            checked={rule.window.includeEnds}
-            onChange={(includeEnds) =>
-              rule.window && setRule({ ...rule, window: { ...rule.window, includeEnds } })
-            }
-          />
-        </Question>
-      )}
-
-      {rule.kind !== "name_match" && (
-        <Question title="How many keys find a partner">
-          <div className="border border-hair px-3 py-2">
-            <Counts
-              measured={measured}
-              rows={["nearRows", "matchedRows", "multipleRows", "unmatchedRows"]}
-            />
-            <MeasuredNote />
-          </div>
-        </Question>
-      )}
-
-      <div className="mt-4 flex flex-col gap-1">
-        <label htmlFor={`note-${link.id}`} className="text-xs font-semibold">
-          Note
-        </label>
-        <textarea
-          id={`note-${link.id}`}
-          value={link.note}
-          rows={2}
-          placeholder="What makes this link tricky, in your words."
-          onChange={(event) =>
-            change((current) =>
-              updateLink(current, link.id, { note: event.target.value.slice(0, 2000) }),
-            )
-          }
-          className="border border-ink bg-leaf px-2 py-1.5 text-sm"
-        />
-      </div>
+      </fieldset>
     </ToolPanel>
   );
 }

@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import fcntl
 import json
+import os
 import subprocess
 import sys
+import threading
 from pathlib import Path
 
 import pytest
@@ -313,6 +315,21 @@ def test_a_lock_taken_on_a_file_another_command_deleted_is_taken_again(
     with pytest.raises(CanvasInUse):
         CanvasFolder.open(made.path)
     first.release()
+
+
+def test_a_canvas_opens_while_another_command_only_looks_at_its_lock(tmp_path: Path):
+    made = Workspace(tmp_path).create(canvas())
+    made.release()
+    # Another command checks whether the canvas is open, holding the lock for a moment.
+    looking = os.open(made.path / "canvas.lock", os.O_RDONLY | os.O_CREAT, 0o644)
+    fcntl.flock(looking, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    done = threading.Timer(0.1, lambda: os.close(looking))
+    done.start()
+    try:
+        opened = CanvasFolder.open(made.path)
+    finally:
+        done.join()
+    opened.release()
 
 
 def test_a_command_that_dies_lets_go_of_its_canvas(tmp_path: Path):
