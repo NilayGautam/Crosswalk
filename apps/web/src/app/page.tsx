@@ -1,147 +1,158 @@
 "use client";
 
-import type { AiKeySummary } from "@crosswalk/contract/ai";
-import type { SessionSummary } from "@crosswalk/contract/folder";
 import Link from "next/link";
-import { useEffect, useState } from "react";
-import { LinkSteps } from "@/components/link-steps";
-import { Page } from "@/components/top-bar";
-import { Problem } from "@/components/ui";
-import { api, type Device } from "@/lib/api";
-import { plural } from "@/lib/format";
-import { useAccount } from "@/lib/session";
+import { HomeDemo } from "@/components/home-demo";
+import { Command, INSTALL_COMMAND } from "@/components/link-steps";
+import { TopBar } from "@/components/top-bar";
+import { buttonClass, Leader } from "@/components/ui";
+import { useSession } from "@/lib/session";
 
-const PROVIDERS = { anthropic: "Anthropic", openai: "OpenAI", typesafe: "TypeSafe" } as const;
+const GITHUB = "https://github.com/NilayGautam/Crosswalk";
 
-/** One part of the account, while it is read, once read, or why it could not be. */
-type Part<T> =
-  | { state: "reading" }
-  | { state: "read"; value: T }
-  | { state: "failed"; why: string };
-
-/** Reads one part of the account for a signed-in person, on its own so one failure hides nothing else. */
-function usePart<T>(signedIn: boolean, read: () => Promise<T>): Part<T> {
-  const [part, setPart] = useState<Part<T>>({ state: "reading" });
-  // biome-ignore lint/correctness/useExhaustiveDependencies: each part is read once per sign-in
-  useEffect(() => {
-    if (!signedIn) {
-      return;
-    }
-    let current = true;
-    setPart({ state: "reading" });
-    read().then(
-      (value) => {
-        if (current) {
-          setPart({ state: "read", value });
-        }
-      },
-      (error: unknown) => {
-        if (current) {
-          setPart({
-            state: "failed",
-            why: error instanceof Error ? error.message : "Something went wrong.",
-          });
-        }
-      },
-    );
-    return () => {
-      current = false;
-    };
-  }, [signedIn]);
-  return part;
-}
+const STEPS = [
+  {
+    title: "Install crosswalk, once",
+    body: "Paste this into a terminal, on macOS or Linux. Windows is coming.",
+  },
+  {
+    title: "Run it in the folder with your data",
+    body: "It reads your files on your own computer and opens them here as cards on a canvas.",
+    command: "crosswalk",
+  },
+  {
+    title: "Draw the plan, then run it",
+    body: "Link the columns that name the same thing, bring columns across, keep the rows you need, or ask the chat to propose it. Run, and the finished files are written into the same folder.",
+  },
+];
 
 /**
- * The account: what it holds, which is AI keys and linked computers, and how
- * to open a canvas, which is always from a terminal in a data folder. A
- * canvas a command has open now is listed so its tab can be found again.
+ * The public home page: what Crosswalk does, shown on an example canvas, and
+ * how to start. A signed-in visitor is offered their canvases instead of an account.
  */
-export default function AccountPage() {
-  const account = useAccount();
-  const signedIn = account !== null;
-  const sessions = usePart<SessionSummary[]>(signedIn, api.sessions);
-  const keys = usePart<AiKeySummary[]>(signedIn, api.aiKeys);
-  const devices = usePart<Device[]>(signedIn, api.devices);
+export default function HomePage() {
+  const { state } = useSession();
+  const account = state.status === "signed-in" ? state.account : null;
 
   return (
-    <Page
-      account={account}
-      title="Your account"
-      lede="The account keeps your AI keys and the computers you linked. Your canvases are kept in your data folders, never here."
-    >
-      {sessions.state === "failed" && (
-        <Problem>The canvases open now could not be read. {sessions.why}</Problem>
-      )}
-      {sessions.state === "read" && sessions.value.length > 0 && (
-        <section aria-labelledby="open-now" className="mb-10">
-          <h2 id="open-now" className="double-rule pb-2 text-lg font-bold">
-            Open now
-          </h2>
-          <ul>
-            {sessions.value.map((session) => (
-              <li key={session.id} className="border-b border-hair py-3.5">
-                <div className="flex flex-col gap-y-0.5 sm:flex-row sm:items-baseline">
-                  <Link
-                    href={`/canvas/?session=${encodeURIComponent(session.id)}`}
-                    className="min-w-0 font-bold break-words underline-offset-4 hover:underline"
-                  >
-                    {session.name ?? "A new canvas, not named yet"}
+    <div className="min-h-dvh">
+      <TopBar account={account} guest={state.status === "signed-out"} />
+      <main>
+        <section
+          aria-labelledby="home-title"
+          className="mx-auto grid w-full max-w-6xl items-center gap-x-14 gap-y-12 px-4 pt-14 pb-16 sm:px-6 lg:grid-cols-[minmax(0,26rem)_minmax(0,1fr)] lg:pt-20 lg:pb-24"
+        >
+          <div>
+            <h1
+              id="home-title"
+              className="text-[2.5rem] leading-[1.08] font-bold tracking-[-0.03em] text-balance sm:text-[3.25rem]"
+            >
+              Describe the dataset you need. Crosswalk builds it.
+            </h1>
+            <p className="mt-6 max-w-[44ch] text-lg leading-relaxed text-mute">
+              Put your files on a canvas, link the columns that mean the same thing, and get the
+              finished file back. It joins datasets, brings columns across, and builds new tables,
+              and your data never leaves your computer.
+            </p>
+            {/* Hidden, keeping its place, until it is known whether someone is signed in. */}
+            <div
+              className={`mt-8 flex flex-wrap items-center gap-x-5 gap-y-3 ${
+                state.status === "loading" ? "invisible" : ""
+              }`}
+            >
+              {account !== null ? (
+                <Link href="/canvases/" className={`${buttonClass("primary")} min-h-12 px-6`}>
+                  Go to your canvases
+                </Link>
+              ) : (
+                <>
+                  <Link href="/signup/" className={`${buttonClass("primary")} min-h-12 px-6`}>
+                    Create an account
                   </Link>
-                  <span className="leader hidden sm:block" aria-hidden="true" />
-                  <span className="shrink-0 text-sm text-mute">
-                    in <span className="font-mono">{session.folderName}</span>
-                    {session.connected ? "" : ", command not connected"}
-                  </span>
-                </div>
-              </li>
-            ))}
-          </ul>
+                  <a href="#start" className="link text-sm font-medium">
+                    See how to start
+                  </a>
+                </>
+              )}
+            </div>
+          </div>
+          <HomeDemo />
         </section>
-      )}
-      {sessions.state === "read" && sessions.value.length === 0 && (
-        <p className="mb-6 max-w-[62ch]">
-          No canvas is open. To open one, run <code className="font-mono">crosswalk</code> in a
-          terminal, in the folder with your data.
-        </p>
-      )}
-      <LinkSteps />
-      <section aria-labelledby="account-holds" className="mt-12 grid gap-8 sm:grid-cols-2">
-        <h2 id="account-holds" className="sr-only">
-          What the account holds
-        </h2>
-        <div>
-          <h3 className="double-rule pb-2 font-bold">AI keys</h3>
-          <p className="mt-3 text-sm text-mute">
-            {keys.state === "reading"
-              ? "Reading your keys."
-              : keys.state === "failed"
-                ? `Your keys could not be read. ${keys.why}`
-                : keys.value.length === 0
-                  ? "None added. The chat needs an Anthropic key."
-                  : keys.value
-                      .map((key) => `${PROVIDERS[key.provider]}, ending ${key.last4}`)
-                      .join("; ")}
-          </p>
-          <Link href="/account/" className="link mt-2 inline-block text-sm font-medium">
-            Manage AI keys
-          </Link>
+
+        <section id="start" aria-labelledby="start-title" className="border-t-2 border-ink bg-leaf">
+          <div className="mx-auto grid w-full max-w-6xl gap-x-14 gap-y-10 px-4 py-16 sm:px-6 lg:grid-cols-[minmax(0,26rem)_minmax(0,1fr)]">
+            <div>
+              <h2 id="start-title" className="text-2xl font-bold tracking-tight">
+                Three steps to start
+              </h2>
+              <p className="mt-3 max-w-[44ch] text-mute">
+                There is no code to write. The command runs beside the canvas while you work. Stop
+                it with q, and pick up the same canvas from the same folder another day.
+              </p>
+            </div>
+            <ol className="flex flex-col">
+              {STEPS.map((step, index) => (
+                <li
+                  key={step.title}
+                  className="grid grid-cols-[2.25rem_1fr] items-baseline border-b border-hair py-6 first:pt-0 last:border-b-0"
+                >
+                  <span className="text-lg font-bold" aria-hidden="true">
+                    {index + 1}.
+                  </span>
+                  <div className="min-w-0">
+                    <h3 className="text-lg font-bold">{step.title}</h3>
+                    <p className="mt-1 max-w-[62ch] text-mute">{step.body}</p>
+                    {index === 0 && <Command text={INSTALL_COMMAND} label="to install crosswalk" />}
+                    {step.command !== undefined && (
+                      <Command text={step.command} label={step.command} />
+                    )}
+                  </div>
+                </li>
+              ))}
+            </ol>
+          </div>
+        </section>
+
+        <section aria-labelledby="leaves-title" className="border-t border-ink">
+          <div className="mx-auto grid w-full max-w-6xl gap-x-14 gap-y-8 px-4 py-16 sm:px-6 lg:grid-cols-[minmax(0,26rem)_minmax(0,1fr)]">
+            <div>
+              <h2 id="leaves-title" className="text-2xl font-bold tracking-tight">
+                What leaves your computer
+              </h2>
+              <p className="mt-3 max-w-[44ch] text-mute">
+                The command reads your files where they are. This site only ever sees enough to draw
+                the canvas.
+              </p>
+            </div>
+            <dl className="flex max-w-xl flex-col gap-3 text-base">
+              <Leader short label="File and column names">
+                sent while it runs
+              </Leader>
+              <Leader short label="Column types, and counts of empty and different values">
+                sent
+              </Leader>
+              <Leader short label="The values in your cells">
+                never sent
+              </Leader>
+              <Leader short label="Your canvases and finished files">
+                kept in your folder
+              </Leader>
+            </dl>
+          </div>
+        </section>
+      </main>
+      <footer className="border-t-2 border-ink">
+        <div className="mx-auto flex w-full max-w-6xl flex-wrap items-baseline gap-x-6 gap-y-2 px-4 py-6 text-sm text-mute sm:px-6">
+          <span className="font-bold text-ink">Crosswalk</span>
+          <span>Early testing, for research groups.</span>
+          <span className="flex-1" />
+          <a href={`${GITHUB}/releases/latest`} className="link">
+            Latest release
+          </a>
+          <a href={GITHUB} className="link">
+            Source on GitHub
+          </a>
         </div>
-        <div>
-          <h3 className="double-rule pb-2 font-bold">Your computers</h3>
-          <p className="mt-3 text-sm text-mute">
-            {devices.state === "reading"
-              ? "Reading your computers."
-              : devices.state === "failed"
-                ? `Your computers could not be read. ${devices.why}`
-                : devices.value.length === 0
-                  ? "No computer is linked yet. The first run of crosswalk links it."
-                  : `${plural(devices.value.length, "computer")} linked.`}
-          </p>
-          <Link href="/devices/" className="link mt-2 inline-block text-sm font-medium">
-            Manage your computers
-          </Link>
-        </div>
-      </section>
-    </Page>
+      </footer>
+    </div>
   );
 }

@@ -435,3 +435,53 @@
     animation: none;
   }
 }
+
+/*
+ * The home page's example canvas. One moment: the link draws itself from the
+ * defendant column to firm_name, its number arrives, and then the output file
+ * is revealed from its top edge with the two columns brought across.
+ */
+@media (prefers-reduced-motion: no-preference) {
+  .home-demo .home-demo-link {
+    stroke-dasharray: 1;
+    stroke-dashoffset: 1;
+    animation: home-draw 700ms var(--ease-out-expo) 300ms forwards;
+  }
+
+  .home-demo .home-demo-chip,
+  .home-demo .home-demo-derive {
+    opacity: 0;
+    animation: home-fade 320ms var(--ease-out-expo) forwards;
+  }
+
+  .home-demo .home-demo-chip {
+    animation-delay: 850ms;
+  }
+
+  .home-demo .home-demo-derive {
+    animation-delay: 1050ms;
+  }
+
+  .home-demo .home-demo-output {
+    clip-path: inset(-6% -12% 100% -12%);
+    animation: home-reveal 520ms var(--ease-out-expo) 1150ms forwards;
+  }
+}
+
+@keyframes home-draw {
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes home-fade {
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes home-reveal {
+  to {
+    clip-path: inset(-6% -12% -20% -12%);
+  }
+}

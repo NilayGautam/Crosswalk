@@ -165,6 +165,9 @@ export function formatUserCode(code: string): string {
 // Stands in for this app's own address. Nothing is ever fetched from it.
 const APP_ORIGIN = "http://crosswalk.invalid";
 
+/** Where a signed-in person lands: their canvases. The site's root is the public home page. */
+export const SIGNED_IN_HOME = "/canvases/";
+
 /**
  * Only a path inside this app is safe to send someone to after they sign in.
  * The address is resolved the way a browser resolves it, so one that only
@@ -172,14 +175,14 @@ const APP_ORIGIN = "http://crosswalk.invalid";
  */
 export function safeNextPath(next: string | null): string {
   if (next === null || !URL.canParse(next, APP_ORIGIN)) {
-    return "/";
+    return SIGNED_IN_HOME;
   }
   const url = new URL(next, APP_ORIGIN);
-  if (url.origin !== APP_ORIGIN) {
-    return "/";
+  if (url.origin !== APP_ORIGIN || url.pathname === "/") {
+    return SIGNED_IN_HOME;
   }
   const path = `${url.pathname}${url.search}${url.hash}`;
   // "/.//other.example" resolves to a path that starts with two slashes, which
   // a browser would read as another site.
-  return path.startsWith("//") ? "/" : path;
+  return path.startsWith("//") ? SIGNED_IN_HOME : path;
 }

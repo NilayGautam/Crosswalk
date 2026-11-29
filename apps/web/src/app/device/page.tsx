@@ -175,8 +175,8 @@ function DeviceFlow() {
               this one.
             </p>
             <p>
-              <Link href="/" className="link font-medium">
-                Go to your account
+              <Link href="/canvases/" className="link font-medium">
+                Go to your canvases
               </Link>
             </p>
           </div>
@@ -187,8 +187,8 @@ function DeviceFlow() {
             <p className="text-lg font-semibold">The request was refused.</p>
             <p className="text-mute">Nothing was linked, and the code no longer works.</p>
             <p>
-              <Link href="/" className="link font-medium">
-                Go to your account
+              <Link href="/canvases/" className="link font-medium">
+                Go to your canvases
               </Link>
             </p>
           </div>

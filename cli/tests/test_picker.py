@@ -134,7 +134,9 @@ def test_the_terminal_keys_are_read_from_what_it_sends():
         "end",
     ]
     # Keys the list has no use for, such as Right or a letter, are passed over.
-    assert picker.decode_keys(b"\x1b[Cxq\x1b[1;5Aj") == ["down"]
+    assert picker.decode_keys(b"\x1b[Cxz\x1b[1;5Aj") == ["down"]
+    # While connected, O opens the page again and Q stops; the lists pass them over.
+    assert picker.decode_keys(b"oOqQ") == ["open", "open", "quit", "quit"]
 
 
 def test_the_header_question_waits_for_yes_or_no(capsys):

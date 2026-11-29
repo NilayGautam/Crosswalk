@@ -58,6 +58,32 @@ const CASES = [
   "",
 ].join("\n");
 
+test.describe("the home page", () => {
+  test("explains Crosswalk to a visitor, and sends someone signed in to their canvases", async ({
+    page,
+  }) => {
+    await page.goto("/");
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText(
+      "Describe the dataset you need. Crosswalk builds it.",
+    );
+    await expect(
+      page.getByText("curl -LsSf https://crosswalk.nilaygautam.com/install.sh | sh"),
+    ).toBeVisible();
+    await expect(page.getByRole("link", { name: "Log in" })).toBeVisible();
+    await expectNoAccessibilityViolations(page);
+
+    await page.getByRole("main").getByRole("link", { name: "Create an account" }).click();
+    await expect(page).toHaveURL(/\/signup\/$/);
+
+    await signUp(page);
+    await page.goto("/");
+    await page.getByRole("link", { name: "Go to your canvases" }).click();
+    await expect(
+      page.getByRole("heading", { name: "Your canvases", exact: true, level: 1 }),
+    ).toBeVisible();
+  });
+});
+
 test.describe("accounts", () => {
   test("a visitor is sent to log in and comes back to where they were going", async ({ page }) => {
     await page.goto("/devices/");
@@ -81,7 +107,7 @@ test.describe("accounts", () => {
     await page.getByLabel("Password").fill(PASSWORD);
     await page.getByRole("button", { name: "Log in" }).click();
     await expect(
-      page.getByRole("heading", { name: "Your account", exact: true, level: 1 }),
+      page.getByRole("heading", { name: "Your canvases", exact: true, level: 1 }),
     ).toBeVisible();
   });
 
@@ -159,7 +185,7 @@ test.describe("the account", () => {
     await page.route("**/api/ai-keys", (route) =>
       route.fulfill({ status: 500, contentType: "application/json", body: "{}" }),
     );
-    await page.goto("/");
+    await page.goto("/canvases/");
     await expect(page.getByText(/^Your keys could not be read\./)).toBeVisible();
     await expect(page.getByText("Reading your keys.")).toHaveCount(0);
     await expect(

@@ -2,7 +2,44 @@
 
 import { useEffect, useRef, useState } from "react";
 
-function Command({ text, label }: { text: string; label: string }) {
+/**
+ * A command that breaks only between its words, or inside an address after a
+ * slash or a dot, so a narrow box never splits a flag like "-c" or a word in two.
+ */
+function Wrapped({ text }: { text: string }) {
+  return text.split(" ").map((word, index) => {
+    const key = `${index}-${word}`;
+    const space = index > 0 ? " " : "";
+    if (!word.includes("://")) {
+      return (
+        <span key={key}>
+          {space}
+          <span className="whitespace-nowrap">{word}</span>
+        </span>
+      );
+    }
+    // Each piece is keyed by where it starts in the word, which is unique.
+    const pieces: { start: number; part: string }[] = [];
+    let start = 0;
+    for (const part of word.split(/(?<=[./])/)) {
+      pieces.push({ start, part });
+      start += part.length;
+    }
+    return (
+      <span key={key}>
+        {space}
+        {pieces.map(({ start: at, part }) => (
+          <span key={at}>
+            {part}
+            {at + part.length < word.length && <wbr />}
+          </span>
+        ))}
+      </span>
+    );
+  });
+}
+
+export function Command({ text, label }: { text: string; label: string }) {
   const [copied, setCopied] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -27,8 +64,8 @@ function Command({ text, label }: { text: string; label: string }) {
 
   return (
     <div className="mt-2 flex items-stretch border border-ink bg-paper">
-      <code className="flex-1 overflow-x-auto px-3 py-2 font-mono text-base whitespace-nowrap">
-        {text}
+      <code className="min-w-0 flex-1 px-3 py-2 font-mono text-base">
+        <Wrapped text={text} />
       </code>
       <button
         type="button"
@@ -42,11 +79,13 @@ function Command({ text, label }: { text: string; label: string }) {
   );
 }
 
+export const INSTALL_COMMAND = "curl -LsSf https://crosswalk.nilaygautam.com/install.sh | sh";
+
 const STEPS = [
   {
     title: "Install the command line tool, once",
-    body: "Open a terminal in the Crosswalk folder and run this.",
-    command: "pnpm install-cli",
+    body: "Open a terminal and run this. It works on macOS and Linux.",
+    command: INSTALL_COMMAND,
   },
   {
     title: "Run it in your data folder",

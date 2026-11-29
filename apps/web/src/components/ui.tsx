@@ -15,6 +15,11 @@ const BUTTON_KINDS: Record<ButtonKind, string> = {
     "min-h-8 border-transparent bg-transparent px-2 text-ink underline underline-offset-4 hover:text-rubric-deep",
 };
 
+/** The look of a button, for a link that reads as one, such as a call to action. */
+export function buttonClass(kind: ButtonKind = "secondary"): string {
+  return `${BUTTON_BASE} ${BUTTON_KINDS[kind]}`;
+}
+
 interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   kind?: ButtonKind;
   /** Shown in place of the label while the action is running. */
@@ -97,12 +102,23 @@ export function Problem({ children }: { children: ReactNode }) {
 }
 
 /** A label joined to its value by a dotted leader. */
-export function Leader({ label, children }: { label: ReactNode; children: ReactNode }) {
+export function Leader({
+  label,
+  children,
+  short = false,
+}: {
+  label: ReactNode;
+  children: ReactNode;
+  /** The value is a few words that read best kept on one line, so the label wraps instead. */
+  short?: boolean;
+}) {
   return (
     <div className="flex items-baseline">
-      <dt className="shrink-0 text-mute">{label}</dt>
-      <span className="leader" aria-hidden="true" />
-      <dd className="min-w-0 text-right">{children}</dd>
+      <dt className="min-w-0 text-mute">{label}</dt>
+      <span className="leader min-w-6" aria-hidden="true" />
+      <dd className={short ? "shrink-0 text-right whitespace-nowrap" : "min-w-0 text-right"}>
+        {children}
+      </dd>
     </div>
   );
 }

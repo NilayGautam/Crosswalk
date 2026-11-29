@@ -115,20 +115,20 @@ describe("formatUserCode", () => {
 describe("safeNextPath", () => {
   it("only allows paths inside the app", () => {
     expect(safeNextPath("/device/?user_code=ABCD1234")).toBe("/device/?user_code=ABCD1234");
-    expect(safeNextPath(null)).toBe("/");
-    expect(safeNextPath("https://evil.example")).toBe("/");
-    expect(safeNextPath("//evil.example")).toBe("/");
-    expect(safeNextPath("/.//evil.example")).toBe("/");
-    expect(safeNextPath("/./../\\evil.example")).toBe("/");
-    expect(safeNextPath("/\\evil.example")).toBe("/");
-    expect(safeNextPath("javascript:alert(1)")).toBe("/");
+    expect(safeNextPath(null)).toBe("/canvases/");
+    expect(safeNextPath("https://evil.example")).toBe("/canvases/");
+    expect(safeNextPath("//evil.example")).toBe("/canvases/");
+    expect(safeNextPath("/.//evil.example")).toBe("/canvases/");
+    expect(safeNextPath("/./../\\evil.example")).toBe("/canvases/");
+    expect(safeNextPath("/\\evil.example")).toBe("/canvases/");
+    expect(safeNextPath("javascript:alert(1)")).toBe("/canvases/");
   });
 
   it("refuses an address a browser reads as another site once it drops tabs and newlines", () => {
-    expect(safeNextPath("/\t/evil.example")).toBe("/");
-    expect(safeNextPath("/\n/evil.example")).toBe("/");
-    expect(safeNextPath("/\r/evil.example")).toBe("/");
-    expect(safeNextPath("\t//evil.example")).toBe("/");
+    expect(safeNextPath("/\t/evil.example")).toBe("/canvases/");
+    expect(safeNextPath("/\n/evil.example")).toBe("/canvases/");
+    expect(safeNextPath("/\r/evil.example")).toBe("/canvases/");
+    expect(safeNextPath("\t//evil.example")).toBe("/canvases/");
   });
 
   it("keeps the query and the fragment of a path inside the app", () => {

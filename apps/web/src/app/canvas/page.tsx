@@ -50,8 +50,8 @@ function CanvasPage() {
             Open a terminal in the data folder and run <code className="font-mono">crosswalk</code>,
             or use the link it printed.
           </p>
-          <Link href="/" className="link font-medium">
-            Go to your account
+          <Link href="/canvases/" className="link font-medium">
+            Go to your canvases
           </Link>
         </div>
       </Page>
@@ -74,8 +74,8 @@ function CanvasPage() {
           <p role="status" className="text-sm text-mute">
             Looking for the canvas every few seconds.
           </p>
-          <Link href="/" className="link font-medium">
-            Go to your account
+          <Link href="/canvases/" className="link font-medium">
+            Go to your canvases
           </Link>
         </div>
       </Page>

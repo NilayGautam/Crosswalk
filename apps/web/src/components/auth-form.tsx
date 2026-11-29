@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { type FormEvent, useEffect, useState } from "react";
 import { ApiError, api } from "@/lib/api";
-import { safeNextPath } from "@/lib/format";
+import { SIGNED_IN_HOME, safeNextPath } from "@/lib/format";
 import { useSession } from "@/lib/session";
 import { Button, Field, Problem } from "./ui";
 
@@ -106,7 +106,7 @@ export function AuthForm({ mode }: { mode: "login" | "signup" }) {
   }
 
   const other = signingUp ? "/login/" : "/signup/";
-  const otherHref = next === "/" ? other : `${other}?next=${encodeURIComponent(next)}`;
+  const otherHref = next === SIGNED_IN_HOME ? other : `${other}?next=${encodeURIComponent(next)}`;
 
   return (
     <div className="grid min-h-dvh place-items-center px-4 py-12">

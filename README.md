@@ -10,7 +10,23 @@ Version 1 is the walking skeleton: accounts, linking the command line tool, sche
 Version 2 makes the output files: `crosswalk` links, scans, and stays connected, the browser approves what is sent, you shape the cards with the toolbar's tools or by chatting, and the command writes every file the canvas describes in your folder.
 There is no main dataset: a canvas can make several files, each from the card you choose.
 
-## Run it
+## Install the command
+
+Crosswalk is live at <https://crosswalk.nilaygautam.com>.
+To use it, install the `crosswalk` command once from the latest [release](https://github.com/NilayGautam/Crosswalk/releases/latest), with no need to clone this repository.
+On macOS or Linux, paste this into a terminal:
+
+```sh
+curl -LsSf https://crosswalk.nilaygautam.com/install.sh | sh
+```
+
+Windows is not supported yet.
+
+The installer sets up [uv](https://docs.astral.sh/uv/) if it is missing, which brings its own Python, and installs the command from the release.
+Run the same line again to update.
+Then open a terminal in a folder of data files and run `crosswalk`.
+
+## Run it yourself
 
 You need Node 24 and pnpm.
 Everything else is installed for you.
@@ -26,7 +42,7 @@ The database is created on first run in `apps/api/.data/`.
 Crosswalk is also live at <https://crosswalk.nilaygautam.com>, which the command line tool uses by default.
 To point the tool at the server you run yourself, set `CROSSWALK_SERVER=http://localhost:8787`.
 
-Then install the command line tool, once:
+Then install the command line tool from this checkout, once:
 
 ```sh
 pnpm install-cli
@@ -248,6 +264,8 @@ The web app forwards `/api` to the API, so the browser sees one origin.
 | `pnpm reset-password <email>` | Sets a new password. Stop the server first.                                       |
 
 After changing the command line tool, run `pnpm install-cli` again to update the installed `crosswalk` command.
+To release the command, set the same version in `cli/pyproject.toml`, `cli/src/crosswalk_cli/__init__.py`, and `runtime/pyproject.toml` (the command requires that exact runtime), merge it, and push a tag such as `v0.2.0`.
+The Release workflow builds both wheels, checks they install and run, and publishes them with the installer.
 After changing the database schema in `apps/api/src/db/schema.ts`, run `pnpm --filter @crosswalk/api db:generate`.
 
 ## Settings
