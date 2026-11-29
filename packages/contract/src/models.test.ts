@@ -3,12 +3,14 @@ import { describe, expect, it } from "vitest";
 import { commandSchema, startRunBodySchema } from "./folder";
 import {
   estimateMatch,
+  estimateRows,
   findModel,
   MATCH_PROMPT,
   MODEL_PROVIDERS,
   MODEL_REGISTRY,
   MODEL_TIERS,
   modelsByTier,
+  ROW_PROMPT,
   registryFor,
 } from "./models";
 import { emptyPlan } from "./plan";
@@ -124,6 +126,43 @@ describe("the estimate of an AI name match", () => {
     expect(estimateMatch(systemOne, 100, shape).cost).toBeNull();
     const priced = { ...systemOne, price: { per: "request" as const, perRequest: 0.002 } };
     expect(estimateMatch(priced, 100, shape).cost).toBeCloseTo(0.2, 10);
+  });
+});
+
+describe("the estimate of a Classify or Extract step", () => {
+  const model = (id: string) => {
+    const found = MODEL_REGISTRY.models.find((item) => item.id === id);
+    if (found === undefined) {
+      throw new Error(`No model ${id}.`);
+    }
+    return found;
+  };
+
+  it("asks once per distinct row, counting the prompt, each category, and each column sent", () => {
+    const haiku = estimateRows(model("claude-haiku-5-5"), 250, { columns: 2, categories: 4 });
+    const perInput =
+      ROW_PROMPT.baseTokens + 4 * ROW_PROMPT.tokensPerCategory + 2 * ROW_PROMPT.tokensPerValue;
+    expect(haiku).toEqual({
+      requests: 250,
+      inputTokens: 250 * perInput,
+      outputTokens: 250 * ROW_PROMPT.outputTokens.short,
+      cost: (250 * perInput * 0.1 + 250 * ROW_PROMPT.outputTokens.short * 0.5) / 1e6,
+    });
+    const opus = estimateRows(model("claude-opus-5-5"), 10, { columns: 1, categories: 0 });
+    expect(opus.outputTokens).toBe(10 * ROW_PROMPT.outputTokens.explains);
+    expect(estimateRows(model("jev-latest"), 10, { columns: 1, categories: 2 }).cost).toBeNull();
+    expect(estimateRows(model("claude-haiku-5-5"), 0, { columns: 3, categories: 2 })).toEqual({
+      requests: 0,
+      inputTokens: 0,
+      outputTokens: 0,
+      cost: 0,
+    });
+  });
+
+  it("says which models can write an answer, as Extract needs", () => {
+    expect(MODEL_REGISTRY.models.filter((item) => !item.writesText).map((item) => item.id)).toEqual(
+      ["jev-latest"],
+    );
   });
 });
 

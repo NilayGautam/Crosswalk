@@ -802,6 +802,130 @@
       "confidential": {
         "secret_out": ["a", "b", "a again"]
       }
+    },
+    {
+      "name": "a Classify of a confidential column makes confidential columns, and one of other columns does not",
+      "datasets": [
+        {
+          "id": "firms",
+          "name": "firms.csv",
+          "columns": ["firm", "sector"],
+          "rows": [["Acme", "banking"], ["Beta", "retail"]]
+        }
+      ],
+      "plan": {
+        "version": 2,
+        "cards": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "firms",
+            "name": null,
+            "origin": {
+              "kind": "dataset",
+              "datasetId": "firms"
+            },
+            "steps": [
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "c1",
+                "tool": "classify",
+                "name": "kind of sector",
+                "columns": ["sector"],
+                "note": "",
+                "keepDecisions": "output",
+                "promptVersion": "1",
+                "categories": ["bank", "other"],
+                "allowUnsure": false,
+                "allowOther": false
+              },
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "c2",
+                "tool": "classify",
+                "name": "kind of firm",
+                "columns": ["firm", "sector"],
+                "note": "",
+                "keepDecisions": "output",
+                "promptVersion": "1",
+                "categories": ["bank", "other"],
+                "allowUnsure": false,
+                "allowOther": false
+              }
+            ]
+          }
+        ],
+        "links": [],
+        "outputs": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "firms_out",
+            "fileName": "firms_out",
+            "format": "csv",
+            "cardId": "firms",
+            "columns": [
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "firms_out-0",
+                "columnId": "firm",
+                "name": null
+              },
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "firms_out-1",
+                "columnId": "sector",
+                "name": null
+              },
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "firms_out-2",
+                "columnId": "c1:category",
+                "name": null
+              },
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "firms_out-3",
+                "columnId": "c1:reason",
+                "name": null
+              },
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "firms_out-4",
+                "columnId": "c2:category",
+                "name": null
+              },
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "firms_out-5",
+                "columnId": "c2:confidence",
+                "name": null
+              }
+            ],
+            "order": []
+          }
+        ],
+        "marks": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "m1",
+            "cardId": "firms",
+            "columnId": "firm"
+          }
+        ]
+      },
+      "confidential": {
+        "firms_out": ["firm", "kind of firm", "kind of firm confidence"]
+      }
     }
   ]
 }

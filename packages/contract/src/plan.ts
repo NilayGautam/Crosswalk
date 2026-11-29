@@ -43,6 +43,7 @@ export const STEP_TOOLS = [
   "formula",
   "bring_over",
   "classify",
+  "extract",
   "keep",
   "dedupe",
   "sample",
@@ -183,6 +184,22 @@ export const RULES_ONLY: Depth = { fuzzy: null, ai: null };
 
 /** A fuzzy step as it is first offered: on cleaned names, five candidates, matching at 0.9. */
 export const DEFAULT_FUZZY: Fuzzy = { on: "cleaned", candidates: 5, matchAt: 0.9 };
+
+/**
+ * The versions of the fixed prompts Classify and Extract ask, as the runtime
+ * asks them. A step names the version it was made with, so a new prompt is
+ * never used on a step that was estimated with the old one.
+ */
+export const CLASSIFY_PROMPT_VERSION = "1";
+export const EXTRACT_PROMPT_VERSION = "1";
+
+/** The categories Classify adds when the person allows them, for rows it cannot tell and rows that fit none. */
+export const UNSURE_CATEGORY = "Unsure";
+export const OTHER_CATEGORY = "Other";
+
+/** What an Extract step writes: text, a number, or a date written YYYY-MM-DD, each blank when absent. */
+export const VALUE_TYPES = ["text", "number", "date"] as const;
+export type ValueType = (typeof VALUE_TYPES)[number];
 
 /** The name match settings, rules only in v2. */
 export const nameMatchSchema = z.object({
@@ -327,6 +344,20 @@ const seed = z.number().int().min(0).max(2_147_483_647);
  */
 const restored = z.array(columnId).max(500);
 
+/**
+ * What Classify and Extract share: the new column's name, the columns each
+ * row is read from, the person's note, which is the one part of the fixed
+ * prompt they write, where each row's confidence and reason are kept, as a
+ * name match keeps its decisions, and the version of the prompt.
+ */
+const aiRowStep = {
+  name: columnName,
+  columns: z.array(columnId).min(1).max(100),
+  note,
+  keepDecisions: z.enum(KEEP_DECISIONS),
+  promptVersion: z.string().min(1).max(20),
+};
+
 export const stepSchema = z.discriminatedUnion("tool", [
   z.object({ ...part, tool: z.literal("clean"), column: columnId, ops: cleanOpsSchema, restored }),
   z.object({ ...part, tool: z.literal("formula"), name: columnName, expression: formula }),
@@ -339,9 +370,21 @@ export const stepSchema = z.discriminatedUnion("tool", [
   z.object({
     ...part,
     tool: z.literal("classify"),
-    name: columnName,
+    ...aiRowStep,
+    /** The person's categories, in the order the prompt offers them. */
     categories: z.array(z.string().min(1).max(200)).min(1).max(100),
-    columns: z.array(columnId).min(1).max(100),
+    /** Whether the AI may answer "Unsure" when the row does not show enough to tell. */
+    allowUnsure: z.boolean(),
+    /** Whether the AI may answer "Other" when the row fits none of the categories. */
+    allowOther: z.boolean(),
+  }),
+  z.object({
+    ...part,
+    tool: z.literal("extract"),
+    ...aiRowStep,
+    /** The field to find in each row, in the person's words, such as "the judge's name". */
+    field: z.string().min(1).max(500),
+    valueType: z.enum(VALUE_TYPES),
   }),
   z.object({ ...part, tool: z.literal("keep"), rule: keepRuleSchema }),
   z.object({ ...part, tool: z.literal("dedupe"), columns: z.array(columnId).min(1).max(5000) }),
@@ -349,6 +392,15 @@ export const stepSchema = z.discriminatedUnion("tool", [
 ]);
 export type Step = z.infer<typeof stepSchema>;
 export type StepOf<T extends StepTool> = Extract<Step, { tool: T }>;
+
+/** The steps that ask an AI about each row of their card, one at a time. */
+export const AI_ROW_TOOLS = ["classify", "extract"] as const satisfies readonly StepTool[];
+export type AiRowTool = (typeof AI_ROW_TOOLS)[number];
+export type AiRowStep = StepOf<AiRowTool>;
+
+export function isAiRowStep(step: Step): step is AiRowStep {
+  return step.tool === "classify" || step.tool === "extract";
+}
 
 /** Where a derived card starts: a card as it stood just after one of its steps, or before any with null. */
 export const startSchema = z.object({ cardId: id, afterStep: id.nullable() });

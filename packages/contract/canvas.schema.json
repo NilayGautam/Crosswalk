@@ -1716,6 +1716,32 @@
                           "minLength": 1,
                           "maxLength": 200
                         },
+                        "columns": {
+                          "minItems": 1,
+                          "maxItems": 100,
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 600
+                          }
+                        },
+                        "note": {
+                          "type": "string",
+                          "maxLength": 2000
+                        },
+                        "keepDecisions": {
+                          "type": "string",
+                          "enum": [
+                            "run_folder",
+                            "output"
+                          ]
+                        },
+                        "promptVersion": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 20
+                        },
                         "categories": {
                           "minItems": 1,
                           "maxItems": 100,
@@ -1726,6 +1752,60 @@
                             "maxLength": 200
                           }
                         },
+                        "allowUnsure": {
+                          "type": "boolean"
+                        },
+                        "allowOther": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "status",
+                        "createdBy",
+                        "tool",
+                        "name",
+                        "columns",
+                        "note",
+                        "keepDecisions",
+                        "promptVersion",
+                        "categories",
+                        "allowUnsure",
+                        "allowOther"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 64
+                        },
+                        "status": {
+                          "type": "string",
+                          "enum": [
+                            "proposed",
+                            "confirmed"
+                          ]
+                        },
+                        "createdBy": {
+                          "type": "string",
+                          "enum": [
+                            "user",
+                            "ai"
+                          ]
+                        },
+                        "tool": {
+                          "type": "string",
+                          "const": "extract"
+                        },
+                        "name": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 200
+                        },
                         "columns": {
                           "minItems": 1,
                           "maxItems": 100,
@@ -1735,6 +1815,35 @@
                             "minLength": 1,
                             "maxLength": 600
                           }
+                        },
+                        "note": {
+                          "type": "string",
+                          "maxLength": 2000
+                        },
+                        "keepDecisions": {
+                          "type": "string",
+                          "enum": [
+                            "run_folder",
+                            "output"
+                          ]
+                        },
+                        "promptVersion": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 20
+                        },
+                        "field": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 500
+                        },
+                        "valueType": {
+                          "type": "string",
+                          "enum": [
+                            "text",
+                            "number",
+                            "date"
+                          ]
                         }
                       },
                       "required": [
@@ -1743,8 +1852,12 @@
                         "createdBy",
                         "tool",
                         "name",
-                        "categories",
-                        "columns"
+                        "columns",
+                        "note",
+                        "keepDecisions",
+                        "promptVersion",
+                        "field",
+                        "valueType"
                       ],
                       "additionalProperties": false
                     },

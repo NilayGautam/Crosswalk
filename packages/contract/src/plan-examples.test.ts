@@ -51,7 +51,7 @@ describe("the example Plans written by hand", () => {
     });
   }
 
-  it("use every tool but Classify, which is switched off", () => {
+  it("use every tool", () => {
     const used = new Set(
       examples.flatMap(({ example }) => {
         const { plan } = read(example);
@@ -61,7 +61,7 @@ describe("the example Plans written by hand", () => {
         ]);
       }),
     );
-    for (const tool of STEP_TOOLS.filter((tool) => tool !== "classify")) {
+    for (const tool of STEP_TOOLS) {
       expect(used, tool).toContain(`step:${tool}`);
     }
     for (const tool of DERIVED_TOOLS.filter((tool) => tool !== "bring_over")) {

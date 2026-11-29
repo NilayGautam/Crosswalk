@@ -162,6 +162,7 @@ export interface PublicConfig {
   publicUrl: string;
 }
 
+export * from "./ai-steps";
 export * from "./audit";
 export * from "./cards";
 export * from "./formula";

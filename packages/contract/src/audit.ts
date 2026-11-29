@@ -1,12 +1,16 @@
-import { type PlanDataset, PlanReader } from "./cards";
-import type { AiMatchReport, DecisionReport } from "./folder";
+import { aiStepsOf, type PlanDataset, PlanReader } from "./cards";
+import type { AiMatchReport, AiStepReport, DecisionReport } from "./folder";
 import {
+  costOf,
   MATCH_PROMPT,
   type MatchPromptFigures,
   type MatchShape,
   MODEL_REGISTRY,
   type ModelRegistry,
   type ModelTier,
+  ROW_PROMPT,
+  type RowPromptFigures,
+  type RowShape,
   type RunModel,
 } from "./models";
 import {
@@ -30,6 +34,11 @@ import {
  * the rules and the fuzzy step made, and rows left with no match that had
  * close names to choose from. Reviewed pairs are trusted, so they are never
  * audited, and a row with no close name gave nothing to choose from.
+ *
+ * Classify and Extract are audited the same way, over two of those groups:
+ * the rows the AI answered (`ai`), and the rows it was asked about and left
+ * blank (`unmatched`). A row with nothing to read was not asked, so it is
+ * not audited.
  */
 
 export const AUDIT_GROUPS = ["ai", "rules", "unmatched"] as const;
@@ -40,6 +49,20 @@ export const AUDIT_GROUP_LABELS: Record<AuditGroup, string> = {
   rules: "Rule and fuzzy matches",
   unmatched: "Rows with no match",
 };
+
+/** What an audit is of: a name match's decisions, or a Classify or Extract step's answers. */
+export type AuditedTool = "name_match" | "classify" | "extract";
+
+/** How each group is named for each kind of step audited. */
+export function auditGroupLabel(group: AuditGroup, tool: AuditedTool): string {
+  if (tool === "name_match") {
+    return AUDIT_GROUP_LABELS[group];
+  }
+  if (group === "ai") {
+    return tool === "classify" ? "Rows the AI put in a category" : "Rows the AI found a value for";
+  }
+  return group === "unmatched" ? "Rows left blank" : AUDIT_GROUP_LABELS[group];
+}
 
 export const AUDIT_LABELS: Record<AuditKind, string> = {
   deep: "Deep",
@@ -65,21 +88,31 @@ export const JUDGE_TIER: Record<"deep" | "wide" | "custom", ModelTier> = {
 /** How far a name match goes: its rules only, a fuzzy step, or a fuzzy step and an AI step. */
 export type MatchReach = "rules" | "fuzzy" | "ai";
 
-/** A name match of the plan, as its audit choice needs it. */
-export interface NameMatchStep {
-  /** The Bring over's id, or its derived card's, as run choices and decisions name it. */
+/** How far a step's judgment goes: a name match's reach, or `row` for Classify and Extract. */
+export type AuditReach = MatchReach | "row";
+
+/** A step of the plan whose judgments are audited, as its audit choice needs it. */
+export interface AuditedStep {
+  /** The Bring over's id, or its derived card's, or the Classify or Extract step's, as run choices and decisions name it. */
   stepId: string;
   cardId: string;
   label: string;
-  reach: MatchReach;
+  tool: AuditedTool;
+  reach: AuditReach;
   /** The model the AI step chose, or null for a match without one or with none chosen. */
   matcher: Judge | null;
+  /**
+   * Whether an AI judge may see what the step read and answered. A Classify
+   * or Extract step that reads a confidential column gives confidential
+   * answers, which no judge may be sent, so it can be audited by hand only.
+   */
+  judgeable: boolean;
 }
 
 /** Every Bring over that pairs by a name match, in the plan's order. */
-export function nameMatchesOf(plan: Plan, datasets: readonly PlanDataset[]): NameMatchStep[] {
+export function nameMatchesOf(plan: Plan, datasets: readonly PlanDataset[]): AuditedStep[] {
   const reader = new PlanReader(plan, datasets);
-  return bringOvers(plan).flatMap((bring): NameMatchStep[] => {
+  return bringOvers(plan).flatMap((bring): AuditedStep[] => {
     const card = plan.cards.find((item) => item.id === bring.cardId);
     const near =
       bring.derived && card?.origin.kind === "bring_over" ? card.origin.from.cardId : bring.cardId;
@@ -100,27 +133,61 @@ export function nameMatchesOf(plan: Plan, datasets: readonly PlanDataset[]): Nam
         stepId: bring.id,
         cardId: bring.cardId,
         label: `Bring over ${number} from ${reader.name(bring.far)} onto ${reader.name(near)}`,
+        tool: "name_match",
         reach,
         matcher:
           reach === "ai" && chosen?.provider != null && chosen.model != null
             ? { provider: chosen.provider, model: chosen.model }
             : null,
+        judgeable: true,
       },
     ];
   });
 }
 
-/**
- * The audits a name match may choose. An AI judge sends what the AI step
- * was agreed to send, so it is offered only for a match with an AI step;
- * the others can be audited by hand, or not at all.
- */
-export function auditKindsFor(reach: MatchReach): AuditKind[] {
-  return reach === "ai" ? ["deep", "wide", "custom", "by_hand", "none"] : ["by_hand", "none"];
+/** Every Classify and Extract step of the plan, in card and step order, as its audit needs it. */
+export function rowStepsOf(plan: Plan, datasets: readonly PlanDataset[]): AuditedStep[] {
+  return aiStepsOf(plan, datasets).flatMap((step): AuditedStep[] => {
+    if (step.row === undefined) {
+      return [];
+    }
+    const chosen = plan.runChoices?.aiSteps[step.stepId];
+    return [
+      {
+        stepId: step.stepId,
+        cardId: step.cardId,
+        label: step.label,
+        tool: step.row.tool,
+        reach: "row",
+        matcher:
+          chosen?.provider != null && chosen.model != null
+            ? { provider: chosen.provider, model: chosen.model }
+            : null,
+        judgeable: !step.columns.some((column) => column.confidential),
+      },
+    ];
+  });
 }
 
-/** Whether a name match must choose its audit before a run: one that made a fuzzy or AI decision. */
-export function auditRequired(reach: MatchReach): boolean {
+/** Every step whose judgments may be audited: the name matches, then Classify and Extract. */
+export function auditedStepsOf(plan: Plan, datasets: readonly PlanDataset[]): AuditedStep[] {
+  return [...nameMatchesOf(plan, datasets), ...rowStepsOf(plan, datasets)];
+}
+
+/**
+ * The audits a step may choose. An AI judge sends what the AI step was
+ * agreed to send, so it is offered only for a match with an AI step, and
+ * for Classify and Extract unless what they read is confidential; the others
+ * can be audited by hand, or not at all.
+ */
+export function auditKindsFor(reach: AuditReach, judgeable = true): AuditKind[] {
+  return (reach === "ai" || reach === "row") && judgeable
+    ? ["deep", "wide", "custom", "by_hand", "none"]
+    : ["by_hand", "none"];
+}
+
+/** Whether a step must choose its audit before a run: one that made a fuzzy or AI decision. */
+export function auditRequired(reach: AuditReach): boolean {
   return reach !== "rules";
 }
 
@@ -130,9 +197,12 @@ export function isJudged(kind: AuditKind): kind is (typeof JUDGED_AUDITS)[number
 }
 
 /** The groups an audit samples: deep the fewer groups where judgment was made, the others every group. */
-export function auditGroupsFor(kind: AuditKind, reach: MatchReach): AuditGroup[] {
+export function auditGroupsFor(kind: AuditKind, reach: AuditReach): AuditGroup[] {
   if (kind === "none") {
     return [];
+  }
+  if (reach === "row") {
+    return ["ai", "unmatched"];
   }
   const decided: AuditGroup = reach === "ai" ? "ai" : "rules";
   if (kind === "deep") {
@@ -195,6 +265,7 @@ export function judgeProblem(
   matcher: Judge | null,
   judge: Judge | null,
   registry: ModelRegistry = MODEL_REGISTRY,
+  tool: AuditedTool = "name_match",
 ): string | null {
   if (judge === null) {
     return `${label} has no judge chosen for its audit. Choose one on the estimate screen.`;
@@ -206,15 +277,16 @@ export function judgeProblem(
     return `${label} is audited by a model Crosswalk does not offer. Choose another judge.`;
   }
   if (matcher !== null && matcher.provider === judge.provider && matcher.model === judge.model) {
-    return `${label} would be judged by ${model.name}, the model that made its matches. A model cannot check its own answers, so choose a different judge.`;
+    const made = tool === "name_match" ? "made its matches" : "gave its answers";
+    return `${label} would be judged by ${model.name}, the model that ${made}. A model cannot check its own answers, so choose a different judge.`;
   }
   return null;
 }
 
 /**
  * What is wrong with the plan's audit choices before a run, in plain words:
- * a name match with fuzzy or AI decisions that has not chosen, an audit it
- * is not offered, or a judge that cannot judge it. An estimate needs none.
+ * a step with fuzzy or AI decisions that has not chosen, an audit it is not
+ * offered, or a judge that cannot judge it. An estimate needs none.
  */
 export function auditProblems(
   plan: Plan,
@@ -222,7 +294,7 @@ export function auditProblems(
   registry: ModelRegistry = MODEL_REGISTRY,
 ): string[] {
   const problems: string[] = [];
-  for (const step of nameMatchesOf(plan, datasets)) {
+  for (const step of auditedStepsOf(plan, datasets)) {
     const choice = plan.runChoices?.audits?.[step.stepId];
     if (choice === undefined) {
       if (auditRequired(step.reach)) {
@@ -232,14 +304,16 @@ export function auditProblems(
       }
       continue;
     }
-    if (!auditKindsFor(step.reach).includes(choice.kind)) {
+    if (!auditKindsFor(step.reach, step.judgeable).includes(choice.kind)) {
       problems.push(
-        `${step.label} has no AI step, so no AI judge has columns it was agreed to send. Audit it by hand, or choose no audit.`,
+        step.reach === "row"
+          ? `${step.label} reads a confidential column, so its answers are confidential too and no AI judge may see them. Audit it by hand, or choose no audit.`
+          : `${step.label} has no AI step, so no AI judge has columns it was agreed to send. Audit it by hand, or choose no audit.`,
       );
       continue;
     }
     if (isJudged(choice.kind)) {
-      const problem = judgeProblem(step.label, step.matcher, choice.judge, registry);
+      const problem = judgeProblem(step.label, step.matcher, choice.judge, registry, step.tool);
       if (problem !== null) {
         problems.push(problem);
       }
@@ -251,9 +325,14 @@ export function auditProblems(
 /** The judges' providers the plan's audits use, each once, for the keys a run is handed. */
 export function judgeProviders(plan: Plan, datasets: readonly PlanDataset[]): string[] {
   const found = new Set<string>();
-  for (const step of nameMatchesOf(plan, datasets)) {
+  for (const step of auditedStepsOf(plan, datasets)) {
     const choice = plan.runChoices?.audits?.[step.stepId];
-    if (choice !== undefined && step.reach === "ai" && isJudged(choice.kind) && choice.judge) {
+    if (
+      choice !== undefined &&
+      auditKindsFor(step.reach, step.judgeable).includes(choice.kind) &&
+      isJudged(choice.kind) &&
+      choice.judge
+    ) {
       found.add(choice.judge.provider);
     }
   }
@@ -283,6 +362,21 @@ export function auditSizes(decision: DecisionReport | undefined, ai?: AiMatchRep
   };
 }
 
+/**
+ * The size of each group of a Classify or Extract step, from its report. A
+ * run's report counts the rows answered and left blank; an estimate asks
+ * nothing, so every row with something to read may land in either, and both
+ * are counted at most.
+ */
+export function rowAuditSizes(report: AiStepReport | undefined): AuditSizes {
+  if (report === undefined) {
+    return { ai: 0, rules: 0, unmatched: 0 };
+  }
+  return report.estimated
+    ? { ai: report.rows, rules: 0, unmatched: report.rows }
+    : { ai: report.answered, rules: 0, unmatched: report.blank };
+}
+
 /** What an audit would sample and cost, before anything is sent. */
 export interface AuditEstimate {
   sampled: Record<AuditGroup, number>;
@@ -301,18 +395,21 @@ export interface AuditEstimate {
  *
  * sampled in a group = min(rows sampled a group, the group's size), for each group the audit samples
  * requests = the rows sampled, for an audit an AI judges, and 0 otherwise
- * input tokens a request = baseTokens + candidates x tokensPerCandidate
+ * input tokens a request, for a name match = baseTokens + candidates x tokensPerCandidate
  *   + (1 + candidates) x (1 + identifiers) x tokensPerValue, as a match question
+ * input tokens a request, for Classify or Extract = baseTokens + categories x tokensPerCategory
+ *   + (columns + 1) x tokensPerValue, the row's question with its answer
  * output tokens a request = outputTokens.short, a verdict and a one-line reason
  * cost = requests x perRequest, or (input x inputPerMillion + output x outputPerMillion) / 1,000,000
  */
 export function estimateAudit(
   choice: Pick<AuditChoice, "kind" | "perGroup">,
-  reach: MatchReach,
+  reach: AuditReach,
   sizes: AuditSizes,
   judge: RunModel | null,
-  shape: MatchShape,
+  shape: MatchShape | RowShape,
   figures: MatchPromptFigures = MATCH_PROMPT,
+  rowFigures: RowPromptFigures = ROW_PROMPT,
 ): AuditEstimate {
   const groups = auditGroupsFor(choice.kind, reach);
   const each = perGroupOf(choice);
@@ -324,20 +421,16 @@ export function estimateAudit(
   const judged = isJudged(choice.kind) && judge !== null;
   const requests = judged ? rows : 0;
   const perInput =
-    figures.baseTokens +
-    shape.candidates * figures.tokensPerCandidate +
-    (1 + shape.candidates) * (1 + shape.identifiers) * figures.tokensPerValue;
+    "columns" in shape
+      ? rowFigures.baseTokens +
+        shape.categories * rowFigures.tokensPerCategory +
+        (shape.columns + 1) * rowFigures.tokensPerValue
+      : figures.baseTokens +
+        shape.candidates * figures.tokensPerCandidate +
+        (1 + shape.candidates) * (1 + shape.identifiers) * figures.tokensPerValue;
   const inputTokens = requests * perInput;
-  const outputTokens = requests * figures.outputTokens.short;
-  let cost: number | null = 0;
-  if (judged) {
-    const price = judge.price;
-    cost =
-      price.per === "request"
-        ? price.perRequest === null
-          ? null
-          : requests * price.perRequest
-        : (inputTokens * price.inputPerMillion + outputTokens * price.outputPerMillion) / 1_000_000;
-  }
+  const outputTokens =
+    requests * ("columns" in shape ? rowFigures.outputTokens.short : figures.outputTokens.short);
+  const cost = judged ? costOf(judge, requests, inputTokens, outputTokens) : 0;
   return { sampled, rows, requests, inputTokens, outputTokens, cost };
 }

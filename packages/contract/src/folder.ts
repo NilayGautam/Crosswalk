@@ -177,6 +177,24 @@ export const aiMatchReportSchema = z.object({
 });
 export type AiMatchReport = z.infer<typeof aiMatchReportSchema>;
 
+/**
+ * What a Classify or Extract step asked, or would ask, in counts and money
+ * only, with how its rows ended: answered, left blank, or with nothing to
+ * read because every column it reads was blank. An estimate asks nothing, so
+ * it counts `rows` and its questions, and answers none.
+ */
+export const aiStepReportSchema = aiMatchReportSchema.extend({
+  tool: z.enum(["classify", "extract"]),
+  /** Rows with something to read, which a run asks about. */
+  rows: z.number().int().min(0),
+  answered: z.number().int().min(0),
+  /** Asked, and left blank: no answer, an answer that is not one it may give, or one that did not read. */
+  blank: z.number().int().min(0),
+  /** Rows left blank without asking, since every column the step reads is blank there. */
+  nothing: z.number().int().min(0),
+});
+export type AiStepReport = z.infer<typeof aiStepReportSchema>;
+
 /** A 95% Wilson interval of an accuracy, from its low end to its high end. */
 const intervalSchema = z.tuple([z.number().min(0).max(1), z.number().min(0).max(1)]);
 
@@ -201,14 +219,16 @@ export const AUDIT_STATES = ["judged", "waiting", "failed", "none"] as const;
 export type AuditState = (typeof AUDIT_STATES)[number];
 
 /**
- * A name match's audit after a run, in counts only: the choice it was made
+ * An audit after a run, of a name match or an AI row step, in counts only: the choice it was made
  * with, each group's verdicts, and the accuracy over all groups, weighted by
  * their size, with its 95% interval. Never a value; the sample and its
  * verdicts stay in the run's folder.
  */
 export const auditReportSchema = z.object({
-  /** The Bring over's step, or its derived card when it made one. */
+  /** The Bring over's step, or its derived card when it made one, or the Classify or Extract step. */
   stepId: z.string(),
+  /** What was audited: a name match's decisions, or a Classify or Extract step's answers. */
+  step: z.enum(["name_match", "classify", "extract"]).default("name_match"),
   cardId: z.string(),
   kind: z.enum(AUDIT_KINDS),
   seed: z.number().int().min(0),
@@ -216,10 +236,14 @@ export const auditReportSchema = z.object({
   judge: z.object({ provider: z.string().max(50), model: z.string().max(200) }).nullable(),
   state: z.enum(AUDIT_STATES),
   groups: z.array(auditGroupReportSchema).max(AUDIT_GROUPS.length),
-  /** Rows no audit judges: reviewed pairs, which are trusted, and rows with no close name. */
+  /**
+   * Rows no audit judges: reviewed pairs, which are trusted, rows with no
+   * close name, and, for Classify or Extract, rows with nothing to read.
+   */
   notAudited: z.object({
     reviewed: z.number().int().min(0),
     noCloseName: z.number().int().min(0),
+    nothingToRead: z.number().int().min(0).default(0),
   }),
   correct: z.number().int().min(0),
   wrong: z.number().int().min(0),
@@ -266,7 +290,9 @@ export const runResultSchema = z.object({
   decisions: z.array(decisionReportSchema).max(2000).default([]),
   /** Every AI name match, in the order it was made; empty in a result made before them. */
   aiMatches: z.array(aiMatchReportSchema).max(2000).default([]),
-  /** Every name match's audit after a run, in counts; empty for an estimate and a result made before them. */
+  /** Every Classify and Extract step, in the order it was carried out; empty in a result made before them. */
+  aiSteps: z.array(aiStepReportSchema).max(2000).default([]),
+  /** Every audit after a run, in counts; empty for an estimate and a result made before them. */
   audits: z.array(auditReportSchema).max(2000).default([]),
   /** The rows left after each step that removes rows, in the order they were carried out. */
   rowsAfter: z.array(rowsAfterSchema).max(5000),

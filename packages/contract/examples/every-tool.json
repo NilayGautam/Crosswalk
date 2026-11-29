@@ -1,5 +1,5 @@
 {
-  "about": "Every tool but Classify on one canvas: Clean, Stack, Keep rows found in another card, Dedupe, Sample, Split, Bring over by a name match, Formula, Spread over years, Count, a link with a name match, a confidential mark, and two files.",
+  "about": "Every tool on one canvas: Clean, Stack, Keep rows found in another card, Dedupe, Sample, Split, Bring over by a name match, Formula, Classify, Extract, Spread over years, Count, a link with a name match, a confidential mark, and two files.",
   "datasets": [
     {
       "id": "people",
@@ -344,7 +344,9 @@
             "createdBy": "user",
             "id": "e2",
             "tool": "dedupe",
-            "columns": ["everyone:name:person_id"]
+            "columns": [
+              "everyone:name:person_id"
+            ]
           },
           {
             "status": "confirmed",
@@ -371,7 +373,9 @@
             "afterStep": "e3"
           },
           "column": "everyone:name:employers",
-          "alongWith": ["everyone:name:roles"],
+          "alongWith": [
+            "everyone:name:roles"
+          ],
           "separator": "\n"
         },
         "steps": [
@@ -381,7 +385,9 @@
             "id": "j1",
             "tool": "bring_over",
             "far": "companies",
-            "columns": ["cusip"],
+            "columns": [
+              "cusip"
+            ],
             "pairing": {
               "kind": "columns",
               "left": "everyone:name:employers",
@@ -416,6 +422,42 @@
             "tool": "formula",
             "name": "role_upper",
             "expression": "upper([roles])"
+          },
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "j3",
+            "tool": "classify",
+            "name": "role kind",
+            "columns": [
+              "everyone:name:roles"
+            ],
+            "note": "Count a founder as a manager.",
+            "keepDecisions": "run_folder",
+            "promptVersion": "1",
+            "categories": [
+              "manager",
+              "engineer",
+              "sales"
+            ],
+            "allowUnsure": true,
+            "allowOther": true
+          },
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "j4",
+            "tool": "extract",
+            "name": "start year",
+            "columns": [
+              "everyone:name:roles",
+              "everyone:name:joined"
+            ],
+            "note": "",
+            "keepDecisions": "output",
+            "promptVersion": "1",
+            "field": "the year the job started",
+            "valueType": "number"
           }
         ]
       },
@@ -448,7 +490,9 @@
             "cardId": "tenure",
             "afterStep": null
           },
-          "groupBy": ["tenure:year"],
+          "groupBy": [
+            "tenure:year"
+          ],
           "summaries": [
             {
               "id": "jobs",
@@ -497,6 +541,27 @@
             "id": "f1-3",
             "columnId": "j1:0",
             "name": "cusips"
+          },
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "f1-4",
+            "columnId": "j3:category",
+            "name": null
+          },
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "f1-5",
+            "columnId": "j4:value",
+            "name": null
+          },
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "f1-6",
+            "columnId": "j4:confidence",
+            "name": null
           }
         ],
         "order": [

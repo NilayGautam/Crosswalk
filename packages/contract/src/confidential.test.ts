@@ -68,7 +68,12 @@ function classifying(choices?: Plan["runChoices"]): Plan {
             tool: "classify",
             name: "industry",
             categories: ["bank", "other"],
+            allowUnsure: false,
+            allowOther: false,
             columns: ["firm", "sector"],
+            note: "",
+            keepDecisions: "run_folder",
+            promptVersion: "1",
           },
         ],
       },
@@ -92,8 +97,59 @@ describe("the columns each AI step would send", () => {
           { columnId: "firm", name: "firm", confidential: true },
           { columnId: "sector", name: "sector", confidential: false },
         ],
+        row: { tool: "classify", shape: { columns: 2, categories: 2 } },
       },
     ]);
+  });
+
+  it("refuses Extract on a confidential column, and on a column sent as tokens, since it needs the text", () => {
+    const base = classifying();
+    const card = base.cards[0];
+    const step = card?.steps[0];
+    if (card === undefined || step?.tool !== "classify") {
+      throw new Error("The plan has its Classify step.");
+    }
+    const { categories: _categories, allowUnsure: _unsure, allowOther: _other, ...shared } = step;
+    const extracting = (choices?: Plan["runChoices"]): Plan => ({
+      ...base,
+      cards: [
+        {
+          ...card,
+          steps: [
+            { ...shared, tool: "extract", name: "city", field: "the city", valueType: "text" },
+          ],
+        },
+      ],
+      ...(choices === undefined ? {} : { runChoices: choices }),
+    });
+    expect(planSchema.safeParse(extracting()).success).toBe(true);
+    expect(planProblems(extracting(), datasets)).toContain(
+      "Step 1 on firms.csv (Extract) reads the text of firm, which is confidential, so it cannot be sent, and a token would hide the text it needs. Take firm out of the step, or take its confidential mark off.",
+    );
+    const tokens = extracting({
+      aiSteps: {
+        c1: {
+          provider: "anthropic",
+          model: "claude-haiku-5-5",
+          columns: [{ columnId: "sector", send: "tokens" }],
+        },
+      },
+    });
+    expect(planProblems(tokens, datasets)).toContain(
+      "Step 1 on firms.csv (Extract) reads the text of sector, which a token would hide. Send its values, or do not send it.",
+    );
+    const systemOne = extracting({
+      aiSteps: {
+        c1: {
+          provider: "typesafe",
+          model: "jev-latest",
+          columns: [{ columnId: "sector", send: "value" }],
+        },
+      },
+    });
+    expect(planProblems(systemOne, datasets)).toContain(
+      "Step 1 on firms.csv (Extract) finds a field in each row, which TypeSafe System One cannot do: it only chooses among answers it is offered. Choose a model that writes its answer.",
+    );
   });
 
   it("lists nothing for a plan with no AI step", () => {
@@ -269,7 +325,7 @@ describe("the columns each AI step would send", () => {
     expect(aiStepsOf(matching(undefined, { ai: false }), matchDatasets)).toEqual([]);
   });
 
-  it("lets an AI name match run, unlike Classify, once its confidential names go as tokens", () => {
+  it("lets an AI name match run once its confidential names go as tokens", () => {
     expect(planProblems(planSchema.parse(matching()), matchDatasets)).toEqual([
       "Make an output file: nothing would be written.",
     ]);

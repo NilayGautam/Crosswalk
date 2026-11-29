@@ -1,6 +1,9 @@
+import { classifyChoices, knownPromptVersion, madeColumns } from "./ai-steps";
 import { checkFormula, columnsUsed, isDatePattern } from "./formula";
+import { findModel, type RowShape } from "./models";
 import {
   AI_MATCH_PROMPT_VERSION,
+  type AiRowStep,
   type BringSettings,
   bringOvers,
   type Card,
@@ -14,6 +17,7 @@ import {
   type Step,
   sameColumns,
   startsOf,
+  type ValueType,
 } from "./plan";
 
 /**
@@ -50,6 +54,8 @@ export interface CardColumn {
   formula: boolean;
   /** Its values never leave the user's machine. */
   confidential: boolean;
+  /** What its values are, for a column Classify or Extract made: text, numbers, or dates. */
+  valueType?: ValueType;
   /**
    * The name a Stack pairs it by, when that is not its name: the name it would
    * have if no column had been restored, or null for a restored column, which
@@ -130,6 +136,7 @@ export const STEP_LABELS: Record<Step["tool"], string> = {
   formula: "Formula",
   bring_over: "Bring over",
   classify: "Classify",
+  extract: "Extract",
   keep: "Keep",
   dedupe: "Dedupe",
   sample: "Sample",
@@ -575,29 +582,9 @@ export class PlanReader {
       }
       case "bring_over":
         return this.bring(info, before, step, step.id, step.restored, info.card.id, label);
-      case "classify": {
-        this.say(`${label}: Classify comes with AI steps in v3, so this plan cannot run yet.`);
-        const columns = step.columns.map((columnId) => need(columnId));
-        const confidential = columns.some((column) => column?.confidential === true);
-        const made = (suffix: string, name: string): CardColumn => ({
-          id: `${step.id}:${suffix}`,
-          name,
-          madeBy: step.id,
-          replacedBy: null,
-          replaces: null,
-          wears: null,
-          formula: false,
-          confidential,
-        });
-        return {
-          columns: [
-            ...before.columns,
-            made("category", step.name),
-            made("confidence", `${step.name} confidence`),
-          ],
-          redirects: before.redirects,
-        };
-      }
+      case "classify":
+      case "extract":
+        return this.askRows(before, step, label, need, markedId);
       case "keep": {
         const rule = step.rule;
         if (rule.kind === "where") {
@@ -628,6 +615,66 @@ export class PlanReader {
       case "sample":
         return before;
     }
+  }
+
+  /**
+   * Classify or Extract: a new column of each row's answer, and its
+   * confidence and reason when the step keeps its decisions in the output.
+   * Every new column is confidential when any column the step reads is.
+   */
+  private askRows(
+    before: CardState,
+    step: AiRowStep,
+    label: string,
+    need: (columnId: string) => CardColumn | null,
+    markedId: (columnId: string) => boolean,
+  ): CardState {
+    const read = step.columns.flatMap((columnId) => need(columnId) ?? []);
+    if (new Set(read.map((column) => column.id)).size < read.length) {
+      this.say(`${label} reads the same column twice.`);
+    }
+    const confidential = read.some((column) => column.confidential);
+    if (step.promptVersion !== knownPromptVersion(step)) {
+      this.say(
+        `${label} asks the AI with a prompt this version of Crosswalk does not know. Make the step again.`,
+      );
+    }
+    if (step.tool === "classify") {
+      const seen = new Set<string>();
+      for (const category of classifyChoices(step)) {
+        if (seen.has(key(category))) {
+          this.say(`${label} offers the category "${category}" twice.`);
+        }
+        seen.add(key(category));
+      }
+      if (step.categories.some((category) => category.trim() === "")) {
+        this.say(`${label} has a category with no name.`);
+      }
+    } else if (step.field.trim() === "") {
+      this.say(`${label} needs to say what field it finds in each row.`);
+    }
+    const live = liveColumns(before);
+    if (live.some((column) => key(column.name) === key(step.name))) {
+      this.say(`${label} makes a column called "${step.name}", which the card already has.`);
+    }
+    const taken = live.map((column) => column.name);
+    const made = madeColumns(step).map((column, index): CardColumn => {
+      const name = index === 0 ? column.name : freeName(taken, column.name);
+      taken.push(name);
+      const id = `${step.id}:${column.suffix}`;
+      return {
+        id,
+        name,
+        madeBy: step.id,
+        replacedBy: null,
+        replaces: null,
+        wears: null,
+        formula: false,
+        confidential: confidential || markedId(id),
+        valueType: column.valueType,
+      };
+    });
+    return { columns: [...before.columns, ...made], redirects: before.redirects };
   }
 
   /** A Bring over onto `state`, as a step on its near card or as a new card. */
@@ -1135,6 +1182,20 @@ export interface AiStepColumns {
    * close names each question offers and how many identifiers it sends.
    */
   match?: { candidates: number; identifiers: number };
+  /**
+   * For Classify or Extract, which ask about each row of one card: the tool,
+   * and what each row sends, for the estimate.
+   */
+  row?: { tool: AiRowStep["tool"]; shape: RowShape };
+}
+
+/**
+ * Whether an AI step needs the text of its columns, as Extract does: a
+ * token hides the text, so such a step cannot read a column sent as tokens,
+ * and so cannot read a confidential column at all.
+ */
+export function readsText(step: Pick<AiStepColumns, "row">): boolean {
+  return step.row?.tool === "extract";
 }
 
 /** How an AI name match's choices name a column of its near card, and of its far card. */
@@ -1143,8 +1204,8 @@ export const FAR_SIDE = "far:";
 
 /**
  * Every AI step of the plan, in card and step order, with the columns each
- * reads as they stand just before it: a Classify step, which no plan can run
- * yet, and the AI step at the end of a Bring over's name match. The name
+ * reads as they stand just before it: Classify and Extract, which read their
+ * card's chosen columns, and the AI step at the end of a Bring over's name match. The name
  * match sends its near name and the close far names, and the confirming
  * identifiers of both cards as evidence.
  */
@@ -1233,7 +1294,7 @@ export function aiStepsOf(plan: Plan, datasets: readonly PlanDataset[]): AiStepC
         );
         return;
       }
-      if (step.tool !== "classify") {
+      if (step.tool !== "classify" && step.tool !== "extract") {
         return;
       }
       const before = reader.at(info.card.id, index);
@@ -1249,6 +1310,13 @@ export function aiStepsOf(plan: Plan, datasets: readonly PlanDataset[]): AiStepC
         label: `Step ${index + 1} on ${info.name} (${STEP_LABELS[step.tool]})`,
         comparesNames: false,
         columns,
+        row: {
+          tool: step.tool,
+          shape: {
+            columns: columns.length,
+            categories: step.tool === "classify" ? classifyChoices(step).length : 0,
+          },
+        },
       });
     });
   }
@@ -1270,11 +1338,31 @@ export function aiStepProblems(
   const problems: string[] = [];
   for (const step of steps) {
     const chosen = choices?.aiSteps[step.stepId];
+    if (readsText(step) && chosen?.provider != null && chosen.model != null) {
+      const model = findModel(chosen.provider, chosen.model);
+      if (model !== undefined && !model.writesText) {
+        problems.push(
+          `${step.label} finds a field in each row, which ${model.name} cannot do: it only chooses among answers it is offered. Choose a model that writes its answer.`,
+        );
+      }
+    }
     for (const column of step.columns) {
+      const send = chosen?.columns.find((item) => item.columnId === column.columnId)?.send;
+      if (readsText(step)) {
+        if (column.confidential) {
+          problems.push(
+            `${step.label} reads the text of ${column.name}, which is confidential, so it cannot be sent, and a token would hide the text it needs. Take ${column.name} out of the step, or take its confidential mark off.`,
+          );
+        } else if (send === "tokens") {
+          problems.push(
+            `${step.label} reads the text of ${column.name}, which a token would hide. Send its values, or do not send it.`,
+          );
+        }
+        continue;
+      }
       if (!column.confidential) {
         continue;
       }
-      const send = chosen?.columns.find((item) => item.columnId === column.columnId)?.send;
       if (send === "value") {
         problems.push(
           `${step.label} would send the values of ${column.name}, which is confidential. Send it as tokens, or do not send it.`,

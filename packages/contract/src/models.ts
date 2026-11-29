@@ -10,7 +10,7 @@ import type { AiProvider } from "./ai";
  *
  * Bump MODEL_REGISTRY_VERSION whenever a model, a price, or a figure changes.
  */
-export const MODEL_REGISTRY_VERSION = 2;
+export const MODEL_REGISTRY_VERSION = 3;
 
 /** Providers the registry has models for. Their keys are the ones a run hands to the command. */
 export const MODEL_PROVIDERS = ["anthropic", "typesafe"] as const satisfies readonly AiProvider[];
@@ -51,6 +51,11 @@ export interface RunModel {
   tier: ModelTier;
   /** Whether it writes a full description of each decision, not only a short reason. */
   explains: boolean;
+  /**
+   * Whether it can write an answer of its own, as Extract needs, and not only
+   * choose among the answers a question offers, as System One does.
+   */
+  writesText: boolean;
   /** In US dollars. */
   price: ModelPrice;
   /**
@@ -77,10 +82,27 @@ export interface MatchPromptFigures {
   outputTokens: { explains: number; short: number };
 }
 
+/**
+ * What one question of Classify or Extract holds, in tokens, for an estimate
+ * made before anything is sent. The fixed prompt is about `baseTokens`, each
+ * category Classify offers adds `tokensPerCategory`, and each column a row
+ * sends adds about `tokensPerValue`. The answer is about `outputTokens.explains`
+ * from a model that describes its decision in full and `outputTokens.short`
+ * from one that gives a sentence. A runtime test checks they still fit the
+ * runtime's prompts, at four characters a token.
+ */
+export interface RowPromptFigures {
+  baseTokens: number;
+  tokensPerCategory: number;
+  tokensPerValue: number;
+  outputTokens: { explains: number; short: number };
+}
+
 export interface ModelRegistry {
   version: number;
   models: RunModel[];
   matchPrompt: MatchPromptFigures;
+  rowPrompt: RowPromptFigures;
 }
 
 /*
@@ -112,9 +134,17 @@ export const MATCH_PROMPT: MatchPromptFigures = {
   outputTokens: { explains: 300, short: 60 },
 };
 
+export const ROW_PROMPT: RowPromptFigures = {
+  baseTokens: 350,
+  tokensPerCategory: 15,
+  tokensPerValue: 40,
+  outputTokens: { explains: 300, short: 60 },
+};
+
 export const MODEL_REGISTRY: ModelRegistry = {
   version: MODEL_REGISTRY_VERSION,
   matchPrompt: MATCH_PROMPT,
+  rowPrompt: ROW_PROMPT,
   models: [
     {
       provider: "typesafe",
@@ -122,6 +152,7 @@ export const MODEL_REGISTRY: ModelRegistry = {
       name: "TypeSafe System One",
       tier: "system1",
       explains: false,
+      writesText: false,
       price: PRICES["jev-latest"],
       requestsPer1000Rows: ONE_PER_NAME,
     },
@@ -131,6 +162,7 @@ export const MODEL_REGISTRY: ModelRegistry = {
       name: "Claude Haiku 5.5",
       tier: "cheaper",
       explains: false,
+      writesText: true,
       price: PRICES["claude-haiku-5-5"],
       requestsPer1000Rows: ONE_PER_NAME,
     },
@@ -140,6 +172,7 @@ export const MODEL_REGISTRY: ModelRegistry = {
       name: "Claude Sonnet 5.5",
       tier: "cheaper",
       explains: false,
+      writesText: true,
       price: PRICES["claude-sonnet-5-5"],
       requestsPer1000Rows: ONE_PER_NAME,
     },
@@ -149,6 +182,7 @@ export const MODEL_REGISTRY: ModelRegistry = {
       name: "Claude Opus 5.5",
       tier: "expensive",
       explains: true,
+      writesText: true,
       price: PRICES["claude-opus-5-5"],
       requestsPer1000Rows: ONE_PER_NAME,
     },
@@ -165,6 +199,7 @@ export function registryFor(
     version: registry.version,
     models: registry.models.filter((model) => keyed.has(model.provider)),
     matchPrompt: registry.matchPrompt,
+    rowPrompt: registry.rowPrompt,
   };
 }
 
@@ -230,12 +265,64 @@ export function estimateMatch(
   const perOutput = model.explains ? figures.outputTokens.explains : figures.outputTokens.short;
   const inputTokens = requests * perInput;
   const outputTokens = requests * perOutput;
+  return {
+    requests,
+    inputTokens,
+    outputTokens,
+    cost: costOf(model, requests, inputTokens, outputTokens),
+  };
+}
+
+/** What one row of a Classify or Extract step sends, as its estimate needs it. */
+export interface RowShape {
+  /** The columns each row sends. */
+  columns: number;
+  /** The categories Classify offers, with Unsure and Other when allowed; 0 for Extract. */
+  categories: number;
+}
+
+/** What `requests` requests holding these tokens in all cost with a model, or null when its price is not confirmed. */
+export function costOf(
+  model: RunModel,
+  requests: number,
+  inputTokens: number,
+  outputTokens: number,
+): number | null {
   const price = model.price;
-  const cost =
-    price.per === "request"
-      ? price.perRequest === null
-        ? null
-        : requests * price.perRequest
-      : (inputTokens * price.inputPerMillion + outputTokens * price.outputPerMillion) / 1_000_000;
-  return { requests, inputTokens, outputTokens, cost };
+  if (price.per === "request") {
+    return price.perRequest === null ? null : requests * price.perRequest;
+  }
+  return (inputTokens * price.inputPerMillion + outputTokens * price.outputPerMillion) / 1_000_000;
+}
+
+/**
+ * The requests, tokens, and cost of a Classify or Extract step with this
+ * model, for `questions` distinct rows: rows that would send the same
+ * values are asked once, so the estimate counts them, and nothing is sent.
+ *
+ * requests = questions
+ * input tokens a request = baseTokens + categories x tokensPerCategory + columns x tokensPerValue
+ * output tokens a request = outputTokens.explains or .short
+ * cost = requests x perRequest, or (input x inputPerMillion + output x outputPerMillion) / 1,000,000
+ */
+export function estimateRows(
+  model: RunModel,
+  questions: number,
+  shape: RowShape,
+  figures: RowPromptFigures = ROW_PROMPT,
+): MatchEstimate {
+  const requests = Math.max(0, questions);
+  const perInput =
+    figures.baseTokens +
+    shape.categories * figures.tokensPerCategory +
+    shape.columns * figures.tokensPerValue;
+  const perOutput = model.explains ? figures.outputTokens.explains : figures.outputTokens.short;
+  const inputTokens = requests * perInput;
+  const outputTokens = requests * perOutput;
+  return {
+    requests,
+    inputTokens,
+    outputTokens,
+    cost: costOf(model, requests, inputTokens, outputTokens),
+  };
 }

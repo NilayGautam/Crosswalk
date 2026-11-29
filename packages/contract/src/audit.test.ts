@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   AUDIT_PER_GROUP,
+  auditedStepsOf,
   auditGroupsFor,
   auditKindsFor,
   auditProblems,
@@ -10,10 +11,12 @@ import {
   judgeProblem,
   judgeProviders,
   nameMatchesOf,
+  rowAuditSizes,
 } from "./audit";
 import { runResultSchema } from "./folder";
 import { findModel, MODEL_REGISTRY } from "./models";
 import {
+  CLASSIFY_PROMPT_VERSION,
   DEFAULT_AI_MATCH,
   DEFAULT_FUZZY,
   DEFAULT_NAME_MATCH,
@@ -96,7 +99,15 @@ const LABEL = "Bring over 2 from firms.csv onto cases.csv";
 describe("which name matches choose an audit", () => {
   it("names each name match with how far it goes and the model that matched", () => {
     expect(nameMatchesOf(matching("ai", { aiSteps: matcher() }), datasets)).toEqual([
-      { stepId: "b1", cardId: "cases", label: LABEL, reach: "ai", matcher: SYSTEM_ONE },
+      {
+        stepId: "b1",
+        cardId: "cases",
+        label: LABEL,
+        tool: "name_match",
+        reach: "ai",
+        matcher: SYSTEM_ONE,
+        judgeable: true,
+      },
     ]);
     expect(nameMatchesOf(matching("fuzzy"), datasets)[0]?.reach).toBe("fuzzy");
     expect(nameMatchesOf(matching("rules"), datasets)[0]?.reach).toBe("rules");
@@ -231,5 +242,139 @@ describe("what an audit samples and costs", () => {
       folder: null,
     });
     expect(parsed.audits).toEqual([]);
+  });
+});
+
+/** Cases with a Classify step on its party column, which may be marked confidential. */
+function classifying(choices?: Plan["runChoices"], marked = false): Plan {
+  return {
+    ...emptyPlan(),
+    cards: [
+      {
+        id: "cases",
+        status: "confirmed",
+        createdBy: "user",
+        name: null,
+        origin: { kind: "dataset", datasetId: "cases" },
+        steps: [
+          {
+            id: "c1",
+            status: "confirmed",
+            createdBy: "user",
+            tool: "classify",
+            name: "kind",
+            categories: ["company", "person"],
+            allowUnsure: true,
+            allowOther: false,
+            columns: ["party"],
+            note: "",
+            keepDecisions: "run_folder",
+            promptVersion: CLASSIFY_PROMPT_VERSION,
+          },
+        ],
+      },
+    ],
+    marks: marked
+      ? [{ id: "m1", status: "confirmed", createdBy: "user", cardId: "cases", columnId: "party" }]
+      : [],
+    ...(choices === undefined ? {} : { runChoices: choices }),
+  };
+}
+
+const CLASSIFY_LABEL = "Step 1 on cases.csv (Classify)";
+
+describe("the audit of a Classify or Extract step", () => {
+  const chosen = { c1: { ...HAIKU, columns: [{ columnId: "party", send: "value" as const }] } };
+
+  it("is required, like an AI name match's, and offers every audit", () => {
+    expect(auditedStepsOf(classifying({ aiSteps: chosen }), datasets)).toEqual([
+      {
+        stepId: "c1",
+        cardId: "cases",
+        label: CLASSIFY_LABEL,
+        tool: "classify",
+        reach: "row",
+        matcher: HAIKU,
+        judgeable: true,
+      },
+    ]);
+    expect(auditProblems(classifying({ aiSteps: chosen }), datasets)).toEqual([
+      `${CLASSIFY_LABEL} has no audit chosen. Choose one on the estimate screen, or choose no audit.`,
+    ]);
+    expect(auditKindsFor("row")).toEqual(["deep", "wide", "custom", "by_hand", "none"]);
+    const judged = {
+      aiSteps: chosen,
+      audits: { c1: { kind: "wide" as const, judge: OPUS, seed: 3 } },
+    };
+    expect(auditProblems(classifying(judged), datasets)).toEqual([]);
+    expect(judgeProviders(classifying(judged), datasets)).toEqual(["anthropic"]);
+    const self = {
+      aiSteps: chosen,
+      audits: { c1: { kind: "wide" as const, judge: HAIKU, seed: 3 } },
+    };
+    expect(auditProblems(classifying(self), datasets)).toEqual([
+      `${CLASSIFY_LABEL} would be judged by Claude Haiku 5.5, the model that gave its answers. A model cannot check its own answers, so choose a different judge.`,
+    ]);
+  });
+
+  it("is audited by hand only when it reads a confidential column, whose answers no judge may see", () => {
+    const judged = {
+      aiSteps: { c1: { ...HAIKU, columns: [{ columnId: "party", send: "tokens" as const }] } },
+      audits: { c1: { kind: "deep" as const, judge: OPUS, seed: 3 } },
+    };
+    expect(auditedStepsOf(classifying(judged, true), datasets)[0]?.judgeable).toBe(false);
+    expect(auditProblems(classifying(judged, true), datasets)).toEqual([
+      `${CLASSIFY_LABEL} reads a confidential column, so its answers are confidential too and no AI judge may see them. Audit it by hand, or choose no audit.`,
+    ]);
+    expect(judgeProviders(classifying(judged, true), datasets)).toEqual([]);
+    const byHand = {
+      ...judged,
+      audits: { c1: { kind: "by_hand" as const, judge: null, seed: 3 } },
+    };
+    expect(auditProblems(classifying(byHand, true), datasets)).toEqual([]);
+  });
+
+  it("samples the rows answered and the rows left blank, and prices the judge by the row's columns", () => {
+    expect(auditGroupsFor("deep", "row")).toEqual(["ai", "unmatched"]);
+    expect(auditGroupsFor("wide", "row")).toEqual(["ai", "unmatched"]);
+    const report = {
+      stepId: "c1",
+      cardId: "cases",
+      tool: "classify" as const,
+      provider: "anthropic",
+      model: "claude-haiku-5-5",
+      questions: 80,
+      asked: 0,
+      cached: 0,
+      inputTokens: 0,
+      outputTokens: 0,
+      cost: null,
+      estimated: true,
+      rows: 120,
+      answered: 0,
+      blank: 0,
+      nothing: 5,
+    };
+    expect(rowAuditSizes(report)).toEqual({ ai: 120, rules: 0, unmatched: 120 });
+    expect(rowAuditSizes({ ...report, estimated: false, answered: 100, blank: 20 })).toEqual({
+      ai: 100,
+      rules: 0,
+      unmatched: 20,
+    });
+    const haiku = findModel("anthropic", "claude-haiku-5-5") ?? null;
+    const sizes = { ai: 100, rules: 0, unmatched: 20 };
+    const found = estimateAudit({ kind: "wide" }, "row", sizes, haiku, {
+      columns: 2,
+      categories: 3,
+    });
+    // 350 + 3 x 15 + (2 + 1) x 40 = 515 tokens in, 60 out, for 40 + 20 rows.
+    expect(found).toEqual({
+      sampled: { ai: 40, rules: 0, unmatched: 20 },
+      rows: 60,
+      requests: 60,
+      inputTokens: 60 * 515,
+      outputTokens: 60 * 60,
+      cost: (60 * 515 * 0.1 + 60 * 60 * 0.5) / 1_000_000,
+    });
   });
 });
