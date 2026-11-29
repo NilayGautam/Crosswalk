@@ -232,6 +232,27 @@ def test_a_derived_card_starts_after_its_step_so_a_later_step_does_not_reach_it(
     assert rows_of(carry(raw, {"cases": CASES})[0]) == [("1004", "1"), (None, "1")]
 
 
+def test_a_derived_card_follows_a_column_its_source_changed_before_it() -> None:
+    cases = (["case_id", "gvkey"], [["C1", "1004"], ["C2", " 77"], ["C3", "77"]])
+    raw = plan(
+        output("count", "count", ["n"]),
+        cards=[
+            card("cases", clean("s1", "gvkey", trim=True, padZerosTo=6)),
+            derived(
+                "count",
+                {
+                    "kind": "count",
+                    "from": start("cases", "s1"),
+                    "groupBy": ["gvkey"],
+                    "summaries": [{"id": "n", "kind": "rows", "column": None, "name": "cases"}],
+                },
+            ),
+        ],
+    )
+    # Grouped by the cleaned gvkey, " 77" and "77" are one firm.
+    assert rows_of(carry(raw, {"cases": cases})[0]) == [("1",), ("2",)]
+
+
 def test_a_count_can_be_brought_back_onto_the_card_it_counts() -> None:
     raw = plan(
         output("f", "cases", ["case_id", "b1:0"]),

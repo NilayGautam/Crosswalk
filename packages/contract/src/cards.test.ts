@@ -222,7 +222,7 @@ describe("confidential marks on Bring over columns", () => {
           far: "cases",
           columns: ["case_id"],
           pairing: { kind: "columns", left: "gvkey", right: "gvkey", rule: defaultRule("exact") },
-          multiple: "first",
+          multiple: "all",
           number: 2,
           color: 1,
           restored: [],
@@ -549,6 +549,29 @@ describe("rowMeaning", () => {
     expect(rowMeaning(made, datasets, "firms")).toBe("One row per gvkey.");
     expect(rowMeaning(made, datasets, "count")).toBe("One row per gvkey and filed.");
     expect(rowMeaning(made, datasets, "years")).toBe("One row per gvkey per year.");
+  });
+
+  it("names the one row of a Count with no groups in plain words, whatever is done after it", () => {
+    const total: CardOrigin = {
+      kind: "count",
+      from: { cardId: "cases", afterStep: null },
+      groupBy: [],
+      summaries: [{ id: "n", kind: "rows", column: null, name: "cases" }],
+    };
+    const made = plan([
+      derived("total", total, [bring("b1", "firms", ["name"], { multiple: "all" })]),
+      derived("years", {
+        kind: "spread",
+        from: { cardId: "total", afterStep: null },
+        start: "n",
+        end: "n",
+        pattern: "YYYY",
+        openEndYear: 2025,
+      }),
+    ]);
+    expect(rowMeaning(made, datasets, "years")).toBe("One row per total per year.");
+    expect(rowMeaning(made, datasets, "total")).toBe("One row per total and partner in firms.csv.");
+    expect(rowMeaning(plan([derived("total", total)]), datasets, "total")).toBe("One row in all.");
   });
 });
 

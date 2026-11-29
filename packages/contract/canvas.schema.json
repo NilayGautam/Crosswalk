@@ -829,12 +829,7 @@
                       },
                       "multiple": {
                         "type": "string",
-                        "enum": [
-                          "first",
-                          "all",
-                          "count",
-                          "list"
-                        ]
+                        "const": "all"
                       },
                       "number": {
                         "type": "integer",

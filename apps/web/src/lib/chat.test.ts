@@ -270,6 +270,61 @@ describe("mergeChatPlan", () => {
     expect(merged.links.map((item) => item.id)).toEqual(["b"]);
   });
 
+  it("never brings back a part the person removed that the chat's plan still had", () => {
+    // The chat worked on a saved plan from before the person removed step s and link l.
+    const proposed = {
+      ...withSteps(emptyPlan(), [sample("s", "confirmed"), sample("ai")]),
+      links: [link("l", 1, "firms", "confirmed")],
+    };
+    const merged = merge(emptyPlan(), emptyPlan(), proposed);
+    expect(merged.cards.map((card) => [card.id, card.steps.map((step) => step.id)])).toEqual([
+      ["cases", ["ai"]],
+    ]);
+    expect(merged.links).toEqual([]);
+  });
+
+  it("keeps a withdrawn card or file the person built on while the reply was written", () => {
+    const card = (steps: Step[]): Plan["cards"][number] => ({
+      id: "few",
+      status: "proposed",
+      createdBy: "ai",
+      name: "few",
+      origin: {
+        kind: "count",
+        from: { cardId: "cases", afterStep: null },
+        groupBy: ["gvkey"],
+        summaries: [{ id: "n", kind: "rows", column: null, name: "cases" }],
+      },
+      steps,
+    });
+    const column = (status: "proposed" | "confirmed") => ({
+      id: "c1",
+      status,
+      createdBy: "ai" as const,
+      columnId: "n",
+      name: null,
+    });
+    const file = (status: "proposed" | "confirmed") =>
+      withFile(emptyPlan(), {
+        status: "proposed",
+        createdBy: "ai",
+        cardId: "few",
+        columns: [column(status)],
+      }).outputs;
+    const base: Plan = { ...emptyPlan(), cards: [card([sample("s1")])], outputs: file("proposed") };
+    const current: Plan = {
+      ...emptyPlan(),
+      cards: [card([sample("s1", "confirmed")])],
+      outputs: file("confirmed"),
+    };
+    const merged = merge(current, base, emptyPlan());
+    expect(merged.cards.map((item) => item.id)).toEqual(["few"]);
+    expect(merged.outputs.map((item) => item.id)).toEqual(["f1"]);
+    const untouched = merge(base, base, emptyPlan());
+    expect(untouched.cards).toEqual([]);
+    expect(untouched.outputs).toEqual([]);
+  });
+
   it("answers the plan itself when the chat changed nothing", () => {
     const plan = withFile(withSteps(emptyPlan(), [sample("s", "confirmed")]));
     expect(merge(plan, plan, plan)).toBe(plan);

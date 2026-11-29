@@ -153,6 +153,38 @@ describe("nextMatchSlot", () => {
   });
 });
 
+describe("a Bring over card", () => {
+  it("keeps every partner, so a card made by a Bring over that keeps only some is refused", () => {
+    const card = (multiple: string) => ({
+      ...emptyPlan(),
+      cards: [
+        {
+          id: "pairs",
+          status: "confirmed",
+          createdBy: "user",
+          name: "pairs",
+          origin: {
+            kind: "bring_over",
+            from: { cardId: "cases", afterStep: null },
+            far: "firms",
+            columns: ["name"],
+            pairing: { kind: "columns", left: "gvkey", right: "gvkey", rule: defaultRule("exact") },
+            multiple,
+            number: 1,
+            color: 0,
+            restored: [],
+          },
+          steps: [],
+        },
+      ],
+    });
+    expect(planSchema.safeParse(card("all")).success).toBe(true);
+    for (const multiple of ["first", "count", "list"]) {
+      expect(planSchema.safeParse(card(multiple)).success).toBe(false);
+    }
+  });
+});
+
 describe("orientedPairing", () => {
   it("turns a link drawn the other way round, mirroring its window", () => {
     const plan = emptyPlan();

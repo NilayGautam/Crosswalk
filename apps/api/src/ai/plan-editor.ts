@@ -417,6 +417,7 @@ export class PlanEditor {
             kind: "bring_over",
             from: { cardId, afterStep },
             ...settings,
+            multiple: "all",
             restored: [],
           },
           steps: [],

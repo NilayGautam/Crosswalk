@@ -307,6 +307,7 @@ export const originSchema = z.discriminatedUnion("kind", [
     kind: z.literal("bring_over"),
     from: startSchema,
     ...bringSettingsSchema.shape,
+    multiple: z.literal("all"),
     restored,
   }),
 ]);

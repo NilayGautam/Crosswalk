@@ -426,6 +426,7 @@ export function addBringOver(
         kind: "bring_over",
         from: { cardId: choice.near, afterStep: lastStep(plan, choice.near) },
         ...settings,
+        multiple: "all",
         restored: [],
       },
       `${nearName} with ${farName}`,

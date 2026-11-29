@@ -149,9 +149,9 @@ The card the columns come from is the **far** card.
   - `list` puts every partner's cell in one cell, in the far card's order, separated by line feeds, so every brought column has the same number of slots.
     A blank partner cell is an empty slot, and a near row with no partner is blank.
   - `all` keeps one row per partner: one row per near row and partner, in near order and then far order, and a near row with no partner keeps one row with blanks.
-    The user chooses, each time, where those rows go, in the setting `allRows`:
-    - `new_card` makes a derived card beside the near card, and the near card is unchanged.
-    - `in_place` grows the near card itself to one row per pair, as a step on it, and every later step and output file built on the near card then counts one row per pair.
+    The user chooses, each time, where those rows go, and the Plan records the choice by where the Bring over sits:
+    - A new card is a derived card beside the near card, whose origin is the Bring over, always with `all`, and the near card is unchanged.
+    - Growing in place is a Bring over step with `all` on the near card itself, which grows it to one row per pair, and every later step and output file built on the near card then counts one row per pair.
 - Before the user chooses, the dialog shows counts measured by the folder's command for each option, never a key or a cell: the near card's rows now, the rows it would have, the near rows with more than one partner, and the near rows with none.
 - A brought column keeps its far card's name, and a name already on the near card is the changed-column case above.
 - A brought column wears the number and colour of the link it was paired through, and a Bring over that paired by its own settings gets a number and colour of its own from the same sequence.

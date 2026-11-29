@@ -371,6 +371,18 @@ export class PlanReader {
             confidential,
           };
         });
+        if (new Set(groups.map((column) => column.id)).size < groups.length) {
+          this.say(`${label} groups by the same column twice.`);
+        }
+        const names = new Set(groups.map((column) => key(column.name)));
+        for (const summary of summaries) {
+          if (names.has(key(summary.name))) {
+            this.say(
+              `${label} makes a column called "${summary.name}", which the card already has.`,
+            );
+          }
+          names.add(key(summary.name));
+        }
         columns = [...groups, ...summaries];
         break;
       }
@@ -1018,6 +1030,9 @@ export function derivations(plan: Plan): { from: string; to: string; id: string 
 }
 
 /** What one row of a card is, in plain words, such as "One row per row of cases.csv." */
+/** What one row of a Count with no group columns is, the one row of the whole card. */
+const TOTAL = "total";
+
 export function rowMeaning(plan: Plan, datasets: readonly PlanDataset[], cardId: string): string {
   const reader = new PlanReader(plan, datasets);
   const seen = new Set<string>();
@@ -1058,7 +1073,7 @@ export function rowMeaning(plan: Plan, datasets: readonly PlanDataset[], cardId:
       case "count": {
         const state = reader.after(origin.from);
         return origin.groupBy.length === 0 || state === null
-          ? "count in all"
+          ? TOTAL
           : and(columnNames(state, origin.groupBy));
       }
       case "spread":
@@ -1073,7 +1088,7 @@ export function rowMeaning(plan: Plan, datasets: readonly PlanDataset[], cardId:
     return "The card this file is made from is no longer on the canvas.";
   }
   const phrase = noun(cardId, null);
-  return phrase === "count in all" ? "One row in all." : `One row per ${phrase}.`;
+  return phrase === TOTAL ? "One row in all." : `One row per ${phrase}.`;
 }
 
 function and(names: string[]): string {

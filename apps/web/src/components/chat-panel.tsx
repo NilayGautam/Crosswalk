@@ -12,6 +12,8 @@ import { SmallButton } from "./plan-ui";
 import { Button, Problem } from "./ui";
 
 const BROKE_OFF = "The reply stopped before it finished.";
+const NOT_SAVED =
+  "Your last change to the plan is not saved yet, so the message was not sent. Send it again once the plan is saved.";
 const STOPPED_EARLY = `${BROKE_OFF} Send your message again.`;
 
 /** The chat icon of the folded panel: a ruled speech box. */
@@ -130,7 +132,14 @@ export function ChatPanel({
     setSaid("Crosswalk is writing a reply.");
     // The chat works on the saved plan, so a change still waiting is saved first.
     await store.getState().flush();
-    const { plan: base, revision } = store.getState();
+    const { plan: base, revision, dirty } = store.getState();
+    if (dirty) {
+      setProblem(NOT_SAVED);
+      setSaid(NOT_SAVED);
+      sendingRef.current = false;
+      setSending(false);
+      return;
+    }
     const datasetIds = new Set(datasets.map((dataset) => dataset.id));
     const before = entries;
     setEntries([...before, { role: "user", text: message }]);

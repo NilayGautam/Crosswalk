@@ -43,7 +43,7 @@ pnpm install-cli
    Pressing Enter at once sends them all.
    A file it cannot send is listed with the reason and cannot be ticked; hidden files are listed too, at the end.
    A file named like `~$firms.xlsx` means that workbook is open in Excel: close it there and start `crosswalk` again.
-   With `--all`, or when nobody is at the terminal to press keys (its input is not a terminal, as in a script or CI), the list is skipped and every readable file is sent.
+   With `--all`, or when nobody is at the terminal to press keys (its input or its output is not a terminal, as when it is piped, or in a script or CI), the list is skipped and every readable file is sent.
 4. The first time, the browser opens a page to link this computer.
    Check that it shows the code the terminal printed, and link it.
 5. The browser then opens the approval page.
@@ -95,7 +95,7 @@ Add a header row to what was held back and run `crosswalk` again.
 
 A name with a digit that has only the outline of the values beneath it, such as `icd10` over ICD-10 codes like `E11`, is read as a name when every other name of the file looks like one.
 When no other name settles it, `crosswalk` asks in the terminal whether that file's first row is column names, and holds the file back if you say no.
-Without a terminal to ask in, as when its input is piped, the file is held back, and running `crosswalk` in a terminal lets you include it.
+Without a terminal to ask in, as when its input or its output is not a terminal because it is piped, the file is held back, and running `crosswalk` in a terminal lets you include it.
 
 Each canvas is kept in its own folder, `crosswalk/<canvas name>/`, inside the data folder.
 `canvas.json` there holds the cards, the plan, the confidential marks, the card positions, and the chat, and `runs/` holds every run.

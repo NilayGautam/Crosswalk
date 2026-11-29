@@ -6,22 +6,36 @@ import {
   type OutputFile,
   type Plan,
   sameColumns,
+  startsOf,
 } from "@crosswalk/contract";
 import type { ChatDone } from "@crosswalk/contract/ai";
 
 type Part = { id: string; status: string };
 
+/** How a list of parts merges: see `mergeParts`. */
+interface Merge<T> {
+  /** Merges what a part holds that the AI can add to, such as a card's steps, for a part that was there before. */
+  inner?: (now: T, before: T | undefined, after: T) => T;
+  /** A part new to the plan as the AI may add it, or null when it adds nothing of the AI's. */
+  fresh?: (part: T) => T | null;
+  /** True when the person has built on a part as it is now, so it stays even if the AI withdrew it. */
+  builtOn?: (now: T) => boolean;
+}
+
 /**
- * The list as it is now, with the parts the AI added since `base` appended,
- * and the parts it withdrew removed while they are still only proposed.
- * `inner` merges what a part holds that the AI can add to, such as a card's
- * steps, for a part that was there before.
+ * The list as it is now, with the proposals the AI added since `base`
+ * appended, and the parts it withdrew removed while they are still only
+ * proposed and nothing the person made rests on them.
  */
 function mergeParts<T extends Part>(
   current: T[],
   base: T[],
   proposed: T[],
-  inner: (now: T, before: T | undefined, after: T) => T = (now) => now,
+  {
+    inner = (now) => now,
+    fresh = (part) => (part.status === "proposed" ? part : null),
+    builtOn = () => false,
+  }: Merge<T> = {},
 ): T[] {
   const known = new Set([...base, ...current].map((part) => part.id));
   const kept = new Map(proposed.map((part) => [part.id, part]));
@@ -30,7 +44,7 @@ function mergeParts<T extends Part>(
   );
   return [
     ...current
-      .filter((part) => !(withdrawn.has(part.id) && part.status === "proposed"))
+      .filter((part) => !(withdrawn.has(part.id) && part.status === "proposed" && !builtOn(part)))
       .map((part) => {
         const after = kept.get(part.id);
         return after === undefined
@@ -41,8 +55,35 @@ function mergeParts<T extends Part>(
               after,
             );
       }),
-    ...proposed.filter((part) => !known.has(part.id)),
+    ...proposed.flatMap((part) => {
+      const added = known.has(part.id) ? null : fresh(part);
+      return added === null ? [] : [added];
+    }),
   ];
+}
+
+/** True when a part the person made or accepted, other than the card itself, refers to the card. */
+function referredTo(plan: Plan, cardId: string): boolean {
+  const made = (part: Part) => part.status !== "proposed";
+  return (
+    plan.cards.some(
+      (card) =>
+        card.id !== cardId &&
+        ((made(card) &&
+          (startsOf(card.origin).some((start) => start.cardId === cardId) ||
+            (card.origin.kind === "bring_over" && card.origin.far === cardId))) ||
+          card.steps.some(
+            (step) => made(step) && step.tool === "bring_over" && step.far === cardId,
+          )),
+    ) ||
+    plan.links.some(
+      (link) => made(link) && (link.left.cardId === cardId || link.right.cardId === cardId),
+    ) ||
+    plan.outputs.some(
+      (file) => file.cardId === cardId && (made(file) || file.columns.some(made)),
+    ) ||
+    plan.marks.some((mark) => made(mark) && mark.cardId === cardId)
+  );
 }
 
 /** The same list when nothing in it changed, so a merge that adds nothing changes nothing. */
@@ -83,9 +124,25 @@ export function mergeChatPlan(
     )
     .map((card): Card => ({ ...card, steps: [] }));
   const mergedCards = same(
-    mergeParts([...current.cards, ...emptied], base.cards, proposed.cards, (now, before, after) => {
-      const steps = same(mergeParts(now.steps, before?.steps ?? [], after.steps), now.steps);
-      return steps === now.steps ? now : { ...now, steps };
+    mergeParts([...current.cards, ...emptied], base.cards, proposed.cards, {
+      inner: (now, before, after) => {
+        const steps = same(mergeParts(now.steps, before?.steps ?? [], after.steps), now.steps);
+        return steps === now.steps ? now : { ...now, steps };
+      },
+      // A dataset's card new to the plan holds what the AI put on it, and nothing else.
+      fresh: (card) => {
+        if (card.status === "proposed") {
+          return card;
+        }
+        const steps = card.steps.filter((step) => step.status === "proposed");
+        return card.origin.kind === "dataset" &&
+          datasetIds.has(card.origin.datasetId) &&
+          steps.length > 0
+          ? { ...card, steps }
+          : null;
+      },
+      builtOn: (card) =>
+        card.steps.some((step) => step.status !== "proposed") || referredTo(current, card.id),
     }).filter((card) => !emptied.includes(card)),
     current.cards,
   );
@@ -150,29 +207,32 @@ export function mergeChatPlan(
     mergedCards,
   );
   const outputs = same(
-    mergeParts(current.outputs, base.outputs, proposed.outputs, (now, before, after) => {
-      const of = (file: OutputFile | undefined) => JSON.stringify(file?.proposedFile ?? null);
-      const fresh = of(after) !== of(before) && of(now) === of(before);
-      // The chat's columns belong to the card it made the file from, which it may have set
-      // on a file that had none. A file the person pointed elsewhere meanwhile keeps their card and takes none of them.
-      const chosen = after.cardId !== (before?.cardId ?? null);
-      const moved = now.cardId !== null && now.cardId !== before?.cardId;
-      const columns = moved
-        ? now.columns
-        : same(mergeParts(now.columns, before?.columns ?? [], after.columns), now.columns);
-      const cardId = chosen && !moved ? after.cardId : now.cardId;
-      if (columns === now.columns && cardId === now.cardId && !fresh) {
-        return now;
-      }
-      const file: OutputFile = { ...now, columns, cardId };
-      if (fresh) {
-        if (after.proposedFile === undefined) {
-          delete file.proposedFile;
-        } else {
-          file.proposedFile = after.proposedFile;
+    mergeParts(current.outputs, base.outputs, proposed.outputs, {
+      builtOn: (file) => file.columns.some((column) => column.status !== "proposed"),
+      inner: (now, before, after) => {
+        const of = (file: OutputFile | undefined) => JSON.stringify(file?.proposedFile ?? null);
+        const fresh = of(after) !== of(before) && of(now) === of(before);
+        // The chat's columns belong to the card it made the file from, which it may have set
+        // on a file that had none. A file the person pointed elsewhere meanwhile keeps their card and takes none of them.
+        const chosen = after.cardId !== (before?.cardId ?? null);
+        const moved = now.cardId !== null && now.cardId !== before?.cardId;
+        const columns = moved
+          ? now.columns
+          : same(mergeParts(now.columns, before?.columns ?? [], after.columns), now.columns);
+        const cardId = chosen && !moved ? after.cardId : now.cardId;
+        if (columns === now.columns && cardId === now.cardId && !fresh) {
+          return now;
         }
-      }
-      return file;
+        const file: OutputFile = { ...now, columns, cardId };
+        if (fresh) {
+          if (after.proposedFile === undefined) {
+            delete file.proposedFile;
+          } else {
+            file.proposedFile = after.proposedFile;
+          }
+        }
+        return file;
+      },
     }),
     current.outputs,
   );

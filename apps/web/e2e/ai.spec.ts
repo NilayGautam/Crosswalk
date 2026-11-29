@@ -375,6 +375,37 @@ test.describe("stopping the chat", () => {
   });
 });
 
+test.describe("a message sent while the plan is not saved", () => {
+  test("is not sent, and stays in the box, so the chat cannot undo the change", async ({
+    page,
+  }) => {
+    await signUp(page);
+    expect((await page.request.put("/api/ai-keys/anthropic", { data: { key: KEY } })).ok()).toBe(
+      true,
+    );
+    await openCanvas(page, "Unsaved panel");
+    await expect(page.getByRole("article", { name: "Dataset cases.csv" })).toBeVisible();
+    // The server refuses every save, so the change stays waiting.
+    await page.route("**/plan", (route) =>
+      route.request().method() === "PUT"
+        ? route.fulfill({
+            status: 400,
+            contentType: "application/json",
+            body: JSON.stringify({ error: "Not saved." }),
+          })
+        : route.fallback(),
+    );
+    await outputArea(page).getByRole("button", { name: "New file" }).first().click();
+    await page.getByRole("button", { name: "Open the chat" }).click();
+    const message = chat(page).getByLabel("Message");
+    await message.fill("Add next year.");
+    await message.press("Enter");
+    await expect(chat(page)).toContainText("Your last change to the plan is not saved yet");
+    await expect(message).toHaveValue("Add next year.");
+    expect(fake.requests).toHaveLength(0);
+  });
+});
+
 test.describe("a file name from the chat", () => {
   test("is a dashed suggestion that changes nothing until it is accepted", async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });

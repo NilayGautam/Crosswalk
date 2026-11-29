@@ -399,18 +399,24 @@ class Engine:
         def compute() -> Result:
             details: dict[str, Any] = {}
             notes: list[str] = []
-            first = sources[0][1].state.carried() if sources else None
+            source = sources[0][1].state if sources else None
+            first = source.carried() if source is not None else None
+
+            def need(column: Any, problem: str) -> str:
+                assert source is not None and first is not None
+                found = source.resolve(str(column))
+                if found is None or found not in first.names:
+                    raise PlanError(problem)
+                return found
+
             if kind == "split":
                 assert first is not None
-                column = self._need(
-                    first,
+                column = need(
                     origin["column"],
                     f"{label} uses a column that its source card no longer has.",
                 )
                 along = [
-                    self._need(
-                        first, item, f"{label} uses a column that its source card no longer has."
-                    )
+                    need(item, f"{label} uses a column that its source card no longer has.")
                     for item in origin["alongWith"]
                 ]
                 made = reshape.split(
@@ -419,11 +425,19 @@ class Engine:
             elif kind == "count":
                 assert first is not None
                 groups = [
-                    self._need(
-                        first, item, f"{label} uses a column that its source card no longer has."
-                    )
+                    need(item, f"{label} uses a column that its source card no longer has.")
                     for item in origin["groupBy"]
                 ]
+                if len(set(groups)) < len(groups):
+                    raise PlanError(f"{label} groups by the same column twice.")
+                taken = {first.names[item].strip().lower() for item in groups}
+                for summary in origin["summaries"]:
+                    name = str(summary["name"])
+                    if name.strip().lower() in taken:
+                        raise PlanError(
+                            f'{label} makes a column called "{name}", which the card already has.'
+                        )
+                    taken.add(name.strip().lower())
                 columns: list[str | None] = []
                 for summary in origin["summaries"]:
                     if summary["kind"] == "rows":
@@ -432,8 +446,7 @@ class Engine:
                         raise PlanError(f"{label} has a summary that needs a column.")
                     else:
                         columns.append(
-                            self._need(
-                                first,
+                            need(
                                 summary["column"],
                                 f"{label} uses a column that its source card no longer has.",
                             )
@@ -441,13 +454,11 @@ class Engine:
                 made = reshape.count(first, groups, origin["summaries"], columns)
             elif kind == "spread":
                 assert first is not None
-                start = self._need(
-                    first,
+                start = need(
                     origin["start"],
                     f"{label} uses a start date that its source card no longer has.",
                 )
-                end = self._need(
-                    first,
+                end = need(
                     origin["end"],
                     f"{label} uses an end date that its source card no longer has.",
                 )

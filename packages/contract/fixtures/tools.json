@@ -4419,6 +4419,138 @@
         "marks": []
       },
       "error": "would depend on itself"
+    },
+    {
+      "name": "count refuses a summary named like a group column",
+      "datasets": [
+        {
+          "id": "keys",
+          "name": "keys.csv",
+          "columns": ["gvkey", "name", "state"],
+          "rows": [
+            ["001004", "Acme", "NY"],
+            ["000077", "Gamma", "CA"],
+            ["001004", "Acme two", "TX"]
+          ]
+        }
+      ],
+      "plan": {
+        "version": 2,
+        "cards": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "count",
+            "name": "by state",
+            "origin": {
+              "kind": "count",
+              "from": {
+                "cardId": "keys",
+                "afterStep": null
+              },
+              "groupBy": ["state"],
+              "summaries": [
+                {
+                  "id": "n",
+                  "kind": "rows",
+                  "column": null,
+                  "name": "State"
+                }
+              ]
+            },
+            "steps": []
+          }
+        ],
+        "links": [],
+        "outputs": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "f",
+            "fileName": "f",
+            "format": "csv",
+            "cardId": "count",
+            "columns": [
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "f-0",
+                "columnId": "n",
+                "name": null
+              }
+            ],
+            "order": []
+          }
+        ],
+        "marks": []
+      },
+      "error": "makes a column called \"State\", which the card already has"
+    },
+    {
+      "name": "count refuses grouping by one column twice",
+      "datasets": [
+        {
+          "id": "keys",
+          "name": "keys.csv",
+          "columns": ["gvkey", "name", "state"],
+          "rows": [
+            ["001004", "Acme", "NY"],
+            ["000077", "Gamma", "CA"],
+            ["001004", "Acme two", "TX"]
+          ]
+        }
+      ],
+      "plan": {
+        "version": 2,
+        "cards": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "count",
+            "name": "by state",
+            "origin": {
+              "kind": "count",
+              "from": {
+                "cardId": "keys",
+                "afterStep": null
+              },
+              "groupBy": ["state", "state"],
+              "summaries": [
+                {
+                  "id": "n",
+                  "kind": "rows",
+                  "column": null,
+                  "name": "firms"
+                }
+              ]
+            },
+            "steps": []
+          }
+        ],
+        "links": [],
+        "outputs": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "f",
+            "fileName": "f",
+            "format": "csv",
+            "cardId": "count",
+            "columns": [
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "f-0",
+                "columnId": "n",
+                "name": null
+              }
+            ],
+            "order": []
+          }
+        ],
+        "marks": []
+      },
+      "error": "groups by the same column twice"
     }
   ]
 }
