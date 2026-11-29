@@ -30,6 +30,7 @@ from typing import Any
 import polars as pl
 
 from crosswalk_runtime.errors import PlanError
+from crosswalk_runtime.templates.fuzzy import shown
 
 # Inside a canvas's folder, crosswalk/<canvas>/: one folder per run.
 RUNS = "runs"
@@ -50,12 +51,14 @@ COLUMNS: tuple[tuple[str, str], ...] = (
     ("Decision", "decision"),
     ("Source", "source"),
     ("Reason", "reason"),
+    ("Score", "score"),
     ("Near name", "nearValue"),
     ("Near key", "nearKey"),
     ("Partner name", "partnerValue"),
     ("Partner key", "partnerKey"),
     ("Partners", "partners"),
     ("Row on the card", "nearRow"),
+    ("Closest names", "closest"),
 )
 _DECISION_WORDS = {MATCH: "match", NO_MATCH: "no match"}
 
@@ -149,7 +152,7 @@ def draw_examples(
         stem = Path(str(listed["file"])).stem
         path = _free(folder / EXAMPLES / f"{stem}-{kind}-{seed}.csv")
         path.parent.mkdir(exist_ok=True)
-        table = frame[picked.rows].with_columns(
+        table = _with_candidates(frame[picked.rows]).with_columns(
             pl.col("decision").replace(_DECISION_WORDS),
             pl.col("nearRow") + 1,
         )
@@ -170,6 +173,22 @@ def draw_examples(
         ]
         _write_record(folder, record)
     return Drawn(path, picked.matches, picked.no_matches, seed, label)
+
+
+def _with_candidates(frame: pl.DataFrame) -> pl.DataFrame:
+    """The decisions with their score and their closest names, one a line, each with its score.
+
+    Decisions written before fuzzy steps have neither, and show them blank.
+    """
+    if "score" not in frame.columns:
+        frame = frame.with_columns(pl.lit(None, dtype=pl.Float64).alias("score"))
+    found = frame.get_column("candidates").to_list() if "candidates" in frame.columns else []
+    closest = [
+        "\n".join(f"{item['farName'] or ''} ({shown(item['score'])})" for item in items or ())
+        or None
+        for items in found
+    ] or [None] * frame.height
+    return frame.with_columns(pl.Series("closest", closest, dtype=pl.String))
 
 
 @dataclass(frozen=True)

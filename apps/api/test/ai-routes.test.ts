@@ -683,6 +683,21 @@ describe("the chat", () => {
     }
   });
 
+  it("tells the chat never to choose fuzzy matching unless asked, and lets its tools say a depth", async () => {
+    const fake = scripted([() => sse([{ type: "text", text: "Done." }], "end_turn")]);
+    server = await startTestServer({ anthropicFetch: fake.fetch });
+    const { browser, projectId } = await project();
+    await events(await chat(browser, projectId, {}));
+    const call = fake.calls.find((found) => new URL(found.url).pathname === "/v1/messages");
+    const system = JSON.stringify(call?.body?.system);
+    expect(system).toContain("Never choose fuzzy matching unless the researcher asks for it");
+    // The tools take the name match settings of the shared schema, depth and its choices too.
+    const tools = JSON.stringify(call?.body?.tools);
+    for (const word of ['"depth"', '"fuzzy"', '"matchAt"', '"raw"', '"cleaned"']) {
+      expect(tools).toContain(word);
+    }
+  });
+
   it("shows the chat the latest match evidence, counts only, and keeps the system prompt the same", async () => {
     const fake = scripted([
       () => sse([{ type: "text", text: "Hello." }], "end_turn"),

@@ -947,6 +947,19 @@ export function ruleProblems(rule: MatchRule, label: string): string[] {
   ) {
     problems.push(`${label} pairs by identifiers only, so it needs at least one identifier.`);
   }
+  const depth = rule.kind === "name_match" ? rule.nameMatch?.depth : undefined;
+  if (depth?.fuzzy != null && rule.nameMatch !== null) {
+    if (rule.nameMatch.identifierMode === "identifiers_only") {
+      problems.push(
+        `${label} pairs by identifiers only, so it cannot compare names for close ones.`,
+      );
+    }
+    if (depth.fuzzy.matchAt === null && depth.ai === null) {
+      problems.push(
+        `${label} finds close names for an AI step it does not have, so it needs the similarity to match at.`,
+      );
+    }
+  }
   if (rule.kind === "time_aware" && rule.window === null) {
     problems.push(`${label} needs the two dates and the window between them.`);
   }

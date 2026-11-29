@@ -161,6 +161,8 @@ Click one, or press its letter, and the cursor shows it; Escape puts it down aga
 - The built-in name match is by rules: it cleans the names as you choose, and can check other identifiers in both cards, such as state, ticker, or CUSIP.
   Choosing a name match, in Bring over or as a link's kind, opens its settings, and clicking a name match's line opens them again.
   Under "Pairs you have already checked" it can take any card of name pairs you trust, with an optional verdict column of same or never: these pairs are applied first, and a "never" pair stops a match whatever the rules find.
+  Under "How far should matching go?" it can also try fuzzy matching, on raw or cleaned names, for the rows the rules left without a partner: the closest name is a match when it is at least as similar as you say, 0.90 at first, and the settings show how many rows that would match.
+  Fuzzy matching can pair names that are not the same, so it is off unless you choose it.
 - A tool that changes a column, such as Clean, puts the new column beside the old one, which is struck through and left out of later steps and files.
   Restore brings the old one back with one click.
 - Split, Count, Spread over years, Stack, and a Bring over that makes a new card put the new card beside its source, joined by a thin line.

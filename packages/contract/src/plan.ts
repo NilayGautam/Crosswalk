@@ -72,6 +72,10 @@ export type IdentifierMode = (typeof IDENTIFIER_MODES)[number];
 export const KEEP_DECISIONS = ["run_folder", "output"] as const;
 export type KeepDecisions = (typeof KEEP_DECISIONS)[number];
 
+/** Which names a fuzzy step compares: as written and trimmed, or cleaned as the match cleans them. */
+export const FUZZY_ON = ["raw", "cleaned"] as const;
+export type FuzzyOn = (typeof FUZZY_ON)[number];
+
 export const SUMMARY_KINDS = ["rows", "distinct", "sum", "mean", "min", "max"] as const;
 export type SummaryKind = (typeof SUMMARY_KINDS)[number];
 
@@ -127,6 +131,36 @@ export const reviewedPairsSchema = z.object({
 });
 export type ReviewedPairs = z.infer<typeof reviewedPairsSchema>;
 
+/**
+ * A fuzzy step: the rows the rules left with no match get the far names
+ * closest to theirs, `candidates` of them, compared on raw or cleaned names.
+ * With `matchAt`, the closest name at least that similar, from 0 to 1, is a
+ * match, unless another is just as close; null leaves the candidates for an
+ * AI step, which then must be there.
+ */
+export const fuzzySchema = z.object({
+  on: z.enum(FUZZY_ON),
+  candidates: z.number().int().min(1).max(10),
+  matchAt: z.number().min(0).max(1).nullable(),
+});
+export type Fuzzy = z.infer<typeof fuzzySchema>;
+
+/**
+ * How far a name match goes after its rules: no further (`fuzzy` null), or a
+ * fuzzy step. `ai` is kept for the AI matcher and is always null for now.
+ */
+export const depthSchema = z.object({
+  fuzzy: fuzzySchema.nullable(),
+  ai: z.null(),
+});
+export type Depth = z.infer<typeof depthSchema>;
+
+/** A name match by its rules only, as a plan saved before depths means. */
+export const RULES_ONLY: Depth = { fuzzy: null, ai: null };
+
+/** A fuzzy step as it is first offered: on cleaned names, five candidates, matching at 0.9. */
+export const DEFAULT_FUZZY: Fuzzy = { on: "cleaned", candidates: 5, matchAt: 0.9 };
+
 /** The name match settings, rules only in v2. */
 export const nameMatchSchema = z.object({
   /** Names are compared as read, trimmed, with no further cleaning. */
@@ -145,6 +179,8 @@ export const nameMatchSchema = z.object({
   keepDecisions: z.enum(KEEP_DECISIONS).optional(),
   /** Pairs the user already trusts, applied first. Left out, as in a plan saved before it, there are none. */
   reviewed: reviewedPairsSchema.nullable().optional(),
+  /** How far matching goes after the rules. Left out, as in a plan saved before it, rules only. */
+  depth: depthSchema.optional(),
 });
 export type NameMatch = z.infer<typeof nameMatchSchema>;
 
@@ -627,7 +663,13 @@ export const DEFAULT_NAME_MATCH: NameMatch = {
   identifierMode: "name_no_conflict",
   keepDecisions: "run_folder",
   reviewed: null,
+  depth: RULES_ONLY,
 };
+
+/** How far a name match goes, rules only when its plan does not say. */
+export function matchDepth(settings: NameMatch): Depth {
+  return settings.depth ?? RULES_ONLY;
+}
 
 /** Where a name match keeps its decisions, "run_folder" when its plan does not say. */
 export function keptDecisions(settings: NameMatch): KeepDecisions {

@@ -53,6 +53,7 @@ export function decisionLine(bySource: {
   cleaned: number;
   identifier: number;
   reviewed: number;
+  fuzzy: number;
   none: number;
 }): string {
   const parts = [
@@ -62,6 +63,7 @@ export function decisionLine(bySource: {
       ? [`${formatCount(bySource.identifier)} by an identifier alone`]
       : []),
     ...(bySource.reviewed > 0 ? [`${formatCount(bySource.reviewed)} by a reviewed pair`] : []),
+    ...(bySource.fuzzy > 0 ? [`${formatCount(bySource.fuzzy)} by the closest name`] : []),
     `${formatCount(bySource.none)} with no match`,
   ];
   return `Decided: ${parts.join(", ")}.`;

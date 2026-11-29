@@ -195,14 +195,23 @@ describe("readDays", () => {
 
 describe("decisionLine", () => {
   it("counts a name match's rows by where each decision came from", () => {
-    expect(decisionLine({ exact: 3, cleaned: 1200, identifier: 0, reviewed: 0, none: 1 })).toBe(
-      "Decided: 3 with equal names, 1,200 equal after cleaning, 1 with no match.",
-    );
-    expect(decisionLine({ exact: 0, cleaned: 0, identifier: 2, reviewed: 0, none: 0 })).toBe(
+    expect(
+      decisionLine({ exact: 3, cleaned: 1200, identifier: 0, reviewed: 0, fuzzy: 0, none: 1 }),
+    ).toBe("Decided: 3 with equal names, 1,200 equal after cleaning, 1 with no match.");
+    expect(
+      decisionLine({ exact: 0, cleaned: 0, identifier: 2, reviewed: 0, fuzzy: 0, none: 0 }),
+    ).toBe(
       "Decided: 0 with equal names, 0 equal after cleaning, 2 by an identifier alone, 0 with no match.",
     );
-    expect(decisionLine({ exact: 1, cleaned: 0, identifier: 0, reviewed: 4, none: 2 })).toBe(
+    expect(
+      decisionLine({ exact: 1, cleaned: 0, identifier: 0, reviewed: 4, fuzzy: 0, none: 2 }),
+    ).toBe(
       "Decided: 1 with equal names, 0 equal after cleaning, 4 by a reviewed pair, 2 with no match.",
+    );
+    expect(
+      decisionLine({ exact: 1, cleaned: 2, identifier: 0, reviewed: 0, fuzzy: 5, none: 2 }),
+    ).toBe(
+      "Decided: 1 with equal names, 2 equal after cleaning, 5 by the closest name, 2 with no match.",
     );
   });
 });

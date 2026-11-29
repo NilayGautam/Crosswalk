@@ -36,8 +36,8 @@ from crosswalk_runtime.plan import Dataset, header_row, load_datasets, load_plan
 from crosswalk_runtime.progress import Progress
 from crosswalk_runtime.synthetic import synthetic_frame
 from crosswalk_runtime.table import RunLog
-from crosswalk_runtime.templates.bring import find_partners, reviewed_pairs
-from crosswalk_runtime.templates.match import ReviewedPair, normalize_cell
+from crosswalk_runtime.templates.bring import find_decisions, find_partners, reviewed_pairs
+from crosswalk_runtime.templates.match import FUZZY, ReviewedPair, fuzzy_of, normalize_cell
 from crosswalk_runtime.templates.read import file_hash, locate, read_dataset
 from crosswalk_runtime.templates.write import write_output
 from crosswalk_runtime.work import Work
@@ -603,7 +603,9 @@ def _cleaned_options(
     for cleaning in CLEANINGS_OF[kind]:
         if kind == "name_match":
             names = _name_cleaning(cleaning)
-            cleaned = {**rule, "nameMatch": {**rule["nameMatch"], **names}}
+            # Match evidence is about the cleaning, so it is measured by the rules alone.
+            rules_only = {k: v for k, v in rule["nameMatch"].items() if k != "depth"}
+            cleaned = {**rule, "nameMatch": {**rules_only, **names}}
             measured = {"cleaning": cleaning, "normalize": None, "names": names}
         else:
             width = None
@@ -689,15 +691,27 @@ def measure(
                 columns = resolve_reviewed(raw_plan, rule, state, "This option")
                 assert columns is not None
                 pairs = reviewed_pairs(state, *columns, "This option", raw_plan.name(reviewed_id))
-            found = find_partners(near, far, left, right, rule, pairs)
+            fuzzy = rule["kind"] == "name_match" and fuzzy_of(rule["nameMatch"]) is not None
+            if fuzzy:
+                decided = find_decisions(near, far, left, right, rule, pairs)
+                found = [list(decision.partnerRows) for decision in decided]
+            else:
+                found = find_partners(near, far, left, right, rule, pairs)
         except PlanError as error:
             return {
                 **_count([[] for _ in range(near.height)], near.height, far.height),
                 "error": str(error),
             }
+        # The rows a fuzzy step would match at its similarity: a count, never a name.
+        fuzzy_rows = (
+            {"fuzzyRows": sum(1 for decision in decided if decision.source == FUZZY)}
+            if fuzzy
+            else {}
+        )
         return {
             **_count(found, near.height, far.height),
             **_key_count(found, near.values(left), far.values(right)),
+            **fuzzy_rows,
         }
 
     if not request.get("cleanings"):

@@ -832,6 +832,61 @@
                                                 "type": "null"
                                               }
                                             ]
+                                          },
+                                          "depth": {
+                                            "type": "object",
+                                            "properties": {
+                                              "fuzzy": {
+                                                "anyOf": [
+                                                  {
+                                                    "type": "object",
+                                                    "properties": {
+                                                      "on": {
+                                                        "type": "string",
+                                                        "enum": [
+                                                          "raw",
+                                                          "cleaned"
+                                                        ]
+                                                      },
+                                                      "candidates": {
+                                                        "type": "integer",
+                                                        "minimum": 1,
+                                                        "maximum": 10
+                                                      },
+                                                      "matchAt": {
+                                                        "anyOf": [
+                                                          {
+                                                            "type": "number",
+                                                            "minimum": 0,
+                                                            "maximum": 1
+                                                          },
+                                                          {
+                                                            "type": "null"
+                                                          }
+                                                        ]
+                                                      }
+                                                    },
+                                                    "required": [
+                                                      "on",
+                                                      "candidates",
+                                                      "matchAt"
+                                                    ],
+                                                    "additionalProperties": false
+                                                  },
+                                                  {
+                                                    "type": "null"
+                                                  }
+                                                ]
+                                              },
+                                              "ai": {
+                                                "type": "null"
+                                              }
+                                            },
+                                            "required": [
+                                              "fuzzy",
+                                              "ai"
+                                            ],
+                                            "additionalProperties": false
                                           }
                                         },
                                         "required": [
@@ -1416,6 +1471,61 @@
                                                   "type": "null"
                                                 }
                                               ]
+                                            },
+                                            "depth": {
+                                              "type": "object",
+                                              "properties": {
+                                                "fuzzy": {
+                                                  "anyOf": [
+                                                    {
+                                                      "type": "object",
+                                                      "properties": {
+                                                        "on": {
+                                                          "type": "string",
+                                                          "enum": [
+                                                            "raw",
+                                                            "cleaned"
+                                                          ]
+                                                        },
+                                                        "candidates": {
+                                                          "type": "integer",
+                                                          "minimum": 1,
+                                                          "maximum": 10
+                                                        },
+                                                        "matchAt": {
+                                                          "anyOf": [
+                                                            {
+                                                              "type": "number",
+                                                              "minimum": 0,
+                                                              "maximum": 1
+                                                            },
+                                                            {
+                                                              "type": "null"
+                                                            }
+                                                          ]
+                                                        }
+                                                      },
+                                                      "required": [
+                                                        "on",
+                                                        "candidates",
+                                                        "matchAt"
+                                                      ],
+                                                      "additionalProperties": false
+                                                    },
+                                                    {
+                                                      "type": "null"
+                                                    }
+                                                  ]
+                                                },
+                                                "ai": {
+                                                  "type": "null"
+                                                }
+                                              },
+                                              "required": [
+                                                "fuzzy",
+                                                "ai"
+                                              ],
+                                              "additionalProperties": false
                                             }
                                           },
                                           "required": [
@@ -2126,6 +2236,61 @@
                                 "type": "null"
                               }
                             ]
+                          },
+                          "depth": {
+                            "type": "object",
+                            "properties": {
+                              "fuzzy": {
+                                "anyOf": [
+                                  {
+                                    "type": "object",
+                                    "properties": {
+                                      "on": {
+                                        "type": "string",
+                                        "enum": [
+                                          "raw",
+                                          "cleaned"
+                                        ]
+                                      },
+                                      "candidates": {
+                                        "type": "integer",
+                                        "minimum": 1,
+                                        "maximum": 10
+                                      },
+                                      "matchAt": {
+                                        "anyOf": [
+                                          {
+                                            "type": "number",
+                                            "minimum": 0,
+                                            "maximum": 1
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ]
+                                      }
+                                    },
+                                    "required": [
+                                      "on",
+                                      "candidates",
+                                      "matchAt"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "ai": {
+                                "type": "null"
+                              }
+                            },
+                            "required": [
+                              "fuzzy",
+                              "ai"
+                            ],
+                            "additionalProperties": false
                           }
                         },
                         "required": [

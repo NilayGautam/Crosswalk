@@ -188,6 +188,9 @@ Each tool on the toolbar writes one kind of Plan part, and each kind of step is 
 - Choosing a **name match**, for a link or a Bring over, opens the name match settings: whether exact matches are expected, which cleanings to apply first (case, punctuation, legal suffixes, extra spaces), which other identifiers in both cards confirm a match, and how the name and identifiers combine.
   Each way of combining shows measured counts of pairs found, rows with several partners, and rows with none.
   It can take a card of pairs the person has already checked, under "Pairs you have already checked": the card, its column of names like each side's, and an optional verdict column, with plain words saying these pairs are applied first and that a "never" pair stops a match.
+  Then it asks "How far should matching go?": rules only (exact and cleaned names), the default, also fuzzy matching on raw names, also fuzzy matching on cleaned names, or then an AI step, shown switched off with "Comes with the AI matcher".
+  Choosing fuzzy matching shows "Match the closest name when it is at least [0.90] similar" and the measured count of rows it would match at that similarity.
+  Pairing by the identifiers alone compares no names, so it switches fuzzy matching off.
   Last, it asks where each row's match decision is kept: in the run's folder only, the default, or also as two columns on the card, the match source and the match reason, which can then go into an output file like any column.
 - When a Bring over keeps every partner, its dialog asks whether to make a new card or grow the card in place, with measured counts and a small before-and-after picture for each, and a warning on growing in place that later steps and outputs will count one row per pair.
   Clicking a name match's line opens the same settings.
@@ -463,6 +466,7 @@ When a match line is drawn or suggested, or a Bring over's pairing is being chos
 - For keeping every partner, it counts the near card's rows now and the rows it would have, for a new card and for growing in place.
 - For a name match or a normalized ID by its own columns, it measures match evidence: the same counts under each cleaning, as read, trimmed and case-folded, punctuation stripped, legal suffixes stripped for names, padded with zeros to the longest key for identifiers, and all of them together.
 - Each cleaning's counts come back with the settings it measured, so the canvas can apply it as it is.
+- For a name match with a fuzzy step, it also counts the near rows the fuzzy step would match at its similarity, so the settings can show the effect before a run; match evidence is about the cleaning, so it is measured by the rules alone.
 - It sends back only those counts, the share they make, and the settings, never a key or a cell.
 - A confidential dataset is measured the same way, since only counts leave the machine.
 - Measuring is deterministic and uses no AI.
@@ -475,6 +479,7 @@ A cleaning passed over for merging keys is named with how many more rows it woul
 The server keeps the latest match evidence for each pair of columns, up to 20, in memory for the live session, as counts only.
 The chat's canvas JSON carries it as `match_evidence`, with the links and Bring overs that pair by those columns, the suggested cleaning, and the cleanings that merge keys.
 The system prompt says once that it may be there and how to use it, and stays the same from request to request so it can be cached.
+It also says never to choose fuzzy matching unless the researcher asks for it, because fuzzy matching can pair names that are not the same.
 
 ### What is sent to the server
 
@@ -520,7 +525,7 @@ This is the same idea as the pointer tokens in `src/lex_machina_vault`, made gen
 5. The command does a dry run on the real data: it runs every deterministic step that any output file needs, counts the rows that still need AI, and reports the estimated time and cost for the run and for each audit option.
 6. The estimate screen shows that, the columns each AI step would send, and the audit choices, for every output file of the canvas.
    For each file it shows its rows and columns, and for each card the file is made from it shows each Bring over's paired and unpaired rows and pairing rate and the rows left after each step that removes rows, with the time the estimate took.
-   Under a name match's pairing rate, one line counts its rows by how each was decided: equal names, equal after cleaning, an identifier alone, a reviewed pair, and no match.
+   Under a name match's pairing rate, one line counts its rows by how each was decided: equal names, equal after cleaning, an identifier alone, a reviewed pair, the closest name, and no match.
    These are counts only, so they may go to the server, which reads a result without them as having none.
    When no step of the Plan is an AI step, it says that no data leaves the computer.
    An estimate describes the Plan it was made from: once the Plan changes, the screen says so and only a new estimate can lead to a run.
@@ -583,12 +588,25 @@ A change to a template or a prompt bumps its version, which invalidates the matc
 A match template gives every row one of two answers, `match` or `no_match`.
 There is no uncertain answer, no threshold that withholds a match, and no approval step.
 Each decision records its source, its reason, and, for an AI decision, the model and the AI's confidence.
-The name match's rules give the sources `exact` (the trimmed names are equal), `cleaned` (equal after the chosen cleaning), `identifier` (paired by an identifier alone), and `none`; fuzzy and AI steps add their own later.
+The name match's rules give the sources `exact` (the trimmed names are equal), `cleaned` (equal after the chosen cleaning), `identifier` (paired by an identifier alone), and `none`; a fuzzy step gives `fuzzy`, and AI steps add their own later.
 Reviewed pairs, a card of name pairs the person already trusts, are applied before any rule and give the source `reviewed`, as the research pipeline this grew from applied its reviewed company relationships first.
 Each pair says a near name is the far name ("same", "yes", "true", or "1", or a blank verdict) or never is ("never", "no", "false", or "0"), read ignoring case, and its names are cleaned as the match cleans the data's.
 A "same" pair matches the row with every far row of that name, with the reason "a reviewed pair", and a "never" pair takes its partner out of what the rules find, leaving the row no_match with the reason "a reviewed pair says these are different" when none is left.
 A verdict it cannot read stops the run with a sentence naming its row and column, never the cell, though the check on made-up data counts it as same.
 The reviewed card is read as it stands after its steps and is an input of the match's cache keys, so a change to it is worked out again.
+
+How deep a name match goes is its `depth`: rules only, as a plan saved before it means, or a fuzzy step on raw names (trimmed) or on names cleaned as the match cleans them.
+Reviewed pairs and the rules, exact names among them, always decide first, and the fuzzy step looks only at the rows they left with no match, so it never changes a match they made.
+It finds each such row's closest far names, up to the number of candidates set (1 to 10), leaving out a far name a "never" pair rules out and far rows the identifiers do not let pair, as the rules would.
+Similarity is the Sorensen-Dice coefficient of the two names' sets of three-letter pieces, each name padded with a space at each end, from 0 to 1.
+It was chosen because rapidfuzz is not a dependency, and a set measure lets an inverted index of pieces, ordered rarest first, block the search exactly by prefix and size filtering, so no two names are compared unless they can reach the floor of 0.6 (or the similarity to match at, when lower), and the result is what comparing every pair would give.
+On a laptop, 5,000 unmatched rows against 20,000 far names take about two seconds.
+Candidates are ordered by similarity and then by the far name's text, so they are the same on every run and in any order of the rows.
+With a similarity to match at, the closest name at or above it is a match with every far row of that name, with source `fuzzy`, its score, and a reason such as "closest name, 0.93 similar", the score rounded down to two decimals.
+Two names equally close at the top make no match, with the reason "two names are equally close", and a closest name under the similarity makes none, with the reason saying how close it was.
+Without a similarity, fuzzy matching only finds candidates for an AI step, and the row stays no_match with source `none` and a reason such as "3 candidates found for the AI step"; until the AI matcher arrives, a fuzzy step must have a similarity, which the contract and the runtime both check.
+A decision also holds its `score`, null for a rule, and its `candidates`, a list of the far row, the far name as written, and the score, kept in the decisions file on the machine.
+A depth of rules only is left out of the decisions' cache key, so a plan saved before depths keeps its cache, and any other depth is part of it.
 A decision holds the near row, the partners' count and rows, the first partner's row, the near and partner names as read and as compared, and a short plain reason that names columns but never quotes a cell; confidence and model are null for a rule.
 Decisions are cached under a step key of their own, and a run writes them to `decisions/<stepId>.parquet` in its folder; an estimate writes none.
 Cell values in them never leave the machine: the server sees only the counts by source.
@@ -638,7 +656,7 @@ The user chooses on the estimate screen, where each option shows its sample size
 - The command draws the examples on the user's machine from the run's decisions file, with a seed it chooses, so the same seed always gives the same rows.
   For both, the count is split in half, the odd one going to the matches, and a kind with fewer rows than its half leaves the rest to the other.
   A count larger than there are takes them all.
-- It writes them to `examples/<stepId>-<kind>-<seed>.csv` in the run's folder, one row per example: the decision, its source, its reason, the near name and key, the partner name and key, the number of partners, and the row on the card.
+- It writes them to `examples/<stepId>-<kind>-<seed>.csv` in the run's folder, one row per example: the decision, its source, its reason, its score, the near name and key, the partner name and key, the number of partners, the row on the card, and the closest names a fuzzy step found, one a line with its score.
   An AI decision will add the AI's answer with its candidates, its confidence, and its model.
 - It opens the file with the computer's default app for it (`open` on macOS, `xdg-open` on Linux), unless the command was started with `--no-browser`, and says so in the terminal.
 - It answers the server with the file's name, how many matches and rows with no match it holds, and whether it was opened; no example passes through the server.

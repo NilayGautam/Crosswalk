@@ -121,7 +121,8 @@ export type BringReport = z.infer<typeof bringReportSchema>;
 
 /**
  * How a name match's rows ended, counted by where each decision came from:
- * equal names, names equal after cleaning, an identifier alone, or no match.
+ * equal names, names equal after cleaning, an identifier alone, a reviewed
+ * pair, a fuzzy step, or no match.
  * Counts only, never a value; the decisions themselves stay in the run's folder.
  */
 export const decisionReportSchema = z.object({
@@ -135,6 +136,8 @@ export const decisionReportSchema = z.object({
     identifier: z.number().int().min(0),
     /** Decided by a pair the user already checked. A result from before reviewed pairs has none. */
     reviewed: z.number().int().min(0).default(0),
+    /** Matched by a fuzzy step, the closest name at its similarity. A result from before fuzzy steps has none. */
+    fuzzy: z.number().int().min(0).default(0),
     none: z.number().int().min(0),
   }),
 });
@@ -557,6 +560,8 @@ export const measureCountSchema = z.object({
    * names or identifiers a cleaning merged that were written apart.
    */
   multipleKeys: z.number().int().min(0).optional(),
+  /** For a name match with a fuzzy step, the near rows it would match at its similarity. */
+  fuzzyRows: z.number().int().min(0).optional(),
   /** For match evidence, the cleaning these counts are for. */
   cleaning: measuredCleaningSchema.optional(),
   /** Why this option could not be measured, in a plain sentence, or null. */

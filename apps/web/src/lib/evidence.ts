@@ -13,7 +13,7 @@ export function measuresCleanings(rule: MatchRule): boolean {
 
 /**
  * The pairing match evidence is measured for: the columns and every setting
- * but the cleaning, which the command varies itself. Leaving the cleaning
+ * but the cleaning, which the command varies itself, and the depth. Leaving the cleaning
  * out keeps it the same while the person tries cleanings, so they are not
  * measured again for each. Null for a pairing no cleaning is measured for.
  */
@@ -25,7 +25,8 @@ export function evidencePairing(pairing: Pairing | null): Pairing | null {
   if (rule.kind === "normalized_id") {
     return { ...pairing, rule: { ...rule, normalize: DEFAULT_NORMALIZE } };
   }
-  const { keepDecisions: _kept, ...settings } = rule.nameMatch ?? DEFAULT_NAME_MATCH;
+  // Match evidence is about the cleaning, so it is measured by the rules alone, at any depth.
+  const { keepDecisions: _kept, depth: _depth, ...settings } = rule.nameMatch ?? DEFAULT_NAME_MATCH;
   return {
     ...pairing,
     rule: {

@@ -43,6 +43,7 @@ from crosswalk_runtime.templates.match import (
     by_source,
     decisions_frame,
     decisions_from_frame,
+    fuzzy_of,
 )
 from crosswalk_runtime.templates.order import sort_rows
 from crosswalk_runtime.values import date_reader
@@ -716,9 +717,13 @@ class Engine:
         reviewed_columns = (
             None if reviewed is None else resolve_reviewed(self.plan, rule, reviewed.state, label)
         )
-        # Where the decisions are kept changes nothing in them, so it is not in their key.
+        # Where the decisions are kept changes nothing in them, so it is not in their key, and
+        # a depth of rules only is what a plan saved before depths means, so neither is it.
+        rules_only = fuzzy_of(rule["nameMatch"]) is None
         name_match = {
-            key: value for key, value in rule["nameMatch"].items() if key != "keepDecisions"
+            key: value
+            for key, value in rule["nameMatch"].items()
+            if key != "keepDecisions" and not (key == "depth" and rules_only)
         }
         part = {
             "cardId": card_id,

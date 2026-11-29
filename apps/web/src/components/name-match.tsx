@@ -8,8 +8,20 @@ import {
   type MatchRule,
   type NameMatch,
   type Pairing,
+  RULES_ONLY,
 } from "@crosswalk/contract";
-import { useMeasure } from "@/lib/measure";
+import { useEffect, useId, useState } from "react";
+import {
+  DEPTH_CHOICES,
+  DEPTH_WORDS,
+  depthChoice,
+  fuzzyLine,
+  readSimilarity,
+  similarityText,
+  withDepthChoice,
+  withMatchAt,
+} from "@/lib/depth";
+import { type Measured, useMeasure } from "@/lib/measure";
 import { moveReviewed, pairsCards, startReviewed } from "@/lib/reviewed";
 import { columnName, usePlan, useReader, useWorkspace } from "@/lib/workspace";
 import { MatchEvidence } from "./match-evidence";
@@ -242,7 +254,14 @@ export function NameMatchSettings({
               label={MODE_WORDS[mode].label}
               hint={MODE_WORDS[mode].hint}
               checked={settings.identifierMode === mode}
-              onChange={() => set({ identifierMode: mode })}
+              onChange={() =>
+                // Names are not compared by identifiers alone, so neither are close ones.
+                set(
+                  mode === "identifiers_only"
+                    ? { identifierMode: mode, depth: RULES_ONLY }
+                    : { identifierMode: mode },
+                )
+              }
             >
               <Counts
                 measured={measured}
@@ -328,6 +347,13 @@ export function NameMatchSettings({
         )}
       </Question>
 
+      <MatchDepth
+        settings={settings}
+        onChange={onChange}
+        measured={measured}
+        index={Math.max(0, (modes as readonly IdentifierMode[]).indexOf(settings.identifierMode))}
+      />
+
       <Question
         title="Where should each row's match decision be kept?"
         hint="Every row ends as a match or no match, with where it came from and why."
@@ -346,6 +372,133 @@ export function NameMatchSettings({
           onChange={() => set({ keepDecisions: "output" })}
         />
       </Question>
+    </div>
+  );
+}
+
+/**
+ * How far matching goes after the rules: no further, fuzzy matching on raw
+ * or cleaned names stopping at a similarity, or an AI step, which comes with
+ * the AI matcher. The count fuzzy matching would add is measured with the
+ * other counts, for the way of combining chosen.
+ */
+function MatchDepth({
+  settings,
+  onChange,
+  measured,
+  index,
+}: {
+  settings: NameMatch;
+  onChange: (settings: NameMatch) => void;
+  measured: Measured;
+  index: number;
+}) {
+  const chosen = depthChoice(settings);
+  const byIdentifiers = settings.identifierMode === "identifiers_only";
+  const fuzzy = settings.depth?.fuzzy ?? null;
+  const count = measured.status === "done" ? measured.counts[index] : undefined;
+  const line = fuzzyLine(count);
+  return (
+    <Question
+      title="How far should matching go?"
+      hint="Exact matches always count. Fuzzy matching only looks at rows the rules left without a partner, and can pair names that are not the same."
+    >
+      {DEPTH_CHOICES.map((choice) => {
+        const fuzzyChoice = choice === "fuzzy_raw" || choice === "fuzzy_cleaned";
+        const disabled = choice === "ai" || (fuzzyChoice && byIdentifiers);
+        const hint =
+          choice === "ai"
+            ? "Comes with the AI matcher"
+            : fuzzyChoice && byIdentifiers
+              ? "Pairing by the identifiers alone compares no names."
+              : choice === "fuzzy_raw"
+                ? "Names as written, only trimmed."
+                : choice === "fuzzy_cleaned"
+                  ? "Names cleaned the same way as above."
+                  : undefined;
+        return (
+          <Choice
+            key={choice}
+            name="match-depth"
+            label={DEPTH_WORDS[choice]}
+            hint={hint}
+            disabled={disabled}
+            checked={chosen === choice}
+            onChange={() => onChange({ ...settings, depth: withDepthChoice(settings, choice) })}
+          >
+            {chosen === choice && fuzzyChoice && fuzzy !== null ? (
+              <div className="flex flex-col gap-1">
+                <Similarity
+                  value={fuzzy.matchAt}
+                  onChange={(matchAt) => onChange(withMatchAt(settings, matchAt))}
+                />
+                {measured.status === "failed" || measured.status === "idle" ? null : (
+                  <p className="text-xs text-mute" aria-live="polite">
+                    {line ?? "Measuring how many rows it would match..."}
+                  </p>
+                )}
+              </div>
+            ) : undefined}
+          </Choice>
+        );
+      })}
+    </Question>
+  );
+}
+
+/** "Match the closest name when it is at least [0.90] similar", the number read as it is typed. */
+function Similarity({
+  value,
+  onChange,
+}: {
+  value: number | null;
+  onChange: (value: number) => void;
+}) {
+  const id = useId();
+  const [text, setText] = useState(similarityText(value));
+  // A value changed from outside, such as by the chat, is shown as it now is.
+  useEffect(() => {
+    setText((typed) => {
+      const read = readSimilarity(typed);
+      return "value" in read && read.value === value ? typed : similarityText(value);
+    });
+  }, [value]);
+  const read = readSimilarity(text);
+  const error = "error" in read ? read.error : null;
+  return (
+    <div className="flex flex-col gap-1">
+      <label htmlFor={id} className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-sm">
+        <span>Match the closest name when it is at least</span>
+        <input
+          id={id}
+          type="number"
+          min={0}
+          max={1}
+          step={0.01}
+          value={text}
+          onChange={(event) => {
+            setText(event.target.value);
+            const next = readSimilarity(event.target.value);
+            if ("value" in next) {
+              onChange(next.value);
+            }
+          }}
+          onBlur={() => {
+            if (error === null && value !== null) {
+              setText(similarityText(value));
+            }
+          }}
+          aria-invalid={error ? true : undefined}
+          aria-describedby={error ? `${id}-error` : undefined}
+          className={`min-h-9 w-20 border bg-leaf px-2 font-mono text-sm ${error ? "border-rubric" : "border-ink"}`}
+        />
+        <span>similar</span>
+      </label>
+      {error && (
+        <p id={`${id}-error`} className="text-xs font-medium text-rubric-deep">
+          {error}
+        </p>
+      )}
     </div>
   );
 }

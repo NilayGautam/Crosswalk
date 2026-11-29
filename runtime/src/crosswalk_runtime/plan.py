@@ -281,6 +281,18 @@ def rule_problems(rule: Raw, label: str) -> list[str]:
         and not name_match["identifiers"]
     ):
         problems.append(f"{label} pairs by identifiers only, so it needs at least one identifier.")
+    depth = None if kind != "name_match" or name_match is None else name_match.get("depth")
+    fuzzy = None if depth is None else depth.get("fuzzy")
+    if fuzzy is not None and name_match is not None:
+        if name_match["identifierMode"] == "identifiers_only":
+            problems.append(
+                f"{label} pairs by identifiers only, so it cannot compare names for close ones."
+            )
+        if fuzzy.get("matchAt") is None and depth.get("ai") is None:
+            problems.append(
+                f"{label} finds close names for an AI step it does not have, "
+                "so it needs the similarity to match at."
+            )
     if kind == "time_aware" and rule.get("window") is None:
         problems.append(f"{label} needs the two dates and the window between them.")
     return problems

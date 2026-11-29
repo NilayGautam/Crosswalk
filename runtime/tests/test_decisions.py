@@ -256,6 +256,7 @@ def test_a_run_writes_each_name_matchs_decisions_and_lists_them(tmp_path: Path) 
                 "cleaned": 1,
                 "identifier": 0,
                 "reviewed": 0,
+                "fuzzy": 0,
                 "none": 1,
             },
         },

@@ -52,6 +52,16 @@ describe("the pairing match evidence is measured for", () => {
     expect(named?.kind === "columns" && "keepDecisions" in (named.rule.nameMatch ?? {})).toBe(
       false,
     );
+    // Nor does how far matching goes: the evidence is about the cleaning, by the rules alone.
+    const fuzzy: MatchRule = {
+      ...names,
+      nameMatch: {
+        ...DEFAULT_NAME_MATCH,
+        ...names.nameMatch,
+        depth: { fuzzy: { on: "raw", candidates: 3, matchAt: 0.8 }, ai: null },
+      },
+    };
+    expect(evidencePairing(columns(fuzzy))).toEqual(named);
   });
 
   it("is null for a link, an exact match, or nothing yet", () => {

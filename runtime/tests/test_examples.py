@@ -89,12 +89,14 @@ def test_the_file_is_read_as_the_decisions_say(tmp_path: Path) -> None:
         "Decision",
         "Source",
         "Reason",
+        "Score",
         "Near name",
         "Near key",
         "Partner name",
         "Partner key",
         "Partners",
         "Row on the card",
+        "Closest names",
     ]
     for row in found:
         number = int(row["Row on the card"])
@@ -105,6 +107,7 @@ def test_the_file_is_read_as_the_decisions_say(tmp_path: Path) -> None:
         assert row["Partner name"] == f"FIRM {number}"
         assert row["Near key"] == row["Partner key"] != ""
         assert row["Partners"] == "1"
+        assert row["Score"] == row["Closest names"] == ""
     assert [int(row["Row on the card"]) for row in found] == sorted(
         int(row["Row on the card"]) for row in found
     )

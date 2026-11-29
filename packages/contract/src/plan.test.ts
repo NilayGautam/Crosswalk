@@ -1,18 +1,22 @@
 import { describe, expect, it } from "vitest";
+import { ruleProblems } from "./cards";
 import { runResultSchema } from "./folder";
 import {
+  DEFAULT_FUZZY,
   DEFAULT_NAME_MATCH,
   defaultRule,
   emptyPlan,
   flipRule,
   keptDecisions,
   type Link,
+  matchDepth,
   newProposals,
   nextMatchSlot,
   orientedPairing,
   type Plan,
   planSchema,
   proposedCount,
+  RULES_ONLY,
 } from "./plan";
 
 function link(id: string, number: number, status: Link["status"] = "confirmed"): Link {
@@ -304,6 +308,80 @@ describe("a name match's reviewed pairs", () => {
   });
 });
 
+describe("how far a name match goes", () => {
+  const withNameMatch = (nameMatch: unknown) => {
+    const plan = emptyPlan();
+    const drawn = link("l1", 1);
+    return {
+      ...plan,
+      links: [{ ...drawn, rule: { ...drawn.rule, kind: "name_match", nameMatch } }],
+    };
+  };
+  const ruleOf = (nameMatch: unknown) => {
+    const rule = planSchema.parse(withNameMatch(nameMatch)).links[0]?.rule;
+    if (rule === undefined) {
+      throw new Error("no rule");
+    }
+    return rule;
+  };
+
+  it("reads a plan saved before depths as rules only", () => {
+    const { depth: _none, ...before } = DEFAULT_NAME_MATCH;
+    const settings = ruleOf(before).nameMatch;
+    expect(settings).not.toHaveProperty("depth");
+    expect(settings === null ? null : matchDepth(settings)).toEqual(RULES_ONLY);
+    expect(DEFAULT_NAME_MATCH.depth).toEqual({ fuzzy: null, ai: null });
+  });
+
+  it("takes fuzzy matching on raw or cleaned names, and keeps it when a link is turned about", () => {
+    for (const fuzzy of [
+      DEFAULT_FUZZY,
+      { on: "raw", candidates: 1, matchAt: 0 },
+      { on: "cleaned", candidates: 10, matchAt: 1 },
+    ]) {
+      const rule = ruleOf({ ...DEFAULT_NAME_MATCH, depth: { fuzzy, ai: null } });
+      expect(rule.nameMatch?.depth?.fuzzy).toEqual(fuzzy);
+      expect(flipRule(rule).nameMatch?.depth).toEqual(rule.nameMatch?.depth);
+      expect(ruleProblems(rule, "Link 1")).toEqual([]);
+    }
+  });
+
+  it("refuses candidates or a similarity out of range, and an AI step for now", () => {
+    for (const fuzzy of [
+      { ...DEFAULT_FUZZY, candidates: 0 },
+      { ...DEFAULT_FUZZY, candidates: 11 },
+      { ...DEFAULT_FUZZY, candidates: 2.5 },
+      { ...DEFAULT_FUZZY, matchAt: 1.1 },
+      { ...DEFAULT_FUZZY, matchAt: -0.1 },
+      { ...DEFAULT_FUZZY, on: "both" },
+    ]) {
+      const refused = withNameMatch({ ...DEFAULT_NAME_MATCH, depth: { fuzzy, ai: null } });
+      expect(planSchema.safeParse(refused).success).toBe(false);
+    }
+    const withAi = withNameMatch({ ...DEFAULT_NAME_MATCH, depth: { fuzzy: null, ai: {} } });
+    expect(planSchema.safeParse(withAi).success).toBe(false);
+  });
+
+  it("says a fuzzy step needs its similarity without an AI step, and names to compare", () => {
+    const candidatesOnly = ruleOf({
+      ...DEFAULT_NAME_MATCH,
+      depth: { fuzzy: { ...DEFAULT_FUZZY, matchAt: null }, ai: null },
+    });
+    expect(ruleProblems(candidatesOnly, "Link 1")).toEqual([
+      "Link 1 finds close names for an AI step it does not have, so it needs the similarity to match at.",
+    ]);
+    const byIdentifiers = ruleOf({
+      ...DEFAULT_NAME_MATCH,
+      identifiers: [{ left: "a", right: "b" }],
+      identifierMode: "identifiers_only",
+      depth: { fuzzy: DEFAULT_FUZZY, ai: null },
+    });
+    expect(ruleProblems(byIdentifiers, "Link 1")).toEqual([
+      "Link 1 pairs by identifiers only, so it cannot compare names for close ones.",
+    ]);
+  });
+});
+
 describe("runResultSchema", () => {
   const result = {
     files: [],
@@ -321,7 +399,7 @@ describe("runResultSchema", () => {
     const decided = {
       stepId: "b1",
       cardId: "cases",
-      bySource: { exact: 2, cleaned: 5, identifier: 0, reviewed: 3, none: 1 },
+      bySource: { exact: 2, cleaned: 5, identifier: 0, reviewed: 3, fuzzy: 4, none: 1 },
     };
     expect(runResultSchema.parse({ ...result, decisions: [decided] }).decisions).toEqual([decided]);
     const negative = { ...decided, bySource: { ...decided.bySource, none: -1 } };
@@ -346,5 +424,6 @@ describe("runResultSchema", () => {
       decisions: [{ stepId: "b1", cardId: "cases", bySource: before }],
     });
     expect(parsed.decisions[0]?.bySource.reviewed).toBe(0);
+    expect(parsed.decisions[0]?.bySource.fuzzy).toBe(0);
   });
 });

@@ -377,6 +377,46 @@ test.describe("shaping cards with the tools", () => {
     await page.screenshot({ path: join(SCREENS, "name-match-390.png") });
   });
 
+  test("a name match asks how far matching goes, and counts what fuzzy matching would add", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await signUp(page);
+    const people = ["employer", "Northwind Trader", "Contosso", "Fabrikam", ""].join("\n");
+    await openCanvas(page, "Depth", { "people.csv": people, "firms.csv": FIRMS });
+    await page.keyboard.press("l");
+    await row(page, "Dataset people.csv", "employer").click();
+    await row(page, "Dataset firms.csv", "firm_name").click();
+    const panel = dialog(page);
+    await panel.getByLabel("Name match").check();
+    const question = panel.getByRole("group", { name: "How far should matching go?" });
+    await expect(question.getByLabel("Rules only (exact and cleaned names)")).toBeChecked();
+    await expect(question.getByLabel(/^Then an AI step/)).toBeDisabled();
+    await expect(question).toContainText("Comes with the AI matcher");
+    await question.getByLabel(/^Also fuzzy matching on cleaned names/).check();
+    const similarity = question.getByLabel(/Match the closest name when it is at least/);
+    await expect(similarity).toHaveValue("0.90");
+    // Only the near misspelling is at least 0.9 alike; at 0.8 the second one is too.
+    await expect(question).toContainText("At this similarity it would match 1 more row.");
+    await similarity.fill("0.8");
+    await expect(question).toContainText("At this similarity it would match 2 more rows.");
+    await similarity.fill("2");
+    await expect(question).toContainText("A similarity is from 0 to 1.");
+    await similarity.fill("0.8");
+    await question.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: join(SCREENS, "match-depth-1440.png") });
+    await expectNoAccessibilityViolations(page);
+    await question.getByLabel(/^Also fuzzy matching on raw names/).check();
+    // Raw names keep their case, so neither misspelling is close to the firms' names now.
+    await expect(similarity).toHaveValue("0.80");
+    await expect(question).toContainText(/At this similarity it would match/);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await question.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: join(SCREENS, "match-depth-390.png") });
+    await question.getByLabel("Rules only (exact and cleaned names)").check();
+    await expect(similarity).toHaveCount(0);
+  });
+
   test("a link's panel shows the match evidence and applies the suggested cleaning in one click", async ({
     page,
   }) => {

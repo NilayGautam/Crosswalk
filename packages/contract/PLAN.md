@@ -128,7 +128,8 @@ Two cells agree through a link by the link's kind:
   - Every near row ends as a decision: `match` when it has a partner and `no_match` when it has none, with the source and a short plain reason.
     The source is `exact` when the trimmed names of the row and its first partner are equal, `cleaned` when they are equal only after the chosen cleaning, `identifier` when the first partner was paired by an identifier alone (under `any_agrees` with names that differ, or under `identifiers_only`), and `none` for no match.
     A reviewed pair gives the source `reviewed`, below.
-    Later phases add sources of their own, such as `fuzzy` and `ai`, so a source is not limited to these five.
+    A fuzzy step gives the source `fuzzy`, below.
+    Later phases add sources of their own, such as `ai`, so a source is not limited to these six.
     A reason names columns by their names on the near card, never a cell, such as "equal after case, punctuation, and legal suffixes", "the ticker disagrees", or "no name equal after cleaning".
   - `keepDecisions` says where the decisions are kept: `run_folder`, the default and what a plan without it means, keeps them only in the run's folder; `output` also brings two columns onto the near card through the Bring over, the match source and the match reason.
     They come after the brought columns, with ids `<Bring over id>:match_source` and `<Bring over id>:match_reason`, and are named `Bring over <number> match source` and `Bring over <number> match reason`, the number being the one the Bring over wears, with a number after it when the card has the name already.
@@ -142,6 +143,17 @@ Two cells agree through a link by the link's kind:
     A near row whose name has a `same` pair is a match with every far row whose name is one of its same names, with source `reviewed` and reason "a reviewed pair", and no rule is asked; a `never` pair for the same two names wins over a `same` pair.
     Otherwise the rules decide, and then every partner whose name has a `never` pair with the near name is taken away; a row left with none is `no_match` with source `reviewed` and reason "a reviewed pair says these are different".
     Turned about, a link's reviewed columns swap, as its identifiers do.
+  - `depth`, optional, says how far matching goes after the rules: `{ fuzzy, ai }`; left out, as in a plan saved before it, or with `fuzzy` null, it is rules only.
+    Reviewed pairs and the rules, exact names among them, always decide first, and a fuzzy step comes only after them and never changes a row they matched.
+    `fuzzy` is `{ on, candidates, matchAt }`: each near row left with no match, and with a name, gets the `candidates` (1 to 10) far names closest to its own, compared as written and trimmed (`raw`) or cleaned by `expectExact` and `clean` (`cleaned`).
+    How alike two names are is the Sorensen-Dice coefficient of their sets of three-letter pieces, each name padded with a space at each end, from 0 to 1; a far name less than 0.6 alike, or less than `matchAt` when that is lower, or sharing no piece, is no candidate.
+    A far name a `never` pair rules out for the near name is no candidate, and the identifiers hold as for the rules: under `name_no_conflict` a far row with a disagreeing identifier is left out and those agreeing on the most are kept, under `all_agree` every identifier must agree, and under `any_agrees` the name is enough.
+    Candidates are ordered by similarity, then by the far name's text, and each names the first far row of its name, so they are the same on every run and in any order of the rows.
+    With `matchAt` set, the closest name at least that similar is a match with every far row of that name, with source `fuzzy`, its `score`, and a reason such as "closest name, 0.93 similar", the score shown to two decimals rounded down; two names equally close at the top make no match, with source `none` and reason "two names are equally close", and a closest name under `matchAt` makes no match, with reason such as "the closest name is 0.82 similar, under the 0.9 asked for".
+    With `matchAt` null, the candidates wait for an AI step, and the row stays `no_match` with source `none` and the reason "3 candidates found for the AI step".
+    A row with no candidate keeps its decision, its reason followed by ", and no name is close".
+    `ai` is kept for the AI matcher and is null for now, so a fuzzy step needs `matchAt`; a name match by identifiers only cannot have a fuzzy step.
+  - A decision also has a `score`, the similarity of a fuzzy match and null otherwise, and `candidates`, the close names a fuzzy step found, each its far row, its far name as written, and its score; they are cells of the user's files and never leave the machine.
   - In a later phase, a name that finds no partner by these rules may be given to an AI that chooses only among close candidates, using the identifier columns too; that never changes the rules above for rows they pair.
 - **time_aware**: the keys agree, exactly or, when `normalize` is set, after that cleaning, and a date on the card the columns come from falls within a window around a date on the card that receives them, with both ends of the window and whether they are included given as settings.
   The window is from `daysBefore` days before the left date to `daysAfter` days after it, and `includeEnds` says whether a date on either end is inside.
@@ -279,7 +291,7 @@ The same Plan and the same input files give byte-identical files with or without
   A step's part is its tool and settings, with every formula in canonical form and every card it names by its id.
 - A name match's decisions are a step of their own, worked out before its Bring over, keyed by the pairing and its two cards, so a Bring over taken from the cache still has them for the run's folder.
   A name match with reviewed pairs also reads its reviewed card, whose last step is an input of both the decisions and the Bring over, so a change to the pairs is worked out again.
-  Where they are kept is not part of their key, since it changes no decision.
+  Where they are kept is not part of their key, since it changes no decision, and a depth of rules only is left out of it, as a plan saved before depths has none.
 - A card that several output files or steps read is worked out once and shared by them.
 - A step whose key is in the cache is not carried out again, so changing one output file's columns does not read or join the files again, and changing a file redoes only the steps that depend on it.
 - An entry is written in a folder of its own and then renamed into place, so it is either whole or absent.

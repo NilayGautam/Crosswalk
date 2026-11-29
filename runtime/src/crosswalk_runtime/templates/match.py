@@ -12,11 +12,12 @@ from __future__ import annotations
 import datetime as dt
 from collections import defaultdict
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 import polars as pl
 
+from crosswalk_runtime.templates.fuzzy import FLOOR, candidates_found, close_names, shown
 from crosswalk_runtime.templates.text import blank, clean_name
 from crosswalk_runtime.values import read_date
 
@@ -133,13 +134,18 @@ def partners(
 
 
 # Where a name match decision came from. Later steps add their own, such as
-# "fuzzy" and "ai", so a source is any text, not one of these only.
+# "ai", so a source is any text, not one of these only.
 EXACT = "exact"
 CLEANED = "cleaned"
 IDENTIFIER = "identifier"
 REVIEWED = "reviewed"
+FUZZY = "fuzzy"
 NONE = "none"
-SOURCES = (EXACT, CLEANED, IDENTIFIER, REVIEWED, NONE)
+SOURCES = (EXACT, CLEANED, IDENTIFIER, REVIEWED, FUZZY, NONE)
+
+# A close name a fuzzy step found for a row: the first far row of that name,
+# the name as that row writes it, and how alike the two names are, 0 to 1.
+type Candidate = tuple[int, str | None, float]
 
 # A reviewed pair as its card holds it: the near name, the far name, and
 # whether they are the same (True) or never the same (False).
@@ -171,7 +177,9 @@ class Decision:
     `partners` and `firstPartnerRow` say the same in brief. The values and
     keys are cells of the user's files, so a decision never leaves the
     machine. `confidence` and `model` are for a decision an AI made, and
-    null for a rule's.
+    null for a rule's. `score` is how alike the names of a fuzzy match are,
+    null for a rule's, and `candidates` the close names a fuzzy step found
+    for a row the rules left with no match, the closest first.
     """
 
     nearRow: int
@@ -187,7 +195,11 @@ class Decision:
     reason: str
     confidence: float | None = None
     model: str | None = None
+    score: float | None = None
+    candidates: tuple[Candidate, ...] = ()
 
+
+CANDIDATE_SCHEMA = pl.Struct({"farRow": pl.Int64, "farName": pl.String, "score": pl.Float64})
 
 # The decisions as a table, as a run writes them and the cache keeps them.
 DECISION_SCHEMA: dict[str, Any] = {
@@ -204,6 +216,8 @@ DECISION_SCHEMA: dict[str, Any] = {
     "reason": pl.String,
     "confidence": pl.Float64,
     "model": pl.String,
+    "score": pl.Float64,
+    "candidates": pl.List(CANDIDATE_SCHEMA),
 }
 
 
@@ -213,15 +227,40 @@ def decisions_frame(decisions: Sequence[Decision]) -> pl.DataFrame:
     for decided in decisions:
         for name in DECISION_SCHEMA:
             value = getattr(decided, name)
-            columns[name].append(list(value) if name == "partnerRows" else value)
+            if name == "partnerRows":
+                value = list(value)
+            elif name == "candidates":
+                value = [
+                    {"farRow": far_row, "farName": far_name, "score": score}
+                    for far_row, far_name, score in value
+                ]
+            columns[name].append(value)
     return pl.DataFrame(columns, schema=DECISION_SCHEMA)
 
 
 def decisions_from_frame(frame: pl.DataFrame) -> list[Decision]:
-    """The decisions a table holds, as `decisions_frame` wrote them."""
+    """The decisions a table holds, as `decisions_frame` wrote them.
+
+    A table kept before decisions had scores and candidates has none of them.
+    """
+    missing = [
+        pl.lit(None, dtype=kind).alias(name)
+        for name, kind in DECISION_SCHEMA.items()
+        if name not in frame.columns
+    ]
+    found = frame.with_columns(missing).select(list(DECISION_SCHEMA))
     return [
-        Decision(**{**row, "partnerRows": tuple(row["partnerRows"] or ())})
-        for row in frame.select(list(DECISION_SCHEMA)).iter_rows(named=True)
+        Decision(
+            **{
+                **row,
+                "partnerRows": tuple(row["partnerRows"] or ()),
+                "candidates": tuple(
+                    (int(item["farRow"]), item["farName"], float(item["score"]))
+                    for item in row["candidates"] or ()
+                ),
+            }
+        )
+        for row in found.iter_rows(named=True)
     ]
 
 
@@ -257,7 +296,9 @@ def name_decisions(
     "same" pair pairs the row with every far row of that name, and no rule
     is asked. Otherwise names are cleaned as the settings say and compared,
     identifiers confirm or replace them by the identifier mode, and a
-    "never" pair takes its far name out of what they found. `named` gives a
+    "never" pair takes its far name out of what they found. A name match
+    whose `depth` has a fuzzy step then gives the rows left with no match the
+    closest far names, which may match them (`_fuzzy_step`). `named` gives a
     near column's name for the reasons, which never quote a cell.
     """
     clean = settings["clean"]
@@ -471,4 +512,133 @@ def name_decisions(
                 reason=reason,
             )
         )
-    return decisions
+    fuzzy = fuzzy_of(settings)
+    if fuzzy is None or not by_names:
+        return decisions
+
+    def allowed(row: int, rows: Sequence[int]) -> list[int]:
+        """The far rows of a close name that the identifiers let pair, as the rules would."""
+        if mode == "any_agrees":
+            return list(rows)
+        if mode == "all_agree":
+            return [other for other in rows if len(agreement(row, other)[0]) == len(identifiers)]
+        scored = [(other, *agreement(row, other)) for other in rows]
+        kept = [(other, len(agree)) for other, agree, disagree in scored if not disagree]
+        most = max((agree for _, agree in kept), default=0)
+        return [other for other, agree in kept if agree == most]
+
+    return _fuzzy_step(
+        decisions,
+        fuzzy,
+        near_raw,
+        far_raw,
+        near_names,
+        far_names,
+        [trimmed(cell) for cell in near_raw],
+        [trimmed(cell) for cell in far_raw],
+        apart,
+        allowed,
+    )
+
+
+def fuzzy_of(settings: Raw) -> Raw | None:
+    """A name match's fuzzy step, or None for one by its rules only, as a plan saved before it."""
+    depth = settings.get("depth")
+    return None if depth is None else depth.get("fuzzy")
+
+
+def _fuzzy_step(
+    decisions: list[Decision],
+    fuzzy: Raw,
+    near_raw: Cells,
+    far_raw: Cells,
+    near_names: Sequence[str | None],
+    far_names: Sequence[str | None],
+    near_trimmed: Sequence[str | None],
+    far_trimmed: Sequence[str | None],
+    apart: Mapping[str, set[str]],
+    allowed: Callable[[int, Sequence[int]], list[int]],
+) -> list[Decision]:
+    """The rows the rules left with no match, given the closest far names.
+
+    Names are compared as written and trimmed (`raw`) or cleaned as the
+    match cleans them (`cleaned`). A far name a reviewed "never" pair rules
+    out, or whose rows the identifiers do not let pair, is no candidate. With
+    `matchAt`, the closest name at or above it is a match, unless another
+    name is just as close; without it, the row keeps its candidates for an AI
+    step and stays no match. A row no name is close to keeps its decision.
+    """
+    cleaned = fuzzy["on"] == "cleaned"
+    near_keys = near_names if cleaned else near_trimmed
+    far_keys = far_names if cleaned else far_trimmed
+    match_at = fuzzy["matchAt"]
+    most = int(fuzzy["candidates"])
+    open_rows = [
+        decided.nearRow
+        for decided in decisions
+        if decided.decision == "no_match" and near_keys[decided.nearRow] is not None
+    ]
+    if not open_rows:
+        return decisions
+    far_rows = _index(far_keys)
+    floor = FLOOR if match_at is None else min(FLOOR, float(match_at))
+    closest = close_names((str(near_keys[row]) for row in open_rows), far_rows.keys(), floor)
+    decided = list(decisions)
+    for row in open_rows:
+        earlier = decided[row]
+        near_key = str(near_keys[row])
+        near_name = near_names[row]
+        refused = apart.get(near_name, set()) if near_name is not None else set()
+        found: list[tuple[str, list[int], float]] = []
+        for far_key, score in closest[near_key]:
+            rows = allowed(
+                row, [other for other in far_rows[far_key] if far_names[other] not in refused]
+            )
+            if rows:
+                found.append((far_key, rows, score))
+        if not found:
+            decided[row] = replace(earlier, reason=f"{earlier.reason}, and no name is close")
+            continue
+        candidates = tuple((rows[0], far_raw[rows[0]], score) for _, rows, score in found[:most])
+        best_key, best_rows, best = found[0]
+        if match_at is None:
+            decided[row] = replace(
+                earlier,
+                source=NONE,
+                reason=candidates_found(len(candidates)),
+                candidates=candidates,
+            )
+        elif best < float(match_at):
+            decided[row] = replace(
+                earlier,
+                source=NONE,
+                reason=(
+                    f"the closest name is {shown(best)} similar, under the {match_at:g} asked for"
+                ),
+                candidates=candidates,
+            )
+        elif len(found) > 1 and found[1][2] == best:
+            decided[row] = replace(
+                earlier,
+                source=NONE,
+                reason="two names are equally close",
+                candidates=candidates,
+            )
+        else:
+            first = best_rows[0]
+            decided[row] = Decision(
+                nearRow=row,
+                decision="match",
+                source=FUZZY,
+                partners=len(best_rows),
+                firstPartnerRow=first,
+                partnerRows=tuple(best_rows),
+                nearValue=near_raw[row],
+                nearKey=near_key,
+                partnerValue=far_raw[first],
+                partnerKey=best_key,
+                reason=f"closest name, {shown(best)} similar",
+                score=best,
+                candidates=candidates,
+            )
+    return decided

@@ -174,7 +174,14 @@ def test_a_run_applies_the_reviewed_card_and_counts_its_decisions(tmp_path: Path
         {
             "stepId": "b1",
             "cardId": "people",
-            "bySource": {"exact": 1, "cleaned": 0, "identifier": 0, "reviewed": 2, "none": 0},
+            "bySource": {
+                "exact": 1,
+                "cleaned": 0,
+                "identifier": 0,
+                "reviewed": 2,
+                "fuzzy": 0,
+                "none": 0,
+            },
         }
     ]
 
