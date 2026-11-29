@@ -17,7 +17,7 @@ This file describes the Plan of the Canvas tools phase in `spec/Roadmap.md`: car
   A derived card names its source card or cards, the step of each source it starts after, the tool that made it, and that tool's settings.
 - **Steps**: each card has an ordered list of steps.
   A step names its tool, its settings, the columns it reads, and the columns it adds or replaces.
-  The tools whose steps sit on a card are Clean, Formula, Bring over, Classify, Keep, Dedupe, and Sample.
+  The tools whose steps sit on a card are Clean, Formula, Bring over, Classify, Extract, Keep, Dedupe, and Sample.
 - **Links**: each says that a column on one card and a column on another identify the same thing, with a number, a colour, a match kind, its cleaning settings, and a nuance note.
   A link changes no rows by itself; it is measured for evidence and can be chosen as the pairing of a Bring over.
 - **Output files**: an ordered list.
@@ -35,6 +35,7 @@ A step sees a card's columns as they stand after the steps before it.
 
 - A dataset's column has its name in the file as its id.
 - A column a step makes has the step's id: a Clean's or a Formula's new column is the step's id, a Bring over's brought columns are `<step id>:0`, `<step id>:1`, and so on in the order brought, and its count of partners is `<step id>:count`.
+  Classify makes `<step id>:category` and Extract `<step id>:value`, and either, when it keeps its decisions in the output, `<step id>:confidence` and `<step id>:reason` after it.
 - A derived card keeps the ids of the columns it carries from its source, except Stack, whose columns are `<card id>:name:<name>` for each name its sources' columns pair by, then `<card id>:restored:<name>` for each name of a restored column, each in the order the names first appear, and `<card id>:source`.
 - A column a derived card makes has the card's id with a suffix: Spread over years makes `<card id>:year` and `<card id>:open`, a Bring over that makes a card numbers its brought columns as a step does, and a Count's summaries have their own ids.
 - Names on a card are compared trimmed and ignoring case, and two columns of one card with the same name are a problem, except for one going away beside its new column.
@@ -46,7 +47,7 @@ A step sees a card's columns as they stand after the steps before it.
 - Each step, each derived card, and each output file maps to one template, with the settings the Plan gives it.
 - The same Plan, the same input files, and the same runtime version give the same script, byte for byte, and the same files.
 - No step depends on anything outside the Plan and the input files: no clock, no randomness without its seed, and no order other than file order.
-- An AI step, which only Classify is once it is switched on in v3, gives the same answers on a second run because its answers are cached by model, prompt text, template version, and row.
+- An AI step, Classify, Extract, or the AI step of a name match, gives the same answers on a second run because its answers are cached by model, prompt text, template version, and row.
 - The chat never changes a confirmed part.
   It only adds `proposed` parts, which do nothing until the user accepts them.
 
@@ -201,9 +202,17 @@ These keep the card's rows, or only remove some of them.
   A Clean whose only operation is rename changes the column's name in place, without the old column beside it.
 - **Formula** adds one column, named by the user, whose value on each row is its formula, written as `text()` writes it.
   Empty text is a blank, as an empty cell of a file is, so later steps treat the two alike.
-- **Classify** is switched off until AI steps arrive in v3, so a Plan holding a Classify step cannot be run before then.
-  Once on, it adds a category column and a confidence column, filled by an AI model for each row from the categories the user named, from the columns the user agreed to send.
-  Every row gets one of the named categories or `other`, so no row is left without an answer.
+- **Classify** adds one column, named by the user, holding one of the user's categories for each row, as an AI model chose it from the columns the step reads.
+  With `allowUnsure` the model may answer `Unsure` for a row that does not show enough to tell, and with `allowOther`, `Other` for a row that fits no category; these are written as they are.
+  An answer that is not one of these, or that does not read, leaves the row blank, so the step never invents a category.
+- **Extract** adds one column, named by the user, holding the field the user described as the model found it in each row: text, a number written in plain digits as `text()` writes one, or a date written `YYYY-MM-DD`.
+  A row that does not hold the field is blank, and so is a number or a date that does not read as one; thousands separators in their usual places are read, and nothing else.
+- Both read only the columns they name, as the card stands just before them, and send each row on its own through the outbound gate with the columns the user agreed to; Extract reads text, so it takes no column as tokens and no confidential column.
+  A row whose columns are all blank is not asked about and stays blank, and rows that would send the same thing are asked once.
+  Each row's decision, its confidence, and its reason are kept in the run's folder as `decisions/<step id>.parquet`, and, with `keepDecisions` set to `output`, also as the columns `<name> confidence` and `<name> reason`.
+  Their columns are confidential when any column they read is.
+  The prompt is fixed and versioned, and its only part the user writes is the note at its end.
+  An estimate asks nothing and leaves the column blank.
 - **Keep** removes rows by one rule:
   - `where` keeps a row when its formula is true; false and blank both drop the row.
   - `in_card` keeps a row when its column's value, as text, appears among the values of a column on another card, as that card stands after all its steps; `negate` keeps the rows that do not appear instead.

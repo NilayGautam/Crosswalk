@@ -141,7 +141,8 @@ Click one, or press its letter, and the cursor shows it; Escape puts it down aga
 | Bring over        | B   | Drag a column onto another card, then choose how their rows pair and what to do when several match.                                              |
 | Clean             | E   | Click a column to trim it, change its case, pad it with zeros, strip punctuation or legal suffixes, read its dates, take the year, or rename it. |
 | Formula           | F   | Click columns to build a computed column from them.                                                                                              |
-| Classify          | I   | Shown but switched off: it comes with AI steps in v3.                                                                                            |
+| Classify          | I   | Click the columns an AI reads to put each row into categories you name, with Unsure or Other if you allow them.                                  |
+| Extract           | X   | Click the columns an AI reads to find a field you describe in each row, as text, a number, or a date.                                            |
 | Keep              | K   | Click a column to keep the rows where a rule holds, or whose value is found in another card.                                                     |
 | Dedupe            | D   | Click the columns whose values each row must not repeat.                                                                                         |
 | Sample            | R   | Click a card to keep a random set of its rows, with a seed you can write down.                                                                   |
@@ -241,7 +242,7 @@ The chat uses your own Anthropic key.
 4. The assistant uses the same tools as the toolbar: links, steps on a card, new cards, confidential marks, files and their columns, and a file's name and format.
    Everything it proposes is dashed on the canvas and in the Files pane until you accept or reject it.
    A Bring over it proposes says how rows pair and what to do with several partners, as settings you see before you accept.
-   It can mark a column confidential but never remove a mark, and it cannot use Classify before AI steps arrive.
+   It can propose Classify and Extract, whose model and columns you choose and agree to on the estimate screen, and it can mark a column confidential but never remove a mark.
 
 The chat runs on the server, with the model `claude-opus-5-5`.
 When the model declines a request, the API's server-side fallback tries again on a model suited to it, and a reply that is still declined is shown as declined.
