@@ -80,6 +80,12 @@ describe("withLatest", () => {
     });
   });
 
+  it("follows a newer run that already finished from the one shown, but not from the plan", () => {
+    const done = { ...second, state: "estimated" as const };
+    expect(withLatest({ ...NO_RUN, latest: first, shownId: "first" }, done).shownId).toBe("second");
+    expect(withLatest({ ...NO_RUN, latest: null, shownId: null }, done).shownId).toBeNull();
+  });
+
   it("keeps a run this window started when a slower answer finds none or an older one", () => {
     const view = { ...NO_RUN, latest: second, shownId: "second" };
     expect(withLatest(view, null)).toBe(view);

@@ -74,7 +74,8 @@ export const NO_RUN: RunView = { latest: null, shownId: null, closedId: null };
  * The view once the server answers with its latest run. An answer that left
  * before a newer run started, or before the run it names last changed, or
  * that found none yet, never replaces the run this window knows. A run that is going, started here or in another window,
- * is shown as it goes, unless the person went back to the plan from it.
+ * is shown as it goes, unless the person went back to the plan from it. A
+ * window showing the latest run follows a newer one, going or finished.
  */
 export function withLatest(view: RunView, run: RunRecord | null): RunView {
   const known = view.latest;
@@ -85,7 +86,10 @@ export function withLatest(view: RunView, run: RunRecord | null): RunView {
   ) {
     return view;
   }
-  const opens = isGoing(run) && run.id !== view.closedId;
+  // A window showing the latest run follows the next one even when it already
+  // finished, as a quick estimate from another window can before this one hears.
+  const following = known !== null && view.shownId === known.id;
+  const opens = (isGoing(run) || following) && run.id !== view.closedId;
   return { ...view, latest: run, shownId: opens ? run.id : view.shownId };
 }
 
