@@ -49,3 +49,16 @@ export async function openPostgres(url: string): Promise<DatabaseHandle> {
   await migratePostgres(db, { migrationsFolder: MIGRATIONS_FOLDER });
   return { db: db as unknown as Database, close: () => pool.end() };
 }
+
+/**
+ * Opens the database the configuration names: the Postgres server at
+ * `databaseUrl` when one is set, as on the hosted site, and the embedded one
+ * in `dataDir` otherwise. The server and the reset-password script both open
+ * it this way, so they always use the same accounts.
+ */
+export function openConfiguredDatabase(
+  databaseUrl: string | null,
+  dataDir?: string,
+): Promise<DatabaseHandle> {
+  return databaseUrl !== null ? openPostgres(databaseUrl) : openDatabase(dataDir);
+}

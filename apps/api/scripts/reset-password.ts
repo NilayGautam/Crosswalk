@@ -1,14 +1,15 @@
 // Sets a new password for an account. v1 sends no email, so this is how a
-// forgotten password is recovered on the laptop that runs Crosswalk.
+// forgotten password is recovered, on the laptop that runs Crosswalk or, with
+// DATABASE_URL and the hosted secrets set, against the hosted site's database.
 //
 //   pnpm reset-password ada@example.com
 //
-// Stop the server first: the embedded database allows one process at a time.
+// On a laptop, stop the server first: the embedded database allows one process at a time.
 
 import { createInterface } from "node:readline";
 import { Writable } from "node:stream";
 import { createAuth } from "../src/auth";
-import { openDatabase } from "../src/db/client";
+import { type DatabaseHandle, openConfiguredDatabase } from "../src/db/client";
 import { loadConfig } from "../src/env";
 
 const MIN_LENGTH = 8;
@@ -42,11 +43,15 @@ async function main(): Promise<number> {
     return 2;
   }
   const config = loadConfig();
-  let database: Awaited<ReturnType<typeof openDatabase>>;
+  let database: DatabaseHandle;
   try {
-    database = await openDatabase(config.dataDir);
+    database = await openConfiguredDatabase(config.databaseUrl, config.dataDir);
   } catch {
-    console.error("The database could not be opened. Stop the Crosswalk server and try again.");
+    console.error(
+      config.databaseUrl !== null
+        ? "The database at DATABASE_URL could not be reached."
+        : "The database could not be opened. Stop the Crosswalk server and try again.",
+    );
     return 1;
   }
   try {

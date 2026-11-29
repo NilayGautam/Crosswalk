@@ -6,11 +6,11 @@ RUN corepack enable
 COPY . .
 RUN pnpm install --frozen-lockfile && pnpm build
 
+# The server starts with node itself rather than pnpm, so a cold start downloads
+# nothing and the stop signal reaches the server directly.
 FROM node:24-slim
-WORKDIR /app
-ENV COREPACK_ENABLE_DOWNLOAD_PROMPT=0
-RUN corepack enable
 COPY --from=build /app /app
+WORKDIR /app/apps/api
 ENV NODE_ENV=production \
     CROSSWALK_HOST=0.0.0.0 \
     CROSSWALK_PORT=8080 \
@@ -18,4 +18,4 @@ ENV NODE_ENV=production \
     CROSSWALK_DATA_DIR=/tmp/crosswalk
 EXPOSE 8080
 USER node
-CMD ["pnpm", "--filter", "@crosswalk/api", "start"]
+CMD ["node", "--import", "tsx", "src/index.ts"]
