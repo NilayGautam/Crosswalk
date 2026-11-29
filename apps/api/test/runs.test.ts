@@ -76,6 +76,7 @@ const written: RunResult = {
     },
   ],
   aiMatches: [],
+  audits: [],
   rowsAfter: [{ stepId: "k1", cardId: "cases", rows: 3 }],
   seconds: 0.4,
   folder: "crosswalk/cases/runs/2026-11-27-120000",

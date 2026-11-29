@@ -1,6 +1,8 @@
 import { randomUUID } from "node:crypto";
 import {
   aiStepsOf,
+  auditProblems,
+  judgeProviders,
   type Plan,
   type PlanDataset,
   planProblems,
@@ -36,9 +38,9 @@ export interface RunRouteDeps {
 }
 
 /**
- * The providers the plan's AI steps use, each once, or the sentence that
- * says why the run cannot start: a step with no model, or one the registry
- * does not offer.
+ * The providers the plan's AI steps and their audits' judges use, each once,
+ * or the sentence that says why the run cannot start: a step with no model,
+ * one the registry does not offer, or an audit not chosen or not possible.
  */
 export function providersOf(
   plan: Plan,
@@ -57,6 +59,13 @@ export function providersOf(
       };
     }
     providers.add(model.provider);
+  }
+  const audits = auditProblems(plan, datasets);
+  if (audits.length > 0) {
+    return { error: audits.join(" ") };
+  }
+  for (const provider of judgeProviders(plan, datasets)) {
+    providers.add(provider as ModelProvider);
   }
   return { providers: [...providers].sort() };
 }

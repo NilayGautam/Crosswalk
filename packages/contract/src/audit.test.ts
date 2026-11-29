@@ -87,7 +87,7 @@ function matching(reach: "rules" | "fuzzy" | "ai", choices?: Plan["runChoices"])
   };
 }
 
-const matcher = (model = SYSTEM_ONE) => ({
+const matcher = (model: { provider: "anthropic" | "typesafe"; model: string } = SYSTEM_ONE) => ({
   b1: { ...model, columns: [{ columnId: "near:party", send: "value" as const }] },
 });
 

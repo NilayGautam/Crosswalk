@@ -150,7 +150,7 @@ export function withMatcher(
         .map((column) => ({ columnId: column.columnId, send: "tokens" as const }));
     aiSteps[stepId] = { provider: model.provider, model: model.id, columns };
   }
-  return { ...plan, runChoices: { aiSteps } };
+  return { ...plan, runChoices: { ...plan.runChoices, aiSteps } };
 }
 
 /** The matcher chosen for an AI name match, or null while none is. */

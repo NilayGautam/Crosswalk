@@ -8,6 +8,9 @@ export interface FakeRequest {
   workspace: string | null;
   body: {
     model: string;
+    /** True for the planning chat's streamed replies; left out by the command's AI steps. */
+    stream?: boolean;
+    system?: string;
     messages: { role: string; content: string | { type: string; text?: string }[] }[];
   };
 }
@@ -22,7 +25,8 @@ export interface FakeReply {
 
 /**
  * A stand-in for the Anthropic API, for the server under test to call through
- * CROSSWALK_ANTHROPIC_BASE_URL. It accepts only the keys it is told are valid,
+ * CROSSWALK_ANTHROPIC_BASE_URL, and for the command's AI steps through
+ * CROSSWALK_ANTHROPIC_URL. It accepts only the keys it is told are valid,
  * answers the key check, and answers each Messages request with the next
  * scripted reply, streamed in the documented event order. A key that belongs
  * to a whole organization is refused, as Anthropic refuses it, unless the
@@ -35,6 +39,15 @@ export class FakeAnthropic {
   readonly requests: FakeRequest[] = [];
   /** How many held replies were cut off by the caller going away. */
   cutOff = 0;
+  /**
+   * How a request that is not streamed is answered, as the command's AI steps
+   * send it: the JSON its structured output holds, such as a judge's verdict.
+   */
+  answer: (request: FakeRequest) => object = () => ({
+    choice: "correct",
+    confidence: 0.9,
+    reason: "The names and identifiers agree.",
+  });
   private readonly replies: ((request: FakeRequest) => FakeReply)[] = [];
   private readonly server = createServer((request, response) => {
     void this.handle(request, response);
@@ -109,6 +122,18 @@ export class FakeAnthropic {
         body: JSON.parse(Buffer.concat(chunks).toString("utf8")) as FakeRequest["body"],
       };
       this.requests.push(received);
+      if (received.body.stream !== true) {
+        return json(response, 200, {
+          id: `msg_${Date.now()}`,
+          type: "message",
+          role: "assistant",
+          model: received.body.model,
+          content: [{ type: "text", text: JSON.stringify(this.answer(received)) }],
+          stop_reason: "end_turn",
+          stop_sequence: null,
+          usage: { input_tokens: 50, output_tokens: 5 },
+        });
+      }
       const next = this.replies.shift();
       if (next === undefined) {
         return json(response, 500, {

@@ -23,6 +23,7 @@ export function withModelChoice(plan: Plan, step: AiStepColumns, model: RunModel
   return {
     ...plan,
     runChoices: {
+      ...plan.runChoices,
       aiSteps: {
         ...plan.runChoices?.aiSteps,
         [step.stepId]: { ...before, provider: model.provider, model: model.id },
@@ -217,6 +218,7 @@ export function withSendChoice(
   return {
     ...plan,
     runChoices: {
+      ...plan.runChoices,
       aiSteps: { ...plan.runChoices?.aiSteps, [step.stepId]: { ...before, columns } },
     },
   };

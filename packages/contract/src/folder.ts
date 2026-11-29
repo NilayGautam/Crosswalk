@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { KEY_MAX_LENGTH, WORKSPACE_ID_MAX_LENGTH } from "./ai";
+import { AUDIT_GROUPS } from "./audit";
 import { type CanvasFile, canvasChangeSchema, storedCanvasSchema } from "./canvas";
 import {
   CANVAS_NAME_MAX,
@@ -10,7 +11,6 @@ import {
   datasetCardSchema,
   MAX_DATASETS_PER_REQUEST,
 } from "./index";
-import { AUDIT_GROUPS } from "./audit";
 import {
   AUDIT_KINDS,
   type MatchKind,

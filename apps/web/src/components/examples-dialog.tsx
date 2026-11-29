@@ -38,6 +38,7 @@ export function ExamplesDialog({
   near,
   matched,
   unmatched,
+  audited = 0,
   onClose,
 }: {
   /** The run's folder in the canvas's runs/. */
@@ -50,6 +51,8 @@ export function ExamplesDialog({
   near: string;
   matched: number;
   unmatched: number;
+  /** The rows the run's audit sampled, which can be seen with their verdicts. */
+  audited?: number;
   onClose: () => void;
 }) {
   const { sessionId } = useWorkspace();
@@ -68,7 +71,13 @@ export function ExamplesDialog({
   }, [asked.status]);
   const name = bring === null ? "this name match" : `Bring over ${bring.number}`;
   const available =
-    kind === "match" ? matched : kind === "no_match" ? unmatched : matched + unmatched;
+    kind === "match"
+      ? matched
+      : kind === "no_match"
+        ? unmatched
+        : kind === "audited"
+          ? audited
+          : matched + unmatched;
   const blocked = !connected
     ? "Start crosswalk in the folder to draw examples."
     : "problem" in read
@@ -148,7 +157,7 @@ export function ExamplesDialog({
     >
       <Question
         title="Which rows do you want to see?"
-        hint="Each row comes with how it was decided and why."
+        hint="Each row comes with how it was decided and why, and its audit's verdict when it was audited."
       >
         <Choice
           name="examples-kind"
@@ -171,6 +180,15 @@ export function ExamplesDialog({
           checked={kind === "both"}
           onChange={() => setKind("both")}
         />
+        {audited > 0 && (
+          <Choice
+            name="examples-kind"
+            label="Audited rows"
+            hint={`The ${plural(audited, "row")} the audit sampled, each with its verdict and why.`}
+            checked={kind === "audited"}
+            onChange={() => setKind("audited")}
+          />
+        )}
       </Question>
       <Question title="How many examples?">
         <div className="max-w-40">

@@ -166,7 +166,8 @@ export function defaultJudge(
   registry: ModelRegistry = MODEL_REGISTRY,
 ): Judge | null {
   const others = registry.models.filter(
-    (model) => matcher === null || model.provider !== matcher.provider || model.id !== matcher.model,
+    (model) =>
+      matcher === null || model.provider !== matcher.provider || model.id !== matcher.model,
   );
   const matcherTier = registry.models.find(
     (model) => model.provider === matcher?.provider && model.id === matcher?.model,
@@ -336,8 +337,7 @@ export function estimateAudit(
         ? price.perRequest === null
           ? null
           : requests * price.perRequest
-        : (inputTokens * price.inputPerMillion + outputTokens * price.outputPerMillion) /
-          1_000_000;
+        : (inputTokens * price.inputPerMillion + outputTokens * price.outputPerMillion) / 1_000_000;
   }
   return { sampled, rows, requests, inputTokens, outputTokens, cost };
 }

@@ -104,6 +104,7 @@ function matching(
           ],
         },
       },
+      audits: { [stepId]: { kind: "none", judge: null, seed: 1 } },
     },
   };
 }
@@ -129,6 +130,10 @@ function bothProviders(ids: Ids): Plan {
             { columnId: "far:name", send: "tokens" },
           ],
         },
+      },
+      audits: {
+        ...plan.runChoices?.audits,
+        b2: { kind: "none", judge: null, seed: 1 },
       },
     },
   };
@@ -297,6 +302,58 @@ describe("handing a run the keys its AI steps use", () => {
     const refused = await start(browser, sessionId, { kind: "run", plan });
     expect(refused.status).toBe(409);
     expect(command.commands).toHaveLength(2);
+  });
+});
+
+describe("a run's audits", () => {
+  it("are refused until each AI name match chooses one, and never for an estimate", async () => {
+    const { browser, sessionId, command, ids, userId } = await connected();
+    await server.keys.put(userId, "typesafe", { apiKey: TYPESAFE_KEY, workspaceId: null });
+    const plan = matching(ids, "typesafe", "jev-latest");
+    const unchosen: Plan = {
+      ...plan,
+      runChoices: { aiSteps: plan.runChoices?.aiSteps ?? {} },
+    };
+    const refused = await start(browser, sessionId, { kind: "run", plan: unchosen });
+    expect(refused.status).toBe(409);
+    expect(((await refused.json()) as { error: string }).error).toBe(
+      "Bring over 1 from firms.csv onto cases.csv has no audit chosen. Choose one on the estimate screen, or choose no audit.",
+    );
+    expect(command.commands).toEqual([]);
+    expect((await start(browser, sessionId, { kind: "estimate", plan: unchosen })).status).toBe(
+      201,
+    );
+  });
+
+  it("hand the judge's key too, and refuse a judge that is the matcher", async () => {
+    const { browser, sessionId, command, ids, userId } = await connected();
+    await server.keys.put(userId, "anthropic", { apiKey: ANTHROPIC_KEY, workspaceId: null });
+    await server.keys.put(userId, "typesafe", { apiKey: TYPESAFE_KEY, workspaceId: null });
+    const plan = matching(ids, "typesafe", "jev-latest");
+    const judged = (judge: { provider: "anthropic" | "typesafe"; model: string }): Plan => ({
+      ...plan,
+      runChoices: {
+        aiSteps: plan.runChoices?.aiSteps ?? {},
+        audits: { b1: { kind: "wide", judge, seed: 20261129 } },
+      },
+    });
+    const same = await start(browser, sessionId, {
+      kind: "run",
+      plan: judged({ provider: "typesafe", model: "jev-latest" }),
+    });
+    expect(same.status).toBe(409);
+    expect(((await same.json()) as { error: string }).error).toMatch(
+      /would be judged by TypeSafe System One, the model that made its matches/,
+    );
+    const response = await start(browser, sessionId, {
+      kind: "run",
+      plan: judged({ provider: "anthropic", model: "claude-haiku-5-5" }),
+    });
+    expect(response.status).toBe(201);
+    expect(keysOf(await command.nextCommand(0))).toEqual({
+      anthropic: { apiKey: ANTHROPIC_KEY, workspaceId: null },
+      typesafe: { apiKey: TYPESAFE_KEY },
+    });
   });
 });
 
