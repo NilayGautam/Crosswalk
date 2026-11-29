@@ -781,6 +781,10 @@ It is `runtime/src/crosswalk_runtime/audit.py`, and its choices and costs are `p
   It sees the same gated payload as the matcher, through `gate_match` with the judge's provider and model and the AI step's column choices, so a confidential column still goes only as tokens.
   A match is sent with its partner as candidate 1, then its other close names; a row with no match is sent with its close names.
   Its prompt is fixed and versioned (`JUDGE_PROMPT_VERSION`, "1"), brief, and ends with the person's note on the link, like the matcher's.
+  An answer that does not read counts as unsure.
+  The judge's answers are kept in the AI cache like the matcher's, so a run asked again pays nothing twice.
+  A judge that fails, or a gate that refuses, fails that audit with its plain sentence and leaves the run's files as they are.
+  For a row with no match, its instructions say instead that the close names are in the "candidate" columns and that the match decided none of them is the same entity, and `correct` means no candidate is.
   The question is `decision_right`, the choices are `correct`, `wrong`, and `unsure`, and the task and instructions for a match are:
 
 > Judge whether a name match decided this row rightly.
@@ -791,10 +795,6 @@ It is `runtime/src/crosswalk_runtime/audit.py`, and its choices and costs are `p
 > Two names are the same entity only when both refer to the same organization or person, not to a related one such as a parent, a subsidiary, or another with a similar name.
 > Answer unsure when the row does not show enough to tell, and give a one-line reason.
 
-  For a row with no match, the second paragraph says instead that the close names are in the "candidate" columns and that the match decided none of them is the same entity, and `correct` means no candidate is.
-  An answer that does not read counts as unsure.
-  The judge's answers are kept in the AI cache like the matcher's, so a run asked again pays nothing twice.
-  A judge that fails, or a gate that refuses, fails that audit with its plain sentence and leaves the run's files as they are.
 - **Scoring.**
   Accuracy is correct over correct and wrong, per group and over all groups, each group weighted by its rows.
   Unsure verdicts are left out of it, and counted on their own.

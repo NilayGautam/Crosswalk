@@ -300,7 +300,9 @@ test.describe("the AI matcher", () => {
     ) as { audits: { kind: string; seed: number; correct: number }[] };
     expect(record.audits[0]).toMatchObject({ kind: "wide", correct: 2 });
     expect(JSON.stringify(record)).not.toContain(ANTHROPIC_KEY);
-    await files(page).getByText(/^Accuracy 100%/).scrollIntoViewIfNeeded();
+    await files(page)
+      .getByText(/^Accuracy 100%/)
+      .scrollIntoViewIfNeeded();
     await page.screenshot({ path: join(SCREENS, "audit-accuracy-1440.png") });
     await expectNoAccessibilityViolations(page);
     await page.setViewportSize({ width: 390, height: 844 });
