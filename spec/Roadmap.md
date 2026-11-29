@@ -261,8 +261,10 @@ Decided with the user on 2026-11-29:
 - [ ] AI client with retries, bounded concurrency, and a versioned, checkpointed cache.
 - [ ] The key handed to the linked CLI for one run and held in memory only.
 - [ ] Model registry, limited to the providers the user has keys for.
-- [ ] Confidential columns and datasets, sending a column as tokens, and the outbound gate, with tests that try to leak a value.
+- [x] Confidential columns and datasets, sending a column as tokens, and the outbound gate, with tests that try to leak a value.
+      Nothing calls a provider yet: the AI client and the AI steps come next, and each call goes through the gate.
 - [ ] The estimate screen lists the columns each AI step would send and asks for each.
+      The list and its choices are built against the plan's run choices and tested with a made-up step; no plan can hold an AI step that runs until Classify or the AI matcher is switched on.
 - [ ] Every row ends as a match or no match, with the source and confidence recorded and nothing withheld.
 - [ ] The auditor: seeded sampling across AI matches, exact matches, and unmatched rows.
 - [ ] Audit choices on the estimate screen with their cost: deep, wide, custom, by hand, none.

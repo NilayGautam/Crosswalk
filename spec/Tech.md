@@ -510,9 +510,28 @@ Cell values leave the machine only for an AI step, and only to the AI provider.
 - A column can be sent as tokens: a keyed hash of the cleaned value.
   The same value gets the same token in every canvas of the data folder, because the key is kept once per data folder, in `crosswalk/`.
   The key and the token-to-value map stay on the user's machine.
-- A step that compares names needs real values, so it cannot use a confidential or tokenized column.
-  The Plan is refused at confirm time with an explanation.
+- A step that compares names needs real values, so a confidential column can reach it only as tokens, which say whether two names are equal and nothing more.
+  A Plan whose name compare would need a confidential column's values, with no choice to send it as tokens, is refused at confirm time with an explanation.
 - The outbound gate is the one place these rules are enforced, and every AI call passes through it.
+
+How this is built:
+
+- `PlanReader` in `packages/contract/src/cards.ts` gives each column of a card at each point of its steps a `confidential` flag, which the canvas shows.
+  A column is confidential when its dataset was sent as confidential, when it or its card is marked, or when a Clean, a Formula, a Bring over of a confidential far column, a Split, a Count summary of it, a Spread over years, a Stack, or Classify made it from a confidential column.
+- The runtime works out the same flags in `confidential.py`, from the cards as the engine made them and never from the cache, so a mark added after a step was cached still counts.
+  A column made in a way those rules do not know is confidential whenever anything its card read was.
+  `packages/contract/fixtures/confidential.json` holds the two to the same answers.
+- The command keeps a dataset confidential when its own `canvas.json` saved it so, whatever the server sent with the run.
+- The Plan's `runChoices.aiSteps` holds, by step id, what the person chose for each AI step: `{ provider, model, columns: [{ columnId, send }] }`, where `send` is `value` or `tokens`, and a column left out is not sent.
+  Provider and model are null until they are chosen.
+- The choices are part of the Plan, so a run carries exactly the choices that were estimated and agreed to, and changing one makes the estimate out of date, as any change to the Plan does.
+  The chat cannot set them.
+- `aiStepsOf` lists each AI step with the columns it would send, and `planProblems` refuses a confidential column chosen as values, and a name compare on a confidential column that is not sent as tokens.
+- `gate` in `runtime/src/crosswalk_runtime/outbound.py` takes the step, the columns it asks for, the card with its confidential columns, the rows, and the choices, and gives an `Outbound` holding only what was approved.
+  Only the gate can make an `Outbound`: made any other way, copied, pickled, or changed, it refuses, and its text shows counts only.
+- The gate refuses a step with no choices or no model, a column chosen not to be sent, and a confidential column chosen as values.
+  Every refusal names the step and the column and never a value, so no value reaches an error, the log, or `run.json`.
+- A token is `tok_` and the first 24 hex digits of the HMAC-SHA256 of the trimmed value under the data folder's `crosswalk/token-key`, and a blank stays blank.
 
 This is the same idea as the pointer tokens in `src/lex_machina_vault`, made general.
 
@@ -527,7 +546,9 @@ This is the same idea as the pointer tokens in `src/lex_machina_vault`, made gen
    For each file it shows its rows and columns, and for each card the file is made from it shows each Bring over's paired and unpaired rows and pairing rate and the rows left after each step that removes rows, with the time the estimate took.
    Under a name match's pairing rate, one line counts its rows by how each was decided: equal names, equal after cleaning, an identifier alone, a reviewed pair, the closest name, and no match.
    These are counts only, so they may go to the server, which reads a result without them as having none.
-   When no step of the Plan is an AI step, it says that no data leaves the computer.
+   For each AI step it lists the columns it would send, each with "Send values", "Send as tokens", or "Do not send", which leaves the step unable to run, and it offers a confidential column only as tokens or not at all.
+   The files cannot be written until every AI step can run as chosen.
+   When no step of the Plan is an AI step, it says that no data leaves the computer, and the list is not shown.
    An estimate describes the Plan it was made from: once the Plan changes, the screen says so and only a new estimate can lead to a run.
    The user agrees.
 7. The command runs the script.
@@ -575,7 +596,7 @@ It holds the templates, and it is where the accumulated judgment lives.
 - **Formula evaluator** for computed columns.
 - **Cell tools** for columns that hold several values per cell, which keep every derived column aligned.
 - **AI client** with retries, bounded concurrency, results consumed in order, and a versioned cache that is saved in checkpoints so an interrupted run resumes without paying twice.
-- **Outbound gate** that enforces confidential and tokenized columns.
+- **Outbound gate** that enforces confidential and tokenized columns, and the only maker of what is sent to a provider.
 - **Auditor**, described below.
 - **Run record**: input hashes, the Plan, template versions, models, token counts, cost, row counts at every step, and the audit result.
   `run.json` lists each name match's decisions as `decisions: [{stepId, file, rows}]`, where `file` is `decisions/<stepId>.parquet` in the run's folder.
