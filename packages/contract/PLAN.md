@@ -249,6 +249,11 @@ These change what one row is, so each makes a new card.
 - A confidential mark is on a dataset's column, or on a whole card, which marks every column it has.
 - A column made from a confidential column, by any step, on the same card, on a card derived from it, or brought over onto another card, is confidential too.
 - The marks change no file, and are enforced by the CLI's outbound gate for every AI step.
+- A Count summary of a confidential column is confidential, and a count of rows is not.
+- A Stack's column is confidential when the column it stacks from any of its cards is.
+- `runChoices.aiSteps` says, for each AI step by its id, its provider and model and how each column it reads is sent: as values, or as tokens, a keyed hash of each trimmed value.
+  A column left out is not sent, and a step that needs it cannot run.
+  A confidential column is never sent as values.
 
 ## Output files
 

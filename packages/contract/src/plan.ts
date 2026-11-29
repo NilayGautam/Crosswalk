@@ -449,12 +449,51 @@ export const outputFileSchema = z.object({
 });
 export type OutputFile = z.infer<typeof outputFileSchema>;
 
+/**
+ * How an AI step may send one of the columns it reads: its values, or
+ * tokens, a keyed hash of each value made on the user's machine, so equal
+ * values give equal tokens. A column the choices leave out is not sent, and
+ * a step that needs it cannot run.
+ */
+export const SEND_AS = ["value", "tokens"] as const;
+export type SendAs = (typeof SEND_AS)[number];
+
+/** Providers a run-time AI step can use; the same list the AI keys page takes keys for. */
+export const RUN_PROVIDERS = ["anthropic", "openai", "typesafe"] as const;
+
+export const aiColumnChoiceSchema = z.object({ columnId, send: z.enum(SEND_AS) });
+export type AiColumnChoice = z.infer<typeof aiColumnChoiceSchema>;
+
+/**
+ * What the person chose for one AI step on the estimate screen: its provider
+ * and model, null until they are chosen, and how each column it reads is sent.
+ */
+export const aiStepChoiceSchema = z.object({
+  provider: z.enum(RUN_PROVIDERS).nullable(),
+  model: z.string().min(1).max(200).nullable(),
+  columns: z.array(aiColumnChoiceSchema).max(500),
+});
+export type AiStepChoice = z.infer<typeof aiStepChoiceSchema>;
+
+/**
+ * The choices a run is made with. They are part of the Plan, so a run carries
+ * exactly the choices that were estimated and agreed to, and any change to
+ * them, as to the rest of the plan, voids that agreement until a new estimate.
+ */
+export const runChoicesSchema = z.object({
+  /** By the AI step's id: a step on a card, or the Bring over whose name match it ends. */
+  aiSteps: z.record(id, aiStepChoiceSchema),
+});
+export type RunChoices = z.infer<typeof runChoicesSchema>;
+
 export const planSchema = z.object({
   version: z.literal(PLAN_VERSION),
   cards: z.array(cardSchema).max(500),
   links: z.array(linkSchema).max(200),
   outputs: z.array(outputFileSchema).max(100),
   marks: z.array(markSchema).max(5000),
+  /** Left out, as in a plan saved before it, no AI step has any choices. */
+  runChoices: runChoicesSchema.optional(),
 });
 export type Plan = z.infer<typeof planSchema>;
 

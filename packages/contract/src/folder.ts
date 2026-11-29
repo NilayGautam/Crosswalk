@@ -345,6 +345,11 @@ export interface RunDataset {
   columns: ColumnProfile[];
   /** Which row holds the column names, when the person chose it; left out for the first row. */
   header?: DatasetHeader;
+  /**
+   * Sent as confidential, which makes every column of its card confidential.
+   * The command also keeps a dataset confidential that its own canvas.json saved so.
+   */
+  confidential?: boolean;
 }
 
 /** Which examples of a name match to see: rows it matched, rows it left with no match, or both. */

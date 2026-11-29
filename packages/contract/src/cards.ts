@@ -8,6 +8,7 @@ import {
   type MatchRule,
   orientedPairing,
   type Plan,
+  type RunChoices,
   type Start,
   type Step,
   sameColumns,
@@ -1074,8 +1075,100 @@ export function planProblems(plan: Plan, datasets: readonly PlanDataset[]): stri
       }
     }
   }
+  for (const problem of aiStepProblems(aiStepsOf(plan, datasets), plan.runChoices)) {
+    say(problem);
+  }
   if (plan.outputs.length === 0) {
     say("Make an output file: nothing would be written.");
+  }
+  return problems;
+}
+
+/** A column an AI step reads, as the estimate screen lists it. */
+export interface AiStepColumn {
+  /** The column's id on the card the step reads it from, as the choices name it. */
+  columnId: string;
+  name: string;
+  /** Its values never leave the machine, so it can only be sent as tokens or not at all. */
+  confidential: boolean;
+}
+
+/** An AI step of the plan, with exactly the columns it would send. */
+export interface AiStepColumns {
+  stepId: string;
+  cardId: string;
+  /** How problems and the estimate screen name it, such as "Step 2 on cases.csv (Classify)". */
+  label: string;
+  /**
+   * Whether the step compares names, as an AI matcher does. Comparing names
+   * needs their values: a token only says whether two values are equal.
+   */
+  comparesNames: boolean;
+  columns: AiStepColumn[];
+}
+
+/**
+ * Every AI step of the plan, in card and step order, with the columns each
+ * reads as they stand just before it. Classify is the only one a plan can
+ * hold yet; the AI matcher at the end of a name match comes later.
+ */
+export function aiStepsOf(plan: Plan, datasets: readonly PlanDataset[]): AiStepColumns[] {
+  const reader = new PlanReader(plan, datasets);
+  const found: AiStepColumns[] = [];
+  for (const info of reader.cards) {
+    info.card.steps.forEach((step, index) => {
+      if (step.tool !== "classify") {
+        return;
+      }
+      const before = reader.at(info.card.id, index);
+      const columns = step.columns.flatMap((columnId): AiStepColumn[] => {
+        const column = resolveColumn(before, columnId);
+        return column === undefined
+          ? []
+          : [{ columnId: column.id, name: column.name, confidential: column.confidential }];
+      });
+      found.push({
+        stepId: step.id,
+        cardId: info.card.id,
+        label: `Step ${index + 1} on ${info.name} (${STEP_LABELS[step.tool]})`,
+        comparesNames: false,
+        columns,
+      });
+    });
+  }
+  return found;
+}
+
+/**
+ * What the person's choices let an AI step send that they must not, in
+ * plain words that name the step and the column, never a value. A
+ * confidential column sent as values is refused, and so is a step that
+ * compares names in a confidential column without choosing tokens for it.
+ * A column with no choice yet is not a problem here: the estimate screen
+ * asks for it, and the run cannot start until it is chosen.
+ */
+export function aiStepProblems(
+  steps: readonly AiStepColumns[],
+  choices: RunChoices | undefined,
+): string[] {
+  const problems: string[] = [];
+  for (const step of steps) {
+    const chosen = choices?.aiSteps[step.stepId];
+    for (const column of step.columns) {
+      if (!column.confidential) {
+        continue;
+      }
+      const send = chosen?.columns.find((item) => item.columnId === column.columnId)?.send;
+      if (send === "value") {
+        problems.push(
+          `${step.label} would send the values of ${column.name}, which is confidential. Send it as tokens, or do not send it.`,
+        );
+      } else if (step.comparesNames && send !== "tokens") {
+        problems.push(
+          `${step.label} compares names in ${column.name}, which is confidential, so their values cannot be sent. Choose to send it as tokens, which the AI can only compare for being equal, or match it by the rules alone.`,
+        );
+      }
+    }
   }
   return problems;
 }

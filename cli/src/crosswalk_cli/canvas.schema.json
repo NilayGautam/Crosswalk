@@ -2611,6 +2611,87 @@
             ],
             "additionalProperties": false
           }
+        },
+        "runChoices": {
+          "type": "object",
+          "properties": {
+            "aiSteps": {
+              "type": "object",
+              "propertyNames": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64
+              },
+              "additionalProperties": {
+                "type": "object",
+                "properties": {
+                  "provider": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "enum": [
+                          "anthropic",
+                          "openai",
+                          "typesafe"
+                        ]
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "model": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 200
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "columns": {
+                    "maxItems": 500,
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "columnId": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 600
+                        },
+                        "send": {
+                          "type": "string",
+                          "enum": [
+                            "value",
+                            "tokens"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "columnId",
+                        "send"
+                      ],
+                      "additionalProperties": false
+                    }
+                  }
+                },
+                "required": [
+                  "provider",
+                  "model",
+                  "columns"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": [
+            "aiSteps"
+          ],
+          "additionalProperties": false
         }
       },
       "required": [
