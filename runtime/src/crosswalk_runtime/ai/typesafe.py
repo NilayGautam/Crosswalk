@@ -24,6 +24,7 @@ from it has none.
 from __future__ import annotations
 
 import json
+import os
 import time
 from typing import Any
 
@@ -36,6 +37,7 @@ from crosswalk_runtime.ai.base import (
     Prompt,
     Retry,
     Sleep,
+    Unreadable,
     checked,
     confidence_of,
     key_refused,
@@ -49,8 +51,25 @@ from crosswalk_runtime.outbound import Outbound
 from crosswalk_runtime.version import VERSION
 
 URL = "https://api.typesafe.ai/v1/systemone"
+# A stand-in for System One on this machine, for tests that run the real command.
+URL_FOR_TESTS = "CROSSWALK_TYPESAFE_URL"
+_LOCAL_HOSTS = frozenset({"127.0.0.1", "localhost"})
 PROVIDER = "typesafe"
 TIMEOUT_SECONDS = 60.0
+
+
+def endpoint() -> str:
+    """Where System One is asked: TypeSafe's own address, or a stand-in on this machine.
+
+    The stand-in is read from CROSSWALK_TYPESAFE_URL and taken only when it is
+    on this machine, so a key is never sent anywhere else by mistake.
+    """
+    wanted = os.environ.get(URL_FOR_TESTS)
+    if not wanted:
+        return URL
+    if httpx.URL(wanted).host not in _LOCAL_HOSTS:
+        raise AiError(f"{URL_FOR_TESTS} must be an address on this machine.")
+    return wanted
 
 
 def request_body(prompt: Prompt, payload: Outbound, model: str) -> dict[str, Any]:
@@ -82,9 +101,9 @@ def answer_of(response: object, prompt: Prompt, model: str) -> Answer:
         found = response["answers"][prompt.question]  # type: ignore[index]
         choice = str(found["choice"])
     except (KeyError, TypeError):
-        raise AiError("TypeSafe answered without a choice.") from None
+        raise Unreadable("TypeSafe answered without a choice.") from None
     if choice not in prompt.choices:
-        raise AiError("TypeSafe answered with a choice the step did not offer.")
+        raise Unreadable("TypeSafe answered with a choice the step did not offer.")
     raw = found.get("probabilities") if isinstance(found, dict) else None
     probabilities = {
         str(name): float(value)
@@ -119,6 +138,7 @@ class TypeSafeClient:
         self.model = model
         self._key = key
         self._sleep = sleep
+        self._url = endpoint()
         self._http = httpx.Client(
             # Binding to 0.0.0.0 reaches the host over IPv4 only.
             transport=transport or httpx.HTTPTransport(local_address="0.0.0.0"),
@@ -140,7 +160,7 @@ class TypeSafeClient:
     def _once(self, prompt: Prompt, body: str) -> Answer:
         try:
             response = self._http.post(
-                URL,
+                self._url,
                 content=body.encode("utf-8"),
                 headers={
                     "Authorization": f"Bearer {self._key.reveal()}",

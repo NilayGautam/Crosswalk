@@ -19,7 +19,7 @@ import polars as pl
 from crosswalk_runtime.confidential import confidential_at
 from crosswalk_runtime.errors import PlanError
 from crosswalk_runtime.formula import canonical, column_key
-from crosswalk_runtime.outbound import CardRows
+from crosswalk_runtime.outbound import AiStep, CardRows, run_choices
 from crosswalk_runtime.plan import (
     CLASSIFY_OFF,
     Card,
@@ -31,6 +31,7 @@ from crosswalk_runtime.plan import (
 )
 from crosswalk_runtime.table import RunLog, State, free_name, text_frame
 from crosswalk_runtime.templates import reshape, rows
+from crosswalk_runtime.templates.ai_match import AiRun, MatchColumns, asking, counting, match_prompt
 from crosswalk_runtime.templates.bring import (
     bring,
     find_decisions,
@@ -42,6 +43,7 @@ from crosswalk_runtime.templates.bring import (
 from crosswalk_runtime.templates.clean import clean_cell, only_renames
 from crosswalk_runtime.templates.match import (
     Decision,
+    ai_of,
     by_source,
     decisions_frame,
     decisions_from_frame,
@@ -75,6 +77,8 @@ class Outcome:
     files: list[tuple[Raw, pl.DataFrame]] = field(default_factory=list)
     bring_overs: list[dict[str, object]] = field(default_factory=list)
     decisions: list[Decided] = field(default_factory=list)
+    # aiMatchReportSchema in folder.ts, one for each AI name match.
+    ai_matches: list[dict[str, object]] = field(default_factory=list)
     rows_after: list[dict[str, object]] = field(default_factory=list)
     timings: dict[str, float] = field(default_factory=dict)
 
@@ -396,11 +400,20 @@ class Engine:
     """Works out cards and files for one estimate, run, or measure."""
 
     def __init__(
-        self, prepared: Prepared, read: Reader, log: RunLog, work: Work, *, made_up: bool = False
+        self,
+        prepared: Prepared,
+        read: Reader,
+        log: RunLog,
+        work: Work,
+        *,
+        made_up: bool = False,
+        ai: AiRun | None = None,
     ) -> None:
         self.prepared = prepared
         # Made-up cells are no one's answers, so a reviewed verdict among them is never refused.
         self.made_up = made_up
+        # What a run needs to ask an AI; None for an estimate, which only counts what it would ask.
+        self.ai = None if made_up else ai
         self.plan = prepared.plan
         self.read_file = read
         self.log = log
@@ -518,6 +531,7 @@ class Engine:
                 inputs.append(reviewed_point.key)
             part["link"] = self._link_part(origin)
             part["farName"] = self.plan.name(str(origin["far"]))
+            from_card = self.plan.cards[str(origin["from"]["cardId"])]
             decided = self._decide(
                 card.id,
                 sources[0][1].state.carried(),
@@ -528,6 +542,7 @@ class Engine:
                 card.id,
                 str(origin["from"]["cardId"]),
                 label,
+                (from_card.id, from_card.step_index(origin["from"]["afterStep"]) or 0),
             )
         if kind == "stack":
             part["sources"] = [source.name for source, _ in sources]
@@ -726,6 +741,7 @@ class Engine:
         made_by: str,
         near_id: str,
         label: str,
+        near_node: Node,
     ) -> list[Decision] | None:
         """A name match's decisions for a Bring over, cached under a key of their own.
 
@@ -751,7 +767,7 @@ class Engine:
             for key, value in rule["nameMatch"].items()
             if key != "keepDecisions" and not (key == "depth" and rules_only)
         }
-        part = {
+        part: dict[str, Any] = {
             "cardId": card_id,
             "stepId": made_by,
             "left": left,
@@ -759,6 +775,57 @@ class Engine:
             "nameMatch": name_match,
             "names": [near.names[str(pair["left"])] for pair in name_match["identifiers"]],
         }
+        ai = ai_of(rule["nameMatch"])
+        step = AiStep(made_by, f"{label} (AI match)", compares_names=True)
+        choices = run_choices(self.plan) if ai is not None else {}
+        choice = choices.get(made_by)
+        note = None
+        if ai is not None:
+            note = None if _link is None else _link.get("note") or None
+            # The answers depend on the model, what is sent, and the note, and an
+            # estimate asks nothing, so neither shares its decisions with the other.
+            part["ai"] = {
+                "provider": None if choice is None else choice.provider,
+                "model": None if choice is None else choice.model,
+                "columns": None if choice is None else sorted(choice.columns.items()),
+                "note": note,
+                "asked": self.ai is not None,
+            }
+
+        def ask_for(report: dict[str, Any]):
+            if ai is None or self.made_up:
+                return None
+            near_ids = list(
+                dict.fromkeys(
+                    near.resolve(str(column)) or str(column)
+                    for column in [
+                        left,
+                        *(pair["left"] for pair in rule["nameMatch"]["identifiers"]),
+                    ]
+                )
+            )
+            far_ids = list(
+                dict.fromkeys(
+                    far.state.resolve(str(column)) or str(column)
+                    for column in [
+                        right,
+                        *(pair["right"] for pair in rule["nameMatch"]["identifiers"]),
+                    ]
+                )
+            )
+            far_node = (far_id, len(self.plan.cards[far_id].steps))
+            columns = MatchColumns(
+                near=CardRows(near, self.confidential(*near_node)),
+                near_columns=tuple(near_ids),
+                far=CardRows(far.state, self.confidential(*far_node)),
+                far_columns=tuple(far_ids),
+                identifiers=len(rule["nameMatch"]["identifiers"]),
+            )
+            candidates = int(rule["nameMatch"]["depth"]["fuzzy"]["candidates"])
+            if self.ai is None:
+                return counting(step, card_id, columns, choice, candidates, report)
+            prompt = match_prompt(candidates, note)
+            return asking(step, card_id, columns, choices, prompt, self.ai, report)
 
         def compute() -> Result:
             pairs = (
@@ -772,7 +839,9 @@ class Engine:
                     made_up=self.made_up,
                 )
             )
-            return decisions_frame(find_decisions(near, far.state, left, right, rule, pairs)), {}
+            report: dict[str, Any] = {}
+            found = find_decisions(near, far.state, left, right, rule, pairs, ask=ask_for(report))
+            return decisions_frame(found), ({"ai": report} if report else {})
 
         # The reviewed card is an input, so a change to its pairs is worked out again.
         after = [near_key, far.key] + ([] if reviewed is None else [reviewed.key])
@@ -787,6 +856,16 @@ class Engine:
             watched=False,
         )
         decided = decisions_from_frame(done.frame)
+        if "ai" in done.details:
+            asked = done.details["ai"]
+            self.outcome.ai_matches.append(asked)
+            model = asked["model"] or "no model chosen yet"
+            self.log.write(
+                f"{label}: the AI step would ask {model} about {asked['questions']} names."
+                if asked["estimated"]
+                else f"{label}: asked {model} about {asked['questions']} names, "
+                f"{asked['cached']} answered from the AI cache."
+            )
         self.outcome.decisions.append(
             Decided(
                 made_by,
@@ -827,6 +906,7 @@ class Engine:
                 str(step["id"]),
                 card.id,
                 label,
+                (card.id, count - 1),
             )
         if tool == "formula":
             part["step"]["expression"] = canonical(self.plan.formula(str(step["expression"])))
@@ -1032,13 +1112,14 @@ def carry_out(
     work: Work | None = None,
     *,
     made_up: bool = False,
+    ai: AiRun | None = None,
 ) -> Outcome:
     """Every card the output files need, and each file's table. Nothing is written but the cache.
 
     `made_up` says the files are made-up tables, not the person's own.
     """
     work = Work() if work is None else work
-    engine = Engine(prepared, read, log, work, made_up=made_up)
+    engine = Engine(prepared, read, log, work, made_up=made_up, ai=ai)
     clock = _Clock(engine.outcome.timings)
     engine.expect()
     for file in prepared.plan.outputs:
@@ -1066,6 +1147,7 @@ def result(
         ],
         "bringOvers": outcome.bring_overs,
         "decisions": [decided.report for decided in outcome.decisions],
+        "aiMatches": outcome.ai_matches,
         "rowsAfter": outcome.rows_after,
         "seconds": round(seconds, 3),
         "folder": folder,

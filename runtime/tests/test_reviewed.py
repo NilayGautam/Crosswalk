@@ -180,6 +180,7 @@ def test_a_run_applies_the_reviewed_card_and_counts_its_decisions(tmp_path: Path
                 "identifier": 0,
                 "reviewed": 2,
                 "fuzzy": 0,
+                "ai": 0,
                 "none": 0,
             },
         }

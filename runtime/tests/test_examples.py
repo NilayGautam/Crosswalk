@@ -97,6 +97,9 @@ def test_the_file_is_read_as_the_decisions_say(tmp_path: Path) -> None:
         "Partners",
         "Row on the card",
         "Closest names",
+        "AI answer",
+        "Confidence",
+        "Model",
     ]
     for row in found:
         number = int(row["Row on the card"])

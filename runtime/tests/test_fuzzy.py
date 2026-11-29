@@ -322,6 +322,7 @@ def test_a_run_counts_fuzzy_matches_and_keeps_their_candidates(tmp_path: Path) -
         "identifier": 0,
         "reviewed": 0,
         "fuzzy": 1,
+        "ai": 0,
         "none": 1,
     }
     kept = pl.read_parquet(folder / str(done["folder"]) / "decisions" / "b1.parquet")
@@ -331,7 +332,7 @@ def test_a_run_counts_fuzzy_matches_and_keeps_their_candidates(tmp_path: Path) -
         shown = list(csv.DictReader(handle))
     fuzzy = next(row for row in shown if row["Source"] == "fuzzy")
     assert fuzzy["Reason"] == "closest name, 0.90 similar"
-    assert fuzzy["Closest names"] == "ORBITAL HOLDINGS (0.90)"
+    assert fuzzy["Closest names"] == "1. ORBITAL HOLDINGS (0.90)"
     assert fuzzy["Score"] != ""
 
 
@@ -349,7 +350,7 @@ def test_examples_show_the_candidates_of_a_row_left_for_the_ai_step(tmp_path: Pa
         "the closest name is 0.90 similar, under the 0.95 asked for",
         "no name equal after cleaning, and no name is close",
     ]
-    assert shown[0]["Closest names"] == "ORBITAL HOLDINGS (0.90)"
+    assert shown[0]["Closest names"] == "1. ORBITAL HOLDINGS (0.90)"
 
 
 def test_the_cache_key_of_the_decisions_includes_the_depth(tmp_path: Path) -> None:

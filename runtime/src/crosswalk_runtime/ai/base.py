@@ -42,6 +42,14 @@ class KeyRefused(AiError):
     """The provider did not accept the key, so the run needs it added again."""
 
 
+class Unreadable(AiError):
+    """The provider answered, but not with one of the prompt's choices in a form that reads.
+
+    A step that can treat such an answer as no decision, as the AI matcher
+    does, catches this one; any other step fails on it as on any AiError.
+    """
+
+
 def key_refused(provider: str) -> KeyRefused:
     name = PROVIDER_NAMES.get(provider, provider)
     return KeyRefused(

@@ -122,19 +122,49 @@ class AiKeys:
         raise TypeError("AI keys are never copied or saved.")
 
 
+def _matches_by_ai(plan: Mapping[str, Any], settings: Mapping[str, Any]) -> bool:
+    """Whether a Bring over pairs by a name match that ends with an AI step."""
+    pairing = settings.get("pairing") or {}
+    if pairing.get("kind") == "link":
+        rule = next(
+            (
+                link.get("rule") or {}
+                for link in plan.get("links") or []
+                if link.get("id") == pairing.get("linkId")
+            ),
+            {},
+        )
+    else:
+        rule = pairing.get("rule") or {}
+    name_match = rule.get("nameMatch") if rule.get("kind") == "name_match" else None
+    depth = (name_match or {}).get("depth") or {}
+    return depth.get("ai") is not None
+
+
+def ai_step_ids(plan: Mapping[str, Any]) -> frozenset[str]:
+    """The ids of the plan's AI steps: Classify, and Bring overs whose name match ends with AI.
+
+    A Bring over made as a derived card is named by the card's id, as its
+    run choices are.
+    """
+    found: set[str] = set()
+    for card in plan.get("cards") or []:
+        origin = card.get("origin") or {}
+        if origin.get("kind") == "bring_over" and _matches_by_ai(plan, origin):
+            found.add(str(card.get("id")))
+        for step in card.get("steps") or []:
+            tool = step.get("tool")
+            if tool == "classify" or (tool == "bring_over" and _matches_by_ai(plan, step)):
+                found.add(str(step.get("id")))
+    return frozenset(found)
+
+
 def providers_needed(plan: Mapping[str, Any]) -> frozenset[str]:
     """The providers the plan's AI steps use, as the server works them out.
 
-    An AI step is a Classify step, the only one a plan can hold yet; the AI
-    matcher at the end of a name match comes later. A choice for a step the
-    plan no longer has is left out.
+    A choice for a step the plan no longer has is left out.
     """
-    steps = {
-        str(step.get("id"))
-        for card in plan.get("cards") or []
-        for step in card.get("steps") or []
-        if step.get("tool") == "classify"
-    }
+    steps = ai_step_ids(plan)
     choices = (plan.get("runChoices") or {}).get("aiSteps") or {}
     return frozenset(
         str(choice["provider"])

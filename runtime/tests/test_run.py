@@ -150,6 +150,7 @@ EXPECTED_RESULT = {
         }
     ],
     "decisions": [],
+    "aiMatches": [],
     "rowsAfter": [
         {"stepId": "k1", "cardId": "cases", "rows": 4},
         {"stepId": "k2", "cardId": "cases", "rows": 3},

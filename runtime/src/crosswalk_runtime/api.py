@@ -18,6 +18,8 @@ from typing import Any
 
 import polars as pl
 
+from crosswalk_runtime.ai.decide import ClientFactory, make_client
+from crosswalk_runtime.ai.keys import AiKeys
 from crosswalk_runtime.cache import Cache
 from crosswalk_runtime.compile import VERSION, check_plan, script_text
 from crosswalk_runtime.engine import (
@@ -36,6 +38,7 @@ from crosswalk_runtime.plan import Dataset, header_row, load_datasets, load_plan
 from crosswalk_runtime.progress import Progress
 from crosswalk_runtime.synthetic import synthetic_frame
 from crosswalk_runtime.table import RunLog
+from crosswalk_runtime.templates.ai_match import AiRun
 from crosswalk_runtime.templates.bring import find_decisions, find_partners, reviewed_pairs
 from crosswalk_runtime.templates.match import FUZZY, ReviewedPair, fuzzy_of, normalize_cell
 from crosswalk_runtime.templates.read import file_hash, locate, read_dataset
@@ -290,6 +293,8 @@ def run(
     progress: Progress | None = None,
     cache: bool = True,
     resume: str | None = None,
+    ai_keys: AiKeys | None = None,
+    ai_clients: ClientFactory = make_client,
 ) -> dict[str, object]:
     """Carry out the plan and write a new folder `work/runs/<YYYY-MM-DD-HHMMSS>[-n]/`.
 
@@ -307,6 +312,11 @@ def run(
     once the file is written. `resume` names the run folder of a run that
     did not finish, as `incomplete_run` gives it: the run is carried out
     again in that folder, in place of what it wrote before, reusing its cache.
+
+    `ai_keys` are the keys the run was handed for the providers its AI steps
+    use, held for this run only; `ai_clients` makes the client for a step's
+    provider and model, which tests replace with a fake. The answers are
+    kept in `work/ai-cache/`, which outlives the run.
     """
     started = time.perf_counter()
     prepared = check_plan(plan, datasets)
@@ -330,8 +340,9 @@ def run(
                     path.unlink()
             shutil.rmtree(run_folder / DECISIONS, ignore_errors=True)
             kept = run_folder / RUN_CACHE if cache else None
+        ai = AiRun(AiKeys() if ai_keys is None else ai_keys, root, canvas, ai_clients)
         return _carry_out_run(
-            plan, datasets, prepared, root, run_folder, kept, now, progress, resume, started
+            plan, datasets, prepared, root, run_folder, kept, now, progress, resume, started, ai
         )
 
 
@@ -346,6 +357,7 @@ def _carry_out_run(
     progress: Progress | None,
     resume: str | None,
     started: float,
+    ai: AiRun,
 ) -> dict[str, object]:
     """The run itself, in its folder, once that folder is held."""
     (run_folder / "script.py").write_text(script_text(plan, datasets), encoding="utf-8")
@@ -375,7 +387,7 @@ def _carry_out_run(
         progress.writes_to(run_folder, without=kept)
         progress.expect([writing for _ in outputs])
     try:
-        outcome = carry_out(prepared, read, log, work)
+        outcome = carry_out(prepared, read, log, work, ai=ai)
         tables = {str(file["id"]): frame for file, frame in outcome.files}
         paths: dict[str, str] = {}
         stata: dict[str, dict[str, str]] = {}

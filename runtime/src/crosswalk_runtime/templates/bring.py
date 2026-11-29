@@ -19,6 +19,7 @@ from crosswalk_runtime.errors import PlanError
 from crosswalk_runtime.formula import column_key
 from crosswalk_runtime.table import State, free_name, text_frame
 from crosswalk_runtime.templates.match import (
+    Ask,
     Decision,
     ReviewedPair,
     name_decisions,
@@ -63,8 +64,13 @@ def find_decisions(
     right: str,
     rule: Mapping[str, Any],
     reviewed: Sequence[ReviewedPair] = (),
+    *,
+    ask: Ask | None = None,
 ) -> list[Decision]:
-    """A name match's decision for each near row, by ids already resolved on each card."""
+    """A name match's decision for each near row, by ids already resolved on each card.
+
+    `ask` asks the AI step, when the match has one and the work may ask.
+    """
     return name_decisions(
         rule["nameMatch"],
         near.values,
@@ -74,6 +80,7 @@ def find_decisions(
         near.height,
         lambda column: near.names.get(column, column),
         reviewed=reviewed,
+        ask=ask,
     )
 
 

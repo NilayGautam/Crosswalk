@@ -39,6 +39,9 @@ ORIGIN_LABELS = {
     "stack": "Stack",
     "bring_over": "Bring over",
 }
+# The AI matcher's prompt version: AI_MATCH_PROMPT_VERSION in plan.ts and PROMPT_VERSION
+# in ai_match.py.
+AI_MATCH_PROMPT_VERSION = "1"
 CLASSIFY_OFF = "Classify comes with AI steps in v3, so this plan cannot run yet."
 
 
@@ -295,6 +298,18 @@ def rule_problems(rule: Raw, label: str) -> list[str]:
             problems.append(
                 f"{label} finds close names for an AI step it does not have, "
                 "so it needs the similarity to match at."
+            )
+    ai = None if depth is None else depth.get("ai")
+    if ai is not None and name_match is not None:
+        if fuzzy is None:
+            problems.append(
+                f"{label} has an AI step, which chooses among close names, so it needs fuzzy "
+                "matching to find them."
+            )
+        if ai.get("promptVersion") != AI_MATCH_PROMPT_VERSION:
+            problems.append(
+                f"{label} asks the AI with a prompt this version of Crosswalk does not know. "
+                "Choose the AI step again."
             )
     if kind == "time_aware" and rule.get("window") is None:
         problems.append(f"{label} needs the two dates and the window between them.")

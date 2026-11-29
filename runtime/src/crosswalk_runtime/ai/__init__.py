@@ -6,7 +6,9 @@
   outbound gate approved, trying again when the provider is busy.
 - `decide_all` asks many questions with bounded concurrency, in order, and
   `AnswerCache` keeps the answers in checkpoints in the canvas's folder.
-- `ask_rows` goes from an AI step's rows to its answers. No step uses it yet.
+- `ask_rows` goes from a one-card AI step's rows to its answers, as Classify
+  will; the AI matcher, which reads two cards, asks through
+  templates/ai_match.py.
 """
 
 from crosswalk_runtime.ai.base import AiClient, AiError, Answer, KeyRefused, Prompt

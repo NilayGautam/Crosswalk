@@ -59,6 +59,9 @@ COLUMNS: tuple[tuple[str, str], ...] = (
     ("Partners", "partners"),
     ("Row on the card", "nearRow"),
     ("Closest names", "closest"),
+    ("AI answer", "aiAnswer"),
+    ("Confidence", "confidence"),
+    ("Model", "model"),
 )
 _DECISION_WORDS = {MATCH: "match", NO_MATCH: "no match"}
 
@@ -180,11 +183,16 @@ def _with_candidates(frame: pl.DataFrame) -> pl.DataFrame:
 
     Decisions written before fuzzy steps have neither, and show them blank.
     """
-    if "score" not in frame.columns:
-        frame = frame.with_columns(pl.lit(None, dtype=pl.Float64).alias("score"))
+    for name, kind in (("score", pl.Float64), ("aiAnswer", pl.String)):
+        if name not in frame.columns:
+            frame = frame.with_columns(pl.lit(None, dtype=kind).alias(name))
     found = frame.get_column("candidates").to_list() if "candidates" in frame.columns else []
+    # Numbered, so an AI answer of a candidate's number can be read against them.
     closest = [
-        "\n".join(f"{item['farName'] or ''} ({shown(item['score'])})" for item in items or ())
+        "\n".join(
+            f"{number}. {item['farName'] or ''} ({shown(item['score'])})"
+            for number, item in enumerate(items or (), start=1)
+        )
         or None
         for items in found
     ] or [None] * frame.height

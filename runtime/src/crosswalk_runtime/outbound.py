@@ -176,6 +176,81 @@ class Outbound:
         )
 
 
+def _choice_of(step: AiStep, choices: Mapping[str, StepChoice]) -> StepChoice:
+    choice = choices.get(step.step_id)
+    if choice is None:
+        raise Refused(
+            f"{step.label} has no choices of what it may send. Estimate the plan again and choose "
+            "for each column it reads."
+        )
+    return choice
+
+
+def _approved(
+    label: str,
+    choice: StepChoice,
+    card: CardRows,
+    requested: Sequence[str],
+    side: str,
+    problems: list[str],
+) -> list[tuple[str, str, str]]:
+    """Each requested column the choices let the step send, as (id, name, how).
+
+    The choices name a column by its id, after `side` for a step that reads
+    two cards, as the AI matcher does. What may not be sent is added to
+    `problems`, in sentences that name the step and the column.
+    """
+    state = card.state
+    found: list[tuple[str, str, str]] = []
+    for column_id in requested:
+        resolved = state.resolve(column_id)
+        if resolved is None:
+            problems.append(f"{label} reads a column that its card no longer has.")
+            continue
+        name = state.names[resolved]
+        send = choice.columns.get(side + column_id, choice.columns.get(side + resolved))
+        if send is None:
+            problems.append(
+                f"{label} needs {name}, which was chosen not to be sent, so it cannot run."
+            )
+        elif send not in SENDS:
+            problems.append(f"{label} has a choice for {name} that is not one it knows.")
+        elif send == SEND_VALUE and resolved in card.confidential:
+            problems.append(
+                f"{label} would send the values of {name}, which is confidential. Send it as "
+                "tokens, or do not send it."
+            )
+        else:
+            found.append((resolved, name, send))
+    return found
+
+
+def _cells(
+    card: CardRows, found: Sequence[tuple[str, str, str]], rows: Sequence[int], key: TokenKey
+) -> list[list[str | None]]:
+    """Each approved column's cells for the rows: its values, or its tokens, a blank kept blank."""
+    cells = []
+    for resolved, _name, send in found:
+        values = card.state.values(resolved)
+        cells.append(
+            [
+                None
+                if values[row] is None
+                else key.token(values[row])
+                if send == SEND_TOKENS
+                else values[row]
+                for row in rows
+            ]
+        )
+    return cells
+
+
+def _rows_on(label: str, card: CardRows, rows: Sequence[int]) -> None:
+    for row in rows:
+        if not 0 <= row < card.state.height:
+            raise Refused(f"{label} asked for a row its card does not have.")
+
+
 def gate(
     step: AiStep,
     requested: Sequence[str],
@@ -191,56 +266,16 @@ def gate(
     and each column it could not send, unless every one is approved.
     """
     label = step.label
-    choice = choices.get(step.step_id)
-    if choice is None:
-        raise Refused(
-            f"{label} has no choices of what it may send. Estimate the plan again and choose "
-            "for each column it reads."
-        )
+    choice = _choice_of(step, choices)
     problems: list[str] = []
     if choice.provider is None or choice.model is None:
         problems.append(f"{label} has no model chosen. Choose one on the estimate screen.")
-    state = card.state
-    found: list[tuple[str, str, str]] = []
-    for column_id in requested:
-        resolved = state.resolve(column_id)
-        if resolved is None:
-            problems.append(f"{label} reads a column that its card no longer has.")
-            continue
-        name = state.names[resolved]
-        send = choice.columns.get(column_id, choice.columns.get(resolved))
-        if send is None:
-            problems.append(
-                f"{label} needs {name}, which was chosen not to be sent, so it cannot run."
-            )
-        elif send not in SENDS:
-            problems.append(f"{label} has a choice for {name} that is not one it knows.")
-        elif send == SEND_VALUE and resolved in card.confidential:
-            problems.append(
-                f"{label} would send the values of {name}, which is confidential. Send it as "
-                "tokens, or do not send it."
-            )
-        else:
-            found.append((resolved, name, send))
+    found = _approved(label, choice, card, requested, "", problems)
     if problems:
         raise Refused(*dict.fromkeys(problems))
-    picked = range(state.height) if rows is None else rows
-    for row in picked:
-        if not 0 <= row < state.height:
-            raise Refused(f"{label} asked for a row its card does not have.")
-    cells = []
-    for resolved, _name, send in found:
-        values = state.values(resolved)
-        cells.append(
-            [
-                None
-                if values[row] is None
-                else key.token(values[row])
-                if send == SEND_TOKENS
-                else values[row]
-                for row in picked
-            ]
-        )
+    picked = range(card.state.height) if rows is None else rows
+    _rows_on(label, card, picked)
+    cells = _cells(card, found, picked, key)
     assert choice.provider is not None and choice.model is not None
     return Outbound(
         _SEAL,
@@ -250,4 +285,75 @@ def gate(
         columns=tuple(name for _, name, _ in found),
         sent_as=tuple(send for _, _, send in found),
         rows=tuple(zip(*cells, strict=True)) if cells else tuple(() for _ in picked),
+    )
+
+
+# How the AI matcher's choices name a column of its near card and of its far
+# card (NEAR_SIDE and FAR_SIDE in cards.ts).
+NEAR_SIDE = "near:"
+FAR_SIDE = "far:"
+
+
+def match_columns(
+    near_names: Sequence[str], far_names: Sequence[str], candidates: int
+) -> list[str]:
+    """The columns of one AI match question, as `gate_match` names them."""
+    return [f"near: {name}" for name in near_names] + [
+        f"candidate {number}: {name}" for number in range(1, candidates + 1) for name in far_names
+    ]
+
+
+def gate_match(
+    step: AiStep,
+    near: CardRows,
+    near_columns: Sequence[str],
+    near_row: int,
+    far: CardRows,
+    far_columns: Sequence[str],
+    far_rows: Sequence[int],
+    choices: Mapping[str, StepChoice],
+    key: TokenKey,
+) -> Outbound:
+    """What the AI matcher `step` may send about one near row and its candidate far rows.
+
+    It reads two cards, so the choices name each column after `near:` or
+    `far:`. The approved columns go as one row: the near row's, named
+    "near: <column>", then each candidate's, named "candidate <n>: <column>",
+    in the order of `far_rows`. The rules are the gate's: nothing is sent
+    unless every column asked for may be, and a confidential column goes
+    only as tokens.
+    """
+    label = step.label
+    choice = _choice_of(step, choices)
+    problems: list[str] = []
+    if choice.provider is None or choice.model is None:
+        problems.append(f"{label} has no model chosen. Choose one on the estimate screen.")
+    near_found = _approved(label, choice, near, near_columns, NEAR_SIDE, problems)
+    far_found = _approved(label, choice, far, far_columns, FAR_SIDE, problems)
+    if problems:
+        raise Refused(*dict.fromkeys(problems))
+    _rows_on(label, near, [near_row])
+    _rows_on(label, far, far_rows)
+    near_cells = _cells(near, near_found, [near_row], key)
+    far_cells = _cells(far, far_found, far_rows, key)
+    row: list[str | None] = [cells[0] for cells in near_cells]
+    sent_as = [send for _, _, send in near_found]
+    for at in range(len(far_rows)):
+        row.extend(cells[at] for cells in far_cells)
+        sent_as.extend(send for _, _, send in far_found)
+    assert choice.provider is not None and choice.model is not None
+    return Outbound(
+        _SEAL,
+        step_id=step.step_id,
+        provider=choice.provider,
+        model=choice.model,
+        columns=tuple(
+            match_columns(
+                [name for _, name, _ in near_found],
+                [name for _, name, _ in far_found],
+                len(far_rows),
+            )
+        ),
+        sent_as=tuple(sent_as),
+        rows=(tuple(row),),
     )

@@ -42,9 +42,30 @@ class RunModel:
 
 
 @dataclass(frozen=True)
+class MatchPrompt:
+    """What one AI match question holds, in tokens (MatchPromptFigures in models.ts)."""
+
+    base_tokens: int
+    tokens_per_candidate: int
+    tokens_per_value: int
+    output_explains: int
+    output_short: int
+
+
+@dataclass(frozen=True)
+class MatchEstimate:
+    requests: int
+    input_tokens: int
+    output_tokens: int
+    # In US dollars, or None when the price is not confirmed.
+    cost: float | None
+
+
+@dataclass(frozen=True)
 class Registry:
     version: int
     models: tuple[RunModel, ...]
+    match_prompt: MatchPrompt
 
     def find(self, provider: str, model_id: str) -> RunModel | None:
         return next(
@@ -72,4 +93,37 @@ def _model(raw: dict) -> RunModel:
 @cache
 def registry() -> Registry:
     raw = json.loads(_FILE.read_text(encoding="utf-8"))
-    return Registry(version=int(raw["version"]), models=tuple(_model(m) for m in raw["models"]))
+    figures = raw["matchPrompt"]
+    return Registry(
+        version=int(raw["version"]),
+        models=tuple(_model(m) for m in raw["models"]),
+        match_prompt=MatchPrompt(
+            base_tokens=int(figures["baseTokens"]),
+            tokens_per_candidate=int(figures["tokensPerCandidate"]),
+            tokens_per_value=int(figures["tokensPerValue"]),
+            output_explains=int(figures["outputTokens"]["explains"]),
+            output_short=int(figures["outputTokens"]["short"]),
+        ),
+    )
+
+
+def estimate_match(
+    model: RunModel, questions: int, candidates: int, identifiers: int
+) -> MatchEstimate:
+    """The tokens and cost of asking `model` this many AI match questions.
+
+    The same arithmetic as `estimateMatch` in models.ts, with the questions
+    counted rather than estimated from rows, so one request a question.
+    """
+    figures = registry().match_prompt
+    requests = max(0, questions)
+    per_input = (
+        figures.base_tokens
+        + candidates * figures.tokens_per_candidate
+        + (1 + candidates) * (1 + identifiers) * figures.tokens_per_value
+    )
+    per_output = figures.output_explains if model.explains else figures.output_short
+    input_tokens = requests * per_input
+    output_tokens = requests * per_output
+    cost = model.cost(input_tokens, output_tokens, requests)
+    return MatchEstimate(requests, input_tokens, output_tokens, cost)

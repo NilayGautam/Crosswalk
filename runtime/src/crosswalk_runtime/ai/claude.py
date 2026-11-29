@@ -23,6 +23,7 @@ from crosswalk_runtime.ai.base import (
     Prompt,
     Retry,
     Sleep,
+    Unreadable,
     checked,
     confidence_of,
     key_refused,
@@ -155,9 +156,9 @@ class AnthropicClient:
             parsed = json.loads(text or "")
             choice = str(parsed["choice"])
         except (ValueError, KeyError, TypeError):
-            raise AiError("Anthropic answered in a form the step cannot read.") from None
+            raise Unreadable("Anthropic answered in a form the step cannot read.") from None
         if choice not in prompt.choices:
-            raise AiError("Anthropic answered with a choice the step did not offer.")
+            raise Unreadable("Anthropic answered with a choice the step did not offer.")
         reason = parsed.get("reason")
         return Answer(
             choice=choice,

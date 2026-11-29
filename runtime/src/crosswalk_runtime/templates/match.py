@@ -133,15 +133,20 @@ def partners(
     ]
 
 
-# Where a name match decision came from. Later steps add their own, such as
-# "ai", so a source is any text, not one of these only.
+# Where a name match decision came from. A later step may add its own, so a
+# source is any text, not one of these only.
 EXACT = "exact"
 CLEANED = "cleaned"
 IDENTIFIER = "identifier"
 REVIEWED = "reviewed"
 FUZZY = "fuzzy"
+AI = "ai"
 NONE = "none"
-SOURCES = (EXACT, CLEANED, IDENTIFIER, REVIEWED, FUZZY, NONE)
+SOURCES = (EXACT, CLEANED, IDENTIFIER, REVIEWED, FUZZY, AI, NONE)
+
+# The AI's answer that no candidate is the same.
+NO_CANDIDATE = "none"
+NOT_A_CANDIDATE = "the model's answer was not one of the candidates"
 
 # A close name a fuzzy step found for a row: the first far row of that name,
 # the name as that row writes it, and how alike the two names are, 0 to 1.
@@ -179,7 +184,9 @@ class Decision:
     machine. `confidence` and `model` are for a decision an AI made, and
     null for a rule's. `score` is how alike the names of a fuzzy match are,
     null for a rule's, and `candidates` the close names a fuzzy step found
-    for a row the rules left with no match, the closest first.
+    for a row the rules left with no match, the closest first. `aiAnswer` is
+    what the AI answered for a row it decided: a candidate's number, "none",
+    or what it gave instead, which made no match.
     """
 
     nearRow: int
@@ -197,6 +204,40 @@ class Decision:
     model: str | None = None
     score: float | None = None
     candidates: tuple[Candidate, ...] = ()
+    aiAnswer: str | None = None
+
+
+@dataclass(frozen=True)
+class AiQuestion:
+    """What the AI is asked about one near row: which far rows are its candidates.
+
+    `farRows` holds the first far row of each close name, in the order the
+    fuzzy step found them, closest first, so candidate 1 is `farRows[0]`.
+    """
+
+    nearRow: int
+    farRows: tuple[int, ...]
+
+
+@dataclass(frozen=True)
+class AiPick:
+    """What the AI answered about one question, as the matcher reads it.
+
+    `choice` is a candidate's number from 1, "none", or anything else the
+    model gave, which is no candidate. `by` names who chose in a reason
+    written for an answer that gave none, such as "System 1".
+    """
+
+    choice: str
+    confidence: float | None
+    reason: str | None
+    model: str
+    by: str
+
+
+# Asks the AI about the questions and gives one pick each, in order, or None
+# when it is not asked at all, as in an estimate.
+type Ask = Callable[[Sequence[AiQuestion]], Sequence[AiPick] | None]
 
 
 CANDIDATE_SCHEMA = pl.Struct({"farRow": pl.Int64, "farName": pl.String, "score": pl.Float64})
@@ -218,6 +259,7 @@ DECISION_SCHEMA: dict[str, Any] = {
     "model": pl.String,
     "score": pl.Float64,
     "candidates": pl.List(CANDIDATE_SCHEMA),
+    "aiAnswer": pl.String,
 }
 
 
@@ -289,6 +331,7 @@ def name_decisions(
     named: Callable[[str], str] | None = None,
     *,
     reviewed: Sequence[ReviewedPair] = (),
+    ask: Ask | None = None,
 ) -> list[Decision]:
     """Every near row of a name match as a match or no match, with its source and reason.
 
@@ -298,8 +341,10 @@ def name_decisions(
     identifiers confirm or replace them by the identifier mode, and a
     "never" pair takes its far name out of what they found. A name match
     whose `depth` has a fuzzy step then gives the rows left with no match the
-    closest far names, which may match them (`_fuzzy_step`). `named` gives a
-    near column's name for the reasons, which never quote a cell.
+    closest far names, which may match them (`_fuzzy_step`), and one with an
+    AI step then has `ask` choose among those names for every row still with
+    no match (`_ai_step`). `named` gives a near column's name for the
+    reasons, which never quote a cell.
     """
     clean = settings["clean"]
     exact = bool(settings["expectExact"])
@@ -527,7 +572,7 @@ def name_decisions(
         most = max((agree for _, agree in kept), default=0)
         return [other for other, agree in kept if agree == most]
 
-    return _fuzzy_step(
+    decided, offered = _fuzzy_step(
         decisions,
         fuzzy,
         near_raw,
@@ -539,6 +584,15 @@ def name_decisions(
         apart,
         allowed,
     )
+    if ai_of(settings) is None or ask is None:
+        return decided
+    return _ai_step(decided, offered, ask, far_raw)
+
+
+def ai_of(settings: Raw) -> Raw | None:
+    """A name match's AI step, or None for one without."""
+    depth = settings.get("depth")
+    return None if depth is None else depth.get("ai")
 
 
 def fuzzy_of(settings: Raw) -> Raw | None:
@@ -558,7 +612,7 @@ def _fuzzy_step(
     far_trimmed: Sequence[str | None],
     apart: Mapping[str, set[str]],
     allowed: Callable[[int, Sequence[int]], list[int]],
-) -> list[Decision]:
+) -> tuple[list[Decision], dict[int, list[tuple[str, list[int], float]]]]:
     """The rows the rules left with no match, given the closest far names.
 
     Names are compared as written and trimmed (`raw`) or cleaned as the
@@ -567,6 +621,9 @@ def _fuzzy_step(
     `matchAt`, the closest name at or above it is a match, unless another
     name is just as close; without it, the row keeps its candidates for an AI
     step and stays no match. A row no name is close to keeps its decision.
+    Also gives, for each row left with candidates and no match, each
+    candidate's name as compared, every far row of it that may pair, and its
+    score, for an AI step.
     """
     cleaned = fuzzy["on"] == "cleaned"
     near_keys = near_names if cleaned else near_trimmed
@@ -578,8 +635,9 @@ def _fuzzy_step(
         for decided in decisions
         if decided.decision == "no_match" and near_keys[decided.nearRow] is not None
     ]
+    offered: dict[int, list[tuple[str, list[int], float]]] = {}
     if not open_rows:
-        return decisions
+        return decisions, offered
     far_rows = _index(far_keys)
     floor = FLOOR if match_at is None else min(FLOOR, float(match_at))
     closest = close_names((str(near_keys[row]) for row in open_rows), far_rows.keys(), floor)
@@ -600,6 +658,7 @@ def _fuzzy_step(
             decided[row] = replace(earlier, reason=f"{earlier.reason}, and no name is close")
             continue
         candidates = tuple((rows[0], far_raw[rows[0]], score) for _, rows, score in found[:most])
+        offered[row] = found[:most]
         best_key, best_rows, best = found[0]
         if match_at is None:
             decided[row] = replace(
@@ -625,6 +684,7 @@ def _fuzzy_step(
                 candidates=candidates,
             )
         else:
+            del offered[row]
             first = best_rows[0]
             decided[row] = Decision(
                 nearRow=row,
@@ -640,5 +700,72 @@ def _fuzzy_step(
                 reason=f"closest name, {shown(best)} similar",
                 score=best,
                 candidates=candidates,
+            )
+    return decided, offered
+
+
+def _ai_step(
+    decisions: list[Decision],
+    offered: Mapping[int, Sequence[tuple[str, list[int], float]]],
+    ask: Ask,
+    far_raw: Cells,
+) -> list[Decision]:
+    """Every row still with no match and with candidates, decided by the AI among them.
+
+    The AI picks a candidate by its number, or none; anything else it
+    answers is no candidate, and the row is no match. It never pairs a row
+    with a far row that is not one of its candidates, so a reviewed "never"
+    pair and the identifiers hold as they do for the fuzzy step, which left
+    such rows out of the candidates.
+    """
+    rows = sorted(row for row in offered if decisions[row].decision == "no_match")
+    if not rows:
+        return decisions
+    questions = [AiQuestion(row, tuple(found[0] for _, found, _ in offered[row])) for row in rows]
+    picks = ask(questions)
+    if picks is None:
+        return decisions
+    if len(picks) != len(questions):
+        raise ValueError("The AI step gave a different number of answers than it was asked.")
+    decided = list(decisions)
+    for row, pick in zip(rows, picks, strict=True):
+        earlier = decided[row]
+        found = offered[row]
+        choice = pick.choice.strip().lower()
+        number = int(choice) if choice.isdigit() else 0
+        if choice == NO_CANDIDATE:
+            decided[row] = replace(
+                earlier,
+                source=AI,
+                reason=pick.reason or f"{pick.by} chose none of the candidates",
+                confidence=pick.confidence,
+                model=pick.model,
+                aiAnswer=NO_CANDIDATE,
+            )
+        elif 1 <= number <= len(found):
+            far_key, partner_rows, score = found[number - 1]
+            first = partner_rows[0]
+            decided[row] = replace(
+                earlier,
+                decision="match",
+                source=AI,
+                partners=len(partner_rows),
+                firstPartnerRow=first,
+                partnerRows=tuple(partner_rows),
+                partnerValue=far_raw[first],
+                partnerKey=far_key,
+                reason=pick.reason or f"{pick.by} chose candidate {number}",
+                confidence=pick.confidence,
+                model=pick.model,
+                score=score,
+                aiAnswer=str(number),
+            )
+        else:
+            decided[row] = replace(
+                earlier,
+                source=AI,
+                reason=NOT_A_CANDIDATE,
+                model=pick.model,
+                aiAnswer=pick.choice[:40] or None,
             )
     return decided

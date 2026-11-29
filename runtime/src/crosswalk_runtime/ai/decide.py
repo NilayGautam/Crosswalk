@@ -8,8 +8,9 @@ asked again. A failure stops the work at that payload, after every earlier
 answer has been kept, and the cache is written whenever the work stops.
 
 `ask_rows` is the one way in from an AI step: the gate, then the client,
-then the answers. No step uses it yet; the AI matcher of the next slice
-will, and until then only the tests do.
+then the answers, for a step that reads one card, as Classify will. The AI
+matcher reads two cards and asks through templates/ai_match.py, which uses
+`decide_all` the same way.
 """
 
 from __future__ import annotations
@@ -105,7 +106,7 @@ def ask_rows(
     workers: int = WORKERS,
     client_factory: ClientFactory = make_client,
 ) -> list[Answer]:
-    """One answer per row, each row sent alone through the gate. Only tests call it yet."""
+    """One answer per row, each row sent alone through the gate."""
     choice = choices.get(step.step_id)
     picked = range(card.state.height) if rows is None else rows
     # The whole set is gated first, so nothing is sent unless every row may be.
