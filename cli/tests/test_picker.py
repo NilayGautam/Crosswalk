@@ -237,6 +237,32 @@ def test_show_prints_only_the_chosen_files(folder: Path, monkeypatch):
     assert [item["key"] for item in body["datasets"]] == ["firms.csv", "judges.csv"]
 
 
+def test_the_keys_are_closed_as_soon_as_the_files_are_chosen(folder: Path, monkeypatch):
+    link()
+    opened = []
+
+    def terminal_keys():
+        def keys():
+            try:
+                yield from ["down", "space", "enter", "never read"]
+            finally:
+                # Where the terminal is put back.
+                restored.append(True)
+
+        restored: list[bool] = []
+        generator = keys()
+        opened.append((generator, restored))
+        return generator
+
+    monkeypatch.setattr(picker, "interactive", lambda: True)
+    monkeypatch.setattr(picker, "terminal_keys", terminal_keys)
+    result = run(monkeypatch, Server([stream(READY, STOP)]))
+    assert result.exit_code == 0, result.output
+    # The test holds the generators, so only closing them puts the terminal back.
+    assert opened
+    assert all(restored == [True] for _, restored in opened)
+
+
 def test_ctrl_c_while_choosing_sends_nothing(folder: Path, monkeypatch):
     def interrupted():
         raise KeyboardInterrupt

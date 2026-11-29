@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import fcntl
 import json
 import subprocess
 import sys
@@ -288,6 +289,30 @@ def test_a_canvas_is_held_by_one_command_at_a_time(tmp_path: Path):
     assert again.canvas["name"] == "One"
     again.release()
     other.release()
+
+
+def test_a_lock_taken_on_a_file_another_command_deleted_is_taken_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    made = Workspace(tmp_path).create(canvas())
+    made.release()
+    real = fcntl.flock
+    calls: list[int] = []
+
+    def flock_after_a_release(handle: int, how: int) -> None:
+        calls.append(handle)
+        if len(calls) == 1:
+            # The command that held the canvas lets go between this one's open and its lock.
+            (made.path / "canvas.lock").unlink()
+        real(handle, how)
+
+    monkeypatch.setattr(fcntl, "flock", flock_after_a_release)
+    first = CanvasFolder.open(made.path)
+    monkeypatch.undo()
+    assert len(calls) == 2
+    with pytest.raises(CanvasInUse):
+        CanvasFolder.open(made.path)
+    first.release()
 
 
 def test_a_command_that_dies_lets_go_of_its_canvas(tmp_path: Path):

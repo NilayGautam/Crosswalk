@@ -277,15 +277,30 @@ def read_canvas(path: Path) -> dict[str, Any]:
 
 
 def _take_lock(path: Path) -> int:
-    handle = os.open(path / LOCK, os.O_RDWR | os.O_CREAT, 0o644)
-    try:
-        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BlockingIOError:
+    lock = path / LOCK
+    while True:
+        handle = os.open(lock, os.O_RDWR | os.O_CREAT, 0o644)
+        try:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            os.close(handle)
+            raise CanvasInUse(
+                "This canvas is open in another crosswalk command. Stop that one first, "
+                "or choose another canvas."
+            ) from None
+        except BaseException:
+            os.close(handle)
+            raise
+        # A command that let go of the canvas deleted the file this one opened, so the lock
+        # held now may be on a file no one else will find: take it again on the file there is.
+        try:
+            current = lock.stat().st_ino
+        except FileNotFoundError:
+            current = None
+        if current == os.fstat(handle).st_ino:
+            break
         os.close(handle)
-        raise CanvasInUse(
-            "This canvas is open in another crosswalk command. Stop that one first, "
-            "or choose another canvas."
-        ) from None
+    os.ftruncate(handle, 0)
     os.write(handle, f"{os.getpid()}\n".encode())
     return handle
 

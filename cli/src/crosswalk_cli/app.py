@@ -663,16 +663,18 @@ def _scan_folder(
     marks = compare(canvas, sent)
     chosen = sendable
     if choose and (sendable or marks.missing):
-        chosen = picker.choose(
-            picker.file_choices(
-                sendable,
-                not_read,
-                changed=marks.changed,
-                missing=_missing_labels(canvas, marks),
-            ),
-            picker.terminal_keys(),
-            console,
-        )
+        # Closed after the choice, so the terminal is put back even when Ctrl+C stops it mid-draw.
+        with closing(picker.terminal_keys()) as keys:
+            chosen = picker.choose(
+                picker.file_choices(
+                    sendable,
+                    not_read,
+                    changed=marks.changed,
+                    missing=_missing_labels(canvas, marks),
+                ),
+                keys,
+                console,
+            )
     return Scanned(limits.fit(chosen, not_read), sent, len(sendable) - len(chosen))
 
 
