@@ -10,7 +10,9 @@ import {
   datasetCardSchema,
   MAX_DATASETS_PER_REQUEST,
 } from "./index";
+import { AUDIT_GROUPS } from "./audit";
 import {
+  AUDIT_KINDS,
   type MatchKind,
   nameMatchSchema,
   normalizeSchema,
@@ -175,6 +177,66 @@ export const aiMatchReportSchema = z.object({
 });
 export type AiMatchReport = z.infer<typeof aiMatchReportSchema>;
 
+/** A 95% Wilson interval of an accuracy, from its low end to its high end. */
+const intervalSchema = z.tuple([z.number().min(0).max(1), z.number().min(0).max(1)]);
+
+/** One group of an audit's sample, in counts: its rows, those sampled, and their verdicts. */
+export const auditGroupReportSchema = z.object({
+  group: z.enum(AUDIT_GROUPS),
+  /** The group's rows in the name match's decisions. */
+  size: z.number().int().min(0),
+  sampled: z.number().int().min(0),
+  correct: z.number().int().min(0),
+  wrong: z.number().int().min(0),
+  /** Left out of the accuracy, and counted on their own. */
+  unsure: z.number().int().min(0),
+  /** Correct among those judged correct or wrong, or null when none was. */
+  accuracy: z.number().min(0).max(1).nullable(),
+  interval: intervalSchema.nullable(),
+});
+export type AuditGroupReport = z.infer<typeof auditGroupReportSchema>;
+
+/** Where an audit is: judged and scored, waiting for a verdict sheet, failed, or not chosen. */
+export const AUDIT_STATES = ["judged", "waiting", "failed", "none"] as const;
+export type AuditState = (typeof AUDIT_STATES)[number];
+
+/**
+ * A name match's audit after a run, in counts only: the choice it was made
+ * with, each group's verdicts, and the accuracy over all groups, weighted by
+ * their size, with its 95% interval. Never a value; the sample and its
+ * verdicts stay in the run's folder.
+ */
+export const auditReportSchema = z.object({
+  /** The Bring over's step, or its derived card when it made one. */
+  stepId: z.string(),
+  cardId: z.string(),
+  kind: z.enum(AUDIT_KINDS),
+  seed: z.number().int().min(0),
+  /** The model that judged, or null for an audit by hand or none. */
+  judge: z.object({ provider: z.string().max(50), model: z.string().max(200) }).nullable(),
+  state: z.enum(AUDIT_STATES),
+  groups: z.array(auditGroupReportSchema).max(AUDIT_GROUPS.length),
+  /** Rows no audit judges: reviewed pairs, which are trusted, and rows with no close name. */
+  notAudited: z.object({
+    reviewed: z.number().int().min(0),
+    noCloseName: z.number().int().min(0),
+  }),
+  correct: z.number().int().min(0),
+  wrong: z.number().int().min(0),
+  unsure: z.number().int().min(0),
+  accuracy: z.number().min(0).max(1).nullable(),
+  interval: intervalSchema.nullable(),
+  /** Questions sent to the judge in this run, those answered from the AI cache, and their cost. */
+  asked: z.number().int().min(0),
+  cached: z.number().int().min(0),
+  cost: z.number().min(0).nullable(),
+  /** The sheet in the run's audits/ folder: the verdicts, or the one to fill in by hand. */
+  sheet: z.string().max(300).nullable(),
+  /** A plain sentence when it failed. Never a value. */
+  error: z.string().max(1000).nullable(),
+});
+export type AuditReport = z.infer<typeof auditReportSchema>;
+
 /** The rows a card has after a step that removes rows: Keep, Dedupe, or Sample. */
 export const rowsAfterSchema = z.object({
   stepId: z.string(),
@@ -204,6 +266,8 @@ export const runResultSchema = z.object({
   decisions: z.array(decisionReportSchema).max(2000).default([]),
   /** Every AI name match, in the order it was made; empty in a result made before them. */
   aiMatches: z.array(aiMatchReportSchema).max(2000).default([]),
+  /** Every name match's audit after a run, in counts; empty for an estimate and a result made before them. */
+  audits: z.array(auditReportSchema).max(2000).default([]),
   /** The rows left after each step that removes rows, in the order they were carried out. */
   rowsAfter: z.array(rowsAfterSchema).max(5000),
   seconds: z.number().min(0),
@@ -386,8 +450,11 @@ export interface RunDataset {
   confidential?: boolean;
 }
 
-/** Which examples of a name match to see: rows it matched, rows it left with no match, or both. */
-export const EXAMPLE_KINDS = ["match", "no_match", "both"] as const;
+/**
+ * Which examples of a name match to see: rows it matched, rows it left with
+ * no match, both, or the rows its audit judged, with their verdicts.
+ */
+export const EXAMPLE_KINDS = ["match", "no_match", "both", "audited"] as const;
 export type ExampleKind = (typeof EXAMPLE_KINDS)[number];
 
 /** The most examples drawn at once, and how many the dialog offers first. */

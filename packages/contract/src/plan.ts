@@ -499,6 +499,43 @@ export const aiStepChoiceSchema = z.object({
 export type AiStepChoice = z.infer<typeof aiStepChoiceSchema>;
 
 /**
+ * How a name match's decisions are audited after a run: a larger sample of
+ * fewer groups with an expensive judge (`deep`), smaller samples of every
+ * group (`wide`), a count per group the person sets (`custom`), a verdict
+ * sheet the person fills in (`by_hand`), or not at all (`none`).
+ */
+export const AUDIT_KINDS = ["deep", "wide", "custom", "by_hand", "none"] as const;
+export type AuditKind = (typeof AUDIT_KINDS)[number];
+
+/** The audits an AI model judges, which need a judge. */
+export const JUDGED_AUDITS = ["deep", "wide", "custom"] as const satisfies readonly AuditKind[];
+
+/** The most rows an audit samples from one group, and the largest seed it takes. */
+export const AUDIT_PER_GROUP_MAX = 500;
+export const AUDIT_SEED_MAX = 2_147_483_647;
+
+/** The model that judges an audit's sample: never the model that made the decisions. */
+export const judgeSchema = z.object({
+  provider: z.enum(RUN_PROVIDERS),
+  model: z.string().min(1).max(200),
+});
+export type Judge = z.infer<typeof judgeSchema>;
+
+/**
+ * What the person chose to audit one name match with. `judge` is the model
+ * for a judged audit and null otherwise; `perGroup` is the rows sampled from
+ * each group for `custom` and `by_hand`; `seed` draws the sample, so the
+ * same seed always samples the same rows.
+ */
+export const auditChoiceSchema = z.object({
+  kind: z.enum(AUDIT_KINDS),
+  judge: judgeSchema.nullable(),
+  perGroup: z.number().int().min(1).max(AUDIT_PER_GROUP_MAX).optional(),
+  seed: z.number().int().min(0).max(AUDIT_SEED_MAX),
+});
+export type AuditChoice = z.infer<typeof auditChoiceSchema>;
+
+/**
  * The choices a run is made with. They are part of the Plan, so a run carries
  * exactly the choices that were estimated and agreed to, and any change to
  * them, as to the rest of the plan, voids that agreement until a new estimate.
@@ -506,6 +543,11 @@ export type AiStepChoice = z.infer<typeof aiStepChoiceSchema>;
 export const runChoicesSchema = z.object({
   /** By the AI step's id: a step on a card, or the Bring over whose name match it ends. */
   aiSteps: z.record(id, aiStepChoiceSchema),
+  /**
+   * By the name match's Bring over id: how its decisions are audited. Left
+   * out, as in a plan saved before audits, no name match has chosen yet.
+   */
+  audits: z.record(id, auditChoiceSchema).optional(),
 });
 export type RunChoices = z.infer<typeof runChoicesSchema>;
 
