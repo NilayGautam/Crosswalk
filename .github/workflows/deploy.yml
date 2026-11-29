@@ -5,7 +5,7 @@ name: Deploy
 # is stored in GitHub. See infra/README.md.
 on:
   push:
-    branches: [main, feat/deploy]
+    branches: [main]
   workflow_dispatch:
 
 concurrency:

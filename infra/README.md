@@ -18,7 +18,6 @@ Crosswalk is live at <https://crosswalk.nilaygautam.com>.
 ## Deploying
 
 A push to `main` runs the Deploy workflow (`.github/workflows/deploy.yml`).
-Until the v2 work is merged into `main`, a push to `feat/deploy` runs it too; that trigger is to be removed once it is.
 It builds the image on GitHub, pushes it to the registry, and rolls the container app onto it.
 It signs in to Azure as the `id-crosswalk-github-deploy` managed identity with OpenID Connect, trusted only for this repository's `production` environment, so no Azure secret is stored in GitHub.
 Azure for Students does not allow building images inside Azure, which is why the build happens on GitHub.
