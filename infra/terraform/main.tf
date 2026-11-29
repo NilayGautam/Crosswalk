@@ -112,7 +112,8 @@ resource "azurerm_container_app" "main" {
 
   lifecycle {
     # The custom domain and its certificate are bound with the Azure CLI (see infra/README.md).
-    ignore_changes = [ingress[0].custom_domain]
+    # The image is rolled forward by the Deploy workflow, so Terraform does not put it back.
+    ignore_changes = [ingress[0].custom_domain, template[0].container[0].image]
   }
 }
 

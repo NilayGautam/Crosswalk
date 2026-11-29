@@ -293,8 +293,9 @@ Design and checks:
 
 ### Phase 11: Deployment and the research group
 
-- [ ] Choose a host that scales to zero and a hosted Postgres.
-- [ ] Deploy on merge to `main`.
+- [x] Choose a host that scales to zero and a hosted Postgres.
+      Built early, so a version is live: one container on Azure Container Apps, sharing Stepwise's environment and Postgres server, at `crosswalk.nilaygautam.com`.
+- [x] Deploy on merge to `main`.
 - [ ] Email verification and password reset.
 - [ ] Shared projects.
       Replaced by Local-first: the server stores no projects, so how a canvas is shared is still to be decided.

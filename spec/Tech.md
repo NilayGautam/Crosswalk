@@ -623,12 +623,14 @@ The Lex Machina project's rules still apply to it: Crosswalk's code and tests ne
 
 ## Hosting
 
-- Crosswalk is not hosted yet.
+- Crosswalk is live at `crosswalk.nilaygautam.com`, as one container on Azure Container Apps in the environment it shares with Stepwise, with its accounts in a database of its own on Stepwise's Postgres server.
+  `infra/README.md` says what runs where and how a deploy works.
+- Locally, nothing changes:
   `pnpm start` builds the web app and serves it with the API and the embedded database at `localhost:8787`.
   `pnpm dev` does the same with live reload, with the web app on port 3210 forwarding `/api` to the server.
 - One Hono process serves both the API and the static web build, so there is one origin and no CORS.
-- That single process is also what gets deployed later, as one container, on a host that scales to zero.
-  The host and the database provider are chosen in the deployment phase.
+- That single process is what is deployed, as one container that scales to zero and never runs more than one copy, since live sessions are held in its memory.
+  Moving live sessions out of memory, for example to Durable Objects, comes before more than one copy is needed.
 - The server stores only accounts, sign-in sessions, linked computers, and sealed AI keys, and later credits and their usage.
   Live sessions are held in memory, so a restart ends them, and each command opens its session again with the canvas state it saved.
 
