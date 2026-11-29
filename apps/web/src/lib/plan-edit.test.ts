@@ -1,0 +1,547 @@
+import {
+  columnsUsed,
+  defaultRule,
+  emptyPlan,
+  liveColumns,
+  type Plan,
+  type PlanDataset,
+  PlanReader,
+  planProblems,
+} from "@crosswalk/contract";
+import { describe, expect, it } from "vitest";
+import {
+  acceptFile,
+  acceptPart,
+  addBringOver,
+  addDerivedCard,
+  addLink,
+  addOutputColumns,
+  addOutputFile,
+  addStep,
+  bringOverOntoFile,
+  freeFileName,
+  moveOutputColumn,
+  rejectFile,
+  rejectPart,
+  removeCard,
+  removeOutputColumn,
+  removeStep,
+  renameOutputColumn,
+  toggleMark,
+  toggleRestore,
+  undoStep,
+} from "./plan-edit";
+
+const datasets: PlanDataset[] = [
+  { id: "cases", name: "cases.csv", columns: ["case_id", "gvkey"] },
+  { id: "firms", name: "firms.csv", columns: ["gvkey", "name"] },
+];
+
+const TRIM = {
+  trim: true,
+  case: null,
+  padZerosTo: null,
+  stripPunctuation: false,
+  stripLegalSuffixes: false,
+  standardizeNames: false,
+  parseDate: null,
+  takeYear: false,
+  rename: null,
+};
+
+function names(plan: Plan, cardId: string): string[] {
+  return liveColumns(new PlanReader(plan, datasets).final(cardId)).map((column) => column.name);
+}
+
+describe("steps on a card", () => {
+  it("gives a dataset's card an entry once a step is added, and none once the last is removed", () => {
+    const { plan, id } = addStep(emptyPlan(), "cases", {
+      tool: "clean",
+      column: "gvkey",
+      ops: TRIM,
+      restored: [],
+    });
+    expect(plan.cards.map((card) => [card.id, card.steps.length])).toEqual([["cases", 1]]);
+    expect(removeStep(plan, "cases", id).cards).toEqual([]);
+    expect(undoStep(plan, "cases").cards).toEqual([]);
+  });
+
+  it("restores a replaced column with one toggle, and lets it go with another", () => {
+    const { plan, id } = addStep(emptyPlan(), "cases", {
+      tool: "clean",
+      column: "gvkey",
+      ops: TRIM,
+      restored: [],
+    });
+    expect(names(plan, "cases")).toEqual(["case_id", "gvkey"]);
+    const restored = toggleRestore(plan, datasets, "cases", id, "gvkey");
+    expect(names(restored, "cases")).toEqual(["case_id", "gvkey", "gvkey (cleaned)"]);
+    expect(names(toggleRestore(restored, datasets, "cases", id, "gvkey"), "cases")).toEqual([
+      "case_id",
+      "gvkey",
+    ]);
+  });
+});
+
+describe("restoring keeps what was made on the new column", () => {
+  it("keeps a Keep and a Formula made on the cleaned gvkey on it after the old gvkey is restored", () => {
+    const cleaned = addStep(emptyPlan(), "cases", {
+      tool: "clean",
+      column: "gvkey",
+      ops: TRIM,
+      restored: [],
+    });
+    const kept = addStep(cleaned.plan, "cases", {
+      tool: "keep",
+      rule: { kind: "where", expression: '[gvkey] = "1"' },
+    }).plan;
+    const plan = addStep(kept, "cases", {
+      tool: "formula",
+      name: "tag",
+      expression: '[cases.csv].[gvkey] & "x"',
+    }).plan;
+    const restored = toggleRestore(plan, datasets, "cases", cleaned.id, "gvkey");
+    const [, keep, formula] = restored.cards[0]?.steps ?? [];
+    const keepText =
+      keep?.tool === "keep" && keep.rule.kind === "where" ? keep.rule.expression : "";
+    expect(keepText).toBe('[gvkey (cleaned)] = "1"');
+    expect(formula?.tool === "formula" && formula.expression).toBe(
+      '[cases.csv].[gvkey (cleaned)] & "x"',
+    );
+    // The name the Keep reads is the cleaned column's, not the restored one's.
+    const state = new PlanReader(restored, datasets).at("cases", 1);
+    const [used] = columnsUsed(keepText, "cases.csv");
+    expect(liveColumns(state).find((column) => column.name === used)?.id).toBe(cleaned.id);
+    // Letting the old column go again gives the formulas their first text back.
+    const back = toggleRestore(restored, datasets, "cases", cleaned.id, "gvkey");
+    expect(back.cards).toEqual(plan.cards);
+  });
+
+  it("restores a column replaced on a card a Bring over made", () => {
+    const made = addBringOver(
+      emptyPlan(),
+      {
+        near: "cases",
+        far: "firms",
+        columns: ["gvkey"],
+        pairing: { kind: "columns", left: "gvkey", right: "gvkey", rule: defaultRule("exact") },
+        multiple: "all",
+        allRows: "new_card",
+      },
+      "cases.csv",
+      "firms.csv",
+    );
+    expect(names(made.plan, made.cardId)).toEqual(["case_id", "gvkey"]);
+    const restored = toggleRestore(made.plan, datasets, made.cardId, made.cardId, "gvkey");
+    expect(names(restored, made.cardId)).toEqual(["case_id", "gvkey", "gvkey (brought over)"]);
+  });
+
+  it("keeps a Stack pairing the cleaned gvkey after the old gvkey is restored, so no part on it moves", () => {
+    const cleaned = addStep(emptyPlan(), "cases", {
+      tool: "clean",
+      column: "gvkey",
+      ops: TRIM,
+      restored: [],
+    });
+    const stack = addDerivedCard(
+      cleaned.plan,
+      {
+        kind: "stack",
+        from: [
+          { cardId: "cases", afterStep: cleaned.id },
+          { cardId: "firms", afterStep: null },
+        ],
+      },
+      "cases and firms",
+    );
+    const gvkey = `${stack.id}:name:gvkey`;
+    const deduped = addStep(stack.plan, stack.id, { tool: "dedupe", columns: [gvkey] });
+    const file = addOutputFile(deduped.plan);
+    const plan = addOutputColumns(file.plan, datasets, file.id, stack.id, [gvkey]).plan;
+    const withFormula = addStep(plan, stack.id, {
+      tool: "formula",
+      name: "tag",
+      expression: '[gvkey] & "x"',
+    }).plan;
+    const restored = toggleRestore(withFormula, datasets, "cases", cleaned.id, "gvkey");
+    expect(restored.outputs).toEqual(withFormula.outputs);
+    expect(restored.cards.find((card) => card.id === stack.id)).toEqual(
+      withFormula.cards.find((card) => card.id === stack.id),
+    );
+    expect(names(restored, stack.id)).toEqual([
+      "case_id",
+      "gvkey",
+      "name",
+      "gvkey (restored)",
+      "source card",
+      "tag",
+    ]);
+    expect(planProblems(restored, datasets)).toEqual([]);
+  });
+});
+
+describe("restoring reaches the cards that bring the column over", () => {
+  it("rewrites a formula on a card that brought the cleaned name over", () => {
+    const cleaned = addStep(emptyPlan(), "firms", {
+      tool: "clean",
+      column: "name",
+      ops: TRIM,
+      restored: [],
+    });
+    const brought = addBringOver(
+      cleaned.plan,
+      {
+        near: "cases",
+        far: "firms",
+        columns: [cleaned.id],
+        pairing: { kind: "columns", left: "gvkey", right: "gvkey", rule: defaultRule("exact") },
+        multiple: "first",
+        allRows: "in_place",
+      },
+      "cases.csv",
+      "firms.csv",
+    );
+    const plan = addStep(brought.plan, "cases", {
+      tool: "formula",
+      name: "loud",
+      expression: "upper([name])",
+    }).plan;
+    const restored = toggleRestore(plan, datasets, "firms", cleaned.id, "name");
+    expect(names(restored, "cases")).toEqual(["case_id", "gvkey", "name (cleaned)", "loud"]);
+    const formula = restored.cards.find((card) => card.id === "cases")?.steps[1];
+    expect(formula?.tool === "formula" && formula.expression).toBe("upper([name (cleaned)])");
+  });
+});
+
+describe("restoring leaves cards that did not bring the column over", () => {
+  it("keeps a formula on a card's own name when that card brought only another column", () => {
+    const sets: PlanDataset[] = [
+      { id: "cases", name: "cases.csv", columns: ["gvkey", "name"] },
+      { id: "firms", name: "firms.csv", columns: ["gvkey", "name", "sic"] },
+    ];
+    const cleaned = addStep(emptyPlan(), "firms", {
+      tool: "clean",
+      column: "name",
+      ops: TRIM,
+      restored: [],
+    });
+    const brought = addBringOver(
+      cleaned.plan,
+      {
+        near: "cases",
+        far: "firms",
+        columns: ["sic"],
+        pairing: { kind: "columns", left: "gvkey", right: "gvkey", rule: defaultRule("exact") },
+        multiple: "first",
+        allRows: "in_place",
+      },
+      "cases.csv",
+      "firms.csv",
+    );
+    const plan = addStep(brought.plan, "cases", {
+      tool: "formula",
+      name: "loud",
+      expression: "upper([name])",
+    }).plan;
+    const restored = toggleRestore(plan, sets, "firms", cleaned.id, "name");
+    const formula = restored.cards.find((card) => card.id === "cases")?.steps[1];
+    expect(formula?.tool === "formula" && formula.expression).toBe("upper([name])");
+  });
+});
+
+describe("removing what other parts are on", () => {
+  it("takes off the links and marks on a step's columns when the step is undone or rejected", () => {
+    const cleaned = addStep(emptyPlan(), "cases", {
+      tool: "clean",
+      column: "gvkey",
+      ops: TRIM,
+      restored: [],
+    });
+    const onNew = addLink(
+      cleaned.plan,
+      { cardId: "cases", columnId: cleaned.id },
+      { cardId: "firms", columnId: "gvkey" },
+      defaultRule("exact"),
+    ).plan;
+    const onOld = addLink(
+      onNew,
+      { cardId: "cases", columnId: "case_id" },
+      { cardId: "firms", columnId: "name" },
+      defaultRule("exact"),
+    ).plan;
+    const plan = toggleMark(onOld, "cases", cleaned.id);
+    const undone = undoStep(plan, "cases");
+    expect(undone.links.map((link) => link.left.columnId)).toEqual(["case_id"]);
+    expect(undone.marks).toEqual([]);
+    expect(planProblems(undone, datasets)).not.toContainEqual(expect.stringMatching(/^Link/));
+
+    const proposed = addStep(
+      onOld,
+      "firms",
+      { tool: "formula", name: "x", expression: "[name]" },
+      { status: "proposed", createdBy: "ai" },
+    );
+    const linked = addLink(
+      proposed.plan,
+      { cardId: "firms", columnId: proposed.id },
+      { cardId: "cases", columnId: "gvkey" },
+      defaultRule("exact"),
+    ).plan;
+    expect(rejectPart(linked, proposed.id).links).toEqual(onOld.links);
+  });
+
+  it("takes off the links and marks on a card when it is removed", () => {
+    const made = addDerivedCard(
+      emptyPlan(),
+      {
+        kind: "count",
+        from: { cardId: "cases", afterStep: null },
+        groupBy: ["gvkey"],
+        summaries: [{ id: "n", kind: "rows", column: null, name: "cases" }],
+      },
+      "cases by gvkey",
+    );
+    const linked = addLink(
+      made.plan,
+      { cardId: made.id, columnId: "gvkey" },
+      { cardId: "firms", columnId: "gvkey" },
+      defaultRule("exact"),
+    ).plan;
+    const removed = removeCard(toggleMark(linked, made.id, null), made.id);
+    expect(removed.links).toEqual([]);
+    expect(removed.marks).toEqual([]);
+  });
+});
+
+describe("derived cards and Bring over", () => {
+  it("starts a derived card after the source card's last step", () => {
+    const first = addStep(emptyPlan(), "cases", { tool: "dedupe", columns: ["gvkey"] });
+    const { plan, id } = addDerivedCard(
+      first.plan,
+      {
+        kind: "count",
+        from: { cardId: "cases", afterStep: first.id },
+        groupBy: ["gvkey"],
+        summaries: [{ id: "n", kind: "rows", column: null, name: "cases" }],
+      },
+      "cases by gvkey",
+    );
+    expect(names(plan, id)).toEqual(["gvkey", "cases"]);
+  });
+
+  it("brings columns over as a step, wearing the link's number when paired through one", () => {
+    const linked = addLink(
+      emptyPlan(),
+      { cardId: "cases", columnId: "gvkey" },
+      { cardId: "firms", columnId: "gvkey" },
+      defaultRule("exact"),
+    );
+    const made = addBringOver(
+      linked.plan,
+      {
+        near: "cases",
+        far: "firms",
+        columns: ["name"],
+        pairing: { kind: "link", linkId: linked.id ?? "" },
+        multiple: "first",
+        allRows: "in_place",
+      },
+      "cases.csv",
+      "firms.csv",
+    );
+    expect(made.cardId).toBe("cases");
+    expect(made.columnIds).toEqual([`${made.stepId}:0`]);
+    expect(names(made.plan, "cases")).toEqual(["case_id", "gvkey", "name"]);
+    const brought = new PlanReader(made.plan, datasets).final("cases").columns.at(-1);
+    expect(brought?.wears).toEqual({ number: 1, color: 0 });
+  });
+
+  it("keeps every partner as a new card beside the near card, leaving the near card as it was", () => {
+    const made = addBringOver(
+      emptyPlan(),
+      {
+        near: "cases",
+        far: "firms",
+        columns: ["name"],
+        pairing: { kind: "columns", left: "gvkey", right: "gvkey", rule: defaultRule("exact") },
+        multiple: "all",
+        allRows: "new_card",
+      },
+      "cases.csv",
+      "firms.csv",
+    );
+    expect(made.stepId).toBeNull();
+    expect(names(made.plan, "cases")).toEqual(["case_id", "gvkey"]);
+    expect(names(made.plan, made.cardId)).toEqual(["case_id", "gvkey", "name"]);
+    expect(made.plan.cards.find((card) => card.id === made.cardId)?.name).toBe(
+      "cases.csv with firms.csv",
+    );
+  });
+});
+
+describe("links", () => {
+  it("gives back the link two columns already have, in either direction", () => {
+    const left = { cardId: "cases", columnId: "gvkey" };
+    const right = { cardId: "firms", columnId: "gvkey" };
+    const first = addLink(emptyPlan(), left, right, defaultRule("exact"));
+    const again = addLink(first.plan, right, left, defaultRule("exact"));
+    expect(again.id).toBe(first.id);
+    expect(again.plan.links).toHaveLength(1);
+    expect(addLink(emptyPlan(), left, left, defaultRule("exact")).id).toBeNull();
+  });
+});
+
+describe("output files", () => {
+  it("names a new file apart from the others", () => {
+    const one = addOutputFile(emptyPlan()).plan;
+    expect(freeFileName(one)).toBe("output 2");
+  });
+
+  it("ties a file to the card of its first column, and asks for a Bring over for another card's", () => {
+    const { plan, id } = addOutputFile(emptyPlan());
+    const first = addOutputColumns(plan, datasets, id, "cases", ["case_id", "gvkey"]);
+    expect(first.added).toBe(2);
+    expect(first.plan.outputs[0]?.cardId).toBe("cases");
+    const again = addOutputColumns(first.plan, datasets, id, "cases", ["case_id"]);
+    expect(again.added).toBe(0);
+    const other = addOutputColumns(first.plan, datasets, id, "firms", ["name"]);
+    expect(other.needsBringOver).toBe(true);
+    expect(other.plan).toBe(first.plan);
+    expect(planProblems(first.plan, datasets)).toEqual([]);
+  });
+
+  it("does not put a column on a file twice when the file has it under the id it had before a Clean", () => {
+    const { plan, id } = addOutputFile(emptyPlan());
+    const filled = addOutputColumns(plan, datasets, id, "cases", ["gvkey"]).plan;
+    const cleaned = addStep(filled, "cases", {
+      tool: "clean",
+      column: "gvkey",
+      ops: TRIM,
+      restored: [],
+    });
+    const again = addOutputColumns(cleaned.plan, datasets, id, "cases", [cleaned.id]);
+    expect(again.added).toBe(0);
+    expect(planProblems(again.plan, datasets)).toEqual([]);
+  });
+
+  it("moves a file onto the new card a Bring over keeping every partner makes, with the brought column on it", () => {
+    const { plan, id } = addOutputFile(emptyPlan());
+    const filled = addOutputColumns(plan, datasets, id, "cases", ["case_id", "gvkey"]).plan;
+    const cleaned = addStep(filled, "cases", {
+      tool: "clean",
+      column: "gvkey",
+      ops: TRIM,
+      restored: [],
+    });
+    const made = bringOverOntoFile(
+      cleaned.plan,
+      datasets,
+      id,
+      {
+        near: "cases",
+        far: "firms",
+        columns: ["name"],
+        pairing: {
+          kind: "columns",
+          left: cleaned.id,
+          right: "gvkey",
+          rule: defaultRule("exact"),
+        },
+        multiple: "all",
+        allRows: "new_card",
+      },
+      "cases.csv",
+      "firms.csv",
+    );
+    const file = made.plan.outputs[0];
+    expect(file?.cardId).toBe(made.cardId);
+    const state = new PlanReader(made.plan, datasets).final(made.cardId);
+    expect(
+      file?.columns.map(
+        (column) => liveColumns(state).find((item) => item.id === column.columnId)?.name,
+      ),
+    ).toEqual(["case_id", "gvkey", "name"]);
+    expect(planProblems(made.plan, datasets)).toEqual([]);
+  });
+
+  it("moves, renames, and removes a file's columns, and a file with none has no card", () => {
+    const { plan, id } = addOutputFile(emptyPlan());
+    const filled = addOutputColumns(plan, datasets, id, "cases", ["case_id", "gvkey"]).plan;
+    const [a, b] = filled.outputs[0]?.columns ?? [];
+    const moved = moveOutputColumn(filled, id, b?.id ?? "", -1);
+    expect(moved.outputs[0]?.columns.map((column) => column.columnId)).toEqual([
+      "gvkey",
+      "case_id",
+    ]);
+    const renamed = renameOutputColumn(moved, id, a?.id ?? "", "case");
+    expect(renamed.outputs[0]?.columns.find((column) => column.id === a?.id)?.name).toBe("case");
+    const emptied = removeOutputColumn(
+      removeOutputColumn(renamed, id, a?.id ?? ""),
+      id,
+      b?.id ?? "",
+    );
+    expect(emptied.outputs[0]?.cardId).toBeNull();
+  });
+
+  it("takes or drops a proposed file name and format", () => {
+    const { plan, id } = addOutputFile(emptyPlan());
+    const proposed: Plan = {
+      ...plan,
+      outputs: plan.outputs.map((file) => ({
+        ...file,
+        proposedFile: { status: "proposed", createdBy: "ai", fileName: "panel", format: "xlsx" },
+      })),
+    };
+    expect(acceptFile(proposed, id).outputs[0]).toMatchObject({
+      fileName: "panel",
+      format: "xlsx",
+    });
+    expect(acceptFile(proposed, id).outputs[0]?.proposedFile).toBeUndefined();
+    expect(rejectFile(proposed, id).outputs[0]?.fileName).toBe("output");
+  });
+});
+
+describe("proposals and marks", () => {
+  it("accepts a proposed part where it sits, and rejects only what is still proposed", () => {
+    const made = addStep(
+      emptyPlan(),
+      "cases",
+      { tool: "sample", size: { kind: "rows", rows: 5 }, seed: 3 },
+      { status: "proposed", createdBy: "ai" },
+    );
+    expect(acceptPart(made.plan, made.id).cards[0]?.steps[0]?.status).toBe("confirmed");
+    expect(rejectPart(made.plan, made.id).cards).toEqual([]);
+    const accepted = acceptPart(made.plan, made.id);
+    expect(rejectPart(accepted, made.id)).toEqual(accepted);
+  });
+
+  it("rejects a proposed file column with the sort on it, leaving nothing to block Run", () => {
+    const { plan, id } = addOutputFile(emptyPlan());
+    const filled = addOutputColumns(plan, datasets, id, "cases", ["case_id"]).plan;
+    const proposed: Plan = {
+      ...filled,
+      outputs: filled.outputs.map((file) => ({
+        ...file,
+        columns: file.columns.map((column) => ({
+          ...column,
+          status: "proposed" as const,
+          createdBy: "ai" as const,
+        })),
+        order: [{ columnId: "case_id", direction: "asc" as const }],
+      })),
+    };
+    const column = proposed.outputs[0]?.columns[0]?.id ?? "";
+    const rejected = rejectPart(proposed, column);
+    expect(rejected.outputs[0]).toMatchObject({ columns: [], order: [], cardId: null });
+    expect(planProblems(rejected, datasets)).not.toContainEqual(
+      expect.stringMatching(/sorted by a column/),
+    );
+  });
+
+  it("marks a column confidential and takes the mark off again", () => {
+    const marked = toggleMark(emptyPlan(), "cases", "gvkey");
+    const state = new PlanReader(marked, datasets).final("cases");
+    expect(state.columns.find((column) => column.id === "gvkey")?.confidential).toBe(true);
+    expect(toggleMark(marked, "cases", "gvkey").marks).toEqual([]);
+  });
+});

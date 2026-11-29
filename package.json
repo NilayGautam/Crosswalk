@@ -10,9 +10,9 @@
     "build": "pnpm --filter @crosswalk/web build",
     "start": "pnpm build && pnpm --filter @crosswalk/api start",
     "typecheck": "pnpm -r typecheck",
-    "test": "pnpm -r test && uv --directory cli run --no-editable pytest -q",
+    "test": "pnpm -r test && uv --directory runtime run --no-editable pytest -q && uv --directory cli run --no-editable pytest -q",
     "e2e": "pnpm --filter @crosswalk/web e2e",
-    "lint": "biome check . && uv --directory cli run --no-editable ruff check . && uv --directory cli run --no-editable ruff format --check .",
+    "lint": "biome check . && uv --directory runtime run --no-editable ruff check . && uv --directory runtime run --no-editable ruff format --check . && uv --directory cli run --no-editable ruff check . && uv --directory cli run --no-editable ruff format --check .",
     "format": "biome check --write .",
     "reset-password": "pnpm --filter @crosswalk/api reset-password",
     "install-cli": "sh scripts/install-cli.sh"

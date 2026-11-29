@@ -1,10 +1,22 @@
-import type { Dataset, Project, PublicConfig } from "@crosswalk/contract";
+import type { Plan, PublicConfig, StoredPlan } from "@crosswalk/contract";
+import type { AiKeySummary, AiProvider, ChatEntry, PutKeyResponse } from "@crosswalk/contract/ai";
+import type {
+  MeasureAnswer,
+  MeasureRequest,
+  RunKind,
+  RunRecord,
+  SessionSummary,
+  SessionView,
+} from "@crosswalk/contract/folder";
+import type { SaveResult } from "./plan-store";
 
 /** An error whose message is written for the person using the app. */
 export class ApiError extends Error {
   constructor(
     message: string,
     readonly status: number,
+    /** The response body, for a caller that needs more than the message. */
+    readonly body: unknown = null,
   ) {
     super(message);
     this.name = "ApiError";
@@ -27,37 +39,65 @@ export function errorMessage(body: unknown, status: number): string {
   return `Something went wrong (${status}).`;
 }
 
+function parse(text: string): unknown {
+  if (text === "") {
+    return null;
+  }
+  try {
+    return JSON.parse(text);
+  } catch {
+    return null;
+  }
+}
+
+/** Sends a request and answers with its response, or throws the ApiError its body describes. */
+async function call(
+  path: string,
+  method: string,
+  body: unknown,
+  options: { keepalive?: boolean; signal?: AbortSignal } = {},
+): Promise<Response> {
+  let response: Response;
+  try {
+    response = await fetch(path, {
+      method,
+      credentials: "same-origin",
+      keepalive: options.keepalive ?? false,
+      signal: options.signal,
+      headers: body === undefined ? undefined : { "content-type": "application/json" },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+  } catch (error) {
+    if (options.signal?.aborted) {
+      throw error;
+    }
+    throw new ApiError(OFFLINE_MESSAGE, 0);
+  }
+  if (!response.ok) {
+    const parsed = parse(await response.text());
+    throw new ApiError(errorMessage(parsed, response.status), response.status, parsed);
+  }
+  return response;
+}
+
 async function request<T>(
   path: string,
   method = "GET",
   body?: unknown,
   keepalive = false,
 ): Promise<T> {
-  let response: Response;
-  try {
-    response = await fetch(path, {
-      method,
-      credentials: "same-origin",
-      keepalive,
-      headers: body === undefined ? undefined : { "content-type": "application/json" },
-      body: body === undefined ? undefined : JSON.stringify(body),
-    });
-  } catch {
-    throw new ApiError(OFFLINE_MESSAGE, 0);
-  }
-  const text = await response.text();
-  let parsed: unknown = null;
-  if (text !== "") {
-    try {
-      parsed = JSON.parse(text);
-    } catch {
-      parsed = null;
-    }
-  }
-  if (!response.ok) {
-    throw new ApiError(errorMessage(parsed, response.status), response.status);
-  }
-  return parsed as T;
+  const response = await call(path, method, body, { keepalive });
+  return parse(await response.text()) as T;
+}
+
+/** Posts a request whose answer is a server-sent event stream, and answers with the response. */
+export function postStream(path: string, body: unknown, signal: AbortSignal): Promise<Response> {
+  return call(path, "POST", body, { signal });
+}
+
+/** The address of a live session, or of one of its parts. */
+export function at(sessionId: string, part = ""): string {
+  return `/api/sessions/${encodeURIComponent(sessionId)}${part}`;
 }
 
 export interface Account {
@@ -95,22 +135,66 @@ export const api = {
     return result.url;
   },
 
-  projects: async () => (await request<{ projects: Project[] }>("/api/projects")).projects,
-  project: async (id: string) =>
-    (await request<{ project: { id: string; name: string } }>(`/api/projects/${id}`)).project,
-  createProject: async (name: string) =>
-    (await request<{ project: Project }>("/api/projects", "POST", { name })).project,
-  renameProject: (id: string, name: string) =>
-    request<unknown>(`/api/projects/${id}`, "PATCH", { name }),
-  deleteProject: (id: string) => request<unknown>(`/api/projects/${id}`, "DELETE"),
+  sessions: async () => (await request<{ sessions: SessionSummary[] }>("/api/sessions")).sessions,
+  session: (sessionId: string) => request<SessionView>(at(sessionId)),
+  approve: (sessionId: string, name: string | null, confidentialKeys: string[]) =>
+    request<unknown>(at(sessionId, "/approve"), "POST", { name, confidentialKeys }),
 
-  datasets: async (projectId: string) =>
-    (await request<{ datasets: Dataset[] }>(`/api/projects/${projectId}/datasets`)).datasets,
-  moveDataset: (projectId: string, datasetId: string, x: number, y: number) =>
+  moveCard: (sessionId: string, cardId: string, x: number, y: number) =>
     // A move may be sent as its page goes away, and must outlive it.
-    request<unknown>(`/api/projects/${projectId}/datasets/${datasetId}`, "PATCH", { x, y }, true),
-  removeDataset: (projectId: string, datasetId: string) =>
-    request<unknown>(`/api/projects/${projectId}/datasets/${datasetId}`, "DELETE"),
+    request<unknown>(
+      at(sessionId, `/cards/${encodeURIComponent(cardId)}`),
+      "PATCH",
+      { x, y },
+      true,
+    ),
+  /** Asks the canvas's command to measure how two cards' rows pair, for each option. Counts only. */
+  measure: async (sessionId: string, body: MeasureRequest & { plan: Plan }) =>
+    (await request<{ answer: MeasureAnswer }>(at(sessionId, "/measure"), "POST", body)).answer,
+  removeDataset: (sessionId: string, datasetId: string) =>
+    request<unknown>(at(sessionId, `/datasets/${datasetId}`), "DELETE"),
+
+  plan: (sessionId: string) => request<StoredPlan>(at(sessionId, "/plan")),
+  savePlan: async (
+    sessionId: string,
+    plan: Plan,
+    revision: number,
+    keepalive = false,
+  ): Promise<SaveResult> => {
+    try {
+      const stored = await request<StoredPlan>(
+        at(sessionId, "/plan"),
+        "PUT",
+        { plan, revision },
+        keepalive,
+      );
+      return { ok: true, stored };
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 409) {
+        const current = (error.body as { current?: StoredPlan } | null)?.current;
+        if (current !== undefined) {
+          return { ok: false, current };
+        }
+      }
+      throw error;
+    }
+  },
+
+  chat: async (sessionId: string) =>
+    (await request<{ entries: ChatEntry[] }>(at(sessionId, "/chat"))).entries,
+
+  latestRun: async (sessionId: string) =>
+    (await request<{ run: RunRecord | null }>(at(sessionId, "/runs/latest"))).run,
+  startRun: async (sessionId: string, kind: RunKind, plan: Plan, resume: string | null = null) =>
+    (await request<{ run: RunRecord }>(at(sessionId, "/runs"), "POST", { kind, plan, resume })).run,
+
+  aiKeys: async () => (await request<{ keys: AiKeySummary[] }>("/api/ai-keys")).keys,
+  putAiKey: (provider: AiProvider, key: string, workspaceId: string | null) =>
+    request<PutKeyResponse>(`/api/ai-keys/${provider}`, "PUT", {
+      key,
+      ...(workspaceId === null ? {} : { workspaceId }),
+    }),
+  removeAiKey: (provider: AiProvider) => request<unknown>(`/api/ai-keys/${provider}`, "DELETE"),
 
   devices: async () => (await request<{ devices: Device[] }>("/api/devices")).devices,
   unlinkDevice: (id: string) => request<unknown>(`/api/devices/${id}`, "DELETE"),

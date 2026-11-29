@@ -1,0 +1,441 @@
+"""What the command does when the canvas asks it to estimate or carry out a run.
+
+Plans run on one background thread, so the command keeps listening to the
+server while a run reads and writes files, and a second request that arrives
+during a run is answered at once instead of waiting.
+
+While the work goes, each step is reported as it begins, and the figures
+again every few seconds, so the canvas shows what the terminal shows. A
+stop asked for in the terminal is reported at once, and the work stops
+before its next step. Work asked to stop stays stopped, even when its last
+step finishes meanwhile.
+
+Runs are written in the canvas's own folder, crosswalk/<canvas>/runs/, and
+estimates keep their steps in crosswalk/<canvas>/estimate-cache/.
+
+The last report of an estimate or run that could not reach the server, as
+during a restart of it, is kept and sent again once the command is connected
+again. A command that opens its session again sends the work it carries out,
+or carried out last, as it last reported it, so a server that restarted
+shows it too, and a file that was written is never shown as lost.
+
+Measuring how two cards' rows pair, for the Bring over dialog and the name
+match settings, runs on a thread of its own, so a long run does not hold up
+the counts, and its answer is counts only, or a plain sentence.
+
+Every report goes to the server, so nothing in one may quote a cell value:
+the runtime's `PlanError` messages are written for that, and progress is
+counts and times only. Any other failure is described by what was being
+done, and its details are printed only here, in the terminal.
+"""
+
+from __future__ import annotations
+
+import threading
+import traceback
+from collections.abc import Callable
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any, Protocol
+
+from crosswalk_runtime import (
+    PlanError,
+    Progress,
+    Snapshot,
+    Stopped,
+    estimate,
+    measure,
+    run,
+    synthetic_check,
+)
+
+from crosswalk_cli.limits import shorten
+
+Report = Callable[[dict[str, Any]], None]
+Say = Callable[[str], None]
+
+STOPPED = "Stopped in the terminal."
+# How often the figures of the work going on are reported between its steps.
+HEARTBEAT_SECONDS = 2.0
+
+# The longest step and error the server takes in a report (reportBodySchema in folder.ts).
+MOST_STEP = 200
+MOST_ERROR = 2000
+# The longest error a measure's answer, or one of its counts, may carry (measureAnswerSchema).
+MOST_MEASURE_ERROR = 1000
+# The most of each list, and the longest of each text, a run's result may hold (runResultSchema).
+MOST_FILES = 100
+MOST_BRING_OVERS = 2000
+MOST_ROWS_AFTER = 5000
+MOST_FILE_NAME = 200
+MOST_FORMAT = 10
+MOST_PATH = 1000
+
+
+class Watch(Protocol):
+    """How the terminal shows an estimate or run while it works."""
+
+    def begin(self, what: str, progress: Progress) -> None: ...
+
+    def step(self, snapshot: Snapshot) -> None: ...
+
+    def end(self) -> None: ...
+
+
+class PlainWatch:
+    """A line for each step, for a terminal that cannot redraw, such as a log."""
+
+    def __init__(self, say: Say) -> None:
+        self.say = say
+
+    def begin(self, what: str, progress: Progress) -> None:
+        del what, progress
+
+    def step(self, snapshot: Snapshot) -> None:
+        number = snapshot.steps_done + 1
+        self.say(f"{snapshot.step} (step {number} of {snapshot.steps_total}).")
+
+    def end(self) -> None:
+        return None
+
+
+def _body(
+    run_id: str,
+    state: str,
+    step: str,
+    result=None,
+    error=None,
+    progress: Snapshot | None = None,
+) -> dict[str, Any]:
+    return {
+        "runId": run_id,
+        "state": state,
+        "step": shorten(step, MOST_STEP),
+        "progress": None if progress is None else progress.to_json(),
+        "result": None if result is None else _fitted(result),
+        "error": None if error is None else shorten(error, MOST_ERROR),
+    }
+
+
+def _fitted(result: dict[str, Any]) -> dict[str, Any]:
+    """The result cut to what the server takes, so a report of it is never refused."""
+
+    def path(text: str | None) -> str | None:
+        return None if text is None else shorten(text, MOST_PATH)
+
+    return {
+        **result,
+        "files": [
+            {
+                **item,
+                "fileName": shorten(item["fileName"], MOST_FILE_NAME),
+                "format": shorten(item["format"], MOST_FORMAT),
+                "path": path(item["path"]),
+            }
+            for item in result["files"][:MOST_FILES]
+        ],
+        "bringOvers": result["bringOvers"][:MOST_BRING_OVERS],
+        "rowsAfter": result["rowsAfter"][:MOST_ROWS_AFTER],
+        "folder": path(result["folder"]),
+    }
+
+
+class Job:
+    """One estimate or run, from the command that asked for it to its last report."""
+
+    def __init__(
+        self,
+        command: dict[str, Any],
+        folder: Path,
+        work: Path,
+        report: Report,
+        say: Say,
+        watch: Watch,
+        keep: Callable[[dict[str, Any]], None] = lambda _body: None,
+    ) -> None:
+        self.command = command
+        self.folder = folder
+        self.work = work
+        self._keep = keep
+        self.say = say
+        self.watch = watch
+        self.run_id = command["runId"]
+        self.estimating = command["type"] == "estimate"
+        self.what = "estimate" if self.estimating else "run"
+        self.started = "estimating" if self.estimating else "running"
+        self.progress = Progress(on_step=self._stepped)
+        self._report = report
+        self._lock = threading.Lock()
+        self._finished = False
+        self._done = threading.Event()
+        now = datetime.now(UTC).isoformat(timespec="milliseconds")
+        self.created_at = now.replace("+00:00", "Z")
+        self._last = _body(self.run_id, self.started, "")
+
+    def carried(self) -> dict[str, Any]:
+        """The work as last reported, with its kind, plan, and when it was asked for."""
+        with self._lock:
+            last = dict(self._last)
+        del last["runId"]
+        return {
+            **last,
+            "id": self.run_id,
+            "kind": self.what,
+            "plan": self.command["plan"],
+            "createdAt": self.created_at,
+        }
+
+    def send(self, body: dict[str, Any], *, last: bool = False) -> None:
+        """Report to the server, unless the last report has been sent already.
+
+        A report the server could not take is said in the terminal, never
+        mistaken for the work failing.
+        """
+        with self._lock:
+            if self._finished:
+                return
+            self._finished = last
+            self._last = body
+        try:
+            self._report(body)
+        except Exception as error:
+            done = "finished" if last else "moved on"
+            self.say(f"Crosswalk could not be told the {self.what} {done}: {error}")
+            if last:
+                # Sent again once the command is connected again.
+                self._keep(body)
+
+    def stop(self) -> None:
+        """Stop before the next step, and tell the canvas now, unless the work has finished.
+
+        Work asked to stop stays stopped, so nothing it reports after this is sent.
+        """
+        if self.progress.stop(STOPPED):
+            self.send(_body(self.run_id, "failed", "", error=STOPPED), last=True)
+
+    def carry_out(self) -> None:
+        """Do the work on this thread, reporting as it goes, and send the last report."""
+        beat = threading.Thread(target=self._beat, name="crosswalk-progress", daemon=True)
+        beat.start()
+        self.watch.begin(self.what, self.progress)
+        try:
+            final = self._final()
+        finally:
+            self._done.set()
+            self.watch.end()
+        self.send(final, last=True)
+
+    def _stepped(self, snapshot: Snapshot) -> None:
+        self.send(_body(self.run_id, self.started, snapshot.step, progress=snapshot))
+        self.watch.step(snapshot)
+
+    def _beat(self) -> None:
+        while not self._done.wait(HEARTBEAT_SECONDS):
+            snapshot = self.progress.snapshot()
+            if snapshot.steps_total > 0 and not self._done.is_set():
+                self.send(_body(self.run_id, self.started, snapshot.step, progress=snapshot))
+
+    def _final(self) -> dict[str, Any]:
+        """Carry out the command, and give its last report."""
+        run_id, plan, datasets = self.run_id, self.command["plan"], self.command["datasets"]
+        try:
+            self.send(_body(run_id, self.started, "Checking the plan on made-up rows"))
+            # The made-up rows are shaped by each dataset's profiled columns.
+            cards = [{**dataset, "id": dataset["datasetId"]} for dataset in datasets]
+            problems = synthetic_check(plan, cards)
+            if problems:
+                return _body(run_id, "failed", "", error=" ".join(problems))
+            if self.estimating:
+                result = estimate(plan, datasets, self.folder, self.work, progress=self.progress)
+                return _body(run_id, "estimated", "", result=result)
+            result = run(
+                plan,
+                datasets,
+                self.folder,
+                self.work,
+                datetime.now(),
+                progress=self.progress,
+                resume=self.command.get("resume"),
+            )
+            for written in result["files"]:
+                self.say(f"Wrote {written['path']}")
+            return _body(run_id, "succeeded", "", result=result)
+        except Stopped as stopped:
+            where = (
+                ""
+                if self.estimating
+                else " Its folder in the canvas's runs keeps what it worked out, to resume it."
+            )
+            self.say(f"The {self.what} stopped.{where}")
+            return _body(run_id, "failed", "", error=stopped.reason)
+        except PlanError as error:
+            return _body(run_id, "failed", "", error=" ".join(error.problems) or str(error))
+        except Exception:
+            # The details may quote a cell, so they stay in this terminal.
+            self.say(traceback.format_exc())
+            return _body(
+                run_id,
+                "failed",
+                "",
+                error=f"The {self.what} stopped because of a problem reading or writing the "
+                "files. The terminal where crosswalk is running shows the details.",
+            )
+
+
+class PlanWorker:
+    """Runs one plan at a time on a background thread, in the canvas's folder."""
+
+    def __init__(
+        self,
+        folder: Path,
+        work: Callable[[], Path | None],
+        say: Say = print,
+        watch: Watch | None = None,
+    ) -> None:
+        self.folder = folder
+        self.work = work
+        self.say = say
+        self.watch = PlainWatch(say) if watch is None else watch
+        self._lock = threading.Lock()
+        self._thread: threading.Thread | None = None
+        self._job: Job | None = None
+        self._unsent: list[dict[str, Any]] = []
+
+    def resend(self, report: Report) -> None:
+        """Sends again the last reports that could not be sent. Those that still fail are kept."""
+        with self._lock:
+            waiting, self._unsent = self._unsent, []
+        for body in waiting:
+            try:
+                report(body)
+            except Exception:
+                with self._lock:
+                    self._unsent.append(body)
+
+    def carried(self) -> dict[str, Any] | None:
+        """The work going on, or the last done, as last reported, or None before any."""
+        job = self._job
+        return None if job is None else job.carried()
+
+    def _keep(self, body: dict[str, Any]) -> None:
+        with self._lock:
+            self._unsent.append(body)
+
+    def submit(self, command: dict[str, Any], report: Report) -> bool:
+        """Start the command, or report that another one is still going. True when started."""
+        work = self.work()
+        with self._lock:
+            if work is None or self.busy:
+                error = (
+                    "Send the datasets onto the canvas first."
+                    if work is None
+                    else "Another estimate or run is still going in this canvas. "
+                    "Wait for it to finish, then try again."
+                )
+                try:
+                    report(
+                        _body(
+                            command["runId"],
+                            "failed",
+                            "",
+                            error=error,
+                        )
+                    )
+                except Exception as error:
+                    self.say(f"Crosswalk could not be told the folder is busy: {error}")
+                return False
+            self._job = Job(
+                command, self.folder, work, report, self.say, self.watch, keep=self._keep
+            )
+            self._thread = threading.Thread(
+                target=self._job.carry_out, name="crosswalk-run", daemon=True
+            )
+            self._thread.start()
+            return True
+
+    @property
+    def busy(self) -> bool:
+        return self._thread is not None and self._thread.is_alive()
+
+    @property
+    def doing(self) -> str | None:
+        """ "estimate" or "run" while one is going, else None."""
+        job = self._job
+        return job.what if job is not None and self.busy else None
+
+    def stop(self) -> bool:
+        """Stop the work going on before its next step, and report it stopped. True if any was."""
+        job = self._job
+        if job is None or not self.busy:
+            return False
+        job.stop()
+        return True
+
+    def join(self, timeout: float | None = None) -> None:
+        thread = self._thread
+        if thread is not None:
+            thread.join(timeout)
+
+
+Answer = Callable[[dict[str, Any]], None]
+
+
+class MeasureWorker:
+    """Measures how two cards' rows pair, each on a thread of its own, and answers with counts."""
+
+    def __init__(self, folder: Path, work: Callable[[], Path | None], say: Say = print) -> None:
+        self.folder = folder
+        self.work = work
+        self.say = say
+        self._threads: list[threading.Thread] = []
+
+    def submit(self, command: dict[str, Any], answer: Answer) -> None:
+        thread = threading.Thread(
+            target=self._measure, args=(command, answer), name="crosswalk-measure", daemon=True
+        )
+        self._threads = [*(item for item in self._threads if item.is_alive()), thread]
+        thread.start()
+
+    def join(self, timeout: float | None = None) -> None:
+        for thread in list(self._threads):
+            thread.join(timeout)
+
+    def _measure(self, command: dict[str, Any], answer: Answer) -> None:
+        body = self._counts(command)
+        try:
+            answer(body)
+        except Exception as error:
+            self.say(f"Crosswalk could not be told the counts: {error}")
+
+    def _counts(self, command: dict[str, Any]) -> dict[str, Any]:
+        """The counts for each option, or why there are none (measureAnswerSchema in folder.ts)."""
+        work = self.work()
+        if work is None:
+            return {"ok": False, "error": "Send the datasets onto the canvas first."}
+        try:
+            counts = measure(
+                command["plan"], command["datasets"], self.folder, work, command["request"]
+            )
+        except PlanError as error:
+            message = " ".join(error.problems) or str(error)
+            return {"ok": False, "error": shorten(message, MOST_MEASURE_ERROR)}
+        except Exception:
+            # The details may quote a cell, so they stay in this terminal.
+            self.say(traceback.format_exc())
+            return {
+                "ok": False,
+                "error": "The rows could not be counted because of a problem reading the files. "
+                "The terminal where crosswalk is running shows the details.",
+            }
+        return {
+            "ok": True,
+            "counts": [
+                {
+                    **count,
+                    "error": None
+                    if count["error"] is None
+                    else shorten(count["error"], MOST_MEASURE_ERROR),
+                }
+                for count in counts["counts"]
+            ],
+        }

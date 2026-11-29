@@ -1,0 +1,415 @@
+import { z } from "zod";
+import { type CanvasFile, canvasChangeSchema, storedCanvasSchema } from "./canvas";
+import {
+  CANVAS_NAME_MAX,
+  type ColumnProfile,
+  type Dataset,
+  type DatasetCard,
+  datasetCardSchema,
+  MAX_DATASETS_PER_REQUEST,
+} from "./index";
+import { type Plan, pairingSchema, planSchema } from "./plan";
+
+/**
+ * The live session between a running `crosswalk` command and the server.
+ *
+ * The command is the source of truth: it saves each canvas in the data
+ * folder, as ./canvas.ts describes. The server holds a session in memory
+ * only, to serve the browser and to call the AI, and writes nothing about it
+ * to its database or its logs.
+ *
+ * 1. The command starts in a data folder and links the computer through the
+ *    browser when it is not linked yet. The person chooses a saved canvas or
+ *    a new one, then the files to send.
+ * 2. It opens a session with `POST /api/sessions`, sending the cards it could
+ *    read, the list of what it did not read, and the saved canvas when it
+ *    resumes one, or null for a new one. The answer names the page to open.
+ * 3. It holds `GET /api/sessions/:id/commands` open as a server-sent event
+ *    stream for as long as it runs, reconnecting with a growing wait when it
+ *    drops. While it is open, the canvas shows the command as connected. The
+ *    stream starts with a `ready` event, sends a `ping` event when it has been
+ *    quiet for a while, and carries each command as a `command` event whose
+ *    data is the command as JSON.
+ * 4. Every change from the browser reaches the command as a `change` command.
+ *    The command saves canvas.json and answers with
+ *    `POST /api/sessions/:id/changes/:changeId`; only then is the change
+ *    confirmed to the browser.
+ * 5. Estimates and runs are `estimate` and `run` commands, which the command
+ *    reports on with `POST /api/sessions/:id/reports`.
+ * 6. Measuring how two cards' rows pair, for the Bring over dialog and the
+ *    name match settings, is a `measure` command, which the command answers
+ *    with counts only, with `POST /api/sessions/:id/measures/:measureId`.
+ *    The browser asks for it with `POST /api/sessions/:id/measure`, which
+ *    answers `{ answer }` once the command has.
+ *
+ * When the command disconnects, the canvas is read-only. The server keeps the
+ * session for 5 minutes, so a network blip or a laptop sleeping does not end
+ * it, and then drops it. A command whose session was dropped, or whose server
+ * restarted, opens it again with the same `sessionId` and its saved canvas,
+ * so a tab that is still open finds the canvas again.
+ */
+
+/**
+ * Why something in the folder was not read: a file type Crosswalk does not
+ * read, a file or folder that is a link, a hidden or tool folder, a file that
+ * could not be opened, a table whose first row looks like data, a table
+ * outside what the server accepts, a hidden file, or the lock file Office
+ * keeps beside a workbook that is open.
+ *
+ * Files the user unticked in the terminal are not sent at all, so they are
+ * never listed.
+ */
+export const NOT_READ_REASONS = [
+  "format",
+  "link",
+  "folder",
+  "unreadable",
+  "header",
+  "limits",
+  "hidden",
+  "locked",
+] as const;
+
+export const notReadSchema = z.object({
+  /** Path relative to the folder, with " / sheet" for a single workbook sheet. */
+  path: z.string().min(1).max(1000),
+  reason: z.enum(NOT_READ_REASONS),
+  /** The plain sentence the CLI wrote, shown on the approval page. */
+  detail: z.string().max(500),
+});
+export type NotRead = z.infer<typeof notReadSchema>;
+
+/**
+ * The name of a run's folder in its canvas's runs/: when it started, to the
+ * second, with -2, -3, ... when taken, for example 2026-11-27-140205.
+ */
+export const runFolderSchema = z.string().regex(/^\d{4}-\d{2}-\d{2}-\d{6}(-\d+)?$/);
+
+export const RUN_STATES = ["estimating", "estimated", "running", "succeeded", "failed"] as const;
+export type RunState = (typeof RUN_STATES)[number];
+
+/** What a Bring over did, in counts. Never a value. */
+export const bringReportSchema = z.object({
+  /** The Bring over's step, or its derived card when it made one. */
+  stepId: z.string(),
+  /** The card it brought columns onto. */
+  cardId: z.string(),
+  nearRows: z.number().int().min(0),
+  /** Near rows that found a partner. */
+  matchedRows: z.number().int().min(0),
+  unmatchedRows: z.number().int().min(0),
+  /** Near rows that found more than one partner. */
+  multipleRows: z.number().int().min(0),
+});
+export type BringReport = z.infer<typeof bringReportSchema>;
+
+/** The rows a card has after a step that removes rows: Keep, Dedupe, or Sample. */
+export const rowsAfterSchema = z.object({
+  stepId: z.string(),
+  cardId: z.string(),
+  rows: z.number().int().min(0),
+});
+
+/** One output file an estimate or run made. */
+export const fileResultSchema = z.object({
+  outputId: z.string(),
+  fileName: z.string().max(200),
+  format: z.string().max(10),
+  cardId: z.string(),
+  rows: z.number().int().min(0),
+  columns: z.number().int().min(0),
+  /** The written file, relative to the data folder, such as crosswalk/panel/runs/2026-11-27-140205/firms.csv; null for an estimate. */
+  path: z.string().max(1000).nullable(),
+});
+export type FileResult = z.infer<typeof fileResultSchema>;
+
+export const runResultSchema = z.object({
+  /** Every output file of the canvas, in the Plan's order. */
+  files: z.array(fileResultSchema).max(100),
+  /** Every Bring over that was carried out, in the order it was. */
+  bringOvers: z.array(bringReportSchema).max(2000),
+  /** The rows left after each step that removes rows, in the order they were carried out. */
+  rowsAfter: z.array(rowsAfterSchema).max(5000),
+  seconds: z.number().min(0),
+  /** The run's folder, relative to the data folder; null for an estimate. */
+  folder: z.string().max(1000).nullable(),
+});
+export type RunResult = z.infer<typeof runResultSchema>;
+
+/**
+ * Where an estimate or run is, while it works. Counts and times only, never a
+ * value. The step's own name is the report's `step`.
+ */
+export const runProgressSchema = z.object({
+  stepsDone: z.number().int().min(0),
+  stepsTotal: z.number().int().min(0),
+  /** Steps taken from the command's cache instead of being worked out again. */
+  cachedSteps: z.number().int().min(0),
+  /** Rows in the result of the last step that finished, once one has. */
+  rows: z.number().int().min(0).nullable(),
+  /** Time so far. */
+  seconds: z.number().min(0),
+  /** The estimated time left, once the command can tell. */
+  secondsLeft: z.number().min(0).nullable(),
+  /** The size on disk of what a run has written so far; null for an estimate. */
+  outputBytes: z.number().int().min(0).nullable(),
+});
+export type RunProgress = z.infer<typeof runProgressSchema>;
+
+/** What the command reports back, for a run. */
+export const reportBodySchema = z.object({
+  runId: z.string(),
+  state: z.enum(RUN_STATES),
+  /** A short line about the current step, for the canvas. */
+  step: z.string().max(200),
+  /** Where the work is, while it is going. Left out by commands that do not tell. */
+  progress: runProgressSchema.nullable().optional(),
+  /** Filled for estimated, succeeded, and for failed when the failure came from the data. */
+  result: runResultSchema.nullable(),
+  /** A plain sentence when failed. Never contains a cell value. */
+  error: z.string().max(2000).nullable(),
+});
+export type ReportBody = z.infer<typeof reportBodySchema>;
+
+export const RUN_KINDS = ["estimate", "run"] as const;
+export type RunKind = (typeof RUN_KINDS)[number];
+
+/**
+ * The estimate or run a command carries out, or carried out last, as it last
+ * reported it, with the run's kind, plan, and when it was asked for. A command
+ * that opens its session again sends it, so the canvas still shows a run that
+ * was going, or that finished, while the server could not be told.
+ */
+export const carriedRunSchema = reportBodySchema.omit({ runId: true }).extend({
+  id: z.string(),
+  kind: z.enum(RUN_KINDS),
+  plan: planSchema,
+  createdAt: z.string().datetime(),
+});
+export type CarriedRun = z.infer<typeof carriedRunSchema>;
+
+const datasetKey = z.string().min(1).max(1000);
+
+export const openSessionBodySchema = z.object({
+  /**
+   * The session this command held before, when it opens it again after the
+   * server dropped it or restarted. Null for a new start.
+   */
+  sessionId: z.string().uuid().nullable().default(null),
+  /** The data folder's own name, shown to the user. Never its full path. */
+  folderName: z.string().min(1).max(255),
+  /** The names of the folder's other saved canvases, which a new canvas's name must differ from. */
+  takenNames: z.array(z.string().max(CANVAS_NAME_MAX)).max(10_000).default([]),
+  datasets: z.array(datasetCardSchema).max(MAX_DATASETS_PER_REQUEST),
+  notRead: z.array(notReadSchema).max(5000),
+  /**
+   * The saved canvas the command resumes, or null for a new canvas. One saved
+   * before Canvas tools is converted by the server, which answers with the
+   * converted canvas for the command to save.
+   */
+  canvas: storedCanvasSchema.nullable(),
+  /** Keys of the saved canvas's datasets whose files changed since it was saved. */
+  changedKeys: z.array(datasetKey).max(MAX_DATASETS_PER_REQUEST).default([]),
+  /** Keys of the saved canvas's datasets whose files are gone or can no longer be read. */
+  missingKeys: z.array(datasetKey).max(MAX_DATASETS_PER_REQUEST).default([]),
+  /**
+   * The folder in the canvas's runs/ of the most recent run that stopped or
+   * failed and can be resumed, such as 2026-11-27-140205, or null when there is none.
+   */
+  incompleteRun: runFolderSchema.nullable().default(null),
+  /** The estimate or run this command carries out, or carried out last, or null for none. */
+  run: carriedRunSchema.nullable().default(null),
+});
+export type OpenSessionBody = z.infer<typeof openSessionBodySchema>;
+
+export interface OpenSessionResponse {
+  sessionId: string;
+  /** The full address the browser should open. */
+  url: string;
+  /** True when the browser must name the canvas or send changed files before it opens. */
+  needsApproval: boolean;
+  /**
+   * The canvas the command sent, converted from the shape saved before
+   * Canvas tools, for the command to save in place of the old file, which it
+   * keeps beside it until a change is saved. Null when nothing was converted.
+   */
+  upgraded: CanvasFile | null;
+}
+
+/**
+ * A live session as the browser reads it. `stage` is "approve" until a new
+ * canvas is named and sent, or until a resumed canvas whose files changed is
+ * sent again; then it is "canvas".
+ */
+export interface SessionView {
+  id: string;
+  folderName: string;
+  /** True while the command is running and connected. The canvas is read-only otherwise. */
+  connected: boolean;
+  stage: "approve" | "canvas";
+  /** The saved canvas, or null for a new one not named yet. */
+  canvas: {
+    name: string;
+    createdAt: string;
+    updatedAt: string;
+    datasets: Dataset[];
+    /** Where each derived card sits, by its id. */
+    cardPositions: Record<string, { x: number; y: number }>;
+  } | null;
+  /** What the command found this time. */
+  scan: {
+    datasets: DatasetCard[];
+    notRead: NotRead[];
+    /** Keys of the scan's datasets the canvas does not have yet. */
+    newKeys: string[];
+    changedKeys: string[];
+    /** Keys of the canvas's datasets whose files are gone. */
+    missingKeys: string[];
+  };
+  /** The name a new canvas is offered: the folder's name, unless another canvas has it. */
+  suggestedName: string;
+  /** The names of the folder's other canvases. */
+  takenNames: string[];
+  /** The run of the canvas that can be resumed, until a run is started, or null. */
+  incompleteRun: string | null;
+}
+
+/** A live session, as the account page lists them. */
+export interface SessionSummary {
+  id: string;
+  folderName: string;
+  /** The canvas's name, or null while a new one is not named yet. */
+  name: string | null;
+  connected: boolean;
+}
+
+export const approveSessionBodySchema = z.object({
+  /** The name of a new canvas. Left null for a canvas that has one. */
+  name: z.string().max(1000).nullable().default(null),
+  /** Dataset keys to mark confidential. Their cards are added like any other. */
+  confidentialKeys: z.array(datasetKey).max(MAX_DATASETS_PER_REQUEST),
+});
+
+/** Where a dataset's file is, so the command can find it for a run. */
+export interface RunDataset {
+  datasetId: string;
+  key: string;
+  path: string;
+  sheet: string | null;
+  format: string;
+  /** The name the canvas shows, used by formulas as `[name].[column]`. */
+  name: string;
+  /** The profiled columns, so the command can try the plan on made-up rows first. */
+  columns: ColumnProfile[];
+}
+
+/** Commands the server sends to the running command. */
+export const commandSchema = z.discriminatedUnion("type", [
+  /** Save a change to the canvas, then answer it by its id. */
+  z.object({ type: z.literal("change"), changeId: z.string().min(1), change: canvasChangeSchema }),
+  /** Estimate a run: check the plan against the real files without writing anything. */
+  z.object({
+    type: z.literal("estimate"),
+    runId: z.string(),
+    plan: planSchema,
+    datasets: z.array(z.custom<RunDataset>()),
+  }),
+  /**
+   * Carry out a run the user agreed to. With `resume`, the run that did not
+   * finish in that folder of the canvas's runs/ is carried out again there,
+   * reusing what it worked out.
+   */
+  z.object({
+    type: z.literal("run"),
+    runId: z.string(),
+    plan: planSchema,
+    datasets: z.array(z.custom<RunDataset>()),
+    resume: runFolderSchema.nullable(),
+  }),
+  /**
+   * Measure how rows of two cards pair, for each option, on the real files.
+   * The command answers with counts only, by the measure's id.
+   */
+  z.object({
+    type: z.literal("measure"),
+    measureId: z.string().min(1),
+    plan: planSchema,
+    datasets: z.array(z.custom<RunDataset>()),
+    request: z.lazy(() => measureRequestSchema),
+  }),
+  /** The computer was unlinked, or the session was closed. */
+  z.object({ type: z.literal("stop"), reason: z.string() }),
+]);
+export type Command = z.infer<typeof commandSchema>;
+
+/** Ask the canvas's command to estimate or carry out the plan. */
+export const startRunBodySchema = z
+  .object({
+    kind: z.enum(RUN_KINDS),
+    plan: planSchema,
+    /** The canvas's incomplete run to resume, for a run; null or left out for a new one. */
+    resume: runFolderSchema.nullable().default(null),
+  })
+  .refine((body) => body.kind === "run" || body.resume === null, {
+    message: "Only a run can be resumed, not an estimate.",
+  });
+
+/** An estimate or run as the canvas shows it. */
+export interface RunRecord {
+  id: string;
+  kind: RunKind;
+  state: RunState;
+  step: string;
+  /** Where the work is while it is going, as last reported; null otherwise. */
+  progress: RunProgress | null;
+  result: RunResult | null;
+  error: string | null;
+  /** The plan as it was when the run was asked for, which its result describes. */
+  plan: Plan;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** The most pairing options measured at once. */
+export const MEASURE_OPTIONS_MAX = 12;
+
+/**
+ * What to measure: how the rows of the near card, as it stands after all
+ * its steps, pair with the far card's under each option.
+ */
+export const measureRequestSchema = z.object({
+  near: z.string().min(1).max(64),
+  far: z.string().min(1).max(64),
+  options: z.array(pairingSchema).min(1).max(MEASURE_OPTIONS_MAX),
+});
+export type MeasureRequest = z.infer<typeof measureRequestSchema>;
+
+/** The browser asks the canvas's command to measure, on the Plan as it is on screen. */
+export const measureBodySchema = measureRequestSchema.extend({ plan: planSchema });
+
+/** How one option pairs the rows, in counts. Never a key or a cell. */
+export const measureCountSchema = z.object({
+  /** The near card's rows now. */
+  nearRows: z.number().int().min(0),
+  farRows: z.number().int().min(0),
+  /** Pairs of a near row and a far row that agree. */
+  pairs: z.number().int().min(0),
+  /** Near rows with at least one partner. */
+  matchedRows: z.number().int().min(0),
+  /** Near rows with more than one partner. */
+  multipleRows: z.number().int().min(0),
+  /** Near rows with none. */
+  unmatchedRows: z.number().int().min(0),
+  /** The rows the near card would have keeping every partner: one per pair, and one per near row with none. */
+  rowsWithAll: z.number().int().min(0),
+  /** Why this option could not be measured, in a plain sentence, or null. */
+  error: z.string().max(1000).nullable(),
+});
+export type MeasureCount = z.infer<typeof measureCountSchema>;
+
+/** What the command answers a measure with: a count for each option, in order, or why it could not. */
+export const measureAnswerSchema = z.discriminatedUnion("ok", [
+  z.object({ ok: z.literal(true), counts: z.array(measureCountSchema).max(MEASURE_OPTIONS_MAX) }),
+  z.object({ ok: z.literal(false), error: z.string().min(1).max(1000) }),
+]);
+export type MeasureAnswer = z.infer<typeof measureAnswerSchema>;

@@ -44,31 +44,26 @@ function Command({ text, label }: { text: string; label: string }) {
 
 const STEPS = [
   {
-    title: "Install the command line tool",
-    body: "Open a terminal in the Crosswalk folder and run this once.",
+    title: "Install the command line tool, once",
+    body: "Open a terminal in the Crosswalk folder and run this.",
     command: "pnpm install-cli",
   },
   {
-    title: "Link this computer to your account",
-    body: "It shows a short code and opens a page here to confirm it.",
-    command: "crosswalk login",
-  },
-  {
-    title: "Send your datasets",
-    body: "Open a terminal in the folder that holds your data files, run this, and choose this project.",
+    title: "Run it in your data folder",
+    body: "Open a terminal in the folder that holds your data files and run this. It links the computer through this site if it needs to, lets you pick up a canvas saved there or start a new one, and opens it here.",
     command: "crosswalk",
   },
 ];
 
-/** What an empty canvas shows: how to get the first datasets onto it. */
-export function LinkSteps({ live }: { live: boolean }) {
+/** How to start: install the command once, then run it in a data folder. */
+export function LinkSteps() {
   return (
     <section
       aria-labelledby="link-steps-title"
       className="w-full max-w-lg border border-ink bg-leaf"
     >
       <h2 id="link-steps-title" className="double-rule px-6 pt-5 pb-4 text-xl font-bold">
-        Put your datasets on this canvas
+        Open a canvas
       </h2>
       <ol className="flex flex-col gap-5 px-6 py-5">
         {STEPS.map((step, index) => (
@@ -84,17 +79,10 @@ export function LinkSteps({ live }: { live: boolean }) {
           </li>
         ))}
       </ol>
-      <div className="border-t border-hair px-6 py-4 text-sm text-mute">
-        <p>
-          Only file names, column names, and a profile of each column are sent. No cell values leave
-          your computer, and the tool shows what it will send and asks first.
-        </p>
-        <p className="mt-2 font-medium text-ink" role="status">
-          {live
-            ? "This page is waiting. Cards appear here on their own."
-            : "Connecting to the server."}
-        </p>
-      </div>
+      <p className="border-t border-hair px-6 py-4 text-sm text-mute">
+        Only file names, column names, and a profile of each column are sent, and only while the
+        command runs. Each canvas is saved in its data folder, in a folder called crosswalk.
+      </p>
     </section>
   );
 }

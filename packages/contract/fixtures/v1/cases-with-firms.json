@@ -1,0 +1,157 @@
+{
+  "about": "Court cases with the name of the firm in each case, for cases filed in 2015 or later. An exact match on gvkey, and a filing date read from text in month-day-year order.",
+  "datasets": [
+    {
+      "id": "cases",
+      "key": "cases.csv",
+      "name": "cases.csv",
+      "path": "cases.csv",
+      "sheet": null,
+      "format": "csv",
+      "rowCount": 1200,
+      "profiledRows": 1200,
+      "columns": [
+        {
+          "name": "case_id",
+          "type": "text",
+          "nullRate": 0.0,
+          "distinctCount": 1000,
+          "uniqueRate": 1.0,
+          "shape": "text, 9 characters, pattern AA-999999"
+        },
+        {
+          "name": "gvkey",
+          "type": "text",
+          "nullRate": 0.0,
+          "distinctCount": 640,
+          "uniqueRate": 0.53,
+          "shape": "6 digits, some with leading zeros"
+        },
+        {
+          "name": "filed_on",
+          "type": "date",
+          "nullRate": 0.0,
+          "distinctCount": 900,
+          "uniqueRate": 0.75,
+          "shape": "dates like MM-DD-YYYY"
+        }
+      ]
+    },
+    {
+      "id": "firms",
+      "key": "firms.csv",
+      "name": "firms.csv",
+      "path": "firms.csv",
+      "sheet": null,
+      "format": "csv",
+      "rowCount": 800,
+      "profiledRows": 800,
+      "columns": [
+        {
+          "name": "gvkey",
+          "type": "text",
+          "nullRate": 0.0,
+          "distinctCount": 800,
+          "uniqueRate": 1.0,
+          "shape": "6 digits, some with leading zeros"
+        },
+        {
+          "name": "firm_name",
+          "type": "text",
+          "nullRate": 0.0,
+          "distinctCount": 798,
+          "uniqueRate": 0.9975,
+          "shape": "text, 3 to 60 characters"
+        }
+      ]
+    }
+  ],
+  "plan": {
+    "version": 1,
+    "matches": [
+      {
+        "status": "confirmed",
+        "createdBy": "user",
+        "id": "m1",
+        "number": 1,
+        "color": 0,
+        "left": {
+          "datasetId": "cases",
+          "column": "gvkey"
+        },
+        "right": {
+          "datasetId": "firms",
+          "column": "gvkey"
+        },
+        "kind": "exact",
+        "normalize": null,
+        "confirmWith": null,
+        "note": "Both files keep gvkey as six-digit text, so leading zeros agree.",
+        "unmatched": "keep",
+        "multiple": "refuse"
+      }
+    ],
+    "output": {
+      "mainDatasetId": "cases",
+      "rowUnit": "one case",
+      "columns": [
+        {
+          "status": "confirmed",
+          "createdBy": "user",
+          "id": "c1",
+          "name": "case_id",
+          "source": {
+            "kind": "column",
+            "from": {
+              "datasetId": "cases",
+              "column": "case_id"
+            },
+            "viaMatch": null
+          }
+        },
+        {
+          "status": "confirmed",
+          "createdBy": "user",
+          "id": "c2",
+          "name": "firm_name",
+          "source": {
+            "kind": "column",
+            "from": {
+              "datasetId": "firms",
+              "column": "firm_name"
+            },
+            "viaMatch": "m1"
+          }
+        },
+        {
+          "status": "confirmed",
+          "createdBy": "user",
+          "id": "c3",
+          "name": "filed_year",
+          "source": {
+            "kind": "formula",
+            "expression": "year(date([cases.csv].[filed_on], \"MM-DD-YYYY\"))"
+          }
+        }
+      ],
+      "rows": [
+        {
+          "status": "confirmed",
+          "createdBy": "user",
+          "id": "r1",
+          "kind": "where",
+          "expression": "year(date([cases.csv].[filed_on], \"MM-DD-YYYY\")) >= 2015"
+        }
+      ],
+      "removeDuplicates": false,
+      "order": [
+        {
+          "column": "case_id",
+          "direction": "asc"
+        }
+      ],
+      "fileName": "cases_with_firms",
+      "format": "csv"
+    }
+  }
+}

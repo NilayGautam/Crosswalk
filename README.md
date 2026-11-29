@@ -6,7 +6,9 @@ Crosswalk puts your datasets on a canvas so you can describe what you want done 
 A command line tool reads the files on your machine and sends only column names and a profile of each column.
 The constitution is in [`spec/`](spec/): [Mission](spec/Mission.md), [Tech](spec/Tech.md), and [Roadmap](spec/Roadmap.md).
 
-Version 1 is the walking skeleton: accounts, projects, linking the command line tool, schema cards, and a canvas with draggable cards.
+Version 1 is the walking skeleton: accounts, linking the command line tool, schema cards, and a canvas with draggable cards.
+Version 2 makes the output files: `crosswalk` links, scans, and stays connected, the browser approves what is sent, you shape the cards with the toolbar's tools or by chatting, and the command writes every file the canvas describes in your folder.
+There is no main dataset: a canvas can make several files, each from the card you choose.
 
 ## Run it
 
@@ -29,34 +31,201 @@ pnpm install-cli
 
 ## Use it
 
-1. Open <http://localhost:8787>, create an account, and create a project.
-2. In a terminal, run `crosswalk login` and confirm the code in the browser.
-3. Open a terminal in a folder that holds datasets and run `crosswalk`.
-   It lists what it found and every column name it will send, and asks before sending.
-   A file, or a single workbook sheet, whose first row looks like data rather than column names is held back, because column names are sent.
-   The other sheets of that workbook are still sent.
-   Add a header row to what was held back and run `crosswalk` again.
-4. The cards appear on the open canvas.
-   Drag them where you want them.
+1. Open <http://localhost:8787> and create an account.
+   The account keeps only your AI keys and linked computers; with no command running, the page says to run `crosswalk` in a data folder.
+2. Open a terminal in a folder that holds datasets and run `crosswalk`.
+   This is the only thing you type in a terminal.
+   If the folder already has saved canvases, the terminal first lists them by name, most recent first, with "Start a new canvas" at the end.
+   Move with the arrows and press Enter; Enter at once resumes the most recent one.
+3. The terminal lists every file it found, and every file it can read starts ticked.
+   For a canvas you resume, files that changed or went missing since it was saved are marked.
+   Move with the up and down arrows (Page Up, Page Down, Home, and End jump), press Space to untick or tick a file, and press Enter to send the ticked files.
+   Pressing Enter at once sends them all.
+   A file it cannot send is listed with the reason and cannot be ticked; hidden files are listed too, at the end.
+   A file named like `~$firms.xlsx` means that workbook is open in Excel: close it there and start `crosswalk` again.
+   With `--all`, or when nobody is at the terminal to press keys (its input or its output is not a terminal, as when it is piped, or in a script or CI), the list is skipped and every readable file is sent.
+4. The first time, the browser opens a page to link this computer.
+   Check that it shows the code the terminal printed, and link it.
+5. The browser then opens the approval page.
+   A new canvas first asks for its name, with the folder's name filled in.
+   The page lists every dataset you ticked with its row count and every column name, and what was not read and why.
+   A file you unticked is not sent at all, so it is not listed.
+   Mark any dataset confidential, and press Send.
+   Nothing goes onto the canvas until you do.
+6. The cards appear on the canvas, and the top bar says the command is connected.
+   Drag the cards where you want them.
+7. Leave `crosswalk` running.
+   Press Ctrl+C to stop it, which disconnects the canvas; the browser then says so and nothing can be changed.
 
-Useful commands:
+Everything about a canvas is saved in the folder, in `crosswalk/<canvas name>/`, and nothing about it is kept on the server.
+Running `crosswalk` again in the folder resumes it, and a resumed canvas whose files are unchanged opens straight on the canvas.
+When files were added or changed, the approval page opens again and marks what is new or changed.
+Deleting the `crosswalk` folder forgets every canvas in it.
+To unlink a computer, open Your computers in the web app.
 
-| Command                    | What it does                                                  |
-| -------------------------- | ------------------------------------------------------------- |
-| `crosswalk`                | Scan this folder and send its datasets to the linked project. |
-| `crosswalk --show`         | Print exactly what would be sent, and send nothing.           |
-| `crosswalk link`           | Choose which project this folder sends to.                    |
-| `crosswalk status`         | Show the account and the project this folder is linked to.    |
-| `crosswalk logout`         | Unlink this computer.                                         |
-| `crosswalk --follow-links` | Also read files and folders that are links.                   |
+| Command                    | What it does                                                                               |
+| -------------------------- | ------------------------------------------------------------------------------------------ |
+| `crosswalk`                | Link if needed, choose a canvas, scan, choose the files, open the browser, stay connected. |
+| `crosswalk --new`          | Start a new canvas without choosing among the saved ones.                                  |
+| `crosswalk --all`          | Send every readable file without choosing them in the terminal.                            |
+| `crosswalk --show`         | Print exactly what would be sent, after choosing the files, and send nothing.              |
+| `crosswalk --no-browser`   | Print the pages to open instead of opening them.                                           |
+| `crosswalk --follow-links` | Also read files and folders that are links to somewhere in this folder.                    |
+| `crosswalk --server <url>` | Talk to another Crosswalk server.                                                          |
 
 The tool reads CSV, TSV, XLSX, XLS, Parquet, and Stata `.dta` files.
 It never sends a cell value.
 
-Files and folders that are links are not read unless you pass `--follow-links`.
-Hidden folders and the tool folders `node_modules`, `__pycache__`, `site-packages`, and `crosswalk_out` are never read.
-The summary names every folder it skipped and counts the links, so you can see when a folder holds more than datasets.
-A file the server would refuse, for example one with more than 5,000 columns, is skipped and named, and the rest is still sent.
+Everything it does not read is listed on the approval page with the reason:
+
+- a file of another type,
+- a file or folder that is a link, unless you pass `--follow-links`,
+- with `--follow-links`, a link that leads outside the folder, because a run reads only files inside it, or to a folder that is read already,
+- a folder that could not be opened,
+- a hidden folder, or one of the tool folders `node_modules`, `__pycache__`, and `site-packages`,
+- a file that could not be opened,
+- a hidden file, whose name starts with a dot,
+- an Office lock file, whose name starts with `~$`, which means a workbook or document is open,
+- a file, or a single workbook sheet, whose first row looks like data rather than column names, because column names are sent: for example a name that appears again in its own column, an email address over email addresses, a code such as `A-001` over codes of the same shape, or an email address, a number, or a date over a column with no values,
+- a file, or a single workbook sheet, with no rows beneath its first row, since nothing then tells that row apart from data,
+- a table the server would refuse, for example one with more than 5,000 columns.
+
+The other sheets of a workbook are still read.
+Add a header row to what was held back and run `crosswalk` again.
+
+A name with a digit that has only the outline of the values beneath it, such as `icd10` over ICD-10 codes like `E11`, is read as a name when every other name of the file looks like one.
+When no other name settles it, `crosswalk` asks in the terminal whether that file's first row is column names, and holds the file back if you say no.
+Without a terminal to ask in, as when its input or its output is not a terminal because it is piped, the file is held back, and running `crosswalk` in a terminal lets you include it.
+
+Each canvas is kept in its own folder, `crosswalk/<canvas name>/`, inside the data folder.
+`canvas.json` there holds the cards, the plan, the confidential marks, the card positions, and the chat, and `runs/` holds every run.
+Only one `crosswalk` can have a canvas open at a time; a second one for the same canvas is refused, but two can work on different canvases of the folder at once.
+Only the `crosswalk` folder at the top of the data folder is Crosswalk's, marked by a file inside it, and it is never scanned or listed as not read.
+A folder named `crosswalk` deeper down is read like any other.
+If the top-level `crosswalk` folder is not Crosswalk's, the command stops and asks you to rename it.
+
+## Shape the cards
+
+Each dataset is a card on the canvas, showing its columns as they stand after the steps you add to it.
+The file itself is never changed: every step is recorded in the canvas's plan, in order, and carried out by a tested template when the files are written.
+Everything you do is saved by the command, and every open window of the canvas shows the same plan.
+
+The toolbar above the canvas holds the tools, each named under its mark.
+Point at one, or reach it with Tab and the arrow keys, to see its key and what it does.
+Click one, or press its letter, and the cursor shows it; Escape puts it down again for Move.
+
+| Tool              | Key | What it does                                                                                                                                     |
+| ----------------- | --- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Move              | V   | Drag cards, and point at a column to read its profile.                                                                                           |
+| Link              | L   | Click a column, then a column of another card, or drag between their squares, to say they identify the same thing.                               |
+| Bring over        | B   | Drag a column onto another card, then choose how their rows pair and what to do when several match.                                              |
+| Clean             | E   | Click a column to trim it, change its case, pad it with zeros, strip punctuation or legal suffixes, read its dates, take the year, or rename it. |
+| Formula           | F   | Click columns to build a computed column from them.                                                                                              |
+| Classify          | I   | Shown but switched off: it comes with AI steps in v3.                                                                                            |
+| Keep              | K   | Click a column to keep the rows where a rule holds, or whose value is found in another card.                                                     |
+| Dedupe            | D   | Click the columns whose values each row must not repeat.                                                                                         |
+| Sample            | R   | Click a card to keep a random set of its rows, with a seed you can write down.                                                                   |
+| Split             | S   | Click a column whose cells hold several values to make a new card with one row per value.                                                        |
+| Count             | G   | Click the columns to group by, for a new card with one row per group and its counts or other summaries.                                          |
+| Spread over years | Y   | Click a start date to make a new card with one row per year until the end date.                                                                  |
+| Stack             | A   | Click two or more cards with the same columns to put their rows one after another in a new card.                                                 |
+| Confidential      | C   | Click a column, or a card's name, to mark it confidential, or to take the mark off.                                                              |
+| Output            | O   | Click columns, or the strip above a card's columns for all of them, to put them in a file.                                                       |
+
+- Bring over asks, every time, how the rows pair: exactly, by a cleaned identifier, by the built-in name match, within a date window, or through a link already drawn.
+  It also asks what to do when several rows match: take the first, keep them all as extra rows, count them, or list them in one cell.
+  Keeping them all asks whether to make a new card with one row per pair or to grow the card in place, with a picture of each.
+  Crosswalk recommends none of these.
+- Each choice shows counts the command measured on your computer: the pairs found, the rows with more than one partner, and the rows with none.
+  Only the counts leave your computer.
+- The built-in name match is by rules: it cleans the names as you choose, and can check other identifiers in both cards, such as state, ticker, or CUSIP.
+  Choosing a name match, in Bring over or as a link's kind, opens its settings, and clicking a name match's line opens them again.
+- A tool that changes a column, such as Clean, puts the new column beside the old one, which is struck through and left out of later steps and files.
+  Restore brings the old one back with one click.
+- Split, Count, Spread over years, Stack, and a Bring over that makes a new card put the new card beside its source, joined by a thin line.
+  A new card starts from its source as it is when you make it, so later steps on the source do not reach it.
+- Each card lists its steps in order: remove any of them, or press Undo for the last.
+- Everything works from the keyboard too: focus a column row, move with the arrow keys, and press Enter to use the tool in hand on it.
+  Link and Bring over then open a list to choose the other column or card from.
+
+## Make the files
+
+The Files pane at the right edge holds one output card for each file the canvas makes, and none until you make one.
+Pick up the Output tool and click a column, or press New file in the pane.
+
+- A file is made from one card's rows, set by the first column you put on it.
+  A column from another card opens the Bring over dialog, which brings it onto the file's card first.
+- Each output card shows the file's name and format (CSV, Excel workbook, or Stata), its columns in order, and in plain words what one row is.
+  Rename a column for the file with F2, move it with Alt and an arrow, and remove it with Delete.
+  Choose the order of the file's rows under its columns.
+- Anything an assistant proposes is dashed until you accept it.
+  Run stays off, and says why, until the plan has no problems and nothing is left to accept.
+
+## Run the plan
+
+Leave `crosswalk` running in the folder, and press Run in the Files pane.
+
+1. Run asks the command for an estimate first, and nothing is written.
+   The pane shows each file's rows and columns, how many rows each Bring over paired and left unpaired with its pairing rate, the rows left after each Keep, Dedupe, and Sample, and how long the estimate took.
+   Version 2 has no AI steps, so no data leaves your computer for a run.
+2. Press Write the files.
+   The pane shows where each file was written.
+3. Each run writes every file into one new folder, `crosswalk/<canvas name>/runs/<date and time>/`, beside the `script.py` that made them, `run.json` with the plan and the input files' hashes, and `log.txt`.
+   The input files are only read.
+
+While an estimate or run works, the terminal shows one line that keeps itself up to date: the step, a bar of the steps done, the rows so far, the time so far and the time left, and how much the run has written to disk.
+The Files pane shows the same step and figures, updated every few seconds.
+
+Every step's result is kept on your computer while it is needed, keyed by the input files' SHA-256, the part of the plan the step carries out, and the version of Crosswalk.
+Estimates keep their steps in `crosswalk/<canvas name>/estimate-cache/`, so changing one file's columns and estimating again does not read and pair the files again.
+The run after an estimate takes that cache into its own folder, as `crosswalk/<canvas name>/runs/<date and time>/cache/`, so it only writes the files.
+Once every file is written, the run's cache is deleted; an estimate's cache not used for a day is deleted too.
+The cache never changes a result, holds only what was read from your own files, and is never sent anywhere.
+
+Press Ctrl+C in the terminal to stop an estimate or run.
+The pane says at once that it was stopped in the terminal, the work stops before its next step, and the command exits.
+A stopped run stays stopped: even if its last step finishes meanwhile, `run.json` records it as stopped and the terminal does not say it was written.
+Press Ctrl+C a second time to exit without waiting for the step to finish.
+A run that stopped or failed keeps its cache in its folder.
+Start `crosswalk` again and open the same canvas: it says in one line that the run did not finish, and the pane offers to resume it.
+Resuming carries out the plan again in that run's folder, reusing every step it worked out, and deletes the cache once the files are written.
+Starting a new run instead deletes the caches of the runs before it.
+
+If you change the plan after an estimate, the estimate no longer describes it: the pane says so, and you estimate again before writing.
+When something stops a run, the pane says why in a plain sentence and offers to try again.
+
+A canvas saved before the toolbar arrived opens in the new shape: its main dataset becomes the card its file is made from, its matches become links and Bring over steps, and its row rules become Keep steps.
+The old `canvas.json` is kept beside the new one as `canvas.v1.json` until you save a change.
+A join that refused several partners has no such choice now, so it comes back as a proposed Bring over taking the first partner, for you to accept or change.
+
+## Chat about the files
+
+The chat uses your own Anthropic key.
+
+1. Open AI keys in the top bar, press Add a key on the Anthropic row, paste the key, and save.
+   Crosswalk checks the key with Anthropic before it keeps it.
+   The key is stored sealed and is never shown again: the page shows only its last four characters, and you can replace or remove it there.
+   A key made inside a workspace in the Claude Console needs nothing more.
+   A key that belongs to the whole organization rather than one workspace also needs the ID of the workspace to use.
+   Anthropic refuses such a key without one, and the page then says so and offers both fixes: create a key inside a workspace instead, or enter the workspace ID in the field below the key.
+   The ID is in the workspace's settings in the Console and starts with `wrkspc_`.
+   It is not a secret, so the page shows it beside the key, and every call Crosswalk makes with the key, the check and the chat alike, names that workspace in the `anthropic-workspace-id` header.
+2. On the canvas, open the chat at the left edge, or above the Files pane on a phone.
+3. Describe the files the way you would in an email, for example "one file of cases with the firm's name from firms.csv, and one with the number of cases per firm".
+   The reply streams in, and Stop ends it early.
+4. The assistant uses the same tools as the toolbar: links, steps on a card, new cards, confidential marks, files and their columns, and a file's name and format.
+   Everything it proposes is dashed on the canvas and in the Files pane until you accept or reject it.
+   A Bring over it proposes says how rows pair and what to do with several partners, as settings you see before you accept.
+   It can mark a column confidential but never remove a mark, and it cannot use Classify before AI steps arrive.
+
+The chat runs on the server, with the model `claude-opus-5-5`.
+When the model declines a request, the API's server-side fallback tries again on a model suited to it, and a reply that is still declined is shown as declined.
+The assistant sees card names, column names, and column profiles, never a cell value.
+It cannot change or remove anything you confirmed, and a proposal that would leave the plan with a new problem is refused.
+When a reply ends, the server sends it to the command, which saves the conversation in the canvas's `canvas.json`, so closing the tab never loses a reply and the server keeps none of it.
+
+Keys for OpenAI and TypeSafe can be added too, for the AI steps of later versions.
+They are checked the first time Crosswalk uses them.
 
 ## Develop
 
@@ -82,24 +251,26 @@ After changing the database schema in `apps/api/src/db/schema.ts`, run `pnpm --f
 
 All settings are environment variables, and none are required.
 
-| Variable               | Default                  | Purpose                                                             |
-| ---------------------- | ------------------------ | ------------------------------------------------------------------- |
-| `CROSSWALK_PORT`       | `8787`                   | Port of the server.                                                 |
-| `CROSSWALK_DATA_DIR`   | `apps/api/.data`         | Where the database and the signing secret are kept.                 |
-| `CROSSWALK_PUBLIC_URL` | The server's own address | The address people open in a browser.                               |
-| `GOOGLE_CLIENT_ID`     | Not set                  | Turns on Google sign-in, with the secret below.                     |
-| `GOOGLE_CLIENT_SECRET` | Not set                  | The Google OAuth client secret.                                     |
-| `CROSSWALK_SERVER`     | `http://localhost:8787`  | The server the command line tool talks to. `--server` overrides it. |
+| Variable                       | Default                  | Purpose                                                                                                         |
+| ------------------------------ | ------------------------ | --------------------------------------------------------------------------------------------------------------- |
+| `CROSSWALK_PORT`               | `8787`                   | Port of the server.                                                                                             |
+| `CROSSWALK_DATA_DIR`           | `apps/api/.data`         | Where the database, the signing secret, and the secret that seals AI keys are kept.                             |
+| `CROSSWALK_PUBLIC_URL`         | The server's own address | The address people open in a browser.                                                                           |
+| `GOOGLE_CLIENT_ID`             | Not set                  | Turns on Google sign-in, with the secret below.                                                                 |
+| `GOOGLE_CLIENT_SECRET`         | Not set                  | The Google OAuth client secret.                                                                                 |
+| `CROSSWALK_SERVER`             | `http://localhost:8787`  | The server the command line tool talks to. `--server` overrides it.                                             |
+| `CROSSWALK_ANTHROPIC_BASE_URL` | Not set                  | For tests only: the address the server calls the Anthropic API at. The end-to-end tests point it at a stand-in. |
 
 For Google sign-in, create an OAuth client in Google Cloud with the redirect address `<public URL>/api/auth/callback/google`.
 
 ## Layout
 
 ```
-apps/api/           Hono server: accounts, projects, datasets, live events
+apps/api/           Hono server: accounts, linked computers, AI keys, live sessions held in memory, the chat, live events
 apps/web/           Next.js web app: the canvas and every other screen
-packages/contract/  Types and card geometry shared by the server and the web app
+packages/contract/  Types, card geometry, the Plan with its cards and problems, and the formula parser, shared by the server and the web app
 cli/                The crosswalk command, in Python
+runtime/            The runtime that carries out a Plan, in Python, used by the command
 scripts/            The installer for the command line tool
 spec/               Mission, Tech, and Roadmap
 ```
@@ -108,3 +279,8 @@ spec/               Mission, Tech, and Roadmap
 
 Crosswalk lives inside the Lex Machina project but never reads its data.
 Its code and tests do not open `folder1/` or the `data/`, `outputs/`, and `legacy/` links, and every test uses made-up datasets.
+
+## Credits
+
+The canvas is drawn with [React Flow](https://reactflow.dev) (`@xyflow/react`, MIT licence) by xyflow.
+The canvas hides React Flow's corner attribution, so the credit is here.

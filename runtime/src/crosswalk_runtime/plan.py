@@ -1,0 +1,319 @@
+"""A Plan as the runtime reads it, and the checks that need no data.
+
+The shape is defined by packages/contract/src/plan.ts and its meaning by
+packages/contract/PLAN.md. A plan that reaches the runtime has passed the
+server's schema, so a dict of the wrong shape is reported in one sentence
+rather than field by field. Its parts are kept as the plain data they are,
+read through the small helpers here.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Iterator, Mapping, Sequence
+from dataclasses import dataclass, field
+from typing import Any
+
+from crosswalk_runtime.errors import PlanError
+from crosswalk_runtime.formula import Formula, parse_formula
+
+PLAN_VERSION = 2
+FORMATS = ("csv", "xlsx", "dta")
+_FILE_NAME = re.compile(r'[^/\\:*?"<>|\x00]+')
+
+type Raw = Mapping[str, Any]
+
+STEP_LABELS = {
+    "clean": "Clean",
+    "formula": "Formula",
+    "bring_over": "Bring over",
+    "classify": "Classify",
+    "keep": "Keep",
+    "dedupe": "Dedupe",
+    "sample": "Sample",
+}
+ORIGIN_LABELS = {
+    "split": "Split",
+    "count": "Count",
+    "spread": "Spread over years",
+    "stack": "Stack",
+    "bring_over": "Bring over",
+}
+CLASSIFY_OFF = "Classify comes with AI steps in v3, so this plan cannot run yet."
+
+
+@dataclass(frozen=True)
+class Dataset:
+    id: str
+    name: str
+    path: str
+    sheet: str | None
+    format: str
+    # The column names on the dataset's card, when the server sent them.
+    columns: tuple[str, ...] | None = None
+
+
+@dataclass(frozen=True)
+class Card:
+    """A card of the plan: one a dataset starts, or a derived card. `raw` is its plain data."""
+
+    id: str
+    name: str
+    origin: Raw
+    steps: tuple[Raw, ...]
+
+    @property
+    def kind(self) -> str:
+        return str(self.origin["kind"])
+
+    def step_index(self, step_id: str | None) -> int | None:
+        """How many steps a start after `step_id` takes: 0 for None, None for a step it lacks."""
+        if step_id is None:
+            return 0
+        for index, step in enumerate(self.steps):
+            if step["id"] == step_id:
+                return index + 1
+        return None
+
+    def label(self, position: int) -> str:
+        """How problems name the step at `position`, counting from 1."""
+        step = self.steps[position - 1]
+        return f"Step {position} on {self.name} ({STEP_LABELS[str(step['tool'])]})"
+
+    @property
+    def origin_label(self) -> str:
+        return f"The {ORIGIN_LABELS[self.kind]} card {self.name}"
+
+
+@dataclass(frozen=True)
+class Plan:
+    """The plan's cards, by id, with every dataset's card, its links, and its output files."""
+
+    cards: dict[str, Card]
+    links: dict[str, Raw]
+    outputs: tuple[Raw, ...]
+    raw: Raw
+    # Every formula of the plan, parsed once, by its text.
+    formulas: dict[str, Formula] = field(default_factory=dict)
+
+    def card(self, card_id: str) -> Card | None:
+        return self.cards.get(card_id)
+
+    def name(self, card_id: str) -> str:
+        found = self.cards.get(card_id)
+        return "a removed card" if found is None else found.name
+
+    def formula(self, text: str) -> Formula:
+        return self.formulas[text]
+
+
+def starts_of(origin: Raw) -> list[Raw]:
+    """The starts a derived card is made from, as `startsOf` in plan.ts gives them."""
+    kind = origin["kind"]
+    if kind == "dataset":
+        return []
+    if kind == "stack":
+        return list(origin["from"])
+    return [origin["from"]]
+
+
+def load_datasets(datasets: Sequence[Mapping[str, Any]]) -> dict[str, Dataset]:
+    """The run's datasets, as the server sends them (RunDataset in folder.ts), by id."""
+    try:
+        loaded = [
+            Dataset(
+                id=str(raw["datasetId"]),
+                name=str(raw["name"]),
+                path=str(raw["path"]),
+                sheet=None if raw.get("sheet") is None else str(raw["sheet"]),
+                format=str(raw["format"]),
+                columns=None
+                if raw.get("columns") is None
+                else tuple(
+                    str(column["name"]) if isinstance(column, Mapping) else str(column)
+                    for column in raw["columns"]
+                ),
+            )
+            for raw in datasets
+        ]
+    except (KeyError, TypeError) as error:
+        raise PlanError(f"A dataset of the run is not in the expected form ({error}).") from None
+    return {dataset.id: dataset for dataset in loaded}
+
+
+def load_plan(
+    raw: Mapping[str, Any], datasets: Mapping[str, Dataset], *, proposed: bool = False
+) -> Plan:
+    """The plan read against its datasets, with every check that needs no file.
+
+    A proposed part, a proposed file name, a Classify step, or a formula that
+    does not parse is refused. With `proposed`, as for measuring, proposed
+    parts are read as if accepted, and only the parts are read: nothing is
+    refused that would only stop a run.
+    """
+    try:
+        return _load(raw, datasets, proposed=proposed)
+    except (KeyError, TypeError, ValueError, AttributeError) as error:
+        raise PlanError(f"The plan is not in the expected form ({error}).") from None
+
+
+def _parts(raw: Raw) -> Iterator[tuple[str, Raw]]:
+    """Every part with a status, with how a problem names it."""
+    for card in raw["cards"]:
+        if card["origin"]["kind"] != "dataset":
+            yield f"The card {card.get('name') or card['id']}", card
+        for step in card["steps"]:
+            yield f"A {STEP_LABELS.get(step['tool'], 'new')} step", step
+    for link in raw["links"]:
+        yield f"Link {link['number']}", link
+    for file in raw["outputs"]:
+        yield f"The file {file['fileName']}", file
+        for column in file["columns"]:
+            yield f"A column of {file['fileName']}", column
+    for mark in raw["marks"]:
+        yield "A confidential mark", mark
+
+
+def _load(raw: Raw, datasets: Mapping[str, Dataset], *, proposed: bool) -> Plan:
+    if raw["version"] != PLAN_VERSION:
+        raise PlanError(
+            f"The plan is version {raw['version']}, and this runtime reads version {PLAN_VERSION}."
+        )
+    if not proposed:
+        problems = [
+            f"{what} is still proposed. Accept or reject it on the canvas before running."
+            for what, part in _parts(raw)
+            if part["status"] != "confirmed"
+        ]
+        problems.extend(
+            f"The new name and format of {file['fileName']} are still proposed. Accept or "
+            "reject them on the canvas before running."
+            for file in raw["outputs"]
+            if file.get("proposedFile") is not None
+        )
+        if any(step["tool"] == "classify" for card in raw["cards"] for step in card["steps"]):
+            problems.append(CLASSIFY_OFF)
+        if problems:
+            raise PlanError(*dict.fromkeys(problems))
+
+    cards: dict[str, Card] = {}
+    for card in raw["cards"]:
+        origin = card["origin"]
+        if origin["kind"] == "dataset":
+            dataset = datasets.get(str(origin["datasetId"]))
+            name = dataset.name if dataset is not None else card.get("name") or "a removed dataset"
+        else:
+            name = card.get("name") or f"{ORIGIN_LABELS[origin['kind']]} card"
+        cards[str(card["id"])] = Card(str(card["id"]), str(name), origin, tuple(card["steps"]))
+    for dataset in datasets.values():
+        if dataset.id not in cards:
+            cards[dataset.id] = Card(
+                dataset.id, dataset.name, {"kind": "dataset", "datasetId": dataset.id}, ()
+            )
+
+    formulas: dict[str, Formula] = {}
+    for card in cards.values():
+        for position, step in enumerate(card.steps, start=1):
+            text = None
+            if step["tool"] == "formula":
+                text = str(step["expression"])
+            elif step["tool"] == "keep" and step["rule"]["kind"] == "where":
+                text = str(step["rule"]["expression"])
+            if text is not None and text not in formulas:
+                try:
+                    formulas[text] = parse_formula(text)
+                except PlanError as error:
+                    raise PlanError(f"{card.label(position)}: {error}") from None
+
+    plan = Plan(
+        cards=cards,
+        links={str(link["id"]): link for link in raw["links"]},
+        outputs=tuple(raw["outputs"]),
+        raw=raw,
+        formulas=formulas,
+    )
+    problems = [] if proposed else _static_problems(plan, datasets)
+    if problems:
+        raise PlanError(*problems)
+    return plan
+
+
+def rule_problems(rule: Raw, label: str) -> list[str]:
+    """What is wrong with a match rule by itself, as `ruleProblems` in cards.ts says it."""
+    problems: list[str] = []
+    kind = rule["kind"]
+    if kind == "exact" and (
+        rule.get("normalize") is not None or rule.get("confirmWith") is not None
+    ):
+        problems.append(f"{label} is exact, so it cannot clean keys or confirm with other columns.")
+    if kind == "normalized_id" and rule.get("normalize") is None:
+        problems.append(f"{label} needs to say how its keys are cleaned.")
+    if kind != "normalized_id" and rule.get("confirmWith") is not None:
+        problems.append(f"{label} confirms with other columns, which only a cleaned ID does.")
+    name_match = rule.get("nameMatch")
+    if kind == "name_match" and name_match is None:
+        problems.append(f"{label} needs its name match settings.")
+    if (
+        kind == "name_match"
+        and name_match is not None
+        and name_match["identifierMode"] == "identifiers_only"
+        and not name_match["identifiers"]
+    ):
+        problems.append(f"{label} pairs by identifiers only, so it needs at least one identifier.")
+    if kind == "time_aware" and rule.get("window") is None:
+        problems.append(f"{label} needs the two dates and the window between them.")
+    return problems
+
+
+def _same_columns(a: Raw, b: Raw) -> bool:
+    def side(ref: Raw) -> tuple[str, str]:
+        return (str(ref["cardId"]), str(ref["columnId"]))
+
+    return (side(a["left"]), side(a["right"])) in (
+        (side(b["left"]), side(b["right"])),
+        (side(b["right"]), side(b["left"])),
+    )
+
+
+def _static_problems(plan: Plan, datasets: Mapping[str, Dataset]) -> list[str]:
+    """What is wrong with the plan before any file is read, in the words planProblems uses."""
+    problems: list[str] = []
+
+    def say(problem: str) -> None:
+        if problem not in problems:
+            problems.append(problem)
+
+    links = list(plan.links.values())
+    numbers = [link["number"] for link in links]
+    if len(set(numbers)) != len(numbers):
+        say("Two links have the same number.")
+    for index, link in enumerate(links):
+        first = next((earlier for earlier in links[:index] if _same_columns(earlier, link)), None)
+        if first is not None:
+            say(f"Link {first['number']} and link {link['number']} join the same two columns.")
+        label = f"Link {link['number']}"
+        if link["left"]["cardId"] == link["right"]["cardId"]:
+            say(f"{label} joins a card to itself.")
+        for problem in rule_problems(link["rule"], label):
+            say(problem)
+    for card in plan.cards.values():
+        if card.kind == "dataset" and str(card.origin["datasetId"]) not in datasets:
+            say(f"The card {card.name} is made from a dataset that is no longer on the canvas.")
+    if not plan.outputs:
+        say("Make an output file: nothing would be written.")
+    names: set[str] = set()
+    for file in plan.outputs:
+        label = f"The file {file['fileName']}"
+        name = str(file["fileName"])
+        if not _FILE_NAME.fullmatch(name) or len(name) > 120:
+            say('A file name cannot contain / \\ : * ? " < > |')
+        if file["format"] not in FORMATS:
+            say(f"{label} cannot be written as {file['format']}.")
+        if name.strip().lower() in names:
+            say(f"Two files are called {name}.")
+        names.add(name.strip().lower())
+        if file["cardId"] is None or not file["columns"]:
+            say(f"{label} has no columns yet.")
+        elif file["cardId"] not in plan.cards:
+            say(f"{label} is made from a card that is no longer on the canvas.")
+    return problems

@@ -1,0 +1,4556 @@
+{
+  "description": "Shared cases for every tool of the Canvas tools phase but Classify, written from packages/contract/PLAN.md. Each case gives datasets, every cell text or null for blank, and a Plan. 'outputs' are the files the runtime must make, in the Plan's order, with their column names and rows exactly; the contract checks the column names from the Plan alone. 'error' is a part of the plain sentence the runtime must stop with instead. The rows of a Sample are those Python's random.Random(seed).sample draws over the row positions, kept in their order.",
+  "cases": [
+    {
+      "name": "clean trims and pads, and the new column takes the old one's place",
+      "datasets": [
+        {
+          "id": "cases",
+          "name": "cases.csv",
+          "columns": ["case_id", "gvkey", "filed"],
+          "rows": [["C1", " 1004", "3/1/2019"], ["C2", "77", "12/31/2020"], ["C3", null, "bad"]]
+        }
+      ],
+      "plan": {
+        "version": 2,
+        "cards": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "cases",
+            "name": null,
+            "origin": {
+              "kind": "dataset",
+              "datasetId": "cases"
+            },
+            "steps": [
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "s1",
+                "tool": "clean",
+                "column": "gvkey",
+                "ops": {
+                  "trim": true,
+                  "case": null,
+                  "padZerosTo": 6,
+                  "stripPunctuation": false,
+                  "stripLegalSuffixes": false,
+                  "standardizeNames": false,
+                  "parseDate": null,
+                  "takeYear": false,
+                  "rename": null
+                },
+                "restored": []
+              }
+            ]
+          }
+        ],
+        "links": [],
+        "outputs": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "f",
+            "fileName": "f",
+            "format": "csv",
+            "cardId": "cases",
+            "columns": [
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "f-0",
+                "columnId": "case_id",
+                "name": null
+              },
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "f-1",
+                "columnId": "gvkey",
+                "name": null
+              }
+            ],
+            "order": []
+          }
+        ],
+        "marks": []
+      },
+      "outputs": [
+        {
+          "fileName": "f",
+          "columns": ["case_id", "gvkey"],
+          "rows": [["C1", "001004"], ["C2", "000077"], ["C3", null]]
+        }
+      ]
+    },
+    {
+      "name": "clean parses dates and takes the year, with the old column restored",
+      "datasets": [
+        {
+          "id": "cases",
+          "name": "cases.csv",
+          "columns": ["case_id", "gvkey", "filed"],
+          "rows": [["C1", " 1004", "3/1/2019"], ["C2", "77", "12/31/2020"], ["C3", null, "bad"]]
+        }
+      ],
+      "plan": {
+        "version": 2,
+        "cards": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "cases",
+            "name": null,
+            "origin": {
+              "kind": "dataset",
+              "datasetId": "cases"
+            },
+            "steps": [
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "s1",
+                "tool": "clean",
+                "column": "filed",
+                "ops": {
+                  "trim": false,
+                  "case": null,
+                  "padZerosTo": null,
+                  "stripPunctuation": false,
+                  "stripLegalSuffixes": false,
+                  "standardizeNames": false,
+                  "parseDate": "MM/DD/YYYY",
+                  "takeYear": true,
+                  "rename": null
+                },
+                "restored": ["filed"]
+              }
+            ]
+          }
+        ],
+        "links": [],
+        "outputs": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "f",
+            "fileName": "f",
+            "format": "csv",
+            "cardId": "cases",
+            "columns": [
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "f-0",
+                "columnId": "filed",
+                "name": null
+              },
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "f-1",
+                "columnId": "s1",
+                "name": null
+              }
+            ],
+            "order": []
+          }
+        ],
+        "marks": []
+      },
+      "outputs": [
+        {
+          "fileName": "f",
+          "columns": ["filed", "filed (cleaned)"],
+          "rows": [["3/1/2019", "2019"], ["12/31/2020", "2020"], ["bad", null]]
+        }
+      ]
+    },
+    {
+      "name": "clean that only renames renames in place",
+      "datasets": [
+        {
+          "id": "cases",
+          "name": "cases.csv",
+          "columns": ["case_id", "gvkey", "filed"],
+          "rows": [["C1", " 1004", "3/1/2019"], ["C2", "77", "12/31/2020"], ["C3", null, "bad"]]
+        }
+      ],
+      "plan": {
+        "version": 2,
+        "cards": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "cases",
+            "name": null,
+            "origin": {
+              "kind": "dataset",
+              "datasetId": "cases"
+            },
+            "steps": [
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "s1",
+                "tool": "clean",
+                "column": "filed",
+                "ops": {
+                  "trim": false,
+                  "case": null,
+                  "padZerosTo": null,
+                  "stripPunctuation": false,
+                  "stripLegalSuffixes": false,
+                  "standardizeNames": false,
+                  "parseDate": null,
+                  "takeYear": false,
+                  "rename": "filed_on"
+                },
+                "restored": []
+              }
+            ]
+          }
+        ],
+        "links": [],
+        "outputs": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "f",
+            "fileName": "f",
+            "format": "csv",
+            "cardId": "cases",
+            "columns": [
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "f-0",
+                "columnId": "filed",
+                "name": null
+              }
+            ],
+            "order": []
+          }
+        ],
+        "marks": []
+      },
+      "outputs": [
+        {
+          "fileName": "f",
+          "columns": ["filed_on"],
+          "rows": [["3/1/2019"], ["12/31/2020"], ["bad"]]
+        }
+      ]
+    },
+    {
+      "name": "clean strips legal suffixes and standardizes names",
+      "datasets": [
+        {
+          "id": "people",
+          "name": "people.csv",
+          "columns": ["id", "firm", "state", "ticker"],
+          "rows": [
+            ["p1", "Acme, Inc.", "NY", "ACM"],
+            ["p2", "Beta Corp", "CA", null],
+            ["p3", "Gamma", null, "GAM"],
+            ["p4", "Nobody", "TX", null]
+          ]
+        }
+      ],
+      "plan": {
+        "version": 2,
+        "cards": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "people",
+            "name": null,
+            "origin": {
+              "kind": "dataset",
+              "datasetId": "people"
+            },
+            "steps": [
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "s1",
+                "tool": "clean",
+                "column": "firm",
+                "ops": {
+                  "trim": false,
+                  "case": null,
+                  "padZerosTo": null,
+                  "stripPunctuation": false,
+                  "stripLegalSuffixes": true,
+                  "standardizeNames": false,
+                  "parseDate": null,
+                  "takeYear": false,
+                  "rename": null
+                },
+                "restored": ["firm"]
+              },
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "s2",
+                "tool": "clean",
+                "column": "firm",
+                "ops": {
+                  "trim": false,
+                  "case": null,
+                  "padZerosTo": null,
+                  "stripPunctuation": false,
+                  "stripLegalSuffixes": false,
+                  "standardizeNames": true,
+                  "parseDate": null,
+                  "takeYear": false,
+                  "rename": null
+                },
+                "restored": ["firm"]
+              }
+            ]
+          }
+        ],
+        "links": [],
+        "outputs": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "f",
+            "fileName": "f",
+            "format": "csv",
+            "cardId": "people",
+            "columns": [
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "f-0",
+                "columnId": "s1",
+                "name": "suffix"
+              },
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "f-1",
+                "columnId": "s2",
+                "name": "standard"
+              }
+            ],
+            "order": []
+          }
+        ],
+        "marks": []
+      },
+      "outputs": [
+        {
+          "fileName": "f",
+          "columns": ["suffix", "standard"],
+          "rows": [["Acme", "ACME"], ["Beta", "BETA"], ["Gamma", "GAMMA"], ["Nobody", "NOBODY"]]
+        }
+      ]
+    },
+    {
+      "name": "formula names the card's columns trimmed and ignoring case",
+      "datasets": [
+        {
+          "id": "cases",
+          "name": "cases.csv",
+          "columns": ["case_id", "gvkey", "filed"],
+          "rows": [["C1", " 1004", "3/1/2019"], ["C2", "77", "12/31/2020"], ["C3", null, "bad"]]
+        }
+      ],
+      "plan": {
+        "version": 2,
+        "cards": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "cases",
+            "name": null,
+            "origin": {
+              "kind": "dataset",
+              "datasetId": "cases"
+            },
+            "steps": [
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "f1",
+                "tool": "formula",
+                "name": "label",
+                "expression": "[ CASE_ID ] & \"-\" & [cases.csv].[filed]"
+              }
+            ]
+          }
+        ],
+        "links": [],
+        "outputs": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "f",
+            "fileName": "f",
+            "format": "csv",
+            "cardId": "cases",
+            "columns": [
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "f-0",
+                "columnId": "f1",
+                "name": null
+              }
+            ],
+            "order": []
+          }
+        ],
+        "marks": []
+      },
+      "outputs": [
+        {
+          "fileName": "f",
+          "columns": ["label"],
+          "rows": [["C1-3/1/2019"], ["C2-12/31/2020"], ["C3-bad"]]
+        }
+      ]
+    },
+    {
+      "name": "formula sees a column an earlier step made",
+      "datasets": [
+        {
+          "id": "cases",
+          "name": "cases.csv",
+          "columns": ["case_id", "gvkey", "filed"],
+          "rows": [["C1", " 1004", "3/1/2019"], ["C2", "77", "12/31/2020"], ["C3", null, "bad"]]
+        }
+      ],
+      "plan": {
+        "version": 2,
+        "cards": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "cases",
+            "name": null,
+            "origin": {
+              "kind": "dataset",
+              "datasetId": "cases"
+            },
+            "steps": [
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "f1",
+                "tool": "formula",
+                "name": "n",
+                "expression": "len([case_id])"
+              },
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "f2",
+                "tool": "formula",
+                "name": "twice",
+                "expression": "[n] * 2"
+              }
+            ]
+          }
+        ],
+        "links": [],
+        "outputs": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "f",
+            "fileName": "f",
+            "format": "csv",
+            "cardId": "cases",
+            "columns": [
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "f-0",
+                "columnId": "f2",
+                "name": null
+              }
+            ],
+            "order": []
+          }
+        ],
+        "marks": []
+      },
+      "outputs": [
+        {
+          "fileName": "f",
+          "columns": ["twice"],
+          "rows": [["4"], ["4"], ["4"]]
+        }
+      ]
+    },
+    {
+      "name": "formula naming another card is refused",
+      "datasets": [
+        {
+          "id": "cases",
+          "name": "cases.csv",
+          "columns": ["case_id", "gvkey", "filed"],
+          "rows": [["C1", " 1004", "3/1/2019"], ["C2", "77", "12/31/2020"], ["C3", null, "bad"]]
+        },
+        {
+          "id": "keys",
+          "name": "keys.csv",
+          "columns": ["gvkey", "name", "state"],
+          "rows": [
+            ["001004", "Acme", "NY"],
+            ["000077", "Gamma", "CA"],
+            ["001004", "Acme two", "TX"]
+          ]
+        }
+      ],
+      "plan": {
+        "version": 2,
+        "cards": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "cases",
+            "name": null,
+            "origin": {
+              "kind": "dataset",
+              "datasetId": "cases"
+            },
+            "steps": [
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "f1",
+                "tool": "formula",
+                "name": "x",
+                "expression": "[keys.csv].[name]"
+              }
+            ]
+          }
+        ],
+        "links": [],
+        "outputs": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "f",
+            "fileName": "f",
+            "format": "csv",
+            "cardId": "cases",
+            "columns": [
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "f-0",
+                "columnId": "f1",
+                "name": null
+              }
+            ],
+            "order": []
+          }
+        ],
+        "marks": []
+      },
+      "error": "names another card"
+    },
+    {
+      "name": "bring over through a link drawn the other way takes the first partner",
+      "datasets": [
+        {
+          "id": "cases",
+          "name": "cases.csv",
+          "columns": ["case_id", "gvkey", "filed"],
+          "rows": [["C1", " 1004", "3/1/2019"], ["C2", "77", "12/31/2020"], ["C3", null, "bad"]]
+        },
+        {
+          "id": "keys",
+          "name": "keys.csv",
+          "columns": ["gvkey", "name", "state"],
+          "rows": [
+            ["001004", "Acme", "NY"],
+            ["000077", "Gamma", "CA"],
+            ["001004", "Acme two", "TX"]
+          ]
+        }
+      ],
+      "plan": {
+        "version": 2,
+        "cards": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "cases",
+            "name": null,
+            "origin": {
+              "kind": "dataset",
+              "datasetId": "cases"
+            },
+            "steps": [
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "b1",
+                "tool": "bring_over",
+                "far": "keys",
+                "columns": ["name"],
+                "pairing": {
+                  "kind": "link",
+                  "linkId": "l1"
+                },
+                "multiple": "first",
+                "number": 1,
+                "color": 0,
+                "restored": []
+              }
+            ]
+          }
+        ],
+        "links": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "l1",
+            "number": 1,
+            "color": 0,
+            "left": {
+              "cardId": "keys",
+              "columnId": "gvkey"
+            },
+            "right": {
+              "cardId": "cases",
+              "columnId": "gvkey"
+            },
+            "rule": {
+              "kind": "normalized_id",
+              "normalize": {
+                "trim": true,
+                "stripPunctuation": true,
+                "case": "upper",
+                "padZerosTo": 6
+              },
+              "confirmWith": null,
+              "nameMatch": null,
+              "window": null
+            },
+            "note": ""
+          }
+        ],
+        "outputs": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "f",
+            "fileName": "f",
+            "format": "csv",
+            "cardId": "cases",
+            "columns": [
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "f-0",
+                "columnId": "case_id",
+                "name": null
+              },
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "f-1",
+                "columnId": "b1:0",
+                "name": null
+              }
+            ],
+            "order": []
+          }
+        ],
+        "marks": []
+      },
+      "outputs": [
+        {
+          "fileName": "f",
+          "columns": ["case_id", "name"],
+          "rows": [["C1", "Acme"], ["C2", "Gamma"], ["C3", null]]
+        }
+      ]
+    },
+    {
+      "name": "bring over lists every partner in one cell in far order",
+      "datasets": [
+        {
+          "id": "cases",
+          "name": "cases.csv",
+          "columns": ["case_id", "gvkey", "filed"],
+          "rows": [["C1", " 1004", "3/1/2019"], ["C2", "77", "12/31/2020"], ["C3", null, "bad"]]
+        },
+        {
+          "id": "keys",
+          "name": "keys.csv",
+          "columns": ["gvkey", "name", "state"],
+          "rows": [
+            ["001004", "Acme", "NY"],
+            ["000077", "Gamma", "CA"],
+            ["001004", "Acme two", "TX"]
+          ]
+        }
+      ],
+      "plan": {
+        "version": 2,
+        "cards": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "cases",
+            "name": null,
+            "origin": {
+              "kind": "dataset",
+              "datasetId": "cases"
+            },
+            "steps": [
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "b1",
+                "tool": "bring_over",
+                "far": "keys",
+                "columns": ["name"],
+                "pairing": {
+                  "kind": "columns",
+                  "left": "gvkey",
+                  "right": "gvkey",
+                  "rule": {
+                    "kind": "normalized_id",
+                    "normalize": {
+                      "trim": true,
+                      "stripPunctuation": true,
+                      "case": "upper",
+                      "padZerosTo": 6
+                    },
+                    "confirmWith": null,
+                    "nameMatch": null,
+                    "window": null
+                  }
+                },
+                "multiple": "list",
+                "number": 1,
+                "color": 0,
+                "restored": []
+              }
+            ]
+          }
+        ],
+        "links": [],
+        "outputs": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "f",
+            "fileName": "f",
+            "format": "csv",
+            "cardId": "cases",
+            "columns": [
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "f-0",
+                "columnId": "case_id",
+                "name": null
+              },
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "f-1",
+                "columnId": "b1:0",
+                "name": null
+              }
+            ],
+            "order": []
+          }
+        ],
+        "marks": []
+      },
+      "outputs": [
+        {
+          "fileName": "f",
+          "columns": ["case_id", "name"],
+          "rows": [["C1", "Acme\nAcme two"], ["C2", "Gamma"], ["C3", null]]
+        }
+      ]
+    },
+    {
+      "name": "bring over counts partners and leaves a row with none blank",
+      "datasets": [
+        {
+          "id": "cases",
+          "name": "cases.csv",
+          "columns": ["case_id", "gvkey", "filed"],
+          "rows": [["C1", " 1004", "3/1/2019"], ["C2", "77", "12/31/2020"], ["C3", null, "bad"]]
+        },
+        {
+          "id": "keys",
+          "name": "keys.csv",
+          "columns": ["gvkey", "name", "state"],
+          "rows": [
+            ["001004", "Acme", "NY"],
+            ["000077", "Gamma", "CA"],
+            ["001004", "Acme two", "TX"]
+          ]
+        }
+      ],
+      "plan": {
+        "version": 2,
+        "cards": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "cases",
+            "name": null,
+            "origin": {
+              "kind": "dataset",
+              "datasetId": "cases"
+            },
+            "steps": [
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "b1",
+                "tool": "bring_over",
+                "far": "keys",
+                "columns": ["name"],
+                "pairing": {
+                  "kind": "columns",
+                  "left": "gvkey",
+                  "right": "gvkey",
+                  "rule": {
+                    "kind": "normalized_id",
+                    "normalize": {
+                      "trim": true,
+                      "stripPunctuation": true,
+                      "case": "upper",
+                      "padZerosTo": 6
+                    },
+                    "confirmWith": null,
+                    "nameMatch": null,
+                    "window": null
+                  }
+                },
+                "multiple": "count",
+                "number": 1,
+                "color": 0,
+                "restored": []
+              }
+            ]
+          }
+        ],
+        "links": [],
+        "outputs": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "f",
+            "fileName": "f",
+            "format": "csv",
+            "cardId": "cases",
+            "columns": [
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "f-0",
+                "columnId": "case_id",
+                "name": null
+              },
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "f-1",
+                "columnId": "b1:count",
+                "name": null
+              }
+            ],
+            "order": []
+          }
+        ],
+        "marks": []
+      },
+      "outputs": [
+        {
+          "fileName": "f",
+          "columns": ["case_id", "partners in keys.csv"],
+          "rows": [["C1", "2"], ["C2", "1"], ["C3", null]]
+        }
+      ]
+    },
+    {
+      "name": "bring over keeping every partner grows the card in place",
+      "datasets": [
+        {
+          "id": "cases",
+          "name": "cases.csv",
+          "columns": ["case_id", "gvkey", "filed"],
+          "rows": [["C1", " 1004", "3/1/2019"], ["C2", "77", "12/31/2020"], ["C3", null, "bad"]]
+        },
+        {
+          "id": "keys",
+          "name": "keys.csv",
+          "columns": ["gvkey", "name", "state"],
+          "rows": [
+            ["001004", "Acme", "NY"],
+            ["000077", "Gamma", "CA"],
+            ["001004", "Acme two", "TX"]
+          ]
+        }
+      ],
+      "plan": {
+        "version": 2,
+        "cards": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "cases",
+            "name": null,
+            "origin": {
+              "kind": "dataset",
+              "datasetId": "cases"
+            },
+            "steps": [
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "b1",
+                "tool": "bring_over",
+                "far": "keys",
+                "columns": ["name"],
+                "pairing": {
+                  "kind": "columns",
+                  "left": "gvkey",
+                  "right": "gvkey",
+                  "rule": {
+                    "kind": "normalized_id",
+                    "normalize": {
+                      "trim": true,
+                      "stripPunctuation": true,
+                      "case": "upper",
+                      "padZerosTo": 6
+                    },
+                    "confirmWith": null,
+                    "nameMatch": null,
+                    "window": null
+                  }
+                },
+                "multiple": "all",
+                "number": 1,
+                "color": 0,
+                "restored": []
+              }
+            ]
+          }
+        ],
+        "links": [],
+        "outputs": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "f",
+            "fileName": "f",
+            "format": "csv",
+            "cardId": "cases",
+            "columns": [
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "f-0",
+                "columnId": "case_id",
+                "name": null
+              },
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "f-1",
+                "columnId": "b1:0",
+                "name": null
+              }
+            ],
+            "order": []
+          }
+        ],
+        "marks": []
+      },
+      "outputs": [
+        {
+          "fileName": "f",
+          "columns": ["case_id", "name"],
+          "rows": [["C1", "Acme"], ["C1", "Acme two"], ["C2", "Gamma"], ["C3", null]]
+        }
+      ]
+    },
+    {
+      "name": "bring over keeping every partner as a new card leaves the near card as it was",
+      "datasets": [
+        {
+          "id": "cases",
+          "name": "cases.csv",
+          "columns": ["case_id", "gvkey", "filed"],
+          "rows": [["C1", " 1004", "3/1/2019"], ["C2", "77", "12/31/2020"], ["C3", null, "bad"]]
+        },
+        {
+          "id": "keys",
+          "name": "keys.csv",
+          "columns": ["gvkey", "name", "state"],
+          "rows": [
+            ["001004", "Acme", "NY"],
+            ["000077", "Gamma", "CA"],
+            ["001004", "Acme two", "TX"]
+          ]
+        }
+      ],
+      "plan": {
+        "version": 2,
+        "cards": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "pairs",
+            "name": "pairs",
+            "origin": {
+              "kind": "bring_over",
+              "from": {
+                "cardId": "cases",
+                "afterStep": null
+              },
+              "far": "keys",
+              "columns": ["name"],
+              "pairing": {
+                "kind": "columns",
+                "left": "gvkey",
+                "right": "gvkey",
+                "rule": {
+                  "kind": "normalized_id",
+                  "normalize": {
+                    "trim": true,
+                    "stripPunctuation": true,
+                    "case": "upper",
+                    "padZerosTo": 6
+                  },
+                  "confirmWith": null,
+                  "nameMatch": null,
+                  "window": null
+                }
+              },
+              "multiple": "all",
+              "number": 1,
+              "color": 0,
+              "restored": []
+            },
+            "steps": []
+          }
+        ],
+        "links": [],
+        "outputs": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "pairs",
+            "fileName": "pairs",
+            "format": "csv",
+            "cardId": "pairs",
+            "columns": [
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "pairs-0",
+                "columnId": "case_id",
+                "name": null
+              },
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "pairs-1",
+                "columnId": "pairs:0",
+                "name": null
+              }
+            ],
+            "order": []
+          },
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "near",
+            "fileName": "near",
+            "format": "csv",
+            "cardId": "cases",
+            "columns": [
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "near-0",
+                "columnId": "case_id",
+                "name": null
+              }
+            ],
+            "order": []
+          }
+        ],
+        "marks": []
+      },
+      "outputs": [
+        {
+          "fileName": "pairs",
+          "columns": ["case_id", "name"],
+          "rows": [["C1", "Acme"], ["C1", "Acme two"], ["C2", "Gamma"], ["C3", null]]
+        },
+        {
+          "fileName": "near",
+          "columns": ["case_id"],
+          "rows": [["C1"], ["C2"], ["C3"]]
+        }
+      ]
+    },
+    {
+      "name": "a brought column with a card's name replaces it, and a restored one keeps it",
+      "datasets": [
+        {
+          "id": "cases",
+          "name": "cases.csv",
+          "columns": ["case_id", "gvkey", "filed"],
+          "rows": [["C1", " 1004", "3/1/2019"], ["C2", "77", "12/31/2020"], ["C3", null, "bad"]]
+        },
+        {
+          "id": "keys",
+          "name": "keys.csv",
+          "columns": ["gvkey", "name", "state"],
+          "rows": [
+            ["001004", "Acme", "NY"],
+            ["000077", "Gamma", "CA"],
+            ["001004", "Acme two", "TX"]
+          ]
+        }
+      ],
+      "plan": {
+        "version": 2,
+        "cards": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "cases",
+            "name": null,
+            "origin": {
+              "kind": "dataset",
+              "datasetId": "cases"
+            },
+            "steps": [
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "b1",
+                "tool": "bring_over",
+                "far": "keys",
+                "columns": ["gvkey"],
+                "pairing": {
+                  "kind": "columns",
+                  "left": "case_id",
+                  "right": "name",
+                  "rule": {
+                    "kind": "exact",
+                    "normalize": null,
+                    "confirmWith": null,
+                    "nameMatch": null,
+                    "window": null
+                  }
+                },
+                "multiple": "first",
+                "number": 1,
+                "color": 0,
+                "restored": []
+              }
+            ]
+          },
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "cases2",
+            "name": "cases2",
+            "origin": {
+              "kind": "split",
+              "from": {
+                "cardId": "cases",
+                "afterStep": null
+              },
+              "column": "case_id",
+              "alongWith": [],
+              "separator": "\n"
+            },
+            "steps": [
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "b2",
+                "tool": "bring_over",
+                "far": "keys",
+                "columns": ["gvkey"],
+                "pairing": {
+                  "kind": "columns",
+                  "left": "gvkey",
+                  "right": "gvkey",
+                  "rule": {
+                    "kind": "normalized_id",
+                    "normalize": {
+                      "trim": true,
+                      "stripPunctuation": true,
+                      "case": "upper",
+                      "padZerosTo": 6
+                    },
+                    "confirmWith": null,
+                    "nameMatch": null,
+                    "window": null
+                  }
+                },
+                "multiple": "first",
+                "number": 1,
+                "color": 0,
+                "restored": ["gvkey"]
+              }
+            ]
+          }
+        ],
+        "links": [],
+        "outputs": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "f",
+            "fileName": "f",
+            "format": "csv",
+            "cardId": "cases",
+            "columns": [
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "f-0",
+                "columnId": "case_id",
+                "name": null
+              },
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "f-1",
+                "columnId": "gvkey",
+                "name": null
+              }
+            ],
+            "order": []
+          },
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "g",
+            "fileName": "g",
+            "format": "csv",
+            "cardId": "cases2",
+            "columns": [
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "g-0",
+                "columnId": "gvkey",
+                "name": null
+              },
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "g-1",
+                "columnId": "b2:0",
+                "name": null
+              }
+            ],
+            "order": []
+          }
+        ],
+        "marks": []
+      },
+      "outputs": [
+        {
+          "fileName": "f",
+          "columns": ["case_id", "gvkey"],
+          "rows": [["C1", null], ["C2", null], ["C3", null]]
+        },
+        {
+          "fileName": "g",
+          "columns": ["gvkey", "gvkey (brought over)"],
+          "rows": [[" 1004", "001004"], ["77", "000077"], [null, null]]
+        }
+      ]
+    },
+    {
+      "name": "a cleaned ID confirms with a second pair of columns, and a blank never confirms",
+      "datasets": [
+        {
+          "id": "near",
+          "name": "near.csv",
+          "columns": ["key", "state"],
+          "rows": [["a-1", "ny"], ["A1", "CA"], ["a1", null]]
+        },
+        {
+          "id": "far",
+          "name": "far.csv",
+          "columns": ["key", "state", "v"],
+          "rows": [["A1", "NY", "x"], ["a 1", "ca", "y"]]
+        }
+      ],
+      "plan": {
+        "version": 2,
+        "cards": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "near",
+            "name": null,
+            "origin": {
+              "kind": "dataset",
+              "datasetId": "near"
+            },
+            "steps": [
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "b1",
+                "tool": "bring_over",
+                "far": "far",
+                "columns": ["v"],
+                "pairing": {
+                  "kind": "columns",
+                  "left": "key",
+                  "right": "key",
+                  "rule": {
+                    "kind": "normalized_id",
+                    "normalize": {
+                      "trim": true,
+                      "stripPunctuation": true,
+                      "case": "upper",
+                      "padZerosTo": null
+                    },
+                    "confirmWith": {
+                      "left": "state",
+                      "right": "state"
+                    },
+                    "nameMatch": null,
+                    "window": null
+                  }
+                },
+                "multiple": "first",
+                "number": 1,
+                "color": 0,
+                "restored": []
+              }
+            ]
+          }
+        ],
+        "links": [],
+        "outputs": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "f",
+            "fileName": "f",
+            "format": "csv",
+            "cardId": "near",
+            "columns": [
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "f-0",
+                "columnId": "key",
+                "name": null
+              },
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "f-1",
+                "columnId": "b1:0",
+                "name": null
+              }
+            ],
+            "order": []
+          }
+        ],
+        "marks": []
+      },
+      "outputs": [
+        {
+          "fileName": "f",
+          "columns": ["key", "v"],
+          "rows": [["a-1", "x"], ["A1", "y"], ["a1", null]]
+        }
+      ]
+    },
+    {
+      "name": "name match: the name agrees and no identifier disagrees, the most agreeing kept",
+      "datasets": [
+        {
+          "id": "people",
+          "name": "people.csv",
+          "columns": ["id", "firm", "state", "ticker"],
+          "rows": [
+            ["p1", "Acme, Inc.", "NY", "ACM"],
+            ["p2", "Beta Corp", "CA", null],
+            ["p3", "Gamma", null, "GAM"],
+            ["p4", "Nobody", "TX", null]
+          ]
+        },
+        {
+          "id": "firms",
+          "name": "firms.csv",
+          "columns": ["name", "state", "ticker", "code"],
+          "rows": [
+            ["ACME", "NY", "ACM", "F1"],
+            ["acme inc", "TX", null, "F2"],
+            ["Beta", "ca", "BET", "F3"],
+            ["Gamma LLC", "WA", "GAM", "F4"],
+            ["Delta", "WA", "GAM", "F5"]
+          ]
+        }
+      ],
+      "plan": {
+        "version": 2,
+        "cards": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "people",
+            "name": null,
+            "origin": {
+              "kind": "dataset",
+              "datasetId": "people"
+            },
+            "steps": [
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "b1",
+                "tool": "bring_over",
+                "far": "firms",
+                "columns": ["code"],
+                "pairing": {
+                  "kind": "columns",
+                  "left": "firm",
+                  "right": "name",
+                  "rule": {
+                    "kind": "name_match",
+                    "normalize": null,
+                    "confirmWith": null,
+                    "nameMatch": {
+                      "expectExact": false,
+                      "clean": {
+                        "case": true,
+                        "punctuation": true,
+                        "legalSuffixes": true,
+                        "spaces": true
+                      },
+                      "identifiers": [
+                        {
+                          "left": "state",
+                          "right": "state"
+                        },
+                        {
+                          "left": "ticker",
+                          "right": "ticker"
+                        }
+                      ],
+                      "identifierMode": "name_no_conflict"
+                    },
+                    "window": null
+                  }
+                },
+                "multiple": "list",
+                "number": 1,
+                "color": 0,
+                "restored": []
+              }
+            ]
+          }
+        ],
+        "links": [],
+        "outputs": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "f",
+            "fileName": "f",
+            "format": "csv",
+            "cardId": "people",
+            "columns": [
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "f-0",
+                "columnId": "id",
+                "name": null
+              },
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "f-1",
+                "columnId": "b1:0",
+                "name": null
+              }
+            ],
+            "order": []
+          }
+        ],
+        "marks": []
+      },
+      "outputs": [
+        {
+          "fileName": "f",
+          "columns": ["id", "code"],
+          "rows": [["p1", "F1"], ["p2", "F3"], ["p3", "F4"], ["p4", null]]
+        }
+      ]
+    },
+    {
+      "name": "name match with no identifiers pairs cleaned names",
+      "datasets": [
+        {
+          "id": "people",
+          "name": "people.csv",
+          "columns": ["id", "firm", "state", "ticker"],
+          "rows": [
+            ["p1", "Acme, Inc.", "NY", "ACM"],
+            ["p2", "Beta Corp", "CA", null],
+            ["p3", "Gamma", null, "GAM"],
+            ["p4", "Nobody", "TX", null]
+          ]
+        },
+        {
+          "id": "firms",
+          "name": "firms.csv",
+          "columns": ["name", "state", "ticker", "code"],
+          "rows": [
+            ["ACME", "NY", "ACM", "F1"],
+            ["acme inc", "TX", null, "F2"],
+            ["Beta", "ca", "BET", "F3"],
+            ["Gamma LLC", "WA", "GAM", "F4"],
+            ["Delta", "WA", "GAM", "F5"]
+          ]
+        }
+      ],
+      "plan": {
+        "version": 2,
+        "cards": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "people",
+            "name": null,
+            "origin": {
+              "kind": "dataset",
+              "datasetId": "people"
+            },
+            "steps": [
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "b1",
+                "tool": "bring_over",
+                "far": "firms",
+                "columns": ["code"],
+                "pairing": {
+                  "kind": "columns",
+                  "left": "firm",
+                  "right": "name",
+                  "rule": {
+                    "kind": "name_match",
+                    "normalize": null,
+                    "confirmWith": null,
+                    "nameMatch": {
+                      "expectExact": false,
+                      "clean": {
+                        "case": true,
+                        "punctuation": true,
+                        "legalSuffixes": true,
+                        "spaces": true
+                      },
+                      "identifiers": [],
+                      "identifierMode": "name_no_conflict"
+                    },
+                    "window": null
+                  }
+                },
+                "multiple": "list",
+                "number": 1,
+                "color": 0,
+                "restored": []
+              }
+            ]
+          }
+        ],
+        "links": [],
+        "outputs": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "f",
+            "fileName": "f",
+            "format": "csv",
+            "cardId": "people",
+            "columns": [
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "f-0",
+                "columnId": "id",
+                "name": null
+              },
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "f-1",
+                "columnId": "b1:0",
+                "name": null
+              }
+            ],
+            "order": []
+          }
+        ],
+        "marks": []
+      },
+      "outputs": [
+        {
+          "fileName": "f",
+          "columns": ["id", "code"],
+          "rows": [["p1", "F1\nF2"], ["p2", "F3"], ["p3", "F4"], ["p4", null]]
+        }
+      ]
+    },
+    {
+      "name": "name match: every identifier must agree, and a blank never agrees",
+      "datasets": [
+        {
+          "id": "people",
+          "name": "people.csv",
+          "columns": ["id", "firm", "state", "ticker"],
+          "rows": [
+            ["p1", "Acme, Inc.", "NY", "ACM"],
+            ["p2", "Beta Corp", "CA", null],
+            ["p3", "Gamma", null, "GAM"],
+            ["p4", "Nobody", "TX", null]
+          ]
+        },
+        {
+          "id": "firms",
+          "name": "firms.csv",
+          "columns": ["name", "state", "ticker", "code"],
+          "rows": [
+            ["ACME", "NY", "ACM", "F1"],
+            ["acme inc", "TX", null, "F2"],
+            ["Beta", "ca", "BET", "F3"],
+            ["Gamma LLC", "WA", "GAM", "F4"],
+            ["Delta", "WA", "GAM", "F5"]
+          ]
+        }
+      ],
+      "plan": {
+        "version": 2,
+        "cards": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "people",
+            "name": null,
+            "origin": {
+              "kind": "dataset",
+              "datasetId": "people"
+            },
+            "steps": [
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "b1",
+                "tool": "bring_over",
+                "far": "firms",
+                "columns": ["code"],
+                "pairing": {
+                  "kind": "columns",
+                  "left": "firm",
+                  "right": "name",
+                  "rule": {
+                    "kind": "name_match",
+                    "normalize": null,
+                    "confirmWith": null,
+                    "nameMatch": {
+                      "expectExact": false,
+                      "clean": {
+                        "case": true,
+                        "punctuation": true,
+                        "legalSuffixes": true,
+                        "spaces": true
+                      },
+                      "identifiers": [
+                        {
+                          "left": "state",
+                          "right": "state"
+                        },
+                        {
+                          "left": "ticker",
+                          "right": "ticker"
+                        }
+                      ],
+                      "identifierMode": "all_agree"
+                    },
+                    "window": null
+                  }
+                },
+                "multiple": "list",
+                "number": 1,
+                "color": 0,
+                "restored": []
+              }
+            ]
+          }
+        ],
+        "links": [],
+        "outputs": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "f",
+            "fileName": "f",
+            "format": "csv",
+            "cardId": "people",
+            "columns": [
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "f-0",
+                "columnId": "id",
+                "name": null
+              },
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "f-1",
+                "columnId": "b1:0",
+                "name": null
+              }
+            ],
+            "order": []
+          }
+        ],
+        "marks": []
+      },
+      "outputs": [
+        {
+          "fileName": "f",
+          "columns": ["id", "code"],
+          "rows": [["p1", "F1"], ["p2", null], ["p3", null], ["p4", null]]
+        }
+      ]
+    },
+    {
+      "name": "name match: the name or any identifier agrees",
+      "datasets": [
+        {
+          "id": "people",
+          "name": "people.csv",
+          "columns": ["id", "firm", "state", "ticker"],
+          "rows": [
+            ["p1", "Acme, Inc.", "NY", "ACM"],
+            ["p2", "Beta Corp", "CA", null],
+            ["p3", "Gamma", null, "GAM"],
+            ["p4", "Nobody", "TX", null]
+          ]
+        },
+        {
+          "id": "firms",
+          "name": "firms.csv",
+          "columns": ["name", "state", "ticker", "code"],
+          "rows": [
+            ["ACME", "NY", "ACM", "F1"],
+            ["acme inc", "TX", null, "F2"],
+            ["Beta", "ca", "BET", "F3"],
+            ["Gamma LLC", "WA", "GAM", "F4"],
+            ["Delta", "WA", "GAM", "F5"]
+          ]
+        }
+      ],
+      "plan": {
+        "version": 2,
+        "cards": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "people",
+            "name": null,
+            "origin": {
+              "kind": "dataset",
+              "datasetId": "people"
+            },
+            "steps": [
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "b1",
+                "tool": "bring_over",
+                "far": "firms",
+                "columns": ["code"],
+                "pairing": {
+                  "kind": "columns",
+                  "left": "firm",
+                  "right": "name",
+                  "rule": {
+                    "kind": "name_match",
+                    "normalize": null,
+                    "confirmWith": null,
+                    "nameMatch": {
+                      "expectExact": false,
+                      "clean": {
+                        "case": true,
+                        "punctuation": true,
+                        "legalSuffixes": true,
+                        "spaces": true
+                      },
+                      "identifiers": [
+                        {
+                          "left": "state",
+                          "right": "state"
+                        },
+                        {
+                          "left": "ticker",
+                          "right": "ticker"
+                        }
+                      ],
+                      "identifierMode": "any_agrees"
+                    },
+                    "window": null
+                  }
+                },
+                "multiple": "list",
+                "number": 1,
+                "color": 0,
+                "restored": []
+              }
+            ]
+          }
+        ],
+        "links": [],
+        "outputs": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "f",
+            "fileName": "f",
+            "format": "csv",
+            "cardId": "people",
+            "columns": [
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "f-0",
+                "columnId": "id",
+                "name": null
+              },
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "f-1",
+                "columnId": "b1:0",
+                "name": null
+              }
+            ],
+            "order": []
+          }
+        ],
+        "marks": []
+      },
+      "outputs": [
+        {
+          "fileName": "f",
+          "columns": ["id", "code"],
+          "rows": [["p1", "F1\nF2"], ["p2", "F3"], ["p3", "F4\nF5"], ["p4", "F2"]]
+        }
+      ]
+    },
+    {
+      "name": "name match by identifiers only",
+      "datasets": [
+        {
+          "id": "people",
+          "name": "people.csv",
+          "columns": ["id", "firm", "state", "ticker"],
+          "rows": [
+            ["p1", "Acme, Inc.", "NY", "ACM"],
+            ["p2", "Beta Corp", "CA", null],
+            ["p3", "Gamma", null, "GAM"],
+            ["p4", "Nobody", "TX", null]
+          ]
+        },
+        {
+          "id": "firms",
+          "name": "firms.csv",
+          "columns": ["name", "state", "ticker", "code"],
+          "rows": [
+            ["ACME", "NY", "ACM", "F1"],
+            ["acme inc", "TX", null, "F2"],
+            ["Beta", "ca", "BET", "F3"],
+            ["Gamma LLC", "WA", "GAM", "F4"],
+            ["Delta", "WA", "GAM", "F5"]
+          ]
+        }
+      ],
+      "plan": {
+        "version": 2,
+        "cards": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "people",
+            "name": null,
+            "origin": {
+              "kind": "dataset",
+              "datasetId": "people"
+            },
+            "steps": [
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "b1",
+                "tool": "bring_over",
+                "far": "firms",
+                "columns": ["code"],
+                "pairing": {
+                  "kind": "columns",
+                  "left": "firm",
+                  "right": "name",
+                  "rule": {
+                    "kind": "name_match",
+                    "normalize": null,
+                    "confirmWith": null,
+                    "nameMatch": {
+                      "expectExact": false,
+                      "clean": {
+                        "case": true,
+                        "punctuation": true,
+                        "legalSuffixes": true,
+                        "spaces": true
+                      },
+                      "identifiers": [
+                        {
+                          "left": "ticker",
+                          "right": "ticker"
+                        }
+                      ],
+                      "identifierMode": "identifiers_only"
+                    },
+                    "window": null
+                  }
+                },
+                "multiple": "list",
+                "number": 1,
+                "color": 0,
+                "restored": []
+              }
+            ]
+          }
+        ],
+        "links": [],
+        "outputs": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "f",
+            "fileName": "f",
+            "format": "csv",
+            "cardId": "people",
+            "columns": [
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "f-0",
+                "columnId": "id",
+                "name": null
+              },
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "f-1",
+                "columnId": "b1:0",
+                "name": null
+              }
+            ],
+            "order": []
+          }
+        ],
+        "marks": []
+      },
+      "outputs": [
+        {
+          "fileName": "f",
+          "columns": ["id", "code"],
+          "rows": [["p1", "F1"], ["p2", null], ["p3", "F4\nF5"], ["p4", null]]
+        }
+      ]
+    },
+    {
+      "name": "name match expecting exact names compares them as read",
+      "datasets": [
+        {
+          "id": "people",
+          "name": "people.csv",
+          "columns": ["id", "firm", "state", "ticker"],
+          "rows": [
+            ["p1", "Acme, Inc.", "NY", "ACM"],
+            ["p2", "Beta Corp", "CA", null],
+            ["p3", "Gamma", null, "GAM"],
+            ["p4", "Nobody", "TX", null]
+          ]
+        },
+        {
+          "id": "firms",
+          "name": "firms.csv",
+          "columns": ["name", "state", "ticker", "code"],
+          "rows": [
+            ["ACME", "NY", "ACM", "F1"],
+            ["acme inc", "TX", null, "F2"],
+            ["Beta", "ca", "BET", "F3"],
+            ["Gamma LLC", "WA", "GAM", "F4"],
+            ["Delta", "WA", "GAM", "F5"]
+          ]
+        }
+      ],
+      "plan": {
+        "version": 2,
+        "cards": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "people",
+            "name": null,
+            "origin": {
+              "kind": "dataset",
+              "datasetId": "people"
+            },
+            "steps": [
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "b1",
+                "tool": "bring_over",
+                "far": "firms",
+                "columns": ["code"],
+                "pairing": {
+                  "kind": "columns",
+                  "left": "firm",
+                  "right": "name",
+                  "rule": {
+                    "kind": "name_match",
+                    "normalize": null,
+                    "confirmWith": null,
+                    "nameMatch": {
+                      "expectExact": true,
+                      "clean": {
+                        "case": true,
+                        "punctuation": true,
+                        "legalSuffixes": true,
+                        "spaces": true
+                      },
+                      "identifiers": [],
+                      "identifierMode": "name_no_conflict"
+                    },
+                    "window": null
+                  }
+                },
+                "multiple": "list",
+                "number": 1,
+                "color": 0,
+                "restored": []
+              }
+            ]
+          }
+        ],
+        "links": [],
+        "outputs": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "f",
+            "fileName": "f",
+            "format": "csv",
+            "cardId": "people",
+            "columns": [
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "f-0",
+                "columnId": "id",
+                "name": null
+              },
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "f-1",
+                "columnId": "b1:0",
+                "name": null
+              }
+            ],
+            "order": []
+          }
+        ],
+        "marks": []
+      },
+      "outputs": [
+        {
+          "fileName": "f",
+          "columns": ["id", "code"],
+          "rows": [["p1", null], ["p2", null], ["p3", null], ["p4", null]]
+        }
+      ]
+    },
+    {
+      "name": "name match with only some cleanings",
+      "datasets": [
+        {
+          "id": "people",
+          "name": "people.csv",
+          "columns": ["id", "firm", "state", "ticker"],
+          "rows": [
+            ["p1", "Acme, Inc.", "NY", "ACM"],
+            ["p2", "Beta Corp", "CA", null],
+            ["p3", "Gamma", null, "GAM"],
+            ["p4", "Nobody", "TX", null]
+          ]
+        },
+        {
+          "id": "firms",
+          "name": "firms.csv",
+          "columns": ["name", "state", "ticker", "code"],
+          "rows": [
+            ["ACME", "NY", "ACM", "F1"],
+            ["acme inc", "TX", null, "F2"],
+            ["Beta", "ca", "BET", "F3"],
+            ["Gamma LLC", "WA", "GAM", "F4"],
+            ["Delta", "WA", "GAM", "F5"]
+          ]
+        }
+      ],
+      "plan": {
+        "version": 2,
+        "cards": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "people",
+            "name": null,
+            "origin": {
+              "kind": "dataset",
+              "datasetId": "people"
+            },
+            "steps": [
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "b1",
+                "tool": "bring_over",
+                "far": "firms",
+                "columns": ["code"],
+                "pairing": {
+                  "kind": "columns",
+                  "left": "firm",
+                  "right": "name",
+                  "rule": {
+                    "kind": "name_match",
+                    "normalize": null,
+                    "confirmWith": null,
+                    "nameMatch": {
+                      "expectExact": false,
+                      "clean": {
+                        "case": false,
+                        "punctuation": true,
+                        "legalSuffixes": true,
+                        "spaces": true
+                      },
+                      "identifiers": [],
+                      "identifierMode": "name_no_conflict"
+                    },
+                    "window": null
+                  }
+                },
+                "multiple": "list",
+                "number": 1,
+                "color": 0,
+                "restored": []
+              }
+            ]
+          }
+        ],
+        "links": [],
+        "outputs": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "f",
+            "fileName": "f",
+            "format": "csv",
+            "cardId": "people",
+            "columns": [
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "f-0",
+                "columnId": "id",
+                "name": null
+              },
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "f-1",
+                "columnId": "b1:0",
+                "name": null
+              }
+            ],
+            "order": []
+          }
+        ],
+        "marks": []
+      },
+      "outputs": [
+        {
+          "fileName": "f",
+          "columns": ["id", "code"],
+          "rows": [["p1", null], ["p2", "F3"], ["p3", "F4"], ["p4", null]]
+        }
+      ]
+    },
+    {
+      "name": "time-aware pairs within the window around the near date, ends included",
+      "datasets": [
+        {
+          "id": "deals",
+          "name": "deals.csv",
+          "columns": ["firm", "signed"],
+          "rows": [["a", "2020-01-10"], ["a", null], ["b", "2020-06-01 09:00:00"]]
+        },
+        {
+          "id": "events",
+          "name": "events.csv",
+          "columns": ["firm", "on", "what"],
+          "rows": [
+            ["a", "2020-01-05", "e1"],
+            ["a", "2020-01-20", "e2"],
+            ["a", "2020-01-21", "e3"],
+            ["b", "2020-06-01", "e4"]
+          ]
+        }
+      ],
+      "plan": {
+        "version": 2,
+        "cards": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "deals",
+            "name": null,
+            "origin": {
+              "kind": "dataset",
+              "datasetId": "deals"
+            },
+            "steps": [
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "b1",
+                "tool": "bring_over",
+                "far": "events",
+                "columns": ["what"],
+                "pairing": {
+                  "kind": "columns",
+                  "left": "firm",
+                  "right": "firm",
+                  "rule": {
+                    "kind": "time_aware",
+                    "normalize": null,
+                    "confirmWith": null,
+                    "nameMatch": null,
+                    "window": {
+                      "leftDate": "signed",
+                      "rightDate": "on",
+                      "daysBefore": 5,
+                      "daysAfter": 10,
+                      "includeEnds": true
+                    }
+                  }
+                },
+                "multiple": "list",
+                "number": 1,
+                "color": 0,
+                "restored": []
+              }
+            ]
+          }
+        ],
+        "links": [],
+        "outputs": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "f",
+            "fileName": "f",
+            "format": "csv",
+            "cardId": "deals",
+            "columns": [
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "f-0",
+                "columnId": "firm",
+                "name": null
+              },
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "f-1",
+                "columnId": "b1:0",
+                "name": null
+              }
+            ],
+            "order": []
+          }
+        ],
+        "marks": []
+      },
+      "outputs": [
+        {
+          "fileName": "f",
+          "columns": ["firm", "what"],
+          "rows": [["a", "e1\ne2"], ["a", null], ["b", "e4"]]
+        }
+      ]
+    },
+    {
+      "name": "time-aware through a link drawn from the far card mirrors its window",
+      "datasets": [
+        {
+          "id": "deals",
+          "name": "deals.csv",
+          "columns": ["firm", "signed"],
+          "rows": [["a", "2020-01-10"], ["a", null], ["b", "2020-06-01 09:00:00"]]
+        },
+        {
+          "id": "events",
+          "name": "events.csv",
+          "columns": ["firm", "on", "what"],
+          "rows": [
+            ["a", "2020-01-05", "e1"],
+            ["a", "2020-01-20", "e2"],
+            ["a", "2020-01-21", "e3"],
+            ["b", "2020-06-01", "e4"]
+          ]
+        }
+      ],
+      "plan": {
+        "version": 2,
+        "cards": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "deals",
+            "name": null,
+            "origin": {
+              "kind": "dataset",
+              "datasetId": "deals"
+            },
+            "steps": [
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "b1",
+                "tool": "bring_over",
+                "far": "events",
+                "columns": ["what"],
+                "pairing": {
+                  "kind": "link",
+                  "linkId": "l1"
+                },
+                "multiple": "list",
+                "number": 1,
+                "color": 0,
+                "restored": []
+              }
+            ]
+          }
+        ],
+        "links": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "l1",
+            "number": 1,
+            "color": 0,
+            "left": {
+              "cardId": "events",
+              "columnId": "firm"
+            },
+            "right": {
+              "cardId": "deals",
+              "columnId": "firm"
+            },
+            "rule": {
+              "kind": "time_aware",
+              "normalize": null,
+              "confirmWith": null,
+              "nameMatch": null,
+              "window": {
+                "leftDate": "on",
+                "rightDate": "signed",
+                "daysBefore": 10,
+                "daysAfter": 5,
+                "includeEnds": false
+              }
+            },
+            "note": ""
+          }
+        ],
+        "outputs": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "f",
+            "fileName": "f",
+            "format": "csv",
+            "cardId": "deals",
+            "columns": [
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "f-0",
+                "columnId": "firm",
+                "name": null
+              },
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "f-1",
+                "columnId": "b1:0",
+                "name": null
+              }
+            ],
+            "order": []
+          }
+        ],
+        "marks": []
+      },
+      "outputs": [
+        {
+          "fileName": "f",
+          "columns": ["firm", "what"],
+          "rows": [["a", null], ["a", null], ["b", "e4"]]
+        }
+      ]
+    },
+    {
+      "name": "keep where keeps true rows and drops false and blank",
+      "datasets": [
+        {
+          "id": "cases",
+          "name": "cases.csv",
+          "columns": ["case_id", "gvkey", "filed"],
+          "rows": [["C1", " 1004", "3/1/2019"], ["C2", "77", "12/31/2020"], ["C3", null, "bad"]]
+        }
+      ],
+      "plan": {
+        "version": 2,
+        "cards": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "cases",
+            "name": null,
+            "origin": {
+              "kind": "dataset",
+              "datasetId": "cases"
+            },
+            "steps": [
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "k1",
+                "tool": "keep",
+                "rule": {
+                  "kind": "where",
+                  "expression": "contains([filed], \"/20\")"
+                }
+              }
+            ]
+          }
+        ],
+        "links": [],
+        "outputs": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "f",
+            "fileName": "f",
+            "format": "csv",
+            "cardId": "cases",
+            "columns": [
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "f-0",
+                "columnId": "case_id",
+                "name": null
+              }
+            ],
+            "order": []
+          }
+        ],
+        "marks": []
+      },
+      "outputs": [
+        {
+          "fileName": "f",
+          "columns": ["case_id"],
+          "rows": [["C1"], ["C2"]]
+        }
+      ]
+    },
+    {
+      "name": "keep rows found in another card, and the others when negated",
+      "datasets": [
+        {
+          "id": "cases",
+          "name": "cases.csv",
+          "columns": ["case_id", "gvkey", "filed"],
+          "rows": [["C1", " 1004", "3/1/2019"], ["C2", "77", "12/31/2020"], ["C3", null, "bad"]]
+        },
+        {
+          "id": "keys",
+          "name": "keys.csv",
+          "columns": ["gvkey", "name", "state"],
+          "rows": [
+            ["001004", "Acme", "NY"],
+            ["000077", "Gamma", "CA"],
+            ["001004", "Acme two", "TX"]
+          ]
+        }
+      ],
+      "plan": {
+        "version": 2,
+        "cards": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "cases",
+            "name": null,
+            "origin": {
+              "kind": "dataset",
+              "datasetId": "cases"
+            },
+            "steps": [
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "s1",
+                "tool": "clean",
+                "column": "gvkey",
+                "ops": {
+                  "trim": true,
+                  "case": null,
+                  "padZerosTo": 6,
+                  "stripPunctuation": false,
+                  "stripLegalSuffixes": false,
+                  "standardizeNames": false,
+                  "parseDate": null,
+                  "takeYear": false,
+                  "rename": null
+                },
+                "restored": []
+              },
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "k1",
+                "tool": "keep",
+                "rule": {
+                  "kind": "in_card",
+                  "column": "gvkey",
+                  "other": {
+                    "cardId": "keys",
+                    "columnId": "gvkey"
+                  },
+                  "negate": false
+                }
+              }
+            ]
+          },
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "c2",
+            "name": "c2",
+            "origin": {
+              "kind": "split",
+              "from": {
+                "cardId": "cases",
+                "afterStep": "s1"
+              },
+              "column": "case_id",
+              "alongWith": [],
+              "separator": "\n"
+            },
+            "steps": [
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "k2",
+                "tool": "keep",
+                "rule": {
+                  "kind": "in_card",
+                  "column": "s1",
+                  "other": {
+                    "cardId": "keys",
+                    "columnId": "gvkey"
+                  },
+                  "negate": true
+                }
+              }
+            ]
+          }
+        ],
+        "links": [],
+        "outputs": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "f",
+            "fileName": "f",
+            "format": "csv",
+            "cardId": "cases",
+            "columns": [
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "f-0",
+                "columnId": "case_id",
+                "name": null
+              }
+            ],
+            "order": []
+          },
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "g",
+            "fileName": "g",
+            "format": "csv",
+            "cardId": "c2",
+            "columns": [
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "g-0",
+                "columnId": "case_id",
+                "name": null
+              }
+            ],
+            "order": []
+          }
+        ],
+        "marks": []
+      },
+      "outputs": [
+        {
+          "fileName": "f",
+          "columns": ["case_id"],
+          "rows": [["C1"], ["C2"]]
+        },
+        {
+          "fileName": "g",
+          "columns": ["case_id"],
+          "rows": [["C3"]]
+        }
+      ]
+    },
+    {
+      "name": "dedupe keeps the first row of each value, blanks the same",
+      "datasets": [
+        {
+          "id": "dup",
+          "name": "dup.csv",
+          "columns": ["k", "v"],
+          "rows": [["a", "1"], [null, "2"], ["a", "3"], [null, "2"], ["b", "1"]]
+        }
+      ],
+      "plan": {
+        "version": 2,
+        "cards": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "dup",
+            "name": null,
+            "origin": {
+              "kind": "dataset",
+              "datasetId": "dup"
+            },
+            "steps": [
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "d1",
+                "tool": "dedupe",
+                "columns": ["k"]
+              }
+            ]
+          }
+        ],
+        "links": [],
+        "outputs": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "f",
+            "fileName": "f",
+            "format": "csv",
+            "cardId": "dup",
+            "columns": [
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "f-0",
+                "columnId": "k",
+                "name": null
+              },
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "f-1",
+                "columnId": "v",
+                "name": null
+              }
+            ],
+            "order": []
+          }
+        ],
+        "marks": []
+      },
+      "outputs": [
+        {
+          "fileName": "f",
+          "columns": ["k", "v"],
+          "rows": [["a", "1"], [null, "2"], ["b", "1"]]
+        }
+      ]
+    },
+    {
+      "name": "dedupe on every column removes rows equal in every column",
+      "datasets": [
+        {
+          "id": "dup",
+          "name": "dup.csv",
+          "columns": ["k", "v"],
+          "rows": [["a", "1"], [null, "2"], ["a", "3"], [null, "2"], ["b", "1"]]
+        }
+      ],
+      "plan": {
+        "version": 2,
+        "cards": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "dup",
+            "name": null,
+            "origin": {
+              "kind": "dataset",
+              "datasetId": "dup"
+            },
+            "steps": [
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "d1",
+                "tool": "dedupe",
+                "columns": ["k", "v"]
+              }
+            ]
+          }
+        ],
+        "links": [],
+        "outputs": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "f",
+            "fileName": "f",
+            "format": "csv",
+            "cardId": "dup",
+            "columns": [
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "f-0",
+                "columnId": "k",
+                "name": null
+              },
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "f-1",
+                "columnId": "v",
+                "name": null
+              }
+            ],
+            "order": []
+          }
+        ],
+        "marks": []
+      },
+      "outputs": [
+        {
+          "fileName": "f",
+          "columns": ["k", "v"],
+          "rows": [["a", "1"], [null, "2"], ["a", "3"], ["b", "1"]]
+        }
+      ]
+    },
+    {
+      "name": "sample keeps a seeded number of rows in their order",
+      "datasets": [
+        {
+          "id": "ten",
+          "name": "ten.csv",
+          "columns": ["n"],
+          "rows": [["0"], ["1"], ["2"], ["3"], ["4"], ["5"], ["6"], ["7"], ["8"], ["9"]]
+        }
+      ],
+      "plan": {
+        "version": 2,
+        "cards": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "ten",
+            "name": null,
+            "origin": {
+              "kind": "dataset",
+              "datasetId": "ten"
+            },
+            "steps": [
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "s1",
+                "tool": "sample",
+                "size": {
+                  "kind": "rows",
+                  "rows": 3
+                },
+                "seed": 42
+              }
+            ]
+          }
+        ],
+        "links": [],
+        "outputs": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "f",
+            "fileName": "f",
+            "format": "csv",
+            "cardId": "ten",
+            "columns": [
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "f-0",
+                "columnId": "n",
+                "name": null
+              }
+            ],
+            "order": []
+          }
+        ],
+        "marks": []
+      },
+      "outputs": [
+        {
+          "fileName": "f",
+          "columns": ["n"],
+          "rows": [["0"], ["1"], ["4"]]
+        }
+      ]
+    },
+    {
+      "name": "sample keeps a share rounded half up",
+      "datasets": [
+        {
+          "id": "ten",
+          "name": "ten.csv",
+          "columns": ["n"],
+          "rows": [["0"], ["1"], ["2"], ["3"], ["4"], ["5"], ["6"], ["7"], ["8"], ["9"]]
+        }
+      ],
+      "plan": {
+        "version": 2,
+        "cards": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "ten",
+            "name": null,
+            "origin": {
+              "kind": "dataset",
+              "datasetId": "ten"
+            },
+            "steps": [
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "s1",
+                "tool": "sample",
+                "size": {
+                  "kind": "share",
+                  "share": 0.25
+                },
+                "seed": 7
+              }
+            ]
+          }
+        ],
+        "links": [],
+        "outputs": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "f",
+            "fileName": "f",
+            "format": "csv",
+            "cardId": "ten",
+            "columns": [
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "f-0",
+                "columnId": "n",
+                "name": null
+              }
+            ],
+            "order": []
+          }
+        ],
+        "marks": []
+      },
+      "outputs": [
+        {
+          "fileName": "f",
+          "columns": ["n"],
+          "rows": [["2"], ["5"], ["6"]]
+        }
+      ]
+    },
+    {
+      "name": "split keeps the per-value columns aligned",
+      "datasets": [
+        {
+          "id": "jobs",
+          "name": "jobs.csv",
+          "columns": ["id", "firms", "roles"],
+          "rows": [["1", "A\n B", "x\ny"], ["2", null, null], ["3", "C", null]]
+        }
+      ],
+      "plan": {
+        "version": 2,
+        "cards": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "s",
+            "name": "s",
+            "origin": {
+              "kind": "split",
+              "from": {
+                "cardId": "jobs",
+                "afterStep": null
+              },
+              "column": "firms",
+              "alongWith": ["roles"],
+              "separator": "\n"
+            },
+            "steps": []
+          }
+        ],
+        "links": [],
+        "outputs": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "f",
+            "fileName": "f",
+            "format": "csv",
+            "cardId": "s",
+            "columns": [
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "f-0",
+                "columnId": "id",
+                "name": null
+              },
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "f-1",
+                "columnId": "firms",
+                "name": null
+              },
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "f-2",
+                "columnId": "roles",
+                "name": null
+              }
+            ],
+            "order": []
+          }
+        ],
+        "marks": []
+      },
+      "outputs": [
+        {
+          "fileName": "f",
+          "columns": ["id", "firms", "roles"],
+          "rows": [["1", "A", "x"], ["1", "B", "y"], ["2", null, null], ["3", "C", null]]
+        }
+      ]
+    },
+    {
+      "name": "split with another separator repeats the columns not chosen",
+      "datasets": [
+        {
+          "id": "t",
+          "name": "t.csv",
+          "columns": ["id", "tags"],
+          "rows": [["1", "a;b;"], ["2", "c"]]
+        }
+      ],
+      "plan": {
+        "version": 2,
+        "cards": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "s",
+            "name": "s",
+            "origin": {
+              "kind": "split",
+              "from": {
+                "cardId": "t",
+                "afterStep": null
+              },
+              "column": "tags",
+              "alongWith": [],
+              "separator": ";"
+            },
+            "steps": []
+          }
+        ],
+        "links": [],
+        "outputs": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "f",
+            "fileName": "f",
+            "format": "csv",
+            "cardId": "s",
+            "columns": [
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "f-0",
+                "columnId": "id",
+                "name": null
+              },
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "f-1",
+                "columnId": "tags",
+                "name": null
+              }
+            ],
+            "order": []
+          }
+        ],
+        "marks": []
+      },
+      "outputs": [
+        {
+          "fileName": "f",
+          "columns": ["id", "tags"],
+          "rows": [["1", "a"], ["1", "b"], ["1", null], ["2", "c"]]
+        }
+      ]
+    },
+    {
+      "name": "split stops on cells it cannot align",
+      "datasets": [
+        {
+          "id": "t",
+          "name": "t.csv",
+          "columns": ["a", "b"],
+          "rows": [["x;y", "z"]]
+        }
+      ],
+      "plan": {
+        "version": 2,
+        "cards": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "s",
+            "name": "s",
+            "origin": {
+              "kind": "split",
+              "from": {
+                "cardId": "t",
+                "afterStep": null
+              },
+              "column": "a",
+              "alongWith": ["b"],
+              "separator": ";"
+            },
+            "steps": []
+          }
+        ],
+        "links": [],
+        "outputs": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "f",
+            "fileName": "f",
+            "format": "csv",
+            "cardId": "s",
+            "columns": [
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "f-0",
+                "columnId": "a",
+                "name": null
+              }
+            ],
+            "order": []
+          }
+        ],
+        "marks": []
+      },
+      "error": "Row 1 of t.csv has 2 values in a but 1 in b"
+    },
+    {
+      "name": "stack pairs columns by name and names the source card",
+      "datasets": [
+        {
+          "id": "one",
+          "name": "one.csv",
+          "columns": ["id", "x"],
+          "rows": [["1", "a"]]
+        },
+        {
+          "id": "two",
+          "name": "two.csv",
+          "columns": ["x", "y"],
+          "rows": [["b", "c"]]
+        }
+      ],
+      "plan": {
+        "version": 2,
+        "cards": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "both",
+            "name": "both",
+            "origin": {
+              "kind": "stack",
+              "from": [
+                {
+                  "cardId": "one",
+                  "afterStep": null
+                },
+                {
+                  "cardId": "two",
+                  "afterStep": null
+                }
+              ]
+            },
+            "steps": []
+          }
+        ],
+        "links": [],
+        "outputs": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "f",
+            "fileName": "f",
+            "format": "csv",
+            "cardId": "both",
+            "columns": [
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "f-0",
+                "columnId": "both:name:id",
+                "name": null
+              },
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "f-1",
+                "columnId": "both:name:x",
+                "name": null
+              },
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "f-2",
+                "columnId": "both:name:y",
+                "name": null
+              },
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "f-3",
+                "columnId": "both:source",
+                "name": null
+              }
+            ],
+            "order": []
+          }
+        ],
+        "marks": []
+      },
+      "outputs": [
+        {
+          "fileName": "f",
+          "columns": ["id", "x", "y", "source card"],
+          "rows": [["1", "a", null, "one.csv"], [null, "b", "c", "two.csv"]]
+        }
+      ]
+    },
+    {
+      "name": "stack takes each card as it stood after its step",
+      "datasets": [
+        {
+          "id": "one",
+          "name": "one.csv",
+          "columns": ["id"],
+          "rows": [["1"], ["2"]]
+        },
+        {
+          "id": "two",
+          "name": "two.csv",
+          "columns": ["id"],
+          "rows": [["3"]]
+        }
+      ],
+      "plan": {
+        "version": 2,
+        "cards": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "one",
+            "name": null,
+            "origin": {
+              "kind": "dataset",
+              "datasetId": "one"
+            },
+            "steps": [
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "k1",
+                "tool": "keep",
+                "rule": {
+                  "kind": "where",
+                  "expression": "[id] = \"1\""
+                }
+              },
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "k2",
+                "tool": "keep",
+                "rule": {
+                  "kind": "where",
+                  "expression": "false"
+                }
+              }
+            ]
+          },
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "both",
+            "name": "both",
+            "origin": {
+              "kind": "stack",
+              "from": [
+                {
+                  "cardId": "one",
+                  "afterStep": "k1"
+                },
+                {
+                  "cardId": "two",
+                  "afterStep": null
+                }
+              ]
+            },
+            "steps": []
+          }
+        ],
+        "links": [],
+        "outputs": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "f",
+            "fileName": "f",
+            "format": "csv",
+            "cardId": "both",
+            "columns": [
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "f-0",
+                "columnId": "both:name:id",
+                "name": null
+              },
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "f-1",
+                "columnId": "both:source",
+                "name": null
+              }
+            ],
+            "order": []
+          }
+        ],
+        "marks": []
+      },
+      "outputs": [
+        {
+          "fileName": "f",
+          "columns": ["id", "source card"],
+          "rows": [["1", "one.csv"], ["3", "two.csv"]]
+        }
+      ]
+    },
+    {
+      "name": "stack keeps pairing a cleaned column after its old column is restored, and keeps the old one apart",
+      "datasets": [
+        {
+          "id": "cases",
+          "name": "cases.csv",
+          "columns": ["case_id", "gvkey"],
+          "rows": [["C1", " 7"], ["C2", "8 "]]
+        },
+        {
+          "id": "firms",
+          "name": "firms.csv",
+          "columns": ["gvkey", "name"],
+          "rows": [["9", "Acme"]]
+        }
+      ],
+      "plan": {
+        "version": 2,
+        "cards": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "cases",
+            "name": null,
+            "origin": {
+              "kind": "dataset",
+              "datasetId": "cases"
+            },
+            "steps": [
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "s1",
+                "tool": "clean",
+                "column": "gvkey",
+                "ops": {
+                  "trim": true,
+                  "case": null,
+                  "padZerosTo": null,
+                  "stripPunctuation": false,
+                  "stripLegalSuffixes": false,
+                  "standardizeNames": false,
+                  "parseDate": null,
+                  "takeYear": false,
+                  "rename": null
+                },
+                "restored": ["gvkey"]
+              }
+            ]
+          },
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "both",
+            "name": "both",
+            "origin": {
+              "kind": "stack",
+              "from": [
+                {
+                  "cardId": "cases",
+                  "afterStep": "s1"
+                },
+                {
+                  "cardId": "firms",
+                  "afterStep": null
+                }
+              ]
+            },
+            "steps": []
+          }
+        ],
+        "links": [],
+        "outputs": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "f",
+            "fileName": "f",
+            "format": "csv",
+            "cardId": "both",
+            "columns": [
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "f-0",
+                "columnId": "both:name:case_id",
+                "name": null
+              },
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "f-1",
+                "columnId": "both:name:gvkey",
+                "name": null
+              },
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "f-2",
+                "columnId": "both:restored:gvkey",
+                "name": null
+              },
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "f-3",
+                "columnId": "both:name:name",
+                "name": null
+              },
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "f-4",
+                "columnId": "both:source",
+                "name": null
+              }
+            ],
+            "order": []
+          }
+        ],
+        "marks": []
+      },
+      "outputs": [
+        {
+          "fileName": "f",
+          "columns": ["case_id", "gvkey", "gvkey (restored)", "name", "source card"],
+          "rows": [
+            ["C1", "7", " 7", null, "cases.csv"],
+            ["C2", "8", "8 ", null, "cases.csv"],
+            [null, "9", null, "Acme", "firms.csv"]
+          ]
+        }
+      ]
+    },
+    {
+      "name": "stack refuses a source with two columns that pair as one",
+      "datasets": [
+        {
+          "id": "cases",
+          "name": "cases.csv",
+          "columns": ["case_id", "gvkey"],
+          "rows": [["C1", " 7"]]
+        },
+        {
+          "id": "firms",
+          "name": "firms.csv",
+          "columns": ["gvkey"],
+          "rows": [["9"]]
+        }
+      ],
+      "plan": {
+        "version": 2,
+        "cards": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "cases",
+            "name": null,
+            "origin": {
+              "kind": "dataset",
+              "datasetId": "cases"
+            },
+            "steps": [
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "s1",
+                "tool": "clean",
+                "column": "gvkey",
+                "ops": {
+                  "trim": true,
+                  "case": null,
+                  "padZerosTo": null,
+                  "stripPunctuation": false,
+                  "stripLegalSuffixes": false,
+                  "standardizeNames": false,
+                  "parseDate": null,
+                  "takeYear": false,
+                  "rename": null
+                },
+                "restored": ["gvkey"]
+              },
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "s2",
+                "tool": "clean",
+                "column": "gvkey",
+                "ops": {
+                  "trim": false,
+                  "case": null,
+                  "padZerosTo": null,
+                  "stripPunctuation": false,
+                  "stripLegalSuffixes": false,
+                  "standardizeNames": false,
+                  "parseDate": null,
+                  "takeYear": false,
+                  "rename": "gvkey_raw"
+                },
+                "restored": []
+              },
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "f1",
+                "tool": "formula",
+                "name": "gvkey",
+                "expression": "[gvkey_raw]"
+              }
+            ]
+          },
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "both",
+            "name": "both",
+            "origin": {
+              "kind": "stack",
+              "from": [
+                {
+                  "cardId": "cases",
+                  "afterStep": "f1"
+                },
+                {
+                  "cardId": "firms",
+                  "afterStep": null
+                }
+              ]
+            },
+            "steps": []
+          }
+        ],
+        "links": [],
+        "outputs": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "f",
+            "fileName": "f",
+            "format": "csv",
+            "cardId": "both",
+            "columns": [
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "f-0",
+                "columnId": "both:name:gvkey",
+                "name": null
+              }
+            ],
+            "order": []
+          }
+        ],
+        "marks": []
+      },
+      "error": "pairs two columns of cases.csv as \"gvkey\""
+    },
+    {
+      "name": "count has one row per group in first-appearance order with its summaries",
+      "datasets": [
+        {
+          "id": "sales",
+          "name": "sales.csv",
+          "columns": ["firm", "year", "amount"],
+          "rows": [
+            ["a", "2020", "2"],
+            ["b", "2020", "x"],
+            ["a", "2021", "3.5"],
+            ["a", "2020", null],
+            [null, "2020", "1"]
+          ]
+        }
+      ],
+      "plan": {
+        "version": 2,
+        "cards": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "c",
+            "name": "c",
+            "origin": {
+              "kind": "count",
+              "from": {
+                "cardId": "sales",
+                "afterStep": null
+              },
+              "groupBy": ["firm"],
+              "summaries": [
+                {
+                  "id": "rows",
+                  "kind": "rows",
+                  "column": null,
+                  "name": "rows"
+                },
+                {
+                  "id": "distinct",
+                  "kind": "distinct",
+                  "column": "amount",
+                  "name": "distinct"
+                },
+                {
+                  "id": "sum",
+                  "kind": "sum",
+                  "column": "amount",
+                  "name": "sum"
+                },
+                {
+                  "id": "mean",
+                  "kind": "mean",
+                  "column": "amount",
+                  "name": "mean"
+                },
+                {
+                  "id": "min",
+                  "kind": "min",
+                  "column": "amount",
+                  "name": "min"
+                },
+                {
+                  "id": "max",
+                  "kind": "max",
+                  "column": "amount",
+                  "name": "max"
+                }
+              ]
+            },
+            "steps": []
+          }
+        ],
+        "links": [],
+        "outputs": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "f",
+            "fileName": "f",
+            "format": "csv",
+            "cardId": "c",
+            "columns": [
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "f-0",
+                "columnId": "firm",
+                "name": null
+              },
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "f-1",
+                "columnId": "rows",
+                "name": null
+              },
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "f-2",
+                "columnId": "distinct",
+                "name": null
+              },
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "f-3",
+                "columnId": "sum",
+                "name": null
+              },
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "f-4",
+                "columnId": "mean",
+                "name": null
+              },
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "f-5",
+                "columnId": "min",
+                "name": null
+              },
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "f-6",
+                "columnId": "max",
+                "name": null
+              }
+            ],
+            "order": []
+          }
+        ],
+        "marks": []
+      },
+      "outputs": [
+        {
+          "fileName": "f",
+          "columns": ["firm", "rows", "distinct", "sum", "mean", "min", "max"],
+          "rows": [
+            ["a", "3", "2", "5.5", "2.75", "2", "3.5"],
+            ["b", "1", "1", null, null, null, null],
+            [null, "1", "1", "1", "1", "1", "1"]
+          ]
+        }
+      ]
+    },
+    {
+      "name": "count by two columns, and with none one row in all",
+      "datasets": [
+        {
+          "id": "sales",
+          "name": "sales.csv",
+          "columns": ["firm", "year", "amount"],
+          "rows": [
+            ["a", "2020", "2"],
+            ["b", "2020", "x"],
+            ["a", "2021", "3.5"],
+            ["a", "2020", null],
+            [null, "2020", "1"]
+          ]
+        }
+      ],
+      "plan": {
+        "version": 2,
+        "cards": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "c",
+            "name": "c",
+            "origin": {
+              "kind": "count",
+              "from": {
+                "cardId": "sales",
+                "afterStep": null
+              },
+              "groupBy": ["firm", "year"],
+              "summaries": [
+                {
+                  "id": "n",
+                  "kind": "rows",
+                  "column": null,
+                  "name": "n"
+                }
+              ]
+            },
+            "steps": []
+          },
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "all",
+            "name": "all",
+            "origin": {
+              "kind": "count",
+              "from": {
+                "cardId": "sales",
+                "afterStep": null
+              },
+              "groupBy": [],
+              "summaries": [
+                {
+                  "id": "n2",
+                  "kind": "rows",
+                  "column": null,
+                  "name": "rows"
+                }
+              ]
+            },
+            "steps": []
+          }
+        ],
+        "links": [],
+        "outputs": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "f",
+            "fileName": "f",
+            "format": "csv",
+            "cardId": "c",
+            "columns": [
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "f-0",
+                "columnId": "firm",
+                "name": null
+              },
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "f-1",
+                "columnId": "year",
+                "name": null
+              },
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "f-2",
+                "columnId": "n",
+                "name": null
+              }
+            ],
+            "order": []
+          },
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "g",
+            "fileName": "g",
+            "format": "csv",
+            "cardId": "all",
+            "columns": [
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "g-0",
+                "columnId": "n2",
+                "name": null
+              }
+            ],
+            "order": []
+          }
+        ],
+        "marks": []
+      },
+      "outputs": [
+        {
+          "fileName": "f",
+          "columns": ["firm", "year", "n"],
+          "rows": [["a", "2020", "2"], ["b", "2020", "1"], ["a", "2021", "1"], [null, "2020", "1"]]
+        },
+        {
+          "fileName": "g",
+          "columns": ["rows"],
+          "rows": [["5"]]
+        }
+      ]
+    },
+    {
+      "name": "spread over years gives a row per year and runs open rows to the year set",
+      "datasets": [
+        {
+          "id": "terms",
+          "name": "terms.csv",
+          "columns": ["id", "start", "end"],
+          "rows": [
+            ["a", "2019-05-01", "2021-01-01"],
+            ["b", "2024-02-02", null],
+            ["c", null, "2020-01-01"],
+            ["d", "2022-01-01", "2021-01-01"]
+          ]
+        }
+      ],
+      "plan": {
+        "version": 2,
+        "cards": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "y",
+            "name": "y",
+            "origin": {
+              "kind": "spread",
+              "from": {
+                "cardId": "terms",
+                "afterStep": null
+              },
+              "start": "start",
+              "end": "end",
+              "pattern": "YYYY-MM-DD",
+              "openEndYear": 2025
+            },
+            "steps": []
+          }
+        ],
+        "links": [],
+        "outputs": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "f",
+            "fileName": "f",
+            "format": "csv",
+            "cardId": "y",
+            "columns": [
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "f-0",
+                "columnId": "id",
+                "name": null
+              },
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "f-1",
+                "columnId": "y:year",
+                "name": null
+              },
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "f-2",
+                "columnId": "y:open",
+                "name": null
+              }
+            ],
+            "order": []
+          }
+        ],
+        "marks": []
+      },
+      "outputs": [
+        {
+          "fileName": "f",
+          "columns": ["id", "year", "still open"],
+          "rows": [
+            ["a", "2019", "false"],
+            ["a", "2020", "false"],
+            ["a", "2021", "false"],
+            ["b", "2024", "true"],
+            ["b", "2025", "true"]
+          ]
+        }
+      ]
+    },
+    {
+      "name": "spread over years reads dates with its pattern and names year apart from a year column",
+      "datasets": [
+        {
+          "id": "t",
+          "name": "t.csv",
+          "columns": ["year", "from", "to"],
+          "rows": [["x", "01/2019/01", "01/2020/31"]]
+        }
+      ],
+      "plan": {
+        "version": 2,
+        "cards": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "y",
+            "name": "y",
+            "origin": {
+              "kind": "spread",
+              "from": {
+                "cardId": "t",
+                "afterStep": null
+              },
+              "start": "from",
+              "end": "to",
+              "pattern": "MM/YYYY/DD",
+              "openEndYear": 2025
+            },
+            "steps": []
+          }
+        ],
+        "links": [],
+        "outputs": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "f",
+            "fileName": "f",
+            "format": "csv",
+            "cardId": "y",
+            "columns": [
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "f-0",
+                "columnId": "year",
+                "name": null
+              },
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "f-1",
+                "columnId": "y:year",
+                "name": null
+              }
+            ],
+            "order": []
+          }
+        ],
+        "marks": []
+      },
+      "outputs": [
+        {
+          "fileName": "f",
+          "columns": ["year", "year 2"],
+          "rows": [["x", "2019"], ["x", "2020"]]
+        }
+      ]
+    },
+    {
+      "name": "each file sorts its rows by its own order, blanks last, numbers as numbers",
+      "datasets": [
+        {
+          "id": "sales",
+          "name": "sales.csv",
+          "columns": ["firm", "year", "amount"],
+          "rows": [
+            ["a", "2020", "2"],
+            ["b", "2020", "x"],
+            ["a", "2021", "3.5"],
+            ["a", "2020", null],
+            [null, "2020", "1"]
+          ]
+        }
+      ],
+      "plan": {
+        "version": 2,
+        "cards": [],
+        "links": [],
+        "outputs": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "f",
+            "fileName": "f",
+            "format": "csv",
+            "cardId": "sales",
+            "columns": [
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "f-0",
+                "columnId": "firm",
+                "name": null
+              },
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "f-1",
+                "columnId": "amount",
+                "name": null
+              }
+            ],
+            "order": [
+              {
+                "columnId": "amount",
+                "direction": "desc"
+              }
+            ]
+          },
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "g",
+            "fileName": "g",
+            "format": "csv",
+            "cardId": "sales",
+            "columns": [
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "g-0",
+                "columnId": "year",
+                "name": null
+              },
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "g-1",
+                "columnId": "firm",
+                "name": null
+              }
+            ],
+            "order": [
+              {
+                "columnId": "year",
+                "direction": "asc"
+              },
+              {
+                "columnId": "firm",
+                "direction": "desc"
+              }
+            ]
+          }
+        ],
+        "marks": []
+      },
+      "outputs": [
+        {
+          "fileName": "f",
+          "columns": ["firm", "amount"],
+          "rows": [["b", "x"], ["a", "3.5"], ["a", "2"], [null, "1"], ["a", null]]
+        },
+        {
+          "fileName": "g",
+          "columns": ["year", "firm"],
+          "rows": [["2020", "b"], ["2020", "a"], ["2020", "a"], ["2020", null], ["2021", "a"]]
+        }
+      ]
+    },
+    {
+      "name": "sorting by whole numbers compares them exactly at any length",
+      "datasets": [
+        {
+          "id": "ids",
+          "name": "ids.csv",
+          "columns": ["id"],
+          "rows": [["9007199254740993"], ["9007199254740992"], ["-1"], [null]]
+        }
+      ],
+      "plan": {
+        "version": 2,
+        "cards": [],
+        "links": [],
+        "outputs": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "f",
+            "fileName": "f",
+            "format": "csv",
+            "cardId": "ids",
+            "columns": [
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "f-0",
+                "columnId": "id",
+                "name": null
+              }
+            ],
+            "order": [
+              {
+                "columnId": "id",
+                "direction": "asc"
+              }
+            ]
+          }
+        ],
+        "marks": []
+      },
+      "outputs": [
+        {
+          "fileName": "f",
+          "columns": ["id"],
+          "rows": [["-1"], ["9007199254740992"], ["9007199254740993"], [null]]
+        }
+      ]
+    },
+    {
+      "name": "a derived card starts after its step, so a later step on its source does not reach it",
+      "datasets": [
+        {
+          "id": "cases",
+          "name": "cases.csv",
+          "columns": ["case_id", "gvkey", "filed"],
+          "rows": [["C1", " 1004", "3/1/2019"], ["C2", "77", "12/31/2020"], ["C3", null, "bad"]]
+        }
+      ],
+      "plan": {
+        "version": 2,
+        "cards": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "cases",
+            "name": null,
+            "origin": {
+              "kind": "dataset",
+              "datasetId": "cases"
+            },
+            "steps": [
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "k1",
+                "tool": "keep",
+                "rule": {
+                  "kind": "where",
+                  "expression": "[case_id] <> \"C3\""
+                }
+              },
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "k2",
+                "tool": "keep",
+                "rule": {
+                  "kind": "where",
+                  "expression": "[case_id] = \"C1\""
+                }
+              }
+            ]
+          },
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "s",
+            "name": "s",
+            "origin": {
+              "kind": "split",
+              "from": {
+                "cardId": "cases",
+                "afterStep": "k1"
+              },
+              "column": "case_id",
+              "alongWith": [],
+              "separator": "\n"
+            },
+            "steps": []
+          }
+        ],
+        "links": [],
+        "outputs": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "f",
+            "fileName": "f",
+            "format": "csv",
+            "cardId": "s",
+            "columns": [
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "f-0",
+                "columnId": "case_id",
+                "name": null
+              }
+            ],
+            "order": []
+          },
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "g",
+            "fileName": "g",
+            "format": "csv",
+            "cardId": "cases",
+            "columns": [
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "g-0",
+                "columnId": "case_id",
+                "name": null
+              }
+            ],
+            "order": []
+          }
+        ],
+        "marks": []
+      },
+      "outputs": [
+        {
+          "fileName": "f",
+          "columns": ["case_id"],
+          "rows": [["C1"], ["C2"]]
+        },
+        {
+          "fileName": "g",
+          "columns": ["case_id"],
+          "rows": [["C1"]]
+        }
+      ]
+    },
+    {
+      "name": "a card that would depend on itself is refused",
+      "datasets": [
+        {
+          "id": "cases",
+          "name": "cases.csv",
+          "columns": ["case_id", "gvkey", "filed"],
+          "rows": [["C1", " 1004", "3/1/2019"], ["C2", "77", "12/31/2020"], ["C3", null, "bad"]]
+        },
+        {
+          "id": "keys",
+          "name": "keys.csv",
+          "columns": ["gvkey", "name", "state"],
+          "rows": [
+            ["001004", "Acme", "NY"],
+            ["000077", "Gamma", "CA"],
+            ["001004", "Acme two", "TX"]
+          ]
+        }
+      ],
+      "plan": {
+        "version": 2,
+        "cards": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "cases",
+            "name": null,
+            "origin": {
+              "kind": "dataset",
+              "datasetId": "cases"
+            },
+            "steps": [
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "b1",
+                "tool": "bring_over",
+                "far": "s",
+                "columns": ["case_id"],
+                "pairing": {
+                  "kind": "columns",
+                  "left": "case_id",
+                  "right": "case_id",
+                  "rule": {
+                    "kind": "exact",
+                    "normalize": null,
+                    "confirmWith": null,
+                    "nameMatch": null,
+                    "window": null
+                  }
+                },
+                "multiple": "first",
+                "number": 1,
+                "color": 0,
+                "restored": []
+              }
+            ]
+          },
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "s",
+            "name": "s",
+            "origin": {
+              "kind": "split",
+              "from": {
+                "cardId": "cases",
+                "afterStep": "b1"
+              },
+              "column": "case_id",
+              "alongWith": [],
+              "separator": "\n"
+            },
+            "steps": []
+          }
+        ],
+        "links": [],
+        "outputs": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "f",
+            "fileName": "f",
+            "format": "csv",
+            "cardId": "cases",
+            "columns": [
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "f-0",
+                "columnId": "case_id",
+                "name": null
+              }
+            ],
+            "order": []
+          }
+        ],
+        "marks": []
+      },
+      "error": "would depend on itself"
+    },
+    {
+      "name": "count refuses a summary named like a group column",
+      "datasets": [
+        {
+          "id": "keys",
+          "name": "keys.csv",
+          "columns": ["gvkey", "name", "state"],
+          "rows": [
+            ["001004", "Acme", "NY"],
+            ["000077", "Gamma", "CA"],
+            ["001004", "Acme two", "TX"]
+          ]
+        }
+      ],
+      "plan": {
+        "version": 2,
+        "cards": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "count",
+            "name": "by state",
+            "origin": {
+              "kind": "count",
+              "from": {
+                "cardId": "keys",
+                "afterStep": null
+              },
+              "groupBy": ["state"],
+              "summaries": [
+                {
+                  "id": "n",
+                  "kind": "rows",
+                  "column": null,
+                  "name": "State"
+                }
+              ]
+            },
+            "steps": []
+          }
+        ],
+        "links": [],
+        "outputs": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "f",
+            "fileName": "f",
+            "format": "csv",
+            "cardId": "count",
+            "columns": [
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "f-0",
+                "columnId": "n",
+                "name": null
+              }
+            ],
+            "order": []
+          }
+        ],
+        "marks": []
+      },
+      "error": "makes a column called \"State\", which the card already has"
+    },
+    {
+      "name": "count refuses grouping by one column twice",
+      "datasets": [
+        {
+          "id": "keys",
+          "name": "keys.csv",
+          "columns": ["gvkey", "name", "state"],
+          "rows": [
+            ["001004", "Acme", "NY"],
+            ["000077", "Gamma", "CA"],
+            ["001004", "Acme two", "TX"]
+          ]
+        }
+      ],
+      "plan": {
+        "version": 2,
+        "cards": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "count",
+            "name": "by state",
+            "origin": {
+              "kind": "count",
+              "from": {
+                "cardId": "keys",
+                "afterStep": null
+              },
+              "groupBy": ["state", "state"],
+              "summaries": [
+                {
+                  "id": "n",
+                  "kind": "rows",
+                  "column": null,
+                  "name": "firms"
+                }
+              ]
+            },
+            "steps": []
+          }
+        ],
+        "links": [],
+        "outputs": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "f",
+            "fileName": "f",
+            "format": "csv",
+            "cardId": "count",
+            "columns": [
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "f-0",
+                "columnId": "n",
+                "name": null
+              }
+            ],
+            "order": []
+          }
+        ],
+        "marks": []
+      },
+      "error": "groups by the same column twice"
+    }
+  ]
+}

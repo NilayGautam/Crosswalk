@@ -1,7 +1,7 @@
 """Where the CLI keeps what it has to remember.
 
-The access token goes in the operating system's keychain. The link between a
-folder and a project goes in a small file inside that folder.
+The access token goes in the operating system's keychain. What the command
+keeps about a data folder's canvases is in that folder, as workspace.py says.
 """
 
 from __future__ import annotations
@@ -9,16 +9,17 @@ from __future__ import annotations
 import contextlib
 import json
 import os
-from dataclasses import asdict, dataclass
+import tempfile
+from collections.abc import Callable
 from pathlib import Path
 
 import keyring
 import keyring.errors
 
+from crosswalk_cli.api import ApiError
+
 DEFAULT_SERVER = "http://localhost:8787"
 KEYCHAIN_SERVICE = "crosswalk"
-LINK_FOLDER = ".crosswalk"
-LINK_FILE = "project.json"
 
 
 def server_url(explicit: str | None = None) -> str:
@@ -32,23 +33,46 @@ def _token_file() -> Path | None:
 
 
 def _read_token_file(path: Path) -> dict[str, str]:
-    if not path.exists():
+    """The tokens kept in the file. A damaged file holds none, so the computer is linked again."""
+    try:
+        tokens = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
         return {}
-    return json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(tokens, dict):
+        return {}
+    return {str(server): token for server, token in tokens.items() if isinstance(token, str)}
 
 
 def _write_token_file(path: Path, tokens: dict[str, str]) -> None:
+    """Write the whole file beside it first, then put it in place, so it is never half written."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.touch(mode=0o600, exist_ok=True)
-    path.chmod(0o600)
-    path.write_text(json.dumps(tokens), encoding="utf-8")
+    handle, name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
+    temporary = Path(name)
+    try:
+        with os.fdopen(handle, "w", encoding="utf-8") as file:
+            file.write(json.dumps(tokens))
+        temporary.chmod(0o600)
+        temporary.replace(path)
+    except BaseException:
+        temporary.unlink(missing_ok=True)
+        raise
+
+
+def _keychain[T](use: Callable[[], T]) -> T:
+    try:
+        return use()
+    except keyring.errors.NoKeyringError:
+        raise ApiError(
+            "This computer has no keychain Crosswalk can use to keep its link. "
+            "Set CROSSWALK_TOKEN_FILE to a file path, and the link is kept in that file instead."
+        ) from None
 
 
 def load_token(server: str) -> str | None:
     path = _token_file()
     if path is not None:
         return _read_token_file(path).get(server)
-    return keyring.get_password(KEYCHAIN_SERVICE, server)
+    return _keychain(lambda: keyring.get_password(KEYCHAIN_SERVICE, server))
 
 
 def save_token(server: str, token: str) -> None:
@@ -58,7 +82,7 @@ def save_token(server: str, token: str) -> None:
         tokens[server] = token
         _write_token_file(path, tokens)
         return
-    keyring.set_password(KEYCHAIN_SERVICE, server, token)
+    _keychain(lambda: keyring.set_password(KEYCHAIN_SERVICE, server, token))
 
 
 def delete_token(server: str) -> None:
@@ -69,33 +93,4 @@ def delete_token(server: str) -> None:
             _write_token_file(path, tokens)
         return
     with contextlib.suppress(keyring.errors.PasswordDeleteError):
-        keyring.delete_password(KEYCHAIN_SERVICE, server)
-
-
-@dataclass(frozen=True)
-class Link:
-    server: str
-    project_id: str
-    project_name: str
-
-
-def link_path(folder: Path) -> Path:
-    return folder / LINK_FOLDER / LINK_FILE
-
-
-def load_link(folder: Path, server: str) -> Link | None:
-    """The folder's link, if it has one and it points at this server."""
-    path = link_path(folder)
-    if not path.exists():
-        return None
-    try:
-        link = Link(**json.loads(path.read_text(encoding="utf-8")))
-    except (ValueError, TypeError):
-        return None
-    return link if link.server == server else None
-
-
-def save_link(folder: Path, link: Link) -> None:
-    path = link_path(folder)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(asdict(link), indent=2) + "\n", encoding="utf-8")
+        _keychain(lambda: keyring.delete_password(KEYCHAIN_SERVICE, server))

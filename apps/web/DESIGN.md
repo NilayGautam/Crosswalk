@@ -14,6 +14,14 @@ ink-hover: "#3a3a3a"
 mute: "#5f646b"
 hair: "#d6d3c9"
 wash: "#efede6"
+match-0: "#0b4f9c"
+match-1: "#d55e00"
+match-2: "#b04fc0"
+match-3: "#00857a"
+match-4: "#c2185b"
+match-5: "#7a5c00"
+match-6: "#3d8bd6"
+match-7: "#5b3a1e"
 typography:
 headline:
 fontFamily: "Libre Franklin, ui-sans-serif, system-ui, sans-serif"
@@ -150,6 +158,37 @@ backgroundColor: "{colors.leaf}"
 textColor: "{colors.ink}"
 padding: "8px 24px"
 height: "56px"
+match-chip:
+backgroundColor: "{colors.leaf}"
+textColor: "{colors.ink}"
+typography: "{typography.caption}"
+rounded: "{rounded.none}"
+height: "20px"
+output-pane:
+backgroundColor: "{colors.paper}"
+textColor: "{colors.ink}"
+rounded: "{rounded.none}"
+width: "376px"
+output-card:
+backgroundColor: "{colors.leaf}"
+textColor: "{colors.ink}"
+rounded: "{rounded.none}"
+toolbar:
+backgroundColor: "{colors.leaf}"
+textColor: "{colors.ink}"
+height: "52px"
+tool-button:
+backgroundColor: "{colors.leaf}"
+textColor: "{colors.ink}"
+height: "44px"
+tool-button-active:
+backgroundColor: "{colors.ink}"
+textColor: "{colors.leaf}"
+new-tag:
+backgroundColor: "{colors.leaf}"
+textColor: "{colors.ink}"
+typography: "{typography.caption}"
+rounded: "{rounded.none}"
 ---
 
 # Design System: Crosswalk
@@ -202,9 +241,21 @@ Warm paper and near-black ink carry almost everything, and a single printer's re
 - **Hair** (#d6d3c9): light dividers between list rows and inside panels, loading placeholders, and the pressed state of the secondary button.
 - **Wash** (#efede6): the hover ground of secondary buttons, icon buttons, and canvas controls.
 
+### Match palette
+
+Eight colours tell matches apart, in turn by match number: Navy (#0b4f9c), Vermilion (#d55e00), Orchid (#b04fc0), Teal (#00857a), Raspberry (#c2185b), Ochre (#7a5c00), Sky (#3d8bd6), and Umber (#5b3a1e).
+Each is at least 3:1 against Leaf and Paper.
+Under simulated protanopia, deuteranopia, and tritanopia every pair stays at least 10 CIELAB units apart.
+They are data, not accents: they appear only on link lines, on the connection squares of linked columns, and on the rules of match chips, which a brought-over column wears on its card, on an output card, and in the run's figures.
+They never fill a control, and text is never set in them.
+
 ### Named Rules
 
+**The Number Rule.** A match colour never stands alone.
+Every line, chip, and column that wears a colour also wears the number of its link or Bring over.
+
 **The Rubric Rule.** Rubric means one of three things: the active column, an error, or a destructive action.
+The warning that growing a card in place changes what one row is borrows the problem box's Rubric border and Wash with Ink text, as a destructive confirmation does.
 It is never decoration, never a brand accent, and never the focus ring.
 
 **The Live Rule.** Green appears only as the dot of the live connection state.
@@ -223,7 +274,7 @@ The pairing reads as a typeset report with typed inserts, which is what a codebo
 
 - **Headline** (700, 1.75rem, 1.333, tracking -0.025em): the one page title on list and form pages.
 - **Title** (700, 1.375rem, 1.4): the heading of a bordered panel, such as the log in form and the link steps.
-- **Subtitle** (700, 1.0625rem, 1.556): section headings above a double rule, the wordmark, and project names in a list.
+- **Subtitle** (700, 1.0625rem, 1.556): section headings above a double rule, the wordmark, and canvas names in a list.
 - **Body** (400, 0.9375rem, 1.5): running text, capped at 62ch.
 - **Label** (600, 0.8125rem): buttons and field labels, and at weight 400 or 500 for hints, metadata, and navigation links.
 - **Caption** (400, 0.75rem): the row and column counts under a card name, footnotes on the canvas, and the italic type label at the end of a column row.
@@ -235,7 +286,7 @@ The pairing reads as a typeset report with typed inserts, which is what a codebo
 ### Named Rules
 
 **The Verbatim Rule.** Courier Prime means "copied exactly from the user's files or terminal": dataset names, column names, commands, the device code, and device host names.
-Everything else is Libre Franklin, including the wordmark and project names.
+Everything else is Libre Franklin, including the wordmark and canvas names.
 
 **The Untouched Name Rule.** Column and dataset names are never uppercased, title-cased, or otherwise altered.
 A name too long for its row is truncated with an ellipsis and shown whole in its entry.
@@ -247,11 +298,14 @@ Italic is not used for emphasis anywhere else.
 ## Layout
 
 There are two frames.
-The canvas frame fills the window: a top bar, then paper to every edge, with cards placed on it.
+The canvas frame fills the window: a top bar, then the chat at the left edge, the toolbar over paper to the output pane at the right edge, with cards placed on the paper.
 The page frame is a single centred column (max 48rem) under the same top bar, with 40px above the title and 32px between the lede and the content.
 Forms that stand alone, such as log in, sit in a centred panel (max 24rem).
 
 Card geometry is fixed and shared with the server that places cards: 304px wide, a 68px header, 30px per column row, a 10px foot, at most 12 rows before the list scrolls, and a 44px body for a file with no columns.
+A card's step list, a proposal band, and the Output strip add to its height below or above the rows.
+A new derived card is placed beside its source, or beside the rightmost of its sources, and lower until it covers no other card.
+The canvas then moves, if it must, so the new card is wholly in view, with its source when both fit, and 72px from the edges where there is room, so a strip added later does not push it out.
 Cards are placed on a four-column grid with a 48px gap.
 The canvas never fits cards below 0.9 zoom, so column names stay readable.
 
@@ -264,17 +318,17 @@ The account email in the top bar appears only from 1024px.
 
 The system is flat.
 Depth is stated by rules and by white on paper, not by shadow.
-Shadow is kept for the two things that physically sit above the paper: a card that can be picked up, and a column entry that has opened beside its card.
+Shadow is kept for the things that physically sit above the paper: a card that can be picked up, and what opens over the canvas, which is the column entry, a tool's panel, the Bring over dialog, and a link's panel.
 
 ### Shadow Vocabulary
 
 - **Leaf** (`box-shadow: 0 1px 0 rgb(27 27 27 / 0.08), 0 14px 28px -18px rgb(27 27 27 / 0.45)`): a dataset card at rest on the canvas.
-- **Lifted** (`box-shadow: 0 1px 0 rgb(27 27 27 / 0.1), 0 22px 36px -18px rgb(27 27 27 / 0.55)`): a card while it is dragged, and the open column entry.
+- **Lifted** (`box-shadow: 0 1px 0 rgb(27 27 27 / 0.1), 0 22px 36px -18px rgb(27 27 27 / 0.55)`): a card while it is dragged, the open column entry, a tool's panel, the Bring over dialog, a link's panel, and a column being carried by Bring over.
 
 ### Named Rules
 
-**The Loose Leaf Rule.** Shadow belongs only to draggable cards and the open column entry.
-Static panels, forms, lists, error boxes, and the top bar have none.
+**The Loose Leaf Rule.** Shadow belongs only to draggable cards and to what opens over the canvas: the column entry, tool panels, the Bring over dialog, and a link's panel.
+Static panels, the toolbar, the output pane and its output cards, forms, lists, error boxes, and the top bar have none.
 
 ## Shapes
 
@@ -285,14 +339,14 @@ A heading that opens a panel or a list sits on a 3px double Ink rule.
 Dividers inside a panel or between list rows are 1px Hair.
 The open column entry has a 3px Rubric top rule over its Ink border.
 
-The only round shape is the 8px live status dot, which is a point, not a corner.
+The only round shapes are the 8px live status dot and the ring of a single choice, which are a point and a mark, not corners.
 
 The dotted leader is a 1px dotted Mute line that fills the space between a label and its value, with 8px either side and a 24px minimum length, lifted 0.28em so it sits on the baseline.
 
 **The Double Rule Rule.** A card header, a panel heading, and a section heading that opens a list all end in the same 3px double Ink rule.
 A single Hair rule is for divisions inside what the double rule opened.
 
-**The Leader Rule.** Wherever a label meets a value on one line they are joined by a dotted leader: column name to type, measure to figure, project to its count and date.
+**The Leader Rule.** Wherever a label meets a value on one line they are joined by a dotted leader: column name to type, measure to figure, canvas to its data folder.
 
 ## Components
 
@@ -344,7 +398,7 @@ A confirmation for a destructive action uses the same box with Ink text and a Da
 ### Navigation
 
 The top bar is a Leaf strip at least 56px high, closed by a 2px Ink rule.
-It holds the wordmark in Subtitle type with tight tracking, then a Mute slash and the project name in bold Body type, then the live status, then the account links in Label size at weight 500.
+It holds the wordmark in Subtitle type with tight tracking, then a Mute slash and the canvas name in bold Body type, then the live status, then the account links in Label size at weight 500.
 It wraps onto a second line on narrow windows.
 
 ### Dataset card
@@ -371,6 +425,181 @@ The codebook entry for the active column, opened 12px to the right of its card a
 It states the column's position in the file, its name in Verbatim Name type broken across lines rather than truncated, one sentence on what the values look like, and then, above a Hair rule, leader rows for the share of empty cells and the number of different values.
 It never shows a cell value.
 
+### Toolbar
+
+A Leaf strip across the top of the canvas, closed by a 1px Ink rule, with no shadow, since it does not move.
+
+- One 44px high button per tool, grouped by what the tools do and divided by Hair rules: Move; Link and Bring over; Clean, Formula, and Classify; Keep, Dedupe, Sample, Split, Count, Spread over years, and Stack; Confidential and Output.
+- Each button holds the tool's drawn 16px mark, one 1.5px stroke with square ends, over its name in 11px Libre Franklin at weight 500, so every tool can be told apart at a glance.
+- Pointing at a tool, or reaching it with the keyboard, shows its tip under the toolbar: an Ink box with Leaf text, flat, holding the name in bold, its key in a small ruled box, and the sentence of what it does.
+  The tip waits 350ms for the pointer, shows at once for the keyboard, and follows the pointer from tool to tool without waiting again.
+- The tool in hand is filled with Ink, with the mark and name in Leaf, and is named in bold beside the toolbar with one sentence of what to do with it, so it never rests on fill alone.
+  A two-column tool that has its first column says what to click next.
+- The state changes at once, with no transition.
+- The toolbar is one stop for Tab, on the tool in hand; the arrow keys, Home, and End move between the tools.
+- Classify is shown at 55% opacity, cannot be picked up, and its tip says it comes with AI steps in v3.
+- The strip wraps: when the buttons leave too little room, the sentence moves to its own line under them, and on a phone the buttons scroll sideways and the tool in hand is kept in sight.
+- Every tool's letter picks it up, wherever focus is but a field being typed in, and Escape puts it down for Move.
+
+### Cursors
+
+Each tool but Move has its own cursor: the system pointer in Ink with a Leaf edge, and beside its tip the tool's mark in a 17px Leaf square ruled in Ink.
+It shows over the paper, over cards, and over every column row while that tool is in hand.
+A column carried by Bring over follows the pointer as a small Leaf tag with the column's name in Courier Prime and the Lifted shadow.
+
+### Cards and steps
+
+Every card, made from a dataset or from other cards, is the dataset card above.
+
+- A derived card's header shows its tool's mark beside its name, set in Libre Franklin since Crosswalk named it, and under it which tool made it from which card.
+- A dataset card whose steps remove rows says its row count is the file's ("5 rows in the file").
+- A column a step made wears, in place of a type, the italic word for what made it: cleaned, formula, brought over, summary, by year, card name.
+- A brought column wears the chip of its link or Bring over before its name.
+- A confidential column, or card, wears the drawn lock beside its type, or beside its name.
+- The steps sit under the columns, above a 1px Ink rule, headed "Steps" with an Undo text button that removes the last one.
+  Each step is a numbered line of plain words, with a drawn cross that asks "Remove this step?" in a Rubric Wash band with Remove and Keep.
+- A proposed card, step, or mark is dashed, with Accept and Reject; a proposed card's band sits under its header.
+- With a tool in hand, a click on a column row, or Enter on a focused one, uses the tool on it; a click on the header uses it on the card, as Stack, Sample, and Confidential do.
+  A column a panel has gathered, such as the group columns of a Count, takes the Wash ground and weight 600.
+
+### Changed columns
+
+The new column sits directly after the old one, which stays in place.
+
+- **Going away:** the old name is struck through in Mute, its row cannot be used, and in place of its type it has a "Restore" text button, which brings it back with one click.
+  A screen reader hears "going away".
+- **New:** the new column wears a "New" tag before its type: Caption at weight 600, Ink on Leaf, in a 1px Ink box, square.
+- Neither cue is Rubric or green, and neither moves: both are still, so they never read as the loading placeholder.
+- A restored column comes back under its own name, and the new one is named with " (cleaned)" or " (brought over)".
+
+### The Output strip
+
+With the Output tool in hand, every card shows a 40px strip between its header and its columns, wider than a row, reading "Put all 4 columns into cases_by_firm" beside the Output mark.
+It is Wash at rest, Hair with its words underlined under the pointer, and takes the focus outline inside its edge, so it stays light in every state and never reads as switched off.
+One click puts every live column of the card on the current file.
+
+### Derivation lines
+
+A 1px Ink line from the middle of a source card's header to the middle of the new card's, ending in an open Ink arrowhead at the new card.
+It runs with square corners: out of the source into the gap beside it, along that gap, and into the new card, and over the cards between when one is in the way.
+The tool that made the card is named on it in Mute Caption on Paper.
+A proposed card's line is dashed.
+It never wears the match palette.
+
+### Connection squares and link lines
+
+- Every column row has a 10px square on each edge of its card, drawn in Ink on Leaf.
+  The squares show on every card while the Link tool is in hand, and always on a linked column, where they fill with the link's colour.
+- A link line is a 2px curve in its colour between the facing sides of its two cards, always drawn, under the cards.
+  A line that would pass behind another card rises over it, 32px above the highest card in the way.
+- Its number sits in a match chip at the middle of the line, and the chip is a button that opens the link's panel.
+  The open link's line thickens to 3.5px and its chip takes the focus outline.
+
+### Match chip
+
+A square tag: the number in bold Caption type on Leaf, inside a 2px rule in the colour of its link or Bring over, 20px high.
+On an output card a column of the card itself wears an empty chip ruled in Hair, a formula column an equals sign, and a column its card no longer has a question mark ruled in Rubric.
+
+### Panels and dialogs
+
+A tool's panel, the Bring over dialog, a link's panel, and the keyboard's list share one shell: Leaf, 1px Ink border, the Lifted shadow, a heading in Title weight on the double rule with a Mute line under it, a Close cross, and a foot above a 1px Ink rule holding Cancel and the one primary button, which says what it will do and stays off, saying why, until the panel is answered.
+A tool's panel opens at the canvas's top right, 352px wide, and the canvas moves the cards it is about out from under it, zooming out no further than 0.9; the Bring over dialog opens at the top middle, up to 640px wide.
+Every panel opens scrolled to its top.
+Escape closes any of them.
+
+- **Questions** are bold Label sentences, each with a Mute hint, answered by choices.
+- **Choices** are full-width boxes ruled in Hair, turning Ink when chosen, with a 14px Ink ring that takes a 6px Ink dot, and their own settings opening inside them.
+  They are radios: one per question can be chosen, and the arrow keys move between them.
+  Check boxes, where several can be chosen, are a 14px square with a drawn Ink tick, so the two never read alike.
+- **Counts** are leader rows in Caption: the figure set right, measured by the folder's command, with "Measured on your computer by the crosswalk command. Only these counts left it." under them, a Hair bar while they are measured, and a Rubric Deep sentence when they cannot be.
+
+### Bring over dialog
+
+It asks, in order: which columns come over, how the rows pair, and what to do when several match, with nothing chosen first and nothing recommended.
+Each way of pairing opens its own settings inside its choice: the two key columns, a cleaned identifier's cleaning, the name match settings, or a date window.
+When every partner is kept it asks where the extra rows go, a new card or the card grown in place, each with its picture and its counts: rows now, rows after, rows with more than one partner, and rows with none.
+
+- **The picture:** 240 by 72, in Ink, Hair, and Wash only.
+  "Now" is a small ruled table of three rows, A, B, and C; an arrow; then "After".
+  For a new card, the card is drawn unchanged and a new table beside it has one row per pair; growing in place draws the card itself longer.
+  The pair tables have a second column of partners, 1, 2, 3, and "blank", and the row repeated for a second partner sits on Wash.
+- **The warning:** growing in place shows, in the problem box's Rubric border and Wash with Ink text, that later steps and output files built on the card will count one row per pair.
+  Choosing it scrolls the warning fully into view above the foot.
+
+### Name match settings
+
+Four questions in plain words: whether exact matches are expected; which cleanings to apply (case, punctuation, legal suffixes such as Inc, Corp, and LLC, and extra spaces), turned off when exact matches are expected; which identifiers in both cards confirm a match, each a pair of column pickers in Courier Prime with Remove; and how the name and the identifiers combine.
+The four ways of combining are choices, the default first, each with its pairs found, rows with several partners, and rows with none.
+With no identifier there is one count box instead.
+The same settings open in the Bring over dialog and in a link's panel, opened from its line.
+
+### Link panel
+
+Its title is the link's chip and number, with the two columns in Courier Prime under it.
+It holds the kind as four choices, the settings that kind needs, the counts of keys that find a partner, and the note; its foot holds Delete the link, which asks again in a Rubric Wash band, and Done.
+
+### Choose list
+
+The keyboard path of Link and Bring over: Enter on a column row opens a panel with a search field and a list of the other cards' columns, or of the other cards, each a leader row from name to card.
+
+### Output pane
+
+Fixed beside the canvas, where the old output area was: 376px wide at the right edge from 768px (400px from 1024px), and along the bottom below that, where it opens with Show.
+It is set off from the canvas by a 3px double Ink rule with an 11px Ink arrowhead pointing into it, level with its heading.
+Its heading is "Files", with how many files there are, all written in one run, and a small New file button.
+Its body is Paper, so the output cards stand off it as Leaf.
+With no file it says how to make one, with a larger New file button.
+Its foot, ruled off by the double rule, holds the problems, each in a small problem box, and the one primary Run button, with why it is off beside it.
+An estimate or run takes the place of the cards, with its own buttons in the foot.
+
+### Output card
+
+A file of the canvas, in the dataset card's shape, with none of its shadow, since it cannot be picked up.
+Three cues mark it as a file, none of them a colour:
+
+- A drawn page with a folded corner beside the file name.
+- Its top edge is the 3px double Ink rule, where a dataset card has a 1px border.
+- The format is shown as the extension, in Courier Prime, such as ".csv".
+
+The name and format are fields in its header, with the card it is made from and the format named under them.
+The current card, which the Output tool fills, wears an Ink tag reading "Current".
+Its columns are 30px rows in Courier Prime, each with its chip, renamed for the file with F2 or a double click, moved with Alt and an arrow, and removed with Delete; their buttons show on hover and focus.
+Under them it says in plain words what one row is, then the order of its rows.
+It never shows a value.
+A proposed file or column is dashed, with Accept and Reject, and a proposed name sits in a dashed box under the name.
+
+### Estimate and run
+
+The estimate and run cover every file: for each file its name in Courier Prime, the card it is made from, its rows and columns, and once written its path; then the time; then under "How rows paired" each Bring over with its chip, its paired and unpaired rows, more than one partner, and its pairing rate; then under "Rows kept" the rows left after each Keep, Dedupe, and Sample.
+While the command works, its step is a Mute line over a pulsing Hair bar.
+The run's folder is quoted in Courier Prime, bold, in a 1px Ink box on Paper.
+A stale estimate or a failure is a problem box above the figures.
+The foot keeps one primary button, which says the next step: Write the files, Estimate again, Run again, or Try again, beside a Secondary Cancel or Back to the files.
+
+### Chat panel
+
+The planning chat sits at the left edge of the canvas, 336px wide (360px from 1024px), Leaf with a 1px Ink rule on its right and no shadow, because it does not move.
+Its heading "Chat" sits on the double rule with a Hide button, and its foot, ruled off by the double rule, holds the message box and a Secondary Send that becomes Stop while a reply is written.
+Folded, it is a 44px Leaf strip holding one button with a drawn speech box and the words "Open the chat" set vertically.
+Below 768px it is a bar above the output pane, and opens to at most 46% of the height.
+The person's messages hang from a 2px Ink rule on their left; replies are plain.
+Each message is labelled "You" or "Crosswalk" in Mute Caption type, with "Declined" or "Stopped" beside the label when that happened.
+A reply that stopped after proposing changes keeps its turn and says, in Mute Caption type, how many changes are dashed on the canvas.
+
+### Proposed parts
+
+A part someone else proposed is dashed until it is accepted: a 7 5 dash on its line, a dashed chip rule, a dashed border around its card, step, output card, or output column, and a dashed box around a proposed file name, each with Accept and Reject beside the word "Proposed".
+
+### Your computers
+
+The account page that lists linked computers, and its link in the top bar, are called "Your computers".
+
+### Read-only canvas
+
+While the canvas's command is not connected, a Leaf notice with a 1px Ink border sits at the top of the canvas and says that nothing can be changed until crosswalk is started again.
+Cards cannot be dragged or removed, and the chat's foot says what it waits for instead of showing the message box.
+The top bar's status reads "Command not connected" in Mute.
+
 ### Command
 
 A line to copy into a terminal.
@@ -380,6 +609,7 @@ A 1px Ink box with the command in Courier Prime on the ground that contrasts wit
 
 Zoom in, zoom out, and fit, stacked at the bottom left in a 1px Ink box.
 Each is a 36px Leaf square divided by Hair rules, with Wash on hover.
+Below 768px they lie in a row, so they cover less of a short canvas, and the canvas footnote is left out.
 
 ### Loading placeholder
 
@@ -404,7 +634,7 @@ A Hair bar the height of the line it stands in for, pulsing, and still under red
 - **Don't** use Rubric for anything except the active column, an error, or a destructive action.
 - **Don't** use green for anything except the live status dot.
 - **Don't** uppercase, title-case, or otherwise alter a column or dataset name.
-- **Don't** set the wordmark, project names, or interface text in Courier Prime.
+- **Don't** set the wordmark, canvas names, or interface text in Courier Prime.
 - **Don't** round a corner.
   The live status dot is the only round shape.
 - **Don't** put a shadow on a static panel, form, list, or message.

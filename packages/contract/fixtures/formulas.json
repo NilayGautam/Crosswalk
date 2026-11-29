@@ -1,0 +1,233 @@
+{
+  "description": "Shared cases for the formula parsers in packages/contract (TypeScript) and runtime (Python). Written from PLAN.md, not from either parser. 'canonical' is the expected parse; 'error' means the formula must be refused, and the message must name the problem in plain words. 'check' cases are checked as a step on the card given there, against its columns, found by name trimmed and ignoring case, where [card].[column] must name that card; 'error' says whether the check finds a problem. 'eval' cases give rows of source text and the expected value; null means blank. 'read' cases are columns of cells a file stores with a type, a number, a date, a date with a time, true or false, or text, and the text every format must read them as; each case is one column, and a case that mixes kinds is a workbook column.",
+  "parse": [
+    { "formula": "1", "canonical": "(num 1)" },
+    { "formula": "1.50", "canonical": "(num 1.5)" },
+    { "formula": ".5", "canonical": "(num 0.5)" },
+    { "formula": "\"Acme \"\"Big\"\" Corp\"", "canonical": "(str \"Acme \\\"Big\\\" Corp\")" },
+    { "formula": "TRUE", "canonical": "(bool true)" },
+    { "formula": "blank", "canonical": "(blank)" },
+    { "formula": "[firm_id]", "canonical": "(col \"firm_id\")" },
+    { "formula": "[a]]b]", "canonical": "(col \"a]b\")" },
+    {
+      "formula": "[cases_2010.xls / Sheet1].[Filed On]",
+      "canonical": "(src \"cases_2010.xls / Sheet1\" \"Filed On\")"
+    },
+    { "formula": "1 + 2 * 3", "canonical": "(+ (num 1) (* (num 2) (num 3)))" },
+    { "formula": "(1 + 2) * 3", "canonical": "(* (+ (num 1) (num 2)) (num 3))" },
+    { "formula": "10 - 4 - 3", "canonical": "(- (- (num 10) (num 4)) (num 3))" },
+    { "formula": "-[x] * 2", "canonical": "(* (neg (col \"x\")) (num 2))" },
+    { "formula": "[a] & \"-\" & [b]", "canonical": "(& (& (col \"a\") (str \"-\")) (col \"b\"))" },
+    { "formula": "[a] + 1 & \"x\"", "canonical": "(& (+ (col \"a\") (num 1)) (str \"x\"))" },
+    {
+      "formula": "[year] >= 2010 and [year] <= 2015",
+      "canonical": "(and (>= (col \"year\") (num 2010)) (<= (col \"year\") (num 2015)))"
+    },
+    { "formula": "a_or_b", "error": true },
+    { "formula": "\"\ud800\"", "error": true },
+    { "formula": "[x\udc00]", "error": true },
+    { "formula": "[a] & \"\ud83d\"", "error": true },
+    { "formula": "\"\ud83d\ude00\"", "canonical": "(str \"\ud83d\ude00\")" },
+    {
+      "formula": "not [x] = 1 or [y] != 2",
+      "canonical": "(or (not (= (col \"x\") (num 1))) (<> (col \"y\") (num 2)))"
+    },
+    {
+      "formula": "IF(isblank([t]), \"none\", Upper([t]))",
+      "canonical": "(call if (call isblank (col \"t\")) (str \"none\") (call upper (col \"t\")))"
+    },
+    { "formula": "year([filed])", "canonical": "(call year (col \"filed\"))" },
+    {
+      "formula": "  padleft( [gvkey] , 6 , \"0\" )  ",
+      "canonical": "(call padleft (col \"gvkey\") (num 6) (str \"0\"))"
+    },
+    { "formula": "1 < 2 < 3", "error": true },
+    { "formula": "upper()", "error": true },
+    { "formula": "if(1, 2)", "error": true },
+    { "formula": "coalesce([a])", "error": true },
+    { "formula": "launch([a])", "error": true },
+    { "formula": "constructor(1)", "error": true },
+    { "formula": "__proto__(1)", "error": true },
+    { "formula": "toString(1)", "error": true },
+    { "formula": "hasOwnProperty(1, 2)", "error": true },
+    { "formula": "[unclosed", "error": true },
+    { "formula": "\"unclosed", "error": true },
+    { "formula": "1 +", "error": true },
+    { "formula": "", "error": true },
+    { "formula": "(1", "error": true },
+    { "formula": "1 2", "error": true },
+    {
+      "formula": "10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+      "error": true
+    },
+    {
+      "formula": "[a] * 10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000.5",
+      "error": true
+    },
+    { "formula": "1\t+\n2\r", "canonical": "(+ (num 1) (num 2))" },
+    { "formula": "1\u0085+2", "error": true },
+    { "formula": "\ufeff1", "error": true },
+    { "formula": "1\u00a0+ 2", "error": true },
+    { "formula": "1\u000b+2", "error": true },
+    { "formula": "1\u2028+2", "error": true },
+    {
+      "formula": "(((((((((((((((((((((((((((((((((((((((((((((((((1)))))))))))))))))))))))))))))))))))))))))))))))))",
+      "canonical": "(num 1)"
+    },
+    {
+      "formula": "((((((((((((((((((((((((((((((((((((((((((((((((((1))))))))))))))))))))))))))))))))))))))))))))))))))",
+      "error": true
+    },
+    {
+      "formula": "((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((1))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))",
+      "error": true
+    },
+    {
+      "formula": "1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1",
+      "canonical": "(+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (num 1) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1))"
+    },
+    {
+      "formula": "1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1",
+      "canonical": "(+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (num 1) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1)) (num 1))"
+    },
+    {
+      "formula": "not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not true",
+      "canonical": "(not (not (not (not (not (not (not (not (not (not (not (not (not (not (not (not (not (not (not (not (not (not (not (not (not (not (not (not (not (not (not (not (not (not (not (not (not (not (not (not (not (not (not (not (not (not (not (not (not (bool true))))))))))))))))))))))))))))))))))))))))))))))))))"
+    },
+    {
+      "formula": "not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not true",
+      "error": true
+    },
+    { "formula": "--------------------------------------------------1", "error": true },
+    {
+      "formula": "upper(upper(upper(upper(upper(upper(upper(upper(upper(upper(upper(upper(upper(upper(upper(upper(upper(upper(upper(upper(upper(upper(upper(upper(upper(upper(upper(upper(upper(upper(upper(upper(upper(upper(upper(upper(upper(upper(upper(upper(upper(upper(upper(upper(upper(upper(upper(upper(upper([a])))))))))))))))))))))))))))))))))))))))))))))))))",
+      "canonical": "(call upper (call upper (call upper (call upper (call upper (call upper (call upper (call upper (call upper (call upper (call upper (call upper (call upper (call upper (call upper (call upper (call upper (call upper (call upper (call upper (call upper (call upper (call upper (call upper (call upper (call upper (call upper (call upper (call upper (call upper (call upper (call upper (call upper (call upper (call upper (call upper (call upper (call upper (call upper (call upper (call upper (call upper (call upper (call upper (call upper (call upper (call upper (call upper (call upper (col \"a\"))))))))))))))))))))))))))))))))))))))))))))))))))"
+    },
+    {
+      "formula": "upper(upper(upper(upper(upper(upper(upper(upper(upper(upper(upper(upper(upper(upper(upper(upper(upper(upper(upper(upper(upper(upper(upper(upper(upper(upper(upper(upper(upper(upper(upper(upper(upper(upper(upper(upper(upper(upper(upper(upper(upper(upper(upper(upper(upper(upper(upper(upper(upper(upper([a]))))))))))))))))))))))))))))))))))))))))))))))))))",
+      "error": true
+    }
+  ],
+  "check": {
+    "card": { "name": "cases.csv", "columns": ["case_id", "filed", "Year", "twin", "TWIN "] },
+    "cases": [
+      { "formula": "[year] + 1 & [cases.csv].[filed]", "error": false },
+      { "formula": "[ Year ] & [CASE_ID]", "error": false },
+      { "formula": "[cases.csv].[nope]", "error": true },
+      { "formula": "[nope]", "error": true },
+      { "formula": "[elsewhere.csv].[filed]", "error": true },
+      { "formula": "[twin]", "error": true },
+      { "formula": "date([cases.csv].[filed], \"MM/DD/YYYY\")", "error": false },
+      { "formula": "date([cases.csv].[filed], \"YYYY-MM\")", "error": true },
+      { "formula": "date([cases.csv].[filed], \"YYYY-MM-DD-DD\")", "error": true },
+      { "formula": "date([cases.csv].[filed], \"DDMMYYYYx\")", "error": true },
+      { "formula": "date([cases.csv].[filed], \"yyyy-mm-dd\")", "error": true },
+      { "formula": "date([cases.csv].[filed], \"YYYY.MM.DD\")", "error": false },
+      { "formula": "date([cases.csv].[filed], [cases.csv].[case_id])", "error": false },
+      { "formula": "padleft([case_id], 1000, \"0\")", "error": false },
+      { "formula": "padleft([case_id], 1000.9, \"0\")", "error": false },
+      { "formula": "padleft([case_id], 1001, \"0\")", "error": true },
+      { "formula": "padleft([case_id], 1000000000000, \"0\")", "error": true },
+      { "formula": "padleft([case_id], [year], \"0\")", "error": false },
+      { "formula": "[\ufeffYear]", "error": false },
+      { "formula": "[\u0085Year]", "error": true },
+      { "formula": "[\u001fYear]", "error": true },
+      {
+        "formula": "1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1&1",
+        "error": false
+      }
+    ]
+  },
+  "eval": [
+    { "formula": "[a] + [b]", "row": { "a": "2", "b": "3" }, "value": 5 },
+    { "formula": "[a] + [b]", "row": { "a": "2", "b": null }, "value": null },
+    { "formula": "[a] + [b]", "row": { "a": "2", "b": "x" }, "value": null },
+    { "formula": "[a] / 0", "row": { "a": "2" }, "value": null },
+    { "formula": "[a] & [b]", "row": { "a": "x", "b": null }, "value": "x" },
+    { "formula": "[a] = [b]", "row": { "a": "1.0", "b": "1" }, "value": true },
+    { "formula": "[a] = [b]", "row": { "a": "001", "b": "1" }, "value": true },
+    { "formula": "[a] = [b]", "row": { "a": "Acme", "b": "acme" }, "value": false },
+    { "formula": "[a] < 10", "row": { "a": "9" }, "value": true },
+    { "formula": "false and [a] = 1", "row": { "a": null }, "value": false },
+    { "formula": "true or [a] = 1", "row": { "a": null }, "value": true },
+    { "formula": "true and [a] = 1", "row": { "a": null }, "value": null },
+    { "formula": "if([a] > 1, \"big\", \"small\")", "row": { "a": null }, "value": "small" },
+    { "formula": "coalesce([a], [b], \"none\")", "row": { "a": null, "b": null }, "value": "none" },
+    { "formula": "padleft([a], 6, \"0\")", "row": { "a": "1234" }, "value": "001234" },
+    { "formula": "padleft([a], 2, \"0\")", "row": { "a": "1234" }, "value": "1234" },
+    { "formula": "mid([a], 2, 3)", "row": { "a": "abcdef" }, "value": "bcd" },
+    { "formula": "year([d])", "row": { "d": "2019-03-01" }, "value": 2019 },
+    { "formula": "year(date([d], \"MM-DD-YYYY\"))", "row": { "d": "03-01-2019" }, "value": 2019 },
+    { "formula": "date([d], \"MM/DD/YYYY\")", "row": { "d": "13/40/2019" }, "value": null },
+    { "formula": "text(round([a], 0))", "row": { "a": "2.6" }, "value": "3" },
+    { "formula": "max([a], [b], 4)", "row": { "a": null, "b": "7" }, "value": 7 },
+    { "formula": "contains(upper([n]), \"INC\")", "row": { "n": "Fabrikam Inc" }, "value": true },
+    {
+      "formula": "padleft([a], [n], \"0\")",
+      "row": { "a": "1", "n": "1000000000000" },
+      "value": null
+    },
+    { "formula": "padleft([a], [n], \"0\")", "row": { "a": "1", "n": "1001" }, "value": null },
+    { "formula": "len(padleft([a], [n], \"0\"))", "row": { "a": "1", "n": "1000" }, "value": 1000 },
+    { "formula": "padleft([a], -1, \"0\")", "row": { "a": "12" }, "value": null },
+    { "formula": "padleft([a], [n], \"0\")", "row": { "a": "12", "n": "-3" }, "value": null },
+    { "formula": "padleft([a], [n], \"0\")", "row": { "a": "12", "n": "-0.5" }, "value": "12" },
+    { "formula": "round([a], -2)", "row": { "a": "1234" }, "value": 1200 },
+    {
+      "formula": "[a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a] + [a]",
+      "row": { "a": "1" },
+      "value": 200
+    }
+  ],
+  "read": [
+    {
+      "cells": [
+        { "number": 2019 },
+        { "number": 12.5 },
+        { "number": -0.25 },
+        { "number": 1234567.125 },
+        { "number": 1e21 },
+        { "number": 1.5e-7 },
+        { "number": 0 }
+      ],
+      "text": ["2019", "12.5", "-0.25", "1234567.125", "1e+21", "1.5e-7", "0"]
+    },
+    { "cells": [{ "boolean": true }, { "boolean": false }], "text": ["true", "false"] },
+    {
+      "cells": [{ "date": "2019-03-01" }, { "date": "2020-07-15" }],
+      "text": ["2019-03-01", "2020-07-15"]
+    },
+    {
+      "cells": [{ "datetime": "2019-03-01T00:00:00" }, { "datetime": "2019-03-02T13:05:00" }],
+      "text": ["2019-03-01 00:00:00", "2019-03-02 13:05:00"]
+    },
+    {
+      "cells": [{ "datetime": "2019-03-01T00:00:00" }, { "datetime": "2019-03-02T00:00:00" }],
+      "text": ["2019-03-01", "2019-03-02"]
+    },
+    {
+      "cells": [
+        { "text": "2019-03-01 00:00:00" },
+        { "text": "007" },
+        { "text": "1e5" },
+        { "text": "true" }
+      ],
+      "text": ["2019-03-01 00:00:00", "007", "1e5", "true"]
+    },
+    {
+      "cells": [
+        { "text": "A-1" },
+        { "number": 1e21 },
+        { "number": 7 },
+        { "boolean": true },
+        { "date": "2020-01-02" },
+        { "text": "2019-03-01 00:00:00" }
+      ],
+      "text": ["A-1", "1e+21", "7", "true", "2020-01-02", "2019-03-01 00:00:00"]
+    },
+    {
+      "cells": [{ "text": "A-1" }, { "datetime": "2020-01-02T08:30:00" }, { "date": "2020-01-03" }],
+      "text": ["A-1", "2020-01-02 08:30:00", "2020-01-03 00:00:00"]
+    }
+  ]
+}

@@ -15,9 +15,9 @@ uv tool install --force --python 3.13 "$ROOT/cli"
 
 if command -v crosswalk >/dev/null 2>&1; then
   echo
-  echo "Installed. Next: run 'crosswalk login'."
+  echo "Installed. Next: open a terminal in a data folder and run 'crosswalk'."
 else
   echo
   echo "Installed, but your shell cannot find it yet. Run 'uv tool update-shell',"
-  echo "open a new terminal window, and then run 'crosswalk login'."
+  echo "open a new terminal window in a data folder, and then run 'crosswalk'."
 fi

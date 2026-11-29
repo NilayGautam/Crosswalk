@@ -5,7 +5,18 @@ import httpx
 import pytest
 
 from crosswalk_cli import store
-from crosswalk_cli.api import ApiError, Client, DeviceCode, NotSignedIn, user_agent
+from crosswalk_cli.api import (
+    ApiError,
+    Client,
+    DeviceCode,
+    Disconnected,
+    Event,
+    NotSignedIn,
+    SessionGone,
+    parse_command,
+    read_events,
+    user_agent,
+)
 
 SERVER = "http://crosswalk.test"
 CODE = DeviceCode(
@@ -97,68 +108,140 @@ def test_waiting_stops_when_the_code_runs_out():
     assert clock.now >= CODE.expires_in
 
 
-def test_an_expired_session_asks_the_user_to_log_in():
-    with pytest.raises(NotSignedIn, match="crosswalk login"):
-        client(lambda _request: httpx.Response(401, json={"error": "no"})).projects()
+def test_a_token_the_server_does_not_know_is_not_signed_in():
+    with pytest.raises(NotSignedIn):
+        client(lambda _request: httpx.Response(401, json={"error": "no"})).me()
 
 
 def test_server_errors_are_shown_in_the_servers_words():
     def handler(_request: httpx.Request) -> httpx.Response:
-        return httpx.Response(404, json={"error": "That project does not exist."})
+        return httpx.Response(400, json={"error": "folderName: Too small"})
 
-    with pytest.raises(ApiError, match="That project does not exist"):
-        client(handler, "t").send_datasets("missing", [])
+    with pytest.raises(ApiError, match="folderName: Too small") as raised:
+        client(handler, "t").open_session({})
+    assert type(raised.value) is ApiError
+
+
+def test_a_session_the_server_dropped_is_gone_and_a_busy_server_is_worth_retrying():
+    def gone(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(404, json={"error": "This canvas is not open."})
+
+    with pytest.raises(SessionGone, match="not open"):
+        client(gone, "t").report("s1", {})
+
+    def busy(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(503, json={"error": "Restarting."})
+
+    with pytest.raises(Disconnected, match="Restarting"):
+        client(busy, "t").open_session({})
+
+
+def test_opening_a_session():
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.method == "POST"
+        assert request.url.path == "/api/sessions"
+        assert json.loads(request.content) == {"folderName": "data"}
+        return httpx.Response(201, json={"sessionId": "s1", "url": "u", "needsApproval": True})
+
+    session = client(handler, "t").open_session({"folderName": "data"})
+    assert (session.id, session.url, session.needs_approval) == ("s1", "u", True)
+    assert session.upgraded is None
+
+
+def test_opening_a_session_gives_the_canvas_the_server_converted():
+    converted = {"schemaVersion": 2, "name": "Firm panel"}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            201,
+            json={"sessionId": "s1", "url": "u", "needsApproval": False, "upgraded": converted},
+        )
+
+    assert client(handler, "t").open_session({"folderName": "data"}).upgraded == converted
+
+
+def test_a_measure_is_answered_by_its_id():
+    seen: list[tuple[str, object]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append((request.url.path, json.loads(request.content)))
+        return httpx.Response(200, json={"ok": True})
+
+    client(handler, "t").answer_measure("s1", "m1", {"ok": False, "error": "No."})
+    assert seen == [("/api/sessions/s1/measures/m1", {"ok": False, "error": "No."})]
+
+
+def test_a_change_is_answered_by_its_id():
+    seen: list[tuple[str, object]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append((request.url.path, json.loads(request.content)))
+        return httpx.Response(200, json={"ok": True})
+
+    client(handler, "t").answer("s1", "c1", {"ok": True, "revision": 2, "updatedAt": "x"})
+    assert seen == [("/api/sessions/s1/changes/c1", {"ok": True, "revision": 2, "updatedAt": "x"})]
+
+
+def test_an_answer_that_is_not_crosswalks_is_a_connection_problem_not_a_crash():
+    # A proxy or captive portal can answer with a page of its own.
+    def page(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, text="<html>Sign in to the Wi-Fi</html>")
+
+    with pytest.raises(Disconnected, match="not Crosswalk's"):
+        client(page, "t").open_session({})
+
+    def odd(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(201, json={"sessionId": "s1"})
+
+    with pytest.raises(Disconnected, match="unexpected form"):
+        client(odd, "t").open_session({})
+
+
+def test_server_sent_events_are_read_from_their_lines():
+    lines = [
+        "event: ready",
+        "data: ",
+        "",
+        ": a comment line",
+        "event: command",
+        'data: {"type":',
+        'data: "stop"}',
+        "",
+        "data: no name",
+        "",
+        "",
+    ]
+    assert list(read_events(lines)) == [
+        Event("ready", ""),
+        Event("command", '{"type":\n"stop"}'),
+        Event("message", "no name"),
+    ]
+
+
+def test_a_command_must_have_a_type_and_the_fields_its_type_needs():
+    assert parse_command('{"type": "stop", "reason": "x"}') == {"type": "stop", "reason": "x"}
+    # A type this version does not know is given back, for the command to say so.
+    assert parse_command('{"type": "later"}') == {"type": "later"}
+    for data in (
+        "[]",
+        '{"reason": "x"}',
+        "{",
+        '{"type": "stop"}',
+        '{"type": "change", "changeId": "c1"}',
+        '{"type": "run", "runId": "r", "plan": {}, "datasets": []}',
+        '{"type": "estimate", "runId": 4, "plan": {}, "datasets": []}',
+        '{"type": "measure", "measureId": "m1", "plan": {}, "datasets": []}',
+    ):
+        with pytest.raises(ValueError):
+            parse_command(data)
 
 
 def test_an_unreachable_server_is_explained():
     def handler(request: httpx.Request) -> httpx.Response:
         raise httpx.ConnectError("refused", request=request)
 
-    with pytest.raises(ApiError, match="Is the server running"):
+    with pytest.raises(Disconnected, match="Is the server running"):
         client(handler, "t").me()
-
-
-def test_sending_datasets():
-    def handler(request: httpx.Request) -> httpx.Response:
-        assert request.method == "PUT"
-        assert request.url.path == "/api/projects/p1/datasets"
-        assert json.loads(request.content) == {"datasets": [{"key": "a.csv"}]}
-        return httpx.Response(200, json={"added": 1, "updated": 0})
-
-    assert client(handler, "t").send_datasets("p1", [{"key": "a.csv"}]) == {
-        "added": 1,
-        "updated": 0,
-    }
-
-
-# The server takes at most 500 datasets and 16 MB in one request.
-def test_many_datasets_are_sent_in_requests_the_server_accepts():
-    sizes = []
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        count = len(json.loads(request.content)["datasets"])
-        sizes.append(count)
-        return httpx.Response(200, json={"added": count - 1, "updated": 1})
-
-    cards = [{"key": f"{number}.csv"} for number in range(1201)]
-    outcome = client(handler, "t").send_datasets("p1", cards)
-    assert sizes == [500, 500, 201]
-    assert outcome == {"added": 1198, "updated": 3}
-
-
-def test_heavy_datasets_are_sent_in_requests_under_the_size_limit():
-    bodies = []
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        bodies.append(request.content)
-        return httpx.Response(200, json={"added": 1, "updated": 0})
-
-    cards = [{"key": f"{number}.csv", "filler": "x" * 3_000_000} for number in range(7)]
-    client(handler, "t").send_datasets("p1", cards)
-    assert len(bodies) > 1
-    assert all(len(body) <= 16 * 1024 * 1024 for body in bodies)
-    sent = [card["key"] for body in bodies for card in json.loads(body)["datasets"]]
-    assert sent == [card["key"] for card in cards]
 
 
 def test_tokens_in_a_file_are_kept_per_server(tmp_path: Path, monkeypatch):
@@ -181,19 +264,3 @@ def test_server_url_precedence(monkeypatch):
     monkeypatch.setenv("CROSSWALK_SERVER", "http://env.test/")
     assert store.server_url() == "http://env.test"
     assert store.server_url("http://flag.test/") == "http://flag.test"
-
-
-def test_folder_link_round_trip(tmp_path: Path):
-    assert store.load_link(tmp_path, SERVER) is None
-    link = store.Link(SERVER, "p1", "Cases")
-    store.save_link(tmp_path, link)
-    assert store.load_link(tmp_path, SERVER) == link
-    # A link made against another server does not count.
-    assert store.load_link(tmp_path, "http://other.test") is None
-
-
-def test_a_damaged_link_file_is_ignored(tmp_path: Path):
-    path = store.link_path(tmp_path)
-    path.parent.mkdir()
-    path.write_text("{not json", encoding="utf-8")
-    assert store.load_link(tmp_path, SERVER) is None

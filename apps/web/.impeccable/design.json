@@ -328,7 +328,7 @@
       "kind": "custom",
       "refersTo": "command",
       "description": "A terminal command to copy, set verbatim in Courier Prime.",
-      "html": "<div class=\"ds-command\"><code class=\"ds-command-text\">crosswalk login</code><button class=\"ds-command-copy\" aria-label=\"Copy the command crosswalk login\">Copy</button></div>",
+      "html": "<div class=\"ds-command\"><code class=\"ds-command-text\">crosswalk</code><button class=\"ds-command-copy\" aria-label=\"Copy the command crosswalk\">Copy</button></div>",
       "css": ".ds-command { display: flex; align-items: stretch; max-width: 26rem; border: 1px solid var(--color-ink, #1b1b1b); background: var(--color-paper, #f7f6f2); } .ds-command-text { flex: 1; padding: 8px 12px; overflow-x: auto; white-space: nowrap; font-family: var(--font-mono, 'Courier Prime', 'Courier New', monospace); font-size: 0.9375rem; color: var(--color-ink, #1b1b1b); } .ds-command-copy { width: 72px; flex-shrink: 0; padding: 0 12px; border: 0; border-left: 1px solid var(--color-ink, #1b1b1b); background: var(--color-leaf, #ffffff); color: var(--color-ink, #1b1b1b); font-family: var(--font-sans, 'Libre Franklin', system-ui, sans-serif); font-size: 0.8125rem; font-weight: 600; cursor: pointer; transition: background-color 150ms; } .ds-command-copy:hover { background: var(--color-wash, #efede6); } .ds-command-copy:focus-visible { outline: 2px solid var(--color-ink, #1b1b1b); outline-offset: 2px; }"
     },
     {
@@ -409,7 +409,7 @@
       "Don't use green for anything except the live status dot.",
       "Don't uppercase, title-case, or otherwise alter a column or dataset name.",
       "Don't set the wordmark, project names, or interface text in Courier Prime.",
-      "Don't round a corner. The live status dot is the only round shape.",
+      "Don't round a corner. The live status dot and the ring of a single choice are the only round shapes.",
       "Don't put a shadow on a static panel, form, list, or message.",
       "Don't draw a grid, dots, or any pattern on the canvas. It is plain Paper.",
       "Don't add a blue accent or a second accent colour.",

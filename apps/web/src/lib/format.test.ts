@@ -1,6 +1,18 @@
 import { describe, expect, it } from "vitest";
 import { errorMessage } from "./api";
-import { formatShare, formatUserCode, plural, profileLines, safeNextPath, timeAgo } from "./format";
+import {
+  formatBytes,
+  formatDuration,
+  formatShare,
+  formatUserCode,
+  plural,
+  profileLines,
+  readDays,
+  readNumber,
+  readWhole,
+  safeNextPath,
+  timeAgo,
+} from "./format";
 
 describe("plural", () => {
   it("groups thousands and agrees with the count", () => {
@@ -17,6 +29,30 @@ describe("formatShare", () => {
     expect(formatShare(0.333)).toBe("33%");
     expect(formatShare(0.9996)).toBe("over 99%");
     expect(formatShare(1)).toBe("100%");
+  });
+});
+
+describe("formatDuration", () => {
+  it("says how long in words a person reads at a glance", () => {
+    expect(formatDuration(0.04)).toBe("under a second");
+    expect(formatDuration(1)).toBe("1 second");
+    expect(formatDuration(2.44)).toBe("2.4 seconds");
+    expect(formatDuration(59.96)).toBe("1 minute");
+    expect(formatDuration(60)).toBe("1 minute");
+    expect(formatDuration(185.2)).toBe("3 minutes 5 seconds");
+  });
+});
+
+describe("formatBytes", () => {
+  it("says a size on disk in the unit that keeps it short", () => {
+    expect(formatBytes(0)).toBe("0 bytes");
+    expect(formatBytes(1)).toBe("1 byte");
+    expect(formatBytes(999)).toBe("999 bytes");
+    expect(formatBytes(1000)).toBe("1 KB");
+    expect(formatBytes(999_600)).toBe("1 MB");
+    expect(formatBytes(3_240_000)).toBe("3.2 MB");
+    expect(formatBytes(14_400_000_000)).toBe("14 GB");
+    expect(formatBytes(2_000_000_000_000_000)).toBe("2,000 TB");
   });
 });
 
@@ -109,5 +145,34 @@ describe("errorMessage", () => {
       "Invalid email or password",
     );
     expect(errorMessage(null, 500)).toBe("Something went wrong (500).");
+  });
+});
+
+describe("reading a number field", () => {
+  it("does not take an empty or blank field for zero", () => {
+    expect(readNumber("")).toBeNull();
+    expect(readNumber("  ")).toBeNull();
+    expect(readWhole("")).toBeNull();
+    expect(readNumber("0")).toBe(0);
+    expect(readWhole("0")).toBe(0);
+  });
+
+  it("reads numbers, and whole numbers only as whole", () => {
+    expect(readNumber("12.5")).toBe(12.5);
+    expect(readWhole("12.5")).toBeNull();
+    expect(readWhole("-3")).toBe(-3);
+    expect(readNumber("abc")).toBeNull();
+    expect(readNumber("Infinity")).toBeNull();
+  });
+});
+
+describe("readDays", () => {
+  it("reads a whole number of 0 or more, and nothing else", () => {
+    expect(readDays("")).toBeNull();
+    expect(readDays(" ")).toBeNull();
+    expect(readDays("7")).toBe(7);
+    expect(readDays("0")).toBe(0);
+    expect(readDays("-4")).toBeNull();
+    expect(readDays("2.5")).toBeNull();
   });
 });

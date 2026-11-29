@@ -1,0 +1,541 @@
+{
+  "about": "Every tool but Classify on one canvas: Clean, Stack, Keep rows found in another card, Dedupe, Sample, Split, Bring over by a name match, Formula, Spread over years, Count, a link with a name match, a confidential mark, and two files.",
+  "datasets": [
+    {
+      "id": "people",
+      "key": "people.csv",
+      "name": "people.csv",
+      "path": "people.csv",
+      "sheet": null,
+      "format": "csv",
+      "rowCount": 100,
+      "profiledRows": 100,
+      "columns": [
+        {
+          "name": "person_id",
+          "type": "text",
+          "nullRate": 0.0,
+          "distinctCount": 10,
+          "uniqueRate": 0.5,
+          "shape": "text"
+        },
+        {
+          "name": "name",
+          "type": "text",
+          "nullRate": 0.0,
+          "distinctCount": 10,
+          "uniqueRate": 0.5,
+          "shape": "text"
+        },
+        {
+          "name": "state",
+          "type": "text",
+          "nullRate": 0.0,
+          "distinctCount": 10,
+          "uniqueRate": 0.5,
+          "shape": "text"
+        },
+        {
+          "name": "ticker",
+          "type": "text",
+          "nullRate": 0.0,
+          "distinctCount": 10,
+          "uniqueRate": 0.5,
+          "shape": "text"
+        },
+        {
+          "name": "employers",
+          "type": "text",
+          "nullRate": 0.0,
+          "distinctCount": 10,
+          "uniqueRate": 0.5,
+          "shape": "text"
+        },
+        {
+          "name": "roles",
+          "type": "text",
+          "nullRate": 0.0,
+          "distinctCount": 10,
+          "uniqueRate": 0.5,
+          "shape": "text"
+        },
+        {
+          "name": "joined",
+          "type": "date",
+          "nullRate": 0.0,
+          "distinctCount": 10,
+          "uniqueRate": 0.5,
+          "shape": "dates like YYYY-MM-DD"
+        },
+        {
+          "name": "left",
+          "type": "date",
+          "nullRate": 0.0,
+          "distinctCount": 10,
+          "uniqueRate": 0.5,
+          "shape": "dates like YYYY-MM-DD"
+        }
+      ]
+    },
+    {
+      "id": "companies",
+      "key": "companies.dta",
+      "name": "companies.dta",
+      "path": "companies.dta",
+      "sheet": null,
+      "format": "dta",
+      "rowCount": 100,
+      "profiledRows": 100,
+      "columns": [
+        {
+          "name": "company",
+          "type": "text",
+          "nullRate": 0.0,
+          "distinctCount": 10,
+          "uniqueRate": 0.5,
+          "shape": "text"
+        },
+        {
+          "name": "state",
+          "type": "text",
+          "nullRate": 0.0,
+          "distinctCount": 10,
+          "uniqueRate": 0.5,
+          "shape": "text"
+        },
+        {
+          "name": "ticker",
+          "type": "text",
+          "nullRate": 0.0,
+          "distinctCount": 10,
+          "uniqueRate": 0.5,
+          "shape": "text"
+        },
+        {
+          "name": "cusip",
+          "type": "text",
+          "nullRate": 0.0,
+          "distinctCount": 10,
+          "uniqueRate": 0.5,
+          "shape": "text"
+        }
+      ]
+    },
+    {
+      "id": "more_people",
+      "key": "more_people.csv",
+      "name": "more_people.csv",
+      "path": "more_people.csv",
+      "sheet": null,
+      "format": "csv",
+      "rowCount": 100,
+      "profiledRows": 100,
+      "columns": [
+        {
+          "name": "person_id",
+          "type": "text",
+          "nullRate": 0.0,
+          "distinctCount": 10,
+          "uniqueRate": 0.5,
+          "shape": "text"
+        },
+        {
+          "name": "name",
+          "type": "text",
+          "nullRate": 0.0,
+          "distinctCount": 10,
+          "uniqueRate": 0.5,
+          "shape": "text"
+        },
+        {
+          "name": "state",
+          "type": "text",
+          "nullRate": 0.0,
+          "distinctCount": 10,
+          "uniqueRate": 0.5,
+          "shape": "text"
+        },
+        {
+          "name": "ticker",
+          "type": "text",
+          "nullRate": 0.0,
+          "distinctCount": 10,
+          "uniqueRate": 0.5,
+          "shape": "text"
+        },
+        {
+          "name": "employers",
+          "type": "text",
+          "nullRate": 0.0,
+          "distinctCount": 10,
+          "uniqueRate": 0.5,
+          "shape": "text"
+        },
+        {
+          "name": "roles",
+          "type": "text",
+          "nullRate": 0.0,
+          "distinctCount": 10,
+          "uniqueRate": 0.5,
+          "shape": "text"
+        },
+        {
+          "name": "joined",
+          "type": "date",
+          "nullRate": 0.0,
+          "distinctCount": 10,
+          "uniqueRate": 0.5,
+          "shape": "dates like YYYY-MM-DD"
+        },
+        {
+          "name": "left",
+          "type": "date",
+          "nullRate": 0.0,
+          "distinctCount": 10,
+          "uniqueRate": 0.5,
+          "shape": "dates like YYYY-MM-DD"
+        }
+      ]
+    },
+    {
+      "id": "roster",
+      "key": "roster.parquet",
+      "name": "roster.parquet",
+      "path": "roster.parquet",
+      "sheet": null,
+      "format": "parquet",
+      "rowCount": 100,
+      "profiledRows": 100,
+      "columns": [
+        {
+          "name": "person_id",
+          "type": "text",
+          "nullRate": 0.0,
+          "distinctCount": 10,
+          "uniqueRate": 0.5,
+          "shape": "text"
+        }
+      ]
+    }
+  ],
+  "plan": {
+    "version": 2,
+    "links": [
+      {
+        "status": "confirmed",
+        "createdBy": "user",
+        "id": "l1",
+        "number": 1,
+        "color": 0,
+        "left": {
+          "cardId": "everyone",
+          "columnId": "everyone:name:name"
+        },
+        "right": {
+          "cardId": "companies",
+          "columnId": "company"
+        },
+        "rule": {
+          "kind": "name_match",
+          "normalize": null,
+          "confirmWith": null,
+          "nameMatch": {
+            "expectExact": false,
+            "clean": {
+              "case": true,
+              "punctuation": true,
+              "legalSuffixes": true,
+              "spaces": true
+            },
+            "identifiers": [
+              {
+                "left": "state",
+                "right": "state"
+              },
+              {
+                "left": "ticker",
+                "right": "ticker"
+              }
+            ],
+            "identifierMode": "name_no_conflict"
+          },
+          "window": null
+        },
+        "note": "Employer names are written many ways."
+      }
+    ],
+    "marks": [
+      {
+        "status": "confirmed",
+        "createdBy": "user",
+        "id": "k1",
+        "cardId": "companies",
+        "columnId": "cusip"
+      }
+    ],
+    "cards": [
+      {
+        "status": "confirmed",
+        "createdBy": "user",
+        "id": "people",
+        "name": null,
+        "origin": {
+          "kind": "dataset",
+          "datasetId": "people"
+        },
+        "steps": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "p1",
+            "tool": "clean",
+            "column": "name",
+            "ops": {
+              "trim": true,
+              "case": null,
+              "padZerosTo": null,
+              "stripPunctuation": false,
+              "stripLegalSuffixes": false,
+              "standardizeNames": true,
+              "parseDate": null,
+              "takeYear": false,
+              "rename": null
+            },
+            "restored": []
+          }
+        ]
+      },
+      {
+        "status": "confirmed",
+        "createdBy": "user",
+        "id": "everyone",
+        "name": "everyone",
+        "origin": {
+          "kind": "stack",
+          "from": [
+            {
+              "cardId": "people",
+              "afterStep": "p1"
+            },
+            {
+              "cardId": "more_people",
+              "afterStep": null
+            }
+          ]
+        },
+        "steps": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "e1",
+            "tool": "keep",
+            "rule": {
+              "kind": "in_card",
+              "column": "everyone:name:person_id",
+              "other": {
+                "cardId": "roster",
+                "columnId": "person_id"
+              },
+              "negate": false
+            }
+          },
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "e2",
+            "tool": "dedupe",
+            "columns": ["everyone:name:person_id"]
+          },
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "e3",
+            "tool": "sample",
+            "size": {
+              "kind": "share",
+              "share": 0.5
+            },
+            "seed": 20261128
+          }
+        ]
+      },
+      {
+        "status": "confirmed",
+        "createdBy": "user",
+        "id": "jobs",
+        "name": "one row per job",
+        "origin": {
+          "kind": "split",
+          "from": {
+            "cardId": "everyone",
+            "afterStep": "e3"
+          },
+          "column": "everyone:name:employers",
+          "alongWith": ["everyone:name:roles"],
+          "separator": "\n"
+        },
+        "steps": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "j1",
+            "tool": "bring_over",
+            "far": "companies",
+            "columns": ["cusip"],
+            "pairing": {
+              "kind": "columns",
+              "left": "everyone:name:employers",
+              "right": "company",
+              "rule": {
+                "kind": "name_match",
+                "normalize": null,
+                "confirmWith": null,
+                "nameMatch": {
+                  "expectExact": false,
+                  "clean": {
+                    "case": true,
+                    "punctuation": true,
+                    "legalSuffixes": true,
+                    "spaces": true
+                  },
+                  "identifiers": [],
+                  "identifierMode": "name_no_conflict"
+                },
+                "window": null
+              }
+            },
+            "multiple": "list",
+            "number": 2,
+            "color": 1,
+            "restored": []
+          },
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "j2",
+            "tool": "formula",
+            "name": "role_upper",
+            "expression": "upper([roles])"
+          }
+        ]
+      },
+      {
+        "status": "confirmed",
+        "createdBy": "user",
+        "id": "tenure",
+        "name": "jobs by year",
+        "origin": {
+          "kind": "spread",
+          "from": {
+            "cardId": "jobs",
+            "afterStep": "j2"
+          },
+          "start": "everyone:name:joined",
+          "end": "everyone:name:left",
+          "pattern": "YYYY-MM-DD",
+          "openEndYear": 2025
+        },
+        "steps": []
+      },
+      {
+        "status": "confirmed",
+        "createdBy": "user",
+        "id": "per_year",
+        "name": "jobs per year",
+        "origin": {
+          "kind": "count",
+          "from": {
+            "cardId": "tenure",
+            "afterStep": null
+          },
+          "groupBy": ["tenure:year"],
+          "summaries": [
+            {
+              "id": "jobs",
+              "kind": "rows",
+              "column": null,
+              "name": "jobs"
+            }
+          ]
+        },
+        "steps": []
+      }
+    ],
+    "outputs": [
+      {
+        "status": "confirmed",
+        "createdBy": "user",
+        "id": "f1",
+        "fileName": "jobs",
+        "format": "csv",
+        "cardId": "jobs",
+        "columns": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "f1-0",
+            "columnId": "everyone:name:person_id",
+            "name": null
+          },
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "f1-1",
+            "columnId": "everyone:name:employers",
+            "name": null
+          },
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "f1-2",
+            "columnId": "j2",
+            "name": null
+          },
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "f1-3",
+            "columnId": "j1:0",
+            "name": "cusips"
+          }
+        ],
+        "order": [
+          {
+            "columnId": "everyone:name:person_id",
+            "direction": "asc"
+          }
+        ]
+      },
+      {
+        "status": "confirmed",
+        "createdBy": "user",
+        "id": "f2",
+        "fileName": "jobs_per_year",
+        "format": "dta",
+        "cardId": "per_year",
+        "columns": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "f2-0",
+            "columnId": "tenure:year",
+            "name": null
+          },
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "f2-1",
+            "columnId": "jobs",
+            "name": null
+          }
+        ],
+        "order": [
+          {
+            "columnId": "tenure:year",
+            "direction": "asc"
+          }
+        ]
+      }
+    ]
+  }
+}

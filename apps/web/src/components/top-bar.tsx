@@ -8,7 +8,7 @@ import { useSession } from "@/lib/session";
 
 interface TopBarProps {
   account: Account | null;
-  /** What sits after the wordmark: the page or project the visitor is in. */
+  /** What sits after the wordmark: the canvas the visitor is on. */
   place?: ReactNode;
   /** Status shown before the account links, such as the canvas's live state. */
   status?: ReactNode;
@@ -39,17 +39,17 @@ export function TopBar({ account, place, status }: TopBarProps) {
           Crosswalk
         </Link>
         {place !== undefined && (
-          <div className="flex min-w-0 flex-1 items-center gap-2 text-base text-mute">{place}</div>
+          <div className="flex min-w-32 flex-1 items-center gap-2 text-base text-mute">{place}</div>
         )}
         {place === undefined && <div className="flex-1" />}
         {status}
         {account !== null && (
           <nav aria-label="Account" className="flex items-center gap-x-5">
-            <Link href="/" className={NAV_LINK}>
-              Projects
-            </Link>
             <Link href="/devices/" className={NAV_LINK}>
-              Linked devices
+              Your computers
+            </Link>
+            <Link href="/account/" className={NAV_LINK}>
+              AI keys
             </Link>
             <span className="hidden max-w-56 truncate text-sm text-mute lg:inline">
               {account.email}

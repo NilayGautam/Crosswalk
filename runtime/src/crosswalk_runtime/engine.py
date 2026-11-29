@@ -1,0 +1,806 @@
+"""Carry out a plan's cards, steps, and output files, as PLAN.md says.
+
+Each card is worked out from its dataset, or from the cards it is derived
+from, and then its steps in order. A card at a point of its steps is worked
+out once, however many steps and files read it, and only what some output
+file needs is worked out at all. Every step goes through `Work`, which tells
+the progress and keeps the result in the cache.
+"""
+
+from __future__ import annotations
+
+import time
+from collections.abc import Callable, Iterator, Mapping
+from dataclasses import dataclass, field
+from typing import Any
+
+import polars as pl
+
+from crosswalk_runtime.errors import PlanError
+from crosswalk_runtime.formula import canonical, column_key
+from crosswalk_runtime.plan import (
+    CLASSIFY_OFF,
+    Card,
+    Dataset,
+    Plan,
+    Raw,
+    rule_problems,
+    starts_of,
+)
+from crosswalk_runtime.table import RunLog, State, free_name, text_frame
+from crosswalk_runtime.templates import reshape, rows
+from crosswalk_runtime.templates.bring import bring, find_partners, report
+from crosswalk_runtime.templates.clean import clean_cell, only_renames
+from crosswalk_runtime.templates.order import sort_rows
+from crosswalk_runtime.values import date_reader
+from crosswalk_runtime.work import Done, Result, Work
+
+type Reader = Callable[[Dataset], pl.DataFrame]
+type Node = tuple[str, int]
+
+ROW_STEPS = ("keep", "dedupe", "sample")
+
+
+@dataclass
+class Outcome:
+    """What working out the plan gave: each output file's table, and the counts on the way."""
+
+    files: list[tuple[Raw, pl.DataFrame]] = field(default_factory=list)
+    bring_overs: list[dict[str, object]] = field(default_factory=list)
+    rows_after: list[dict[str, object]] = field(default_factory=list)
+    timings: dict[str, float] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class Prepared:
+    """A plan checked against its datasets before any file is read, with the work it needs.
+
+    `nodes` are the cards at each point of their steps that the output files
+    need, in an order where each comes after everything it reads.
+    """
+
+    plan: Plan
+    datasets: dict[str, Dataset]
+    nodes: list[Node]
+    upstream: dict[Node, frozenset[str]]
+
+    @property
+    def needed(self) -> list[str]:
+        """The datasets to read, in the order their cards are first needed."""
+        found: list[str] = []
+        for card_id, count in self.nodes:
+            card = self.plan.cards[card_id]
+            if count == 0 and card.kind == "dataset":
+                found.append(str(card.origin["datasetId"]))
+        return found
+
+
+def _flip(rule: Raw) -> dict[str, Any]:
+    """The same rule seen from its other side, as `flipRule` in plan.ts."""
+
+    def turned(pair: Raw | None) -> dict[str, Any] | None:
+        return None if pair is None else {"left": pair["right"], "right": pair["left"]}
+
+    name_match = rule.get("nameMatch")
+    window = rule.get("window")
+    return {
+        **rule,
+        "confirmWith": turned(rule.get("confirmWith")),
+        "nameMatch": None
+        if name_match is None
+        else {**name_match, "identifiers": [turned(pair) for pair in name_match["identifiers"]]},
+        "window": None
+        if window is None
+        else {
+            **window,
+            "leftDate": window["rightDate"],
+            "rightDate": window["leftDate"],
+            "daysBefore": window["daysAfter"],
+            "daysAfter": window["daysBefore"],
+        },
+    }
+
+
+def oriented(
+    plan: Plan, pairing: Raw, near: str, far: str
+) -> tuple[str, str, dict[str, Any], Raw | None] | None:
+    """A pairing seen from its near card, as `orientedPairing` in plan.ts.
+
+    Gives the near key, the far key, the rule with `left` meaning near, and the link.
+    """
+    if pairing["kind"] == "columns":
+        return str(pairing["left"]), str(pairing["right"]), dict(pairing["rule"]), None
+    link = plan.links.get(str(pairing["linkId"]))
+    if link is None:
+        return None
+    left, right = link["left"], link["right"]
+    if left["cardId"] == near and right["cardId"] == far:
+        return str(left["columnId"]), str(right["columnId"]), dict(link["rule"]), link
+    if right["cardId"] == near and left["cardId"] == far:
+        return str(right["columnId"]), str(left["columnId"]), _flip(link["rule"]), link
+    return None
+
+
+def resolve_pairing(
+    plan: Plan,
+    pairing: Raw,
+    near_id: str,
+    far_id: str,
+    near: State,
+    far: State,
+    label: str,
+) -> tuple[str, str, dict[str, Any], Raw | None]:
+    """The pairing with every column it names found on its card, or PlanError saying which not."""
+    found = oriented(plan, pairing, near_id, far_id)
+    if found is None:
+        raise PlanError(
+            f"{label} pairs rows through a link that no longer joins {plan.name(near_id)} "
+            f"and {plan.name(far_id)}."
+        )
+    left, right, rule, link = found
+    problems = rule_problems(rule, label)
+    if problems:
+        raise PlanError(*problems)
+
+    def on(state: State, column: Any, what: str) -> str:
+        resolved = state.resolve(str(column))
+        if resolved is None:
+            raise PlanError(f"{label} {what} that is no longer on its card.")
+        return resolved
+
+    key = "pairs rows by a key column"
+    rule = dict(rule)
+    confirm = rule.get("confirmWith")
+    if confirm is not None and rule["kind"] == "normalized_id":
+        rule["confirmWith"] = {
+            "left": on(near, confirm["left"], "confirms with a column"),
+            "right": on(far, confirm["right"], "confirms with a column"),
+        }
+    name_match = rule.get("nameMatch")
+    if name_match is not None and rule["kind"] == "name_match":
+        what = "confirms names with an identifier column"
+        rule["nameMatch"] = {
+            **name_match,
+            "identifiers": [
+                {"left": on(near, pair["left"], what), "right": on(far, pair["right"], what)}
+                for pair in name_match["identifiers"]
+            ],
+        }
+    window = rule.get("window")
+    if window is not None and rule["kind"] == "time_aware":
+        what = "compares dates in a column"
+        rule["window"] = {
+            **window,
+            "leftDate": on(near, window["leftDate"], what),
+            "rightDate": on(far, window["rightDate"], what),
+        }
+    return on(near, left, key), on(far, right, key), rule, link
+
+
+def _walk(plan: Plan) -> tuple[list[Node], dict[Node, frozenset[str]]]:
+    """Every card point the output files need, each after what it reads, and its datasets.
+
+    A card that would depend on itself, or a card or step a part names that
+    is gone, is refused here, before any file is read. The walk keeps its own
+    stack, so a card with any number of steps, or a long chain of cards, is
+    walked without running out of room.
+    """
+    order: list[Node] = []
+    upstream: dict[Node, frozenset[str]] = {}
+    found: dict[Node, set[str]] = {}
+    problems: list[str] = []
+
+    def say(problem: str) -> None:
+        if problem not in problems:
+            problems.append(problem)
+
+    def final(card_id: str) -> Node:
+        return (card_id, len(plan.cards[card_id].steps))
+
+    def far(settings: Raw, label: str, card_id: str) -> Iterator[Node]:
+        far_id = str(settings["far"])
+        if far_id not in plan.cards:
+            say(f"{label} brings columns from a card that is no longer on the canvas.")
+        elif far_id == card_id:
+            say(f"{label} brings columns from its own card.")
+        else:
+            yield final(far_id)
+
+    def reads(node: Node) -> Iterator[Node]:
+        """The points a card point reads, in the order they are worked out."""
+        card_id, count = node
+        card = plan.cards[card_id]
+        if count == 0:
+            if card.kind == "dataset":
+                found[node].add(str(card.origin["datasetId"]))
+            for start in starts_of(card.origin):
+                source = plan.cards.get(str(start["cardId"]))
+                if source is None:
+                    say(f"{card.origin_label} is made from a card that is no longer on the canvas.")
+                    continue
+                position = source.step_index(start["afterStep"])
+                if position is None:
+                    say(
+                        f"{card.origin_label} starts after a step that {source.name} no longer has."
+                    )
+                    continue
+                yield (source.id, position)
+            if card.kind == "bring_over":
+                yield from far(card.origin, card.origin_label, card_id)
+            return
+        yield (card_id, count - 1)
+        step = card.steps[count - 1]
+        label = card.label(count)
+        if step["tool"] == "bring_over":
+            yield from far(step, label, card_id)
+        elif step["tool"] == "keep" and step["rule"]["kind"] == "in_card":
+            other = str(step["rule"]["other"]["cardId"])
+            if other not in plan.cards:
+                say(f"{label} keeps rows found in a card that is no longer on the canvas.")
+            else:
+                yield final(other)
+
+    def visit(root: Node) -> None:
+        if root in upstream:
+            return
+        found[root] = set()
+        stack: list[tuple[Node, Iterator[Node]]] = [(root, reads(root))]
+        visiting = {root}
+        while stack:
+            node, pending = stack[-1]
+            following = next(pending, None)
+            if following is None:
+                stack.pop()
+                visiting.discard(node)
+                upstream[node] = frozenset(found.pop(node))
+                order.append(node)
+                if stack:
+                    found[stack[-1][0]] |= upstream[node]
+            elif following in upstream:
+                found[node] |= upstream[following]
+            elif following in visiting:
+                name = plan.cards[following[0]].name
+                say(f"{name} would depend on itself, so it cannot be worked out.")
+            else:
+                found[following] = set()
+                visiting.add(following)
+                stack.append((following, reads(following)))
+
+    for file in plan.outputs:
+        if file["cardId"] in plan.cards:
+            visit(final(str(file["cardId"])))
+    if problems:
+        raise PlanError(*problems)
+    return order, upstream
+
+
+def prepare(plan: Plan, datasets: dict[str, Dataset]) -> Prepared:
+    """Raise PlanError for everything that is wrong before any file is read."""
+    nodes, upstream = _walk(plan)
+    return Prepared(plan, datasets, nodes, upstream)
+
+
+class _Clock:
+    def __init__(self, timings: dict[str, float]) -> None:
+        self.timings = timings
+        self.started = time.perf_counter()
+
+    def lap(self, step: str) -> float:
+        now = time.perf_counter()
+        seconds = now - self.started
+        self.timings[step] = round(self.timings.get(step, 0.0) + seconds, 6)
+        self.started = now
+        return seconds
+
+
+@dataclass
+class _Point:
+    state: State
+    key: str | None
+
+
+class Engine:
+    """Works out cards and files for one estimate, run, or measure."""
+
+    def __init__(self, prepared: Prepared, read: Reader, log: RunLog, work: Work) -> None:
+        self.prepared = prepared
+        self.plan = prepared.plan
+        self.read_file = read
+        self.log = log
+        self.work = work
+        self.points: dict[Node, _Point] = {}
+        self.outcome = Outcome()
+        self.sizes = {
+            dataset_id: max(work.size(prepared.datasets[dataset_id]), 1)
+            for dataset_id in prepared.needed
+            if dataset_id in prepared.datasets
+        }
+
+    def weight(self, node: Node) -> int:
+        return sum(
+            self.sizes.get(dataset_id, 1) for dataset_id in self.prepared.upstream.get(node, ())
+        )
+
+    def expect(self) -> None:
+        self.work.expect(
+            [self.weight(node) for node in self.prepared.nodes]
+            + [
+                self.weight((str(file["cardId"]), len(self.plan.cards[str(file["cardId"])].steps)))
+                for file in self.plan.outputs
+            ]
+        )
+
+    def final(self, card_id: str) -> _Point:
+        card = self.plan.cards[card_id]
+        return self.at(card_id, len(card.steps))
+
+    def at(self, card_id: str, count: int) -> _Point:
+        """A card at a point of its steps.
+
+        The points are worked out in the prepared order, where each comes
+        after what it reads, up to this one, so working one out only ever
+        looks up points already worked out, however long the chain.
+        """
+        node = (card_id, count)
+        if node not in self.points:
+            for each in self.prepared.nodes:
+                if each not in self.points:
+                    self.points[each] = self._make(each)
+                if each == node:
+                    break
+        return self.points[node]
+
+    def _make(self, node: Node) -> _Point:
+        card = self.plan.cards[node[0]]
+        return self._start(card) if node[1] == 0 else self._step(card, node[1])
+
+    def _done(self, done: Done) -> _Point:
+        return _Point(State.from_details(done.frame, done.details), done.key)
+
+    def _start(self, card: Card) -> _Point:
+        origin = card.origin
+        node = (card.id, 0)
+        if origin["kind"] == "dataset":
+            dataset = self.prepared.datasets.get(str(origin["datasetId"]))
+            if dataset is None:
+                raise PlanError(
+                    f"The card {card.name} is made from a dataset that is no longer on the canvas."
+                )
+            done = self.work.read(
+                self.log,
+                dataset,
+                f"Reading {dataset.name}",
+                self.sizes.get(dataset.id, 1),
+                lambda: self.read_file(dataset),
+            )
+            frame = done.frame
+            self.log.write(f"Read {dataset.name}: {frame.height} rows, {frame.width} columns.")
+            names = {column: column for column in frame.columns}
+            return _Point(State(frame, names, {}), done.key)
+
+        sources: list[tuple[Card, _Point]] = []
+        for start in starts_of(origin):
+            source = self.plan.cards[str(start["cardId"])]
+            position = source.step_index(start["afterStep"])
+            sources.append((source, self.at(source.id, position or 0)))
+        inputs: list[str | None] = [point.key for _, point in sources]
+        label = card.origin_label
+        kind = str(origin["kind"])
+        part: dict[str, Any] = {"cardId": card.id, "origin": origin}
+        far_point: _Point | None = None
+        if kind == "bring_over":
+            far_point = self.final(str(origin["far"]))
+            inputs.append(far_point.key)
+            part["link"] = self._link_part(origin)
+            part["farName"] = self.plan.name(str(origin["far"]))
+        if kind == "stack":
+            part["sources"] = [source.name for source, _ in sources]
+
+        def compute() -> Result:
+            details: dict[str, Any] = {}
+            notes: list[str] = []
+            source = sources[0][1].state if sources else None
+            first = source.carried() if source is not None else None
+
+            def need(column: Any, problem: str) -> str:
+                assert source is not None and first is not None
+                found = source.resolve(str(column))
+                if found is None or found not in first.names:
+                    raise PlanError(problem)
+                return found
+
+            if kind == "split":
+                assert first is not None
+                column = need(
+                    origin["column"],
+                    f"{label} uses a column that its source card no longer has.",
+                )
+                along = [
+                    need(item, f"{label} uses a column that its source card no longer has.")
+                    for item in origin["alongWith"]
+                ]
+                made = reshape.split(
+                    first, column, along, str(origin["separator"]), sources[0][0].name, card.name
+                )
+            elif kind == "count":
+                assert first is not None
+                groups = [
+                    need(item, f"{label} uses a column that its source card no longer has.")
+                    for item in origin["groupBy"]
+                ]
+                if len(set(groups)) < len(groups):
+                    raise PlanError(f"{label} groups by the same column twice.")
+                taken = {first.names[item].strip().lower() for item in groups}
+                for summary in origin["summaries"]:
+                    name = str(summary["name"])
+                    if name.strip().lower() in taken:
+                        raise PlanError(
+                            f'{label} makes a column called "{name}", which the card already has.'
+                        )
+                    taken.add(name.strip().lower())
+                columns: list[str | None] = []
+                for summary in origin["summaries"]:
+                    if summary["kind"] == "rows":
+                        columns.append(None)
+                    elif summary["column"] is None:
+                        raise PlanError(f"{label} has a summary that needs a column.")
+                    else:
+                        columns.append(
+                            need(
+                                summary["column"],
+                                f"{label} uses a column that its source card no longer has.",
+                            )
+                        )
+                made = reshape.count(first, groups, origin["summaries"], columns)
+            elif kind == "spread":
+                assert first is not None
+                start = need(
+                    origin["start"],
+                    f"{label} uses a start date that its source card no longer has.",
+                )
+                end = need(
+                    origin["end"],
+                    f"{label} uses an end date that its source card no longer has.",
+                )
+                if date_reader(str(origin["pattern"])) is None:
+                    raise PlanError(
+                        f"{label} reads dates with a pattern that must use YYYY, MM, and DD "
+                        "once each."
+                    )
+                made = reshape.spread(
+                    first,
+                    start,
+                    end,
+                    str(origin["pattern"]),
+                    int(origin["openEndYear"]),
+                    card.id,
+                    notes,
+                )
+            elif kind == "stack":
+                made = reshape.stack(
+                    [(source.name, point.state.carried()) for source, point in sources],
+                    card.id,
+                    notes,
+                    card.name,
+                )
+            else:
+                assert first is not None and far_point is not None
+                made, details["report"] = self._bring(
+                    card.id,
+                    first,
+                    far_point.state,
+                    origin,
+                    card.id,
+                    origin.get("restored", []),
+                    str(origin["from"]["cardId"]),
+                    label,
+                )
+            if notes:
+                details["notes"] = notes
+            return made.frame, {**made.details(), **details}
+
+        done = self.work.step(
+            self.log, f"Making {card.name}", self.weight(node), kind, part, inputs, compute
+        )
+        point = self._done(done)
+        # What the step left out is in its details, so a step reused from the cache reports it too.
+        for note in done.details.get("notes", []):
+            self.log.write(f"{card.name}: {note}")
+        if "report" in done.details:
+            self.outcome.bring_overs.append(done.details["report"])
+        self.log.write(f"Made {card.name}: {point.state.height} rows.")
+        return point
+
+    def _need(self, state: State, column: Any, problem: str) -> str:
+        found = state.resolve(str(column))
+        if found is None:
+            raise PlanError(problem)
+        return found
+
+    def _link_part(self, settings: Raw) -> Raw | None:
+        pairing = settings["pairing"]
+        if pairing["kind"] != "link":
+            return None
+        link = self.plan.links.get(str(pairing["linkId"]))
+        return None if link is None else {key: link[key] for key in ("left", "right", "rule")}
+
+    def _bring(
+        self,
+        card_id: str,
+        near: State,
+        far: State,
+        settings: Raw,
+        made_by: str,
+        restored: list[str],
+        near_id: str,
+        label: str,
+    ) -> tuple[State, dict[str, object]]:
+        far_id = str(settings["far"])
+        far_name = self.plan.name(far_id)
+        left, right, rule, _link = resolve_pairing(
+            self.plan, settings["pairing"], near_id, far_id, near, far, label
+        )
+        multiple = str(settings["multiple"])
+        columns: list[str] = []
+        if multiple != "count":
+            for column in settings["columns"]:
+                found = far.resolve(str(column))
+                if found is None:
+                    raise PlanError(f"{label} brings a column that {far_name} no longer has.")
+                columns.append(found)
+        found_partners = find_partners(near, far, left, right, rule)
+        made = bring(near, far, far_name, columns, found_partners, multiple, made_by, restored)
+        counted = report(made_by, card_id, found_partners)
+        self.log.write(
+            f"{label} brought {len(columns)} columns from {far_name}: {counted['matchedRows']} of "
+            f"{counted['nearRows']} rows found a partner, {counted['multipleRows']} found more "
+            f"than one; {made.height} rows now."
+        )
+        return made, counted
+
+    def _step(self, card: Card, count: int) -> _Point:
+        before = self.at(card.id, count - 1)
+        step = card.steps[count - 1]
+        label = card.label(count)
+        tool = str(step["tool"])
+        inputs: list[str | None] = [before.key]
+        part: dict[str, Any] = {"cardId": card.id, "cardName": card.name, "step": dict(step)}
+        far_point: _Point | None = None
+        other_point: _Point | None = None
+        if tool == "classify":
+            raise PlanError(f"{label}: {CLASSIFY_OFF}")
+        if tool == "bring_over":
+            far_point = self.final(str(step["far"]))
+            inputs.append(far_point.key)
+            part["link"] = self._link_part(step)
+            part["farName"] = self.plan.name(str(step["far"]))
+        if tool == "formula":
+            part["step"]["expression"] = canonical(self.plan.formula(str(step["expression"])))
+        if tool == "keep":
+            rule = step["rule"]
+            if rule["kind"] == "where":
+                part["step"]["rule"] = {
+                    "kind": "where",
+                    "expression": canonical(self.plan.formula(str(rule["expression"]))),
+                }
+            else:
+                other_point = self.final(str(rule["other"]["cardId"]))
+                inputs.append(other_point.key)
+        state = before.state
+        missing = (
+            f"{label} uses a column that an earlier step removed, or that the card no longer has."
+        )
+
+        def compute() -> Result:
+            details: dict[str, Any] = {}
+            if tool == "clean":
+                made = self._clean(state, step, label, missing)
+            elif tool == "formula":
+                name = str(step["name"])
+                if any(column_key(item) == column_key(name) for item in state.live_names):
+                    raise PlanError(
+                        f'{label} makes a column called "{name}", which the card already has.'
+                    )
+                made = rows.add_formula(
+                    state,
+                    self.plan.formula(str(step["expression"])),
+                    card.name,
+                    str(step["id"]),
+                    name,
+                    label,
+                )
+            elif tool == "bring_over":
+                assert far_point is not None
+                made, details["report"] = self._bring(
+                    card.id,
+                    state,
+                    far_point.state,
+                    step,
+                    str(step["id"]),
+                    list(step["restored"]),
+                    card.id,
+                    label,
+                )
+            elif tool == "keep":
+                rule = step["rule"]
+                if rule["kind"] == "where":
+                    made = rows.keep_where(
+                        state, self.plan.formula(str(rule["expression"])), card.name, label
+                    )
+                else:
+                    assert other_point is not None
+                    column = self._need(state, rule["column"], missing)
+                    other_name = self.plan.name(str(rule["other"]["cardId"]))
+                    listed = self._need(
+                        other_point.state,
+                        rule["other"]["columnId"],
+                        f"{label} keeps rows found in a column {other_name} no longer has.",
+                    )
+                    made = rows.keep_in_card(
+                        state, column, other_point.state.values(listed), negate=bool(rule["negate"])
+                    )
+            elif tool == "dedupe":
+                columns = list(
+                    dict.fromkeys(self._need(state, item, missing) for item in step["columns"])
+                )
+                made = rows.dedupe(state, columns)
+            else:
+                made = rows.sample(state, step["size"], int(step["seed"]))
+            if tool in ROW_STEPS:
+                details["rowsAfter"] = {
+                    "stepId": step["id"],
+                    "cardId": card.id,
+                    "rows": made.height,
+                }
+            return made.frame, {**made.details(), **details}
+
+        done = self.work.step(
+            self.log, label, self.weight((card.id, count)), tool, part, inputs, compute
+        )
+        point = self._done(done)
+        if "report" in done.details:
+            self.outcome.bring_overs.append(done.details["report"])
+        if "rowsAfter" in done.details:
+            self.outcome.rows_after.append(done.details["rowsAfter"])
+            self.log.write(f"{label} kept {point.state.height} rows.")
+        return point
+
+    def _clean(self, state: State, step: Raw, label: str, missing: str) -> State:
+        target = self._need(state, step["column"], missing)
+        ops = step["ops"]
+        if only_renames(ops):
+            pairs = {key: value for key, value in state.pairs.items() if key != target}
+            if target in state.pairs and state.pairs[target] is None:
+                pairs[target] = None
+            return State(
+                state.frame, {**state.names, target: str(ops["rename"])}, state.redirects, pairs
+            )
+        if ops["parseDate"] is not None and date_reader(str(ops["parseDate"])) is None:
+            raise PlanError(
+                f"{label} reads dates with a pattern that must use YYYY, MM, and DD once each."
+            )
+        made = str(step["id"])
+        keep_old = target in step["restored"]
+        old_name = state.names[target]
+        if ops["rename"] is not None:
+            name = str(ops["rename"])
+        elif keep_old:
+            name = free_name(state.live_names, f"{old_name} (cleaned)")
+        else:
+            name = old_name
+        cleaned = [clean_cell(cell, ops) for cell in state.values(target)]
+        order: list[str] = []
+        for column in state.ids:
+            if column != target or keep_old:
+                order.append(column)
+            if column == target:
+                order.append(made)
+        values = {column: state.values(column) for column in state.ids}
+        values[made] = cleaned
+        names = {column: state.names[column] for column in order if column != made}
+        names[made] = name
+        redirects = dict(state.redirects)
+        pairs = dict(state.pairs)
+        pairs.pop(made, None)
+        if not keep_old:
+            redirects[target] = made
+            if target in state.pairs:
+                pairs[made] = state.pairs[target]
+        if keep_old:
+            if ops["rename"] is None:
+                pairs[made] = state.pair(target)
+            pairs[target] = None
+        if ops["rename"] is not None:
+            pairs.pop(made, None)
+        frame = text_frame({column: values[column] for column in order}, state.height)
+        return State(
+            frame,
+            {column: names[column] for column in order},
+            redirects,
+            {column: pairs[column] for column in order if column in pairs},
+        )
+
+    def file(self, file: Raw) -> pl.DataFrame:
+        """An output file's table: its card's rows, its columns in order, sorted."""
+        card_id = str(file["cardId"])
+        point = self.final(card_id)
+        state = point.state
+        label = f"The file {file['fileName']}"
+        card_name = self.plan.name(card_id)
+        chosen: list[tuple[str, str]] = []
+        seen: set[str] = set()
+        for column in file["columns"]:
+            found = state.resolve(str(column["columnId"]))
+            if found is None:
+                raise PlanError(f"{label} has a column that {card_name} no longer has.")
+            name = str(column["name"]) if column.get("name") is not None else state.names[found]
+            if column_key(name) in seen:
+                raise PlanError(f'Two columns of {file["fileName"]} are called "{name}".')
+            seen.add(column_key(name))
+            chosen.append((found, name))
+        by_id = dict(chosen)
+        order: list[tuple[str, bool]] = []
+        for sort in file["order"]:
+            found = state.resolve(str(sort["columnId"]))
+            if found is None or found not in by_id:
+                raise PlanError(f"{label} is sorted by a column it does not have.")
+            order.append((by_id[found], sort["direction"] == "desc"))
+        part = {
+            "columns": [[found, name] for found, name in chosen],
+            "order": [[name, descending] for name, descending in order],
+        }
+
+        def compute() -> Result:
+            frame = state.frame.select([pl.col(found).alias(name) for found, name in chosen])
+            return sort_rows(frame, order), {}
+
+        node = (card_id, len(self.plan.cards[card_id].steps))
+        done = self.work.step(
+            self.log,
+            f"Making {file['fileName']}",
+            self.weight(node),
+            "file",
+            part,
+            [point.key],
+            compute,
+        )
+        self.log.write(
+            f"Made {file['fileName']}: {done.frame.height} rows, {done.frame.width} columns."
+        )
+        return done.frame
+
+
+def carry_out(prepared: Prepared, read: Reader, log: RunLog, work: Work | None = None) -> Outcome:
+    """Every card the output files need, and each file's table. Nothing is written but the cache."""
+    work = Work() if work is None else work
+    engine = Engine(prepared, read, log, work)
+    clock = _Clock(engine.outcome.timings)
+    engine.expect()
+    for file in prepared.plan.outputs:
+        engine.outcome.files.append((file, engine.file(file)))
+    clock.lap("cards")
+    return engine.outcome
+
+
+def result(
+    outcome: Outcome, seconds: float, folder: str | None, paths: Mapping[str, str] | None = None
+) -> dict[str, object]:
+    """The RunResult the canvas shows (runResultSchema in folder.ts)."""
+    return {
+        "files": [
+            {
+                "outputId": str(file["id"]),
+                "fileName": str(file["fileName"]),
+                "format": str(file["format"]),
+                "cardId": str(file["cardId"]),
+                "rows": frame.height,
+                "columns": frame.width,
+                "path": None if paths is None else paths.get(str(file["id"])),
+            }
+            for file, frame in outcome.files
+        ],
+        "bringOvers": outcome.bring_overs,
+        "rowsAfter": outcome.rows_after,
+        "seconds": round(seconds, 3),
+        "folder": folder,
+    }

@@ -36,6 +36,17 @@ jobs:
           path: apps/web/playwright-report
           retention-days: 7
 
+  runtime:
+    name: Runtime
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: uv --directory runtime sync --no-editable
+      - run: uv --directory runtime run --no-editable ruff check .
+      - run: uv --directory runtime run --no-editable ruff format --check .
+      - run: uv --directory runtime run --no-editable pytest -q
+
   cli:
     name: Command line tool
     runs-on: ubuntu-latest

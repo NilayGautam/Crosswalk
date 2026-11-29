@@ -1,9 +1,11 @@
 import { type ServerType, serve } from "@hono/node-server";
+import { anthropicClient } from "./ai/anthropic";
+import { KeySealer, KeyStore } from "./ai/keys";
 import { createApp } from "./app";
 import { createAuth } from "./auth";
 import { openDatabase } from "./db/client";
 import type { Config } from "./env";
-import { ProjectEvents } from "./events";
+import { SessionHub } from "./live";
 
 export interface RunningServer {
   url: string;
@@ -14,10 +16,14 @@ export interface RunningServer {
 export async function startServer(config: Config, dataDir?: string): Promise<RunningServer> {
   const database = await openDatabase(dataDir);
   const auth = createAuth(database.db, config);
+  const hub = new SessionHub();
   const app = createApp({
     db: database.db,
     auth,
-    events: new ProjectEvents(),
+    hub,
+    keys: new KeyStore(database.db, new KeySealer(config.aiKeySecret)),
+    anthropic: (credentials) =>
+      anthropicClient(credentials, { baseURL: config.anthropicBaseUrl ?? undefined }),
     trustedOrigins: config.trustedOrigins,
     googleSignIn: config.google !== null,
     publicUrl: config.publicUrl,
@@ -31,6 +37,7 @@ export async function startServer(config: Config, dataDir?: string): Promise<Run
   return {
     url: `http://localhost:${config.port}`,
     close: async () => {
+      hub.closeAll();
       await new Promise<void>((resolve, reject) => {
         server.close((error) => (error ? reject(error) : resolve()));
         // Open event streams would otherwise keep the server alive forever.

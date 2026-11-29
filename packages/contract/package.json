@@ -4,16 +4,22 @@
   "private": true,
   "type": "module",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./folder": "./src/folder.ts",
+    "./ai": "./src/ai.ts",
+    "./canvas": "./src/canvas.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "schema": "tsx scripts/write-plan-schema.ts"
   },
   "dependencies": {
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@types/node": "^24.19.4",
+    "tsx": "^4.23.15",
     "vitest": "^5.1.2"
   }
 }

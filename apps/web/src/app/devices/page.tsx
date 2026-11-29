@@ -34,15 +34,16 @@ export default function DevicesPage() {
   return (
     <Page
       account={account}
-      title="Linked devices"
+      title="Your computers"
       lede={
         <>
-          Computers where you ran <code className="font-mono text-ink">crosswalk login</code>. A
-          linked computer can add datasets to your projects until you unlink it.
+          Computers where you ran <code className="font-mono text-ink">crosswalk</code>. A linked
+          computer can open canvases in your account until you unlink it, which also stops its
+          running command.
         </>
       }
     >
-      <h2 className="double-rule pb-2 text-lg font-bold">Your computers</h2>
+      <h2 className="double-rule pb-2 text-lg font-bold">Linked to your account</h2>
       {problem !== null && (
         <div className="mt-4 flex flex-col items-start gap-3">
           <Problem>{problem}</Problem>
@@ -51,7 +52,7 @@ export default function DevicesPage() {
       )}
       {problem === null && devices === null && (
         <div aria-busy="true">
-          <span className="sr-only">Loading linked devices</span>
+          <span className="sr-only">Loading your computers</span>
           {["w-2/5", "w-1/3"].map((width) => (
             <div key={width} className="border-b border-hair py-4">
               <Skeleton className={`h-5 ${width}`} />
@@ -61,10 +62,11 @@ export default function DevicesPage() {
       )}
       {devices !== null && devices.length === 0 && (
         <div className="max-w-[62ch] pt-4 text-mute">
-          <p>No computer is linked yet. To link this one, open a terminal and run:</p>
-          <p className="mt-3 border border-ink bg-leaf px-4 py-3 font-mono text-ink">
-            crosswalk login
+          <p>
+            No computer is linked yet. To link this one, open a terminal in a folder of data files
+            and run:
           </p>
+          <p className="mt-3 border border-ink bg-leaf px-4 py-3 font-mono text-ink">crosswalk</p>
         </div>
       )}
       {devices !== null && devices.length > 0 && (
@@ -117,8 +119,8 @@ function DeviceRow({ device, onChanged }: { device: Device; onChanged: () => Pro
       {confirming && (
         <div className="mt-3 border border-rubric bg-rubric-wash p-3">
           <p className="text-sm">
-            Unlink <strong>{device.label}</strong>? It will need{" "}
-            <code className="font-mono">crosswalk login</code> again before it can send datasets.
+            Unlink <strong>{device.label}</strong>? A <code className="font-mono">crosswalk</code>{" "}
+            command running on it stops, and it must be linked again before it can send datasets.
           </p>
           <div className="mt-3 flex gap-2">
             <Button kind="danger" busy={busy} busyLabel="Unlinking" onClick={() => void unlink()}>

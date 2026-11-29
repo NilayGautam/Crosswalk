@@ -18,13 +18,19 @@ export interface DatabaseHandle {
 /**
  * Opens the embedded Postgres and brings it up to the latest migration.
  * Pass a folder to keep the data, or nothing for a throwaway database in
- * memory, which is what the tests use.
+ * memory, which is what the tests use. Given `from`, the database starts
+ * as a copy of that one, which is much faster than starting an empty one.
  */
-export async function openDatabase(dataDir?: string): Promise<DatabaseHandle> {
+export async function openDatabase(dataDir?: string, from?: PGlite): Promise<DatabaseHandle> {
   if (dataDir !== undefined) {
     mkdirSync(dataDir, { recursive: true });
   }
-  const client = dataDir === undefined ? new PGlite() : new PGlite(dataDir);
+  const client =
+    from !== undefined
+      ? ((await from.clone()) as PGlite)
+      : dataDir === undefined
+        ? new PGlite()
+        : new PGlite(dataDir);
   const db = drizzle(client, { schema });
   await migrate(db, { migrationsFolder: MIGRATIONS_FOLDER });
   return { db, close: () => client.close() };

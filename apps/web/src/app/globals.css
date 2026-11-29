@@ -34,6 +34,23 @@
   --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
 }
 
+/*
+ * The match palette. A match and every output column that came through it
+ * wear one of these, always beside the match's number. Each is at least 3:1
+ * against Leaf and Paper, and the eight stay apart under the common colour
+ * blindnesses. Emitted whole, because the canvas picks a colour by number.
+ */
+@theme static {
+  --color-match-0: #0b4f9c;
+  --color-match-1: #d55e00;
+  --color-match-2: #b04fc0;
+  --color-match-3: #00857a;
+  --color-match-4: #c2185b;
+  --color-match-5: #7a5c00;
+  --color-match-6: #3d8bd6;
+  --color-match-7: #5b3a1e;
+}
+
 @layer base {
   html {
     background: var(--color-paper);
@@ -79,6 +96,12 @@
 
   button:disabled {
     cursor: not-allowed;
+  }
+
+  /* A part of the plan that cannot be changed now, as while the canvas's command is away. */
+  fieldset:disabled :is(input, select, textarea, button) {
+    cursor: not-allowed;
+    opacity: 0.55;
   }
 }
 
@@ -160,20 +183,226 @@
   background: var(--color-wash);
 }
 
+/* On a phone the canvas is short, so the controls lie in a row and cover less of it. */
+@media (max-width: 767px) {
+  .react-flow__controls {
+    flex-direction: row;
+  }
+
+  .react-flow__controls-button {
+    border-bottom: 0;
+    border-right: 1px solid var(--color-hair);
+  }
+
+  .react-flow__controls-button:last-child {
+    border-right: 0;
+  }
+}
+
 .react-flow__controls-button svg {
   width: 0.8125rem;
   height: 0.8125rem;
   fill: currentColor;
 }
 
-.react-flow__attribution {
-  background: transparent;
-  font-size: 0.6875rem;
-  color: var(--color-mute);
+/*
+ * A column's connection points. They show on the card under the pointer or
+ * holding focus, on every card while a line is being drawn, and always where
+ * a match is attached.
+ */
+.react-flow__handle.column-handle {
+  width: 10px;
+  height: 10px;
+  min-width: 0;
+  min-height: 0;
+  border: 1px solid var(--color-ink);
+  border-radius: 0;
+  background: var(--color-leaf);
+  opacity: 0;
+  transition: opacity 150ms var(--ease-out-expo);
 }
 
-.react-flow__attribution a {
-  color: inherit;
+/* A larger target than the square that is drawn. */
+.react-flow__handle.column-handle::before {
+  content: "";
+  position: absolute;
+  inset: -7px;
+}
+
+.react-flow__handle.column-handle[data-hidden="true"] {
+  visibility: hidden;
+}
+
+/* With the Link tool in hand, every card shows its squares; otherwise only linked columns do. */
+:where(.tool-canvas[data-tool="link"]) .react-flow__handle.column-handle,
+.is-connecting .react-flow__handle.column-handle,
+.react-flow__handle.column-handle[data-match] {
+  opacity: 1;
+}
+
+/* Where a derivation line meets a card. It is drawn by the line, not as a square. */
+.react-flow__handle.derived-handle {
+  width: 1px;
+  height: 1px;
+  min-width: 0;
+  min-height: 0;
+  border: 0;
+  background: transparent;
+  pointer-events: none;
+}
+
+/*
+ * The tool in hand shows in the cursor: over the paper, over a card, and over
+ * a column row, everywhere a click uses the tool.
+ */
+.tool-canvas:not([data-tool="move"])
+  :is(.react-flow__pane, .react-flow__node, .column-row, .card header button) {
+  cursor: var(--tool-cursor);
+}
+
+.tool-canvas.is-carrying,
+.tool-canvas.is-carrying * {
+  cursor: grabbing;
+}
+
+/* The Output tool's strip above a card's columns, which puts all of them in the file. */
+.output-strip {
+  background: var(--color-wash);
+  color: var(--color-ink);
+  transition:
+    background-color 150ms var(--ease-out-expo),
+    color 150ms var(--ease-out-expo);
+}
+
+/*
+ * It stays light in every state, one fill step darker under the pointer, so a
+ * strip the pointer rests on after a click never reads as switched off.
+ */
+.output-strip:hover {
+  background: var(--color-hair);
+}
+
+.output-strip:focus-visible {
+  outline-offset: -2px;
+}
+
+.output-strip:hover .output-strip-label,
+.output-strip:focus-visible .output-strip-label {
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+
+/*
+ * Answers, as on a printed form. A check box is a square that takes a drawn
+ * tick; a single choice is a ring that takes an Ink dot, so the two never
+ * read alike.
+ */
+.choice {
+  appearance: none;
+  flex-shrink: 0;
+  width: 14px;
+  height: 14px;
+  border: 1px solid var(--color-ink);
+  background: var(--color-leaf);
+  display: inline-grid;
+  place-content: center;
+  cursor: pointer;
+}
+
+.choice::before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  background: var(--color-ink);
+  transform: scale(0);
+}
+
+.choice[type="checkbox"]::before {
+  width: 10px;
+  height: 10px;
+  background: none;
+  clip-path: polygon(14% 52%, 0 66%, 38% 100%, 100% 20%, 86% 6%, 38% 72%);
+  background-color: var(--color-ink);
+}
+
+.choice[type="radio"],
+.choice[type="radio"]::before {
+  border-radius: 50%;
+}
+
+.choice[type="radio"]::before {
+  width: 6px;
+  height: 6px;
+}
+
+.choice:checked::before {
+  transform: scale(1);
+}
+
+.choice:disabled {
+  cursor: not-allowed;
+}
+
+.react-flow__handle.column-handle[data-match] {
+  border-color: var(--handle-color);
+  background: var(--handle-color);
+}
+
+.react-flow__handle.column-handle.connectingto,
+.react-flow__handle.column-handle:hover {
+  border-color: var(--color-ink);
+  background: var(--color-ink);
+}
+
+/*
+ * The output area is what the canvas leads into: an ink arrowhead on its
+ * edge points from the paper into the file.
+ */
+.output-arrow {
+  position: absolute;
+  z-index: 1;
+  width: 0;
+  height: 0;
+  border-style: solid;
+  border-color: transparent;
+  left: 50%;
+  top: -12px;
+  margin-left: -9px;
+  border-width: 10px 9px 0;
+  border-top-color: var(--color-ink);
+}
+
+@media (min-width: 768px) {
+  .output-arrow {
+    left: -14px;
+    top: 76px;
+    margin-left: 0;
+    border-width: 9px 0 9px 11px;
+    border-color: transparent;
+    border-left-color: var(--color-ink);
+  }
+}
+
+.reading > summary {
+  list-style: none;
+}
+
+.reading > summary::-webkit-details-marker {
+  display: none;
+}
+
+/* A drawn triangle that turns when the reading opens. */
+.reading-mark {
+  width: 0;
+  height: 0;
+  border-style: solid;
+  border-width: 5px 0 5px 7px;
+  border-color: transparent transparent transparent currentColor;
+  transition: transform 150ms var(--ease-out-expo);
+}
+
+.reading[open] .reading-mark {
+  transform: rotate(90deg);
 }
 
 .column-list {

@@ -1,0 +1,221 @@
+import { describe, expect, it } from "vitest";
+import {
+  defaultRule,
+  emptyPlan,
+  flipRule,
+  type Link,
+  newProposals,
+  nextMatchSlot,
+  orientedPairing,
+  type Plan,
+  planSchema,
+  proposedCount,
+} from "./plan";
+
+function link(id: string, number: number, status: Link["status"] = "confirmed"): Link {
+  return {
+    id,
+    status,
+    createdBy: "user",
+    number,
+    color: (number - 1) % 8,
+    left: { cardId: "cases", columnId: "gvkey" },
+    right: { cardId: "firms", columnId: "gvkey" },
+    rule: defaultRule("exact"),
+    note: "",
+  };
+}
+
+function withFile(plan: Plan, status: "proposed" | "confirmed" = "confirmed"): Plan {
+  plan.outputs.push({
+    id: "f1",
+    status,
+    createdBy: "user",
+    fileName: "out",
+    format: "csv",
+    cardId: "cases",
+    columns: [{ id: "o1", status, createdBy: "user", columnId: "case_id", name: null }],
+    order: [],
+  });
+  return plan;
+}
+
+describe("planSchema", () => {
+  it("accepts an empty plan, which has no main dataset and no file", () => {
+    expect(planSchema.safeParse(emptyPlan()).success).toBe(true);
+    expect(emptyPlan()).toEqual({ version: 2, cards: [], links: [], outputs: [], marks: [] });
+  });
+
+  it("refuses a file name that could leave the run's folder", () => {
+    const plan = withFile(emptyPlan());
+    const [file] = plan.outputs;
+    if (file !== undefined) {
+      file.fileName = "../escape";
+    }
+    expect(planSchema.safeParse(plan).success).toBe(false);
+  });
+
+  it("refuses a step whose tool it does not know", () => {
+    const plan = emptyPlan();
+    plan.cards.push({
+      id: "cases",
+      status: "confirmed",
+      createdBy: "user",
+      name: null,
+      origin: { kind: "dataset", datasetId: "cases" },
+      steps: [{ id: "s1", status: "confirmed", createdBy: "user", tool: "launch" } as never],
+    });
+    expect(planSchema.safeParse(plan).success).toBe(false);
+  });
+
+  it("refuses a Stack of fewer than two cards", () => {
+    const plan = emptyPlan();
+    plan.cards.push({
+      id: "stacked",
+      status: "confirmed",
+      createdBy: "user",
+      name: "both",
+      origin: { kind: "stack", from: [{ cardId: "a", afterStep: null }] },
+      steps: [],
+    });
+    expect(planSchema.safeParse(plan).success).toBe(false);
+  });
+});
+
+describe("proposedCount and newProposals", () => {
+  it("count proposed links, steps, derived cards, files and their columns, marks, and file names", () => {
+    const plan = withFile(emptyPlan(), "proposed");
+    plan.links.push(link("l1", 1, "proposed"), link("l2", 2));
+    plan.cards.push({
+      id: "cases",
+      status: "confirmed",
+      createdBy: "user",
+      name: null,
+      origin: { kind: "dataset", datasetId: "cases" },
+      steps: [
+        {
+          id: "s1",
+          status: "proposed",
+          createdBy: "ai",
+          tool: "sample",
+          size: { kind: "rows", rows: 5 },
+          seed: 1,
+        },
+      ],
+    });
+    plan.marks.push({
+      id: "k1",
+      status: "proposed",
+      createdBy: "ai",
+      cardId: "cases",
+      columnId: null,
+    });
+    const [file] = plan.outputs;
+    if (file !== undefined) {
+      file.proposedFile = { status: "proposed", createdBy: "ai", fileName: "x", format: "xlsx" };
+    }
+    // The link, the step, the file, its column, the mark, and the file name.
+    expect(proposedCount(plan)).toBe(6);
+    expect(newProposals(emptyPlan(), plan)).toBe(6);
+    expect(newProposals(plan, plan)).toBe(0);
+  });
+});
+
+describe("nextMatchSlot", () => {
+  it("numbers links and Bring overs from one sequence, colours in turn", () => {
+    const plan = emptyPlan();
+    expect(nextMatchSlot(plan)).toEqual({ number: 1, color: 0 });
+    plan.links.push(link("l1", 8));
+    expect(nextMatchSlot(plan)).toEqual({ number: 9, color: 0 });
+    plan.cards.push({
+      id: "cases",
+      status: "confirmed",
+      createdBy: "user",
+      name: null,
+      origin: { kind: "dataset", datasetId: "cases" },
+      steps: [
+        {
+          id: "b1",
+          status: "confirmed",
+          createdBy: "user",
+          tool: "bring_over",
+          far: "firms",
+          columns: ["name"],
+          pairing: { kind: "columns", left: "gvkey", right: "gvkey", rule: defaultRule("exact") },
+          multiple: "first",
+          number: 12,
+          color: 3,
+          restored: [],
+        },
+      ],
+    });
+    expect(nextMatchSlot(plan)).toEqual({ number: 13, color: 4 });
+  });
+});
+
+describe("a Bring over card", () => {
+  it("keeps every partner, so a card made by a Bring over that keeps only some is refused", () => {
+    const card = (multiple: string) => ({
+      ...emptyPlan(),
+      cards: [
+        {
+          id: "pairs",
+          status: "confirmed",
+          createdBy: "user",
+          name: "pairs",
+          origin: {
+            kind: "bring_over",
+            from: { cardId: "cases", afterStep: null },
+            far: "firms",
+            columns: ["name"],
+            pairing: { kind: "columns", left: "gvkey", right: "gvkey", rule: defaultRule("exact") },
+            multiple,
+            number: 1,
+            color: 0,
+            restored: [],
+          },
+          steps: [],
+        },
+      ],
+    });
+    expect(planSchema.safeParse(card("all")).success).toBe(true);
+    for (const multiple of ["first", "count", "list"]) {
+      expect(planSchema.safeParse(card(multiple)).success).toBe(false);
+    }
+  });
+});
+
+describe("orientedPairing", () => {
+  it("turns a link drawn the other way round, mirroring its window", () => {
+    const plan = emptyPlan();
+    const drawn = link("l1", 1);
+    drawn.rule = {
+      ...defaultRule("time_aware", { left: "filed", right: "start" }),
+      window: {
+        leftDate: "filed",
+        rightDate: "start",
+        daysBefore: 10,
+        daysAfter: 30,
+        includeEnds: true,
+      },
+    };
+    plan.links.push(drawn);
+    const seen = orientedPairing(plan, { kind: "link", linkId: "l1" }, "firms", "cases");
+    expect(seen?.left).toBe("gvkey");
+    expect(seen?.rule.window).toEqual({
+      leftDate: "start",
+      rightDate: "filed",
+      daysBefore: 30,
+      daysAfter: 10,
+      includeEnds: true,
+    });
+    expect(flipRule(flipRule(drawn.rule))).toEqual(drawn.rule);
+  });
+
+  it("is null for a link that is gone or joins other cards", () => {
+    const plan = emptyPlan();
+    plan.links.push(link("l1", 1));
+    expect(orientedPairing(plan, { kind: "link", linkId: "gone" }, "cases", "firms")).toBeNull();
+    expect(orientedPairing(plan, { kind: "link", linkId: "l1" }, "cases", "sp500")).toBeNull();
+  });
+});

@@ -6,6 +6,27 @@ export function formatCount(value: number): string {
   return NUMBER.format(value);
 }
 
+/** The number a field holds, or null while it is empty or not a number: an empty field is not zero. */
+export function readNumber(text: string): number | null {
+  if (text.trim() === "") {
+    return null;
+  }
+  const value = Number(text);
+  return Number.isFinite(value) ? value : null;
+}
+
+/** The whole number a field holds, or null while it is empty or not a whole number. */
+export function readWhole(text: string): number | null {
+  const value = readNumber(text);
+  return value !== null && Number.isInteger(value) ? value : null;
+}
+
+/** The count of days a field holds, or null while it is empty or not a whole number of 0 or more. */
+export function readDays(text: string): number | null {
+  const value = readWhole(text);
+  return value !== null && value >= 0 ? value : null;
+}
+
 export function plural(count: number, noun: string): string {
   return `${formatCount(count)} ${count === 1 ? noun : `${noun}s`}`;
 }
@@ -69,6 +90,39 @@ export function profileLines(column: ColumnProfile): string[] {
       ? "Every value is different."
       : `${plural(column.distinctCount, "different value")}.`;
   return [sentence(column.shape), `${formatShare(column.nullRate)} empty.`, uniqueness];
+}
+
+/** How long something took, in words: "under a second", "2.4 seconds", "3 minutes 5 seconds". */
+export function formatDuration(seconds: number): string {
+  if (seconds < 1) {
+    return "under a second";
+  }
+  const tenths = Math.round(seconds * 10) / 10;
+  if (tenths < 60) {
+    return `${tenths} ${tenths === 1 ? "second" : "seconds"}`;
+  }
+  const whole = Math.round(seconds);
+  const minutes = Math.floor(whole / 60);
+  const rest = whole % 60;
+  const minutePart = plural(minutes, "minute");
+  return rest === 0 ? minutePart : `${minutePart} ${plural(rest, "second")}`;
+}
+
+const BYTE_UNITS = ["KB", "MB", "GB", "TB"];
+
+/** A size on disk as people read it: "512 bytes", "3.2 MB", "14 GB", counting 1,000 to a unit. */
+export function formatBytes(bytes: number): string {
+  if (bytes < 1000) {
+    return plural(bytes, "byte");
+  }
+  let value = bytes / 1000;
+  let index = 0;
+  while (Math.round(value) >= 1000 && index < BYTE_UNITS.length - 1) {
+    value /= 1000;
+    index += 1;
+  }
+  const shown = value < 9.95 ? Math.round(value * 10) / 10 : Math.round(value);
+  return `${formatCount(shown)} ${BYTE_UNITS[index]}`;
 }
 
 /** "3 minutes ago" for a moment in the past, relative to now. */

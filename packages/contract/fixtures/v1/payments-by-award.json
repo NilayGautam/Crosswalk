@@ -1,0 +1,189 @@
+{
+  "about": "Every payment with the award it pays, from a workbook of awards. A normalized ID match that ignores punctuation and pads to eight digits, and that also requires the state to agree, because award numbers repeat across states.",
+  "datasets": [
+    {
+      "id": "payments",
+      "key": "payments.csv",
+      "name": "payments.csv",
+      "path": "payments.csv",
+      "sheet": null,
+      "format": "csv",
+      "rowCount": 5400,
+      "profiledRows": 5400,
+      "columns": [
+        {
+          "name": "award",
+          "type": "text",
+          "nullRate": 0.0,
+          "distinctCount": 2100,
+          "uniqueRate": 0.39,
+          "shape": "8 digits, some with leading zeros"
+        },
+        {
+          "name": "state",
+          "type": "text",
+          "nullRate": 0.0,
+          "distinctCount": 50,
+          "uniqueRate": 0.01,
+          "shape": "text, 2 characters, pattern AA, all uppercase"
+        },
+        {
+          "name": "amount",
+          "type": "number",
+          "nullRate": 0.0,
+          "distinctCount": 5000,
+          "uniqueRate": 0.93,
+          "shape": "decimal numbers"
+        }
+      ]
+    },
+    {
+      "id": "awards",
+      "key": "grants/awards.xlsx#Awards",
+      "name": "awards.xlsx",
+      "path": "grants/awards.xlsx",
+      "sheet": "Awards",
+      "format": "xlsx",
+      "rowCount": 2300,
+      "profiledRows": 2300,
+      "columns": [
+        {
+          "name": "award_id",
+          "type": "text",
+          "nullRate": 0.0,
+          "distinctCount": 2300,
+          "uniqueRate": 1.0,
+          "shape": "text, 7 to 9 characters"
+        },
+        {
+          "name": "state",
+          "type": "text",
+          "nullRate": 0.0,
+          "distinctCount": 50,
+          "uniqueRate": 0.02,
+          "shape": "text, 2 characters, pattern AA, all uppercase"
+        },
+        {
+          "name": "pi_name",
+          "type": "text",
+          "nullRate": 0.0,
+          "distinctCount": 2100,
+          "uniqueRate": 0.91,
+          "shape": "text, 5 to 40 characters"
+        }
+      ]
+    }
+  ],
+  "plan": {
+    "version": 1,
+    "matches": [
+      {
+        "status": "confirmed",
+        "createdBy": "user",
+        "id": "m1",
+        "number": 1,
+        "color": 0,
+        "left": {
+          "datasetId": "payments",
+          "column": "award"
+        },
+        "right": {
+          "datasetId": "awards",
+          "column": "award_id"
+        },
+        "kind": "normalized_id",
+        "normalize": {
+          "trim": true,
+          "stripPunctuation": true,
+          "case": "upper",
+          "padZerosTo": 8
+        },
+        "confirmWith": {
+          "left": {
+            "datasetId": "payments",
+            "column": "state"
+          },
+          "right": {
+            "datasetId": "awards",
+            "column": "state"
+          }
+        },
+        "note": "The workbook writes award numbers with dashes and without leading zeros. The same number is used in more than one state.",
+        "unmatched": "drop",
+        "multiple": "first"
+      }
+    ],
+    "output": {
+      "mainDatasetId": "payments",
+      "rowUnit": "one payment",
+      "columns": [
+        {
+          "status": "confirmed",
+          "createdBy": "user",
+          "id": "c1",
+          "name": "award",
+          "source": {
+            "kind": "column",
+            "from": {
+              "datasetId": "payments",
+              "column": "award"
+            },
+            "viaMatch": null
+          }
+        },
+        {
+          "status": "confirmed",
+          "createdBy": "user",
+          "id": "c2",
+          "name": "state",
+          "source": {
+            "kind": "column",
+            "from": {
+              "datasetId": "payments",
+              "column": "state"
+            },
+            "viaMatch": null
+          }
+        },
+        {
+          "status": "confirmed",
+          "createdBy": "user",
+          "id": "c3",
+          "name": "pi_name",
+          "source": {
+            "kind": "column",
+            "from": {
+              "datasetId": "awards",
+              "column": "pi_name"
+            },
+            "viaMatch": "m1"
+          }
+        },
+        {
+          "status": "confirmed",
+          "createdBy": "user",
+          "id": "c4",
+          "name": "amount",
+          "source": {
+            "kind": "column",
+            "from": {
+              "datasetId": "payments",
+              "column": "amount"
+            },
+            "viaMatch": null
+          }
+        }
+      ],
+      "rows": [],
+      "removeDuplicates": true,
+      "order": [
+        {
+          "column": "amount",
+          "direction": "desc"
+        }
+      ],
+      "fileName": "payments_by_award",
+      "format": "xlsx"
+    }
+  }
+}

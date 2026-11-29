@@ -1,0 +1,534 @@
+"""Estimate, run, and try a plan: the runtime's entry points."""
+
+from __future__ import annotations
+
+import contextlib
+import dataclasses
+import datetime as dt
+import fcntl
+import json
+import os
+import re
+import shutil
+import sys
+import time
+from collections.abc import Iterator, Mapping, Sequence
+from pathlib import Path
+from typing import Any
+
+import polars as pl
+
+from crosswalk_runtime.cache import Cache
+from crosswalk_runtime.compile import VERSION, check_plan, script_text
+from crosswalk_runtime.engine import Engine, Prepared, carry_out, prepare, resolve_pairing, result
+from crosswalk_runtime.errors import PlanError, Stopped
+from crosswalk_runtime.plan import Dataset, load_datasets, load_plan
+from crosswalk_runtime.progress import Progress
+from crosswalk_runtime.synthetic import synthetic_frame
+from crosswalk_runtime.table import RunLog
+from crosswalk_runtime.templates.bring import find_partners
+from crosswalk_runtime.templates.read import file_hash, locate, read_dataset
+from crosswalk_runtime.templates.write import write_output
+from crosswalk_runtime.work import Work
+
+# Inside a canvas's folder, crosswalk/<canvas>/: one folder per run.
+RUNS = "runs"
+# A run's own cache, inside its folder. It is deleted once the run has written its file.
+RUN_CACHE = "cache"
+# Held by a run while it works, so it is never offered to resume, or resumed, meanwhile.
+RUNNING = "running.lock"
+# The cache of the estimates since the last run, inside the canvas's folder. The next run takes it.
+ESTIMATE_CACHE = "estimate-cache"
+# An estimate's cache not used for this long is deleted instead of reused.
+ESTIMATE_CACHE_SECONDS = 24 * 60 * 60
+_RUN_NAME = re.compile(r"(\d{4}-\d{2}-\d{2}-\d{6})(?:-(\d+))?")
+
+
+class _Files:
+    """The datasets' files in the linked folder: read, hashed once each, and measured."""
+
+    def __init__(self, folder: Path) -> None:
+        self.root = folder.resolve()
+        self.hashes: dict[str, str] = {}
+
+    def read(self, dataset: Dataset) -> pl.DataFrame:
+        """The dataset's rows, refused when its file changed while it was read.
+
+        So the file's SHA-256, which keys the cache and is kept in the run
+        record, is always that of the bytes the rows came from.
+        """
+        before = self.fingerprint(dataset)
+        frame = read_dataset(self.root, dataset)
+        if self._hash(dataset) != before:
+            raise PlanError(
+                f"{dataset.name} changed while it was being read. Save it, then try again."
+            )
+        return frame
+
+    def fingerprint(self, dataset: Dataset) -> str:
+        if dataset.path not in self.hashes:
+            self.hashes[dataset.path] = self._hash(dataset)
+        return self.hashes[dataset.path]
+
+    def _hash(self, dataset: Dataset) -> str:
+        try:
+            return file_hash(locate(self.root, dataset))
+        except OSError:
+            raise PlanError(
+                f"{dataset.name} could not be read. "
+                "Check that the file is complete and not open in another program."
+            ) from None
+
+    def size(self, dataset: Dataset) -> int:
+        try:
+            return locate(self.root, dataset).stat().st_size
+        except (PlanError, OSError):
+            # Reading it says what is wrong, in its own step.
+            return 0
+
+    def work(self, progress: Progress | None, cache: Path | None) -> Work:
+        kept = None if cache is None else Cache(cache)
+        return Work(progress, kept, self.fingerprint, self.size)
+
+
+def _estimate_cache(work: Path) -> Path:
+    """The estimates' cache, emptied first when it has not been used for a day."""
+    folder = work / ESTIMATE_CACHE
+    with contextlib.suppress(OSError):
+        if time.time() - folder.stat().st_mtime > ESTIMATE_CACHE_SECONDS:
+            shutil.rmtree(folder, ignore_errors=True)
+        else:
+            os.utime(folder)
+    return folder
+
+
+def _runs(runs: Path) -> list[Path]:
+    """The run folders in `runs`, oldest first."""
+    try:
+        children = list(runs.iterdir())
+    except OSError:
+        return []
+    named = [(_RUN_NAME.fullmatch(path.name), path) for path in children if path.is_dir()]
+    return [
+        path
+        for found, path in sorted(
+            ((found, path) for found, path in named if found is not None),
+            key=lambda item: (item[0][1], int(item[0][2] or 1)),
+        )
+    ]
+
+
+def _succeeded(run_folder: Path) -> bool:
+    try:
+        record = json.loads((run_folder / "run.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    return isinstance(record, dict) and record.get("state") == "succeeded"
+
+
+def _running(run_folder: Path) -> bool:
+    """Whether a run is working in this folder now, in this process or another."""
+    try:
+        handle = os.open(run_folder / RUNNING, os.O_RDONLY)
+    except OSError:
+        return False
+    try:
+        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return True
+    finally:
+        os.close(handle)
+    return False
+
+
+@contextlib.contextmanager
+def _hold_running(run_folder: Path) -> Iterator[None]:
+    """Marks the run folder as in use until the run ends. A run that dies lets go at once."""
+    handle = os.open(run_folder / RUNNING, os.O_RDWR | os.O_CREAT, 0o644)
+    try:
+        try:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise PlanError(
+                "That run is being carried out right now, by another crosswalk command."
+            ) from None
+        try:
+            yield
+        finally:
+            (run_folder / RUNNING).unlink(missing_ok=True)
+    finally:
+        os.close(handle)
+
+
+def incomplete_run(work: Path) -> str | None:
+    """The name of the most recent run in `work/runs/` that can be resumed, if any.
+
+    `work` is a canvas's folder, crosswalk/<canvas>/. A run that can be
+    resumed stopped or failed, or was ended at once, still holds its cache,
+    and is not being carried out right now. Starting a run that is not a
+    resume deletes the cache of every run before it, so at most one run can
+    be resumed.
+    """
+    for run_folder in reversed(_runs(work.resolve() / RUNS)):
+        if (run_folder / RUN_CACHE).is_dir() and not _succeeded(run_folder):
+            return None if _running(run_folder) else run_folder.name
+    return None
+
+
+def estimate(
+    plan: Mapping[str, Any],
+    datasets: Sequence[Mapping[str, Any]],
+    folder: Path,
+    work: Path,
+    *,
+    progress: Progress | None = None,
+    cache: bool = True,
+) -> dict[str, object]:
+    """Every step of the plan on the real files in `folder`, writing nothing but the cache.
+
+    Gives the RunResult (runResultSchema in folder.ts) with no paths.
+    Bring over reports are in the order they were carried out. Each step is
+    told to `progress`, which can stop the estimate before any step with
+    Stopped. With `cache`, every step is kept in and reused from
+    `work/estimate-cache/`, where `work` is the canvas's folder; the next
+    run takes it over.
+    """
+    started = time.perf_counter()
+    prepared = check_plan(plan, datasets)
+    files = _Files(folder)
+    kept = _estimate_cache(work) if cache else None
+    outcome = carry_out(prepared, files.read, RunLog(), files.work(progress, kept))
+    if progress is not None:
+        progress.finish()
+    return result(outcome, time.perf_counter() - started, None)
+
+
+def _new_folder(out_root: Path, now: dt.datetime) -> Path:
+    """A folder that did not exist before, named after the time, with -2, -3, ... when taken."""
+    out_root.mkdir(parents=True, exist_ok=True)
+    stamp = now.strftime("%Y-%m-%d-%H%M%S")
+    number = 1
+    while True:
+        folder = out_root / (stamp if number == 1 else f"{stamp}-{number}")
+        try:
+            folder.mkdir()
+        except FileExistsError:
+            number += 1
+        else:
+            return folder
+
+
+def _json(value: object) -> str:
+    return json.dumps(value, indent=2, sort_keys=True, ensure_ascii=False) + "\n"
+
+
+def _start_cache(work: Path, run_folder: Path) -> Path:
+    """A new run's cache: the estimates' cache, taken over. Every earlier run's cache is deleted.
+
+    A run another command is carrying out keeps its cache.
+    """
+    kept = run_folder / RUN_CACHE
+    for earlier in _runs(work / RUNS):
+        if earlier != run_folder and not _running(earlier):
+            shutil.rmtree(earlier / RUN_CACHE, ignore_errors=True)
+    # When there is no estimate to take over, the run starts with an empty cache.
+    with contextlib.suppress(OSError):
+        _estimate_cache(work).rename(kept)
+    kept.mkdir(exist_ok=True)
+    return kept
+
+
+def run(
+    plan: Mapping[str, Any],
+    datasets: Sequence[Mapping[str, Any]],
+    folder: Path,
+    work: Path,
+    now: dt.datetime,
+    *,
+    progress: Progress | None = None,
+    cache: bool = True,
+    resume: str | None = None,
+) -> dict[str, object]:
+    """Carry out the plan and write a new folder `work/runs/<YYYY-MM-DD-HHMMSS>[-n]/`.
+
+    `folder` is the data folder and `work` the canvas's folder in it,
+    crosswalk/<canvas>/. The run's folder holds every output file, each under
+    its own name, `script.py`, `run.json`, and `log.txt`, and is marked as in
+    use while the run works. `work` must be inside `folder`. Inputs are only
+    read. Gives the RunResult with each path relative to `folder`. When the plan stops on
+    the data, or `progress` is asked to stop, `run.json` and `log.txt` are
+    still written, and PlanError or Stopped is raised. A run asked to stop
+    stays stopped, even when its file was written meanwhile.
+
+    With `cache`, every step but writing is kept in and reused from the run
+    folder's `cache/`, which starts as the estimates' cache and is deleted
+    once the file is written. `resume` names the run folder of a run that
+    did not finish, as `incomplete_run` gives it: the run is carried out
+    again in that folder, in place of what it wrote before, reusing its cache.
+    """
+    started = time.perf_counter()
+    prepared = check_plan(plan, datasets)
+    root = folder.resolve()
+    canvas = work.resolve()
+    if not canvas.is_relative_to(root):
+        raise PlanError("The canvas's folder must be inside the data folder.")
+    if resume is None:
+        run_folder = _new_folder(canvas / RUNS, now)
+    elif resume != incomplete_run(canvas):
+        raise PlanError("That run can no longer be resumed. Press Run to carry out the plan again.")
+    else:
+        run_folder = canvas / RUNS / resume
+    with _hold_running(run_folder):
+        if resume is None:
+            kept = _start_cache(canvas, run_folder) if cache else None
+        else:
+            # What the run wrote before it stopped is written again, so only its cache is kept.
+            for path in run_folder.iterdir():
+                if path.name not in (RUN_CACHE, RUNNING) and not path.is_dir():
+                    path.unlink()
+            kept = run_folder / RUN_CACHE if cache else None
+        return _carry_out_run(
+            plan, datasets, prepared, root, run_folder, kept, now, progress, resume, started
+        )
+
+
+def _carry_out_run(
+    plan: Mapping[str, Any],
+    datasets: Sequence[Mapping[str, Any]],
+    prepared: Prepared,
+    root: Path,
+    run_folder: Path,
+    kept: Path | None,
+    now: dt.datetime,
+    progress: Progress | None,
+    resume: str | None,
+    started: float,
+) -> dict[str, object]:
+    """The run itself, in its folder, once that folder is held."""
+    (run_folder / "script.py").write_text(script_text(plan, datasets), encoding="utf-8")
+    log = RunLog()
+    begun = "resumed" if resume is not None else "started"
+    log.write(f"Crosswalk runtime {VERSION}. Run {begun} {now.isoformat()}.")
+    files = _Files(root)
+    work = files.work(progress, kept)
+
+    def read(dataset: Dataset) -> pl.DataFrame:
+        files.fingerprint(dataset)
+        return files.read(dataset)
+
+    record: dict[str, object] = {
+        "runtimeVersion": VERSION,
+        "startedAt": now.isoformat(),
+        "plan": plan,
+        "datasets": list(datasets),
+    }
+    outputs = [
+        (file, run_folder / f"{file['fileName']}.{file['format']}")
+        for file in prepared.plan.outputs
+    ]
+    # Writing is weighed by the inputs, as the steps before it are.
+    writing = sum(files.size(prepared.datasets[key]) for key in prepared.needed)
+    if progress is not None:
+        progress.writes_to(run_folder, without=kept)
+        progress.expect([writing for _ in outputs])
+    try:
+        outcome = carry_out(prepared, read, log, work)
+        tables = {str(file["id"]): frame for file, frame in outcome.files}
+        paths: dict[str, str] = {}
+        stata: dict[str, dict[str, str]] = {}
+        for file, output in outputs:
+            frame = tables[str(file["id"])]
+            if progress is not None:
+                progress.begin(f"Writing {output.name}", writing)
+            renamed = write_output(frame, output, str(file["format"]))
+            if progress is not None:
+                progress.end(frame.height)
+            if renamed:
+                stata[str(file["fileName"])] = renamed
+                log.write(
+                    f"Renamed {len(renamed)} columns of {output.name} to names Stata accepts; "
+                    "see run.json."
+                )
+            log.write(f"Wrote {output.name}: {frame.height} rows.")
+            paths[str(file["id"])] = output.relative_to(root).as_posix()
+        if progress is not None:
+            progress.finish()
+        if stata:
+            record["stataNames"] = stata
+        outcome.timings["total"] = round(time.perf_counter() - started, 6)
+        record["timings"] = outcome.timings
+        done = result(
+            outcome,
+            time.perf_counter() - started,
+            run_folder.relative_to(root).as_posix(),
+            paths,
+        )
+        record["state"] = "succeeded"
+        record["result"] = done
+        record["files"] = [
+            {key: item[key] for key in ("fileName", "format", "cardId", "rows", "columns", "path")}
+            for item in done["files"]  # type: ignore[union-attr]
+        ]
+        if kept is not None:
+            shutil.rmtree(kept, ignore_errors=True)
+        return done
+    except PlanError as error:
+        log.write(f"Stopped: {error}")
+        record["state"] = "failed"
+        record["error"] = str(error)
+        raise
+    except Stopped as stopped:
+        log.write(stopped.reason)
+        record["state"] = "stopped"
+        record["error"] = stopped.reason
+        raise
+    except Exception as error:
+        # The message of an unexpected error may quote a cell, so only the log keeps it.
+        log.write(f"Stopped by an internal error: {type(error).__name__}: {error}")
+        record["state"] = "failed"
+        record["error"] = f"The run stopped with an internal error ({type(error).__name__})."
+        raise
+    finally:
+        record["inputs"] = [
+            {"path": path, "sha256": digest} for path, digest in sorted(files.hashes.items())
+        ]
+        (run_folder / "run.json").write_text(_json(record), encoding="utf-8")
+        (run_folder / "log.txt").write_text(log.text(), encoding="utf-8")
+
+
+def run_script(
+    plan: Mapping[str, Any],
+    datasets: Sequence[Mapping[str, Any]],
+    *,
+    made_with: str,
+    script: str | None = None,
+) -> dict[str, object]:
+    """What a compiled script calls: run the plan again from the current folder.
+
+    The script sits where Crosswalk saved it, in crosswalk/<canvas>/runs/<run>/,
+    and the new run goes beside it, in that canvas's runs/. The current
+    folder is the data folder its datasets are read from.
+    """
+    if made_with != VERSION:
+        raise PlanError(
+            f"This script was compiled by crosswalk-runtime {made_with}, but {VERSION} is "
+            f"installed. Install {made_with} to run it as it was compiled."
+        )
+    where = Path(script if script is not None else sys.argv[0]).resolve()
+    if len(where.parents) < 3 or where.parents[1].name != RUNS:
+        raise PlanError(
+            "Run this script where Crosswalk saved it, in its canvas's runs folder, "
+            "from the data folder."
+        )
+    folder = Path.cwd()
+    outcome = run(plan, datasets, folder, where.parents[2], dt.datetime.now().astimezone())
+    for file in outcome["files"]:  # type: ignore[union-attr]
+        print(file["path"])
+    return outcome
+
+
+def synthetic_check(plan: Mapping[str, Any], cards: Sequence[Mapping[str, Any]]) -> list[str]:
+    """Run the plan in memory on small made-up tables shaped like each dataset's card.
+
+    Each card is a dataset as the server stores it: an "id", the "name" the
+    canvas shows, "path", "sheet", "format", and "columns" as the CLI profiled
+    them. Gives every problem as a plain sentence; none means the plan ran.
+    """
+    try:
+        datasets = {
+            str(card["id"]): Dataset(
+                id=str(card["id"]),
+                name=str(card["name"]),
+                path=str(card["path"]),
+                sheet=card.get("sheet"),
+                format=str(card["format"]),
+                columns=tuple(str(column["name"]) for column in card["columns"]),
+            )
+            for card in cards
+        }
+        frames = {str(card["id"]): synthetic_frame(card) for card in cards}
+    except (KeyError, TypeError, ValueError) as error:
+        return [f"A dataset card is not in the expected form ({error})."]
+    try:
+        prepared = prepare(load_plan(plan, datasets), datasets)
+        carry_out(prepared, lambda dataset: frames[dataset.id], RunLog())
+    except PlanError as error:
+        return error.problems
+    except Exception as error:
+        return [
+            f"The plan stopped on made-up data with an internal error ({type(error).__name__}). "
+            "This is a fault in Crosswalk, not in the plan; please report it."
+        ]
+    return []
+
+
+def _count(found: Sequence[Sequence[int]], near_rows: int, far_rows: int) -> dict[str, object]:
+    matched = sum(1 for rows in found if rows)
+    pairs = sum(len(rows) for rows in found)
+    return {
+        "nearRows": near_rows,
+        "farRows": far_rows,
+        "pairs": pairs,
+        "matchedRows": matched,
+        "multipleRows": sum(1 for rows in found if len(rows) > 1),
+        "unmatchedRows": near_rows - matched,
+        "rowsWithAll": pairs + near_rows - matched,
+        "error": None,
+    }
+
+
+def measure(
+    plan: Mapping[str, Any],
+    datasets: Sequence[Mapping[str, Any]],
+    folder: Path,
+    work: Path,
+    request: Mapping[str, Any],
+    *,
+    cache: bool = True,
+) -> dict[str, object]:
+    """How the rows of two cards pair under each option, in counts only.
+
+    `request` is measureRequestSchema in folder.ts: the near and far cards,
+    and the pairing options. Both cards are worked out on the real files in
+    `folder` as they stand after all their steps, with the plan's proposed
+    parts read as if accepted, reusing the estimates' cache in `work`.
+    Gives `{"counts": [...]}`, one measureCountSchema for each option in
+    order; an option that cannot be measured has a plain sentence as its
+    `error` and zero counts. Never a key or a cell. Raises PlanError when the
+    cards cannot be worked out at all.
+    """
+    loaded = load_datasets(datasets)
+    raw_plan = load_plan(plan, loaded, proposed=True)
+    near_id, far_id = str(request["near"]), str(request["far"])
+    for card_id in (near_id, far_id):
+        if raw_plan.card(card_id) is None:
+            raise PlanError("A card to measure is no longer on the canvas.")
+    if near_id == far_id:
+        raise PlanError("A card cannot be paired with itself.")
+    # Only the two cards are worked out, as if each were a file of the plan.
+    measured_plan = dataclasses.replace(
+        raw_plan, outputs=tuple({"cardId": card_id} for card_id in (near_id, far_id))
+    )
+    prepared = prepare(measured_plan, loaded)
+    files = _Files(folder)
+    kept = _estimate_cache(work) if cache else None
+    engine = Engine(prepared, files.read, RunLog(), files.work(None, kept))
+    near = engine.final(near_id).state
+    far = engine.final(far_id).state
+    counts: list[dict[str, object]] = []
+    for option in request["options"]:
+        try:
+            left, right, rule, _link = resolve_pairing(
+                raw_plan, option, near_id, far_id, near, far, "This option"
+            )
+            found = find_partners(near, far, left, right, rule)
+        except PlanError as error:
+            counts.append(
+                {
+                    **_count([[] for _ in range(near.height)], near.height, far.height),
+                    "error": str(error),
+                }
+            )
+            continue
+        counts.append(_count(found, near.height, far.height))
+    return {"counts": counts}
