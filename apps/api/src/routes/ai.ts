@@ -360,7 +360,7 @@ export function aiRoutes(deps: AiRouteDeps) {
       try {
         const result = await runChat({
           client,
-          plan: body.plan,
+          plan: canvas.plan,
           datasets,
           history,
           message: body.message,
@@ -387,7 +387,7 @@ export function aiRoutes(deps: AiRouteDeps) {
           send("error", { message: chatErrorMessage(error) });
         }
         // A reply that stopped after it wrote or proposed something is kept as far as it got.
-        const proposed = latest === null ? 0 : newProposals(body.plan, latest);
+        const proposed = latest === null ? 0 : newProposals(canvas.plan, latest);
         if (text.trim() !== "" || proposed > 0) {
           saveTurn(session, [
             { role: "user", text: body.message },

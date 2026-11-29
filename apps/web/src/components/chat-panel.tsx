@@ -192,7 +192,7 @@ export function ChatPanel({
     try {
       const response = await postStream(
         at(sessionId, "/chat"),
-        { message, plan: base, revision },
+        { message, revision },
         controller.signal,
       );
       if (response.body === null) {

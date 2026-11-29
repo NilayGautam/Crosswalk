@@ -215,7 +215,9 @@ describe("mergeChatPlan", () => {
     const merged = merge(current, base, proposed);
     const numbers = [
       ...merged.links.map((item) => item.number),
-      ...(merged.cards[0]?.steps ?? []).map((step) => (step.tool === "bring_over" ? step.number : 0)),
+      ...(merged.cards[0]?.steps ?? []).map((step) =>
+        step.tool === "bring_over" ? step.number : 0,
+      ),
     ];
     expect(new Set(numbers).size).toBe(3);
   });

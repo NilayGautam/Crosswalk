@@ -136,7 +136,9 @@ export function mergeChatPlan(
   const cards = same(
     mergedCards.map((card): Card => {
       const origin =
-        card.origin.kind === "bring_over" && !known.has(card.id) ? settle(card.origin) : card.origin;
+        card.origin.kind === "bring_over" && !known.has(card.id)
+          ? settle(card.origin)
+          : card.origin;
       const steps = card.steps.map((step) =>
         step.tool === "bring_over" && !known.has(step.id) ? settle(step) : step,
       );

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { type Plan, planSchema } from "./plan";
+import type { Plan } from "./plan";
 
 /**
  * AI keys and the planning chat, as the server, the web app, and the command share them.
@@ -161,8 +161,7 @@ export const chatBodySchema = z.object({
           `Keep a message under ${CHAT_TEXT_MAX.toLocaleString("en-US")} characters.`,
         ),
     ),
-  plan: planSchema,
-  /** The revision the plan was saved at. The chat works only on the saved plan. */
+  /** The revision the browser's plan was saved at. The chat works only on the plan the server saved at it. */
   revision: z.number().int().min(0),
 });
 export type ChatBody = z.infer<typeof chatBodySchema>;

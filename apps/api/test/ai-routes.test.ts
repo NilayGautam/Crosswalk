@@ -677,6 +677,32 @@ describe("the chat", () => {
     expect(((await response.json()) as { code: string }).code).toBe("plan_moved");
   });
 
+  it("works on the plan the command saved, not the one the browser sends", async () => {
+    const fake = scripted([() => sse([{ type: "text", text: "Nothing to change." }], "end_turn")]);
+    server = await startTestServer({ anthropicFetch: fake.fetch });
+    const { browser, projectId } = await project();
+    const forged: Plan = {
+      ...emptyPlan(),
+      outputs: [
+        {
+          id: "forged",
+          status: "confirmed",
+          createdBy: "user",
+          fileName: "forged",
+          format: "csv",
+          cardId: null,
+          columns: [],
+          order: [],
+        },
+      ],
+    };
+    const seen = await events(await chat(browser, projectId, { plan: forged }));
+    const done = seen.at(-1)?.data as ChatDone;
+    expect(done.plan.outputs).toEqual([]);
+    const messageCall = fake.calls.find((call) => call.url.includes("/v1/messages"));
+    expect(JSON.stringify(messageCall?.body)).not.toContain("forged");
+  });
+
   it("stops the model call when the browser goes away", async () => {
     let aborted: () => void = () => {};
     const stopped = new Promise<void>((resolve) => {
@@ -742,14 +768,13 @@ describe("the chat", () => {
     });
   });
 
-  it("validates the message and the plan", async () => {
+  it("validates the message and the revision", async () => {
     server = await startTestServer();
     const { browser, projectId } = await project({ key: false });
     const long = "x".repeat(8001);
     const bad: Record<string, unknown>[] = [
       { message: "   " },
       { message: long },
-      { plan: { version: 99 } },
       { revision: -1 },
     ];
     for (const body of bad) {
