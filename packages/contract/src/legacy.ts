@@ -225,6 +225,9 @@ function joinedVia(mainId: string | null, matches: Match[]): Map<string, string>
   }
 }
 
+/** Begins the id of a column no match brought to the main card, so no column of the card answers to it. */
+const UNREACHED = "unreached:";
+
 /** What the conversion needs to know about a dataset of the canvas. */
 export interface LegacyDataset {
   id: string;
@@ -248,6 +251,11 @@ export interface LegacyDataset {
  *   found in the far card, proposed unless the match was exact.
  * - Row rules become Keep steps, formula columns become Formula steps, and
  *   removing duplicates becomes a Dedupe step on the file's columns.
+ * - A join reached through another dataset that kept every partner or dropped
+ *   rows also changed the rows of the datasets between it and the main one,
+ *   so the Bring overs on that path take every partner and are left proposed.
+ * - A match between two datasets already joined was a check that dropped the
+ *   rows where its columns disagree; it becomes a proposed Keep step.
  * - A column brought over never replaces one of the card's own, so nothing
  *   the old Plan read is lost: it is named with " (brought over)" instead.
  *
@@ -380,7 +388,8 @@ export function upgradePlan(old: PlanV1, datasets: readonly LegacyDataset[]): Pl
     const step = bringStep(datasetId);
     const up = parent(datasetId);
     if (step === null || up === null) {
-      return columnId;
+      // No match reaches this dataset, so nothing of it is on the main card: an id no column has.
+      return `${UNREACHED}${datasetId}:${columnId}`;
     }
     let index = step.columns.indexOf(columnId);
     if (index < 0) {
@@ -397,6 +406,40 @@ export function upgradePlan(old: PlanV1, datasets: readonly LegacyDataset[]): Pl
       bringStep(far);
     }
   }
+  // A join reached through another dataset changed the rows of every dataset on the way to the main one,
+  // which a Bring over of first partner on those cannot say. Each takes every partner and is left to the user.
+  for (const [far, matchId] of via) {
+    const match = matchById.get(matchId);
+    if (match === undefined || (match.multiple !== "all" && match.unmatched !== "drop")) {
+      continue;
+    }
+    for (let near = parent(far)?.near; near !== undefined && near !== main; ) {
+      const step = brings.get(near);
+      if (step === undefined) {
+        break;
+      }
+      step.status = "proposed";
+      if (match.multiple === "all") {
+        step.multiple = "all";
+      }
+      near = parent(near)?.near;
+    }
+  }
+  // A match whose two sides were already joined was a check in v1: rows where its columns disagree were dropped.
+  const joined = new Set([main, ...via.keys()]);
+  const used = new Set(via.values());
+  const checks = old.matches
+    .filter(
+      (match) =>
+        !used.has(match.id) &&
+        joined.has(match.left.datasetId) &&
+        joined.has(match.right.datasetId),
+    )
+    .map((match) => ({
+      match,
+      left: lift(match.left.datasetId, match.left.column),
+      right: lift(match.right.datasetId, match.right.column),
+    }));
   const sourceId = (ref: { datasetId: string; column: string }) => lift(ref.datasetId, ref.column);
   const columnIds = output.columns.map((column) =>
     column.source.kind === "column" ? sourceId(column.source.from) : null,
@@ -472,6 +515,18 @@ export function upgradePlan(old: PlanV1, datasets: readonly LegacyDataset[]): Pl
       return found === undefined ? null : bracketed(nameOn(found));
     });
 
+  for (const { match, left, right } of checks) {
+    mainSteps.push({
+      id: nextId("keep"),
+      status: "proposed",
+      createdBy: match.createdBy,
+      tool: "keep",
+      rule: {
+        kind: "where",
+        expression: `${bracketed(nameOn(left))} = ${bracketed(nameOn(right))}`,
+      },
+    });
+  }
   output.rows.forEach((rule, index) => {
     const base = { id: nextId("keep"), status: rule.status, createdBy: rule.createdBy } as const;
     if (rule.kind === "where") {

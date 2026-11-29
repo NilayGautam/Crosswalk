@@ -150,4 +150,121 @@ describe("upgradePlan, on Plans saved before Canvas tools", () => {
     });
     expect(upgradePlan(old, []).outputs).toEqual([]);
   });
+
+  describe("on joins that reach past the main dataset", () => {
+    const sets: LegacyDataset[] = [
+      { id: "m", name: "m.csv", columns: ["k", "name"] },
+      { id: "a", name: "a.csv", columns: ["k", "j", "c", "name"] },
+      { id: "b", name: "b.csv", columns: ["j", "x", "c"] },
+    ];
+    const by = { status: "confirmed", createdBy: "user" } as const;
+    const match = (
+      id: string,
+      number: number,
+      left: [string, string],
+      right: [string, string],
+      extra: Partial<PlanV1["matches"][number]> = {},
+    ): PlanV1["matches"][number] => ({
+      id,
+      ...by,
+      number,
+      color: number - 1,
+      left: { datasetId: left[0], column: left[1] },
+      right: { datasetId: right[0], column: right[1] },
+      kind: "exact",
+      normalize: null,
+      confirmWith: null,
+      note: "",
+      unmatched: "keep",
+      multiple: "first",
+      ...extra,
+    });
+    const column = (id: string, name: string, dataset: string, from: string) => ({
+      id,
+      ...by,
+      name,
+      source: {
+        kind: "column" as const,
+        from: { datasetId: dataset, column: from },
+        viaMatch: null,
+      },
+    });
+    const plan = (matches: PlanV1["matches"], columns: PlanV1["output"]["columns"]): PlanV1 => ({
+      version: 1,
+      matches,
+      output: {
+        mainDatasetId: "m",
+        rowUnit: "",
+        columns,
+        rows: [],
+        removeDuplicates: false,
+        order: [],
+        fileName: "out",
+        format: "csv",
+      },
+    });
+    const stepsOf = (made: ReturnType<typeof upgradePlan>) =>
+      made.cards.find((card) => card.id === "m")?.steps ?? [];
+
+    it("takes every partner of a nested join on the Bring over that reaches it, left proposed", () => {
+      const made = upgradePlan(
+        plan(
+          [
+            match("m1", 1, ["m", "k"], ["a", "k"]),
+            match("m2", 2, ["a", "j"], ["b", "j"], { multiple: "all" }),
+          ],
+          [column("c1", "x", "b", "x")],
+        ),
+        sets,
+      );
+      const near = stepsOf(made).find((step) => step.tool === "bring_over");
+      expect(near).toMatchObject({ far: "a", multiple: "all", status: "proposed" });
+      expect(planProblems(planSchema.parse(made), sets)).toEqual([]);
+    });
+
+    it("leaves a Bring over proposed when a nested join drops rows", () => {
+      const made = upgradePlan(
+        plan(
+          [
+            match("m1", 1, ["m", "k"], ["a", "k"]),
+            match("m2", 2, ["a", "j"], ["b", "j"], { unmatched: "drop" }),
+          ],
+          [column("c1", "x", "b", "x")],
+        ),
+        sets,
+      );
+      const near = stepsOf(made).find((step) => step.tool === "bring_over");
+      expect(near).toMatchObject({ far: "a", multiple: "first", status: "proposed" });
+    });
+
+    it("gives a column of a dataset no match reaches an id the main card cannot resolve", () => {
+      const made = upgradePlan(
+        plan([], [column("c1", "name", "a", "name"), column("c2", "own", "m", "name")]),
+        sets,
+      );
+      const [file] = made.outputs;
+      const state = new PlanReader(made, sets).final("m");
+      expect(resolveColumn(state, file?.columns[0]?.columnId ?? "")).toBeUndefined();
+      expect(resolveColumn(state, file?.columns[1]?.columnId ?? "")?.name).toBe("name");
+      expect(planProblems(planSchema.parse(made), sets).length).toBeGreaterThan(0);
+    });
+
+    it("keeps a match between two datasets already joined as a proposed check on their columns", () => {
+      const made = upgradePlan(
+        plan(
+          [
+            match("m1", 1, ["m", "k"], ["a", "k"]),
+            match("m2", 2, ["m", "k"], ["b", "x"]),
+            match("m3", 3, ["a", "c"], ["b", "c"]),
+          ],
+          [column("c1", "k", "m", "k")],
+        ),
+        sets,
+      );
+      const checks = stepsOf(made).filter((step) => step.tool === "keep");
+      expect(checks).toHaveLength(1);
+      expect(checks[0]?.status).toBe("proposed");
+      expect(planProblems(planSchema.parse(made), sets)).toEqual([]);
+    });
+  });
 });
