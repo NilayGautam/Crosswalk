@@ -18,6 +18,7 @@ export type ToolId =
   | "dedupe"
   | "sample"
   | "classify"
+  | "extract"
   | "confidential"
   | "output";
 
@@ -79,8 +80,16 @@ export const TOOLS: readonly Tool[] = [
     id: "classify",
     name: "Classify",
     key: "I",
-    hint: "Puts each row into categories you name. It comes with AI steps in v3.",
-    enabled: false,
+    hint: "Click the columns an AI reads to put each row into categories you name.",
+    enabled: true,
+    group: "shape",
+  },
+  {
+    id: "extract",
+    name: "Extract",
+    key: "X",
+    hint: "Click the columns an AI reads to find a field you describe in each row.",
+    enabled: true,
     group: "shape",
   },
   {

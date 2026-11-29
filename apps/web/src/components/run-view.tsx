@@ -148,6 +148,7 @@ export function RunView({
               onChange={change}
               registry={models}
               asked={run.result.aiMatches}
+              rowsAsked={run.result.aiSteps}
             />
           ) : (
             <p className="mt-5 text-sm">
@@ -368,6 +369,43 @@ function Figures({
           </ul>
         </>
       )}
+      {result.aiSteps.length > 0 && (
+        <>
+          <h4 className="double-rule mt-5 pb-1.5 text-sm font-bold">What the AI steps answered</h4>
+          <ul aria-label="What each AI step answered" className="flex flex-col">
+            {result.aiSteps.map((report) => {
+              const audit = result.audits.find((item) => item.stepId === report.stepId);
+              const label = `${reader.name(report.cardId)}: ${stepLabel(report.cardId, report.stepId)}`;
+              return (
+                <li key={report.stepId} className="border-b border-hair py-2.5 text-sm">
+                  <p className="break-words">{label}</p>
+                  <dl className="mt-1.5 flex flex-col gap-0.5" aria-label={label}>
+                    {report.estimated ? (
+                      <Leader label="Rows to ask about">{plural(report.rows, "row")}</Leader>
+                    ) : (
+                      <>
+                        <Leader label={report.tool === "classify" ? "Put in a category" : "Found"}>
+                          {plural(report.answered, "row")}
+                        </Leader>
+                        <Leader label="Left blank">{plural(report.blank, "row")}</Leader>
+                      </>
+                    )}
+                    {report.nothing > 0 && (
+                      <Leader label="Nothing to read">{plural(report.nothing, "row")}</Leader>
+                    )}
+                    <Leader label={report.estimated ? "Would ask" : "Asked the AI"}>
+                      {report.estimated
+                        ? plural(report.questions, "distinct row")
+                        : `${plural(report.asked, "request")}, ${formatCount(report.cached)} from the AI cache`}
+                    </Leader>
+                  </dl>
+                  {audit !== undefined && <AuditResult report={audit} label={label} />}
+                </li>
+              );
+            })}
+          </ul>
+        </>
+      )}
       {result.rowsAfter.length > 0 && (
         <>
           <h4 className="double-rule mt-5 pb-1.5 text-sm font-bold">Rows kept</h4>
@@ -482,10 +520,10 @@ export function RunActions({
       {fresh && !agreed && (
         <p id="run-agree-reason" className="text-xs text-mute">
           {!sends && !audited
-            ? "Choose what each AI step sends and how each name match is audited before writing the files."
+            ? "Choose what each AI step sends and how each step is audited before writing the files."
             : !sends
               ? "Choose what each AI step sends before writing the files."
-              : "Choose how each name match is audited before writing the files."}
+              : "Choose how each step is audited before writing the files."}
         </p>
       )}
       {blocked && (

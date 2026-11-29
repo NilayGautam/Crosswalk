@@ -1,4 +1,4 @@
-import { emptyPlan, type NameMatchStep } from "@crosswalk/contract";
+import { type AuditedStep, emptyPlan } from "@crosswalk/contract";
 import type { AuditReport } from "@crosswalk/contract/folder";
 import { MODEL_REGISTRY, registryFor } from "@crosswalk/contract/models";
 import { describe, expect, it } from "vitest";
@@ -7,12 +7,14 @@ import { accuracyLine, auditOptions, choiceFor, groupLines, withAuditChoice } fr
 const SYSTEM_ONE = { provider: "typesafe" as const, model: "jev-latest" };
 const HAIKU = { provider: "anthropic" as const, model: "claude-haiku-5-5" };
 
-const step: NameMatchStep = {
+const step: AuditedStep = {
   stepId: "b1",
   cardId: "cases",
   label: "Bring over 1 from firms.csv onto cases.csv",
+  tool: "name_match",
   reach: "ai",
   matcher: SYSTEM_ONE,
+  judgeable: true,
 };
 
 describe("choosing an audit", () => {
@@ -87,6 +89,7 @@ describe("choosing an audit", () => {
 const judged: AuditReport = {
   stepId: "b1",
   cardId: "cases",
+  step: "name_match",
   kind: "wide",
   seed: 42,
   judge: HAIKU,
@@ -113,7 +116,7 @@ const judged: AuditReport = {
       interval: [0.8, 0.97],
     },
   ],
-  notAudited: { reviewed: 4, noCloseName: 0 },
+  notAudited: { reviewed: 4, noCloseName: 0, nothingToRead: 0 },
   correct: 111,
   wrong: 6,
   unsure: 3,
@@ -168,5 +171,67 @@ describe("the accuracy in the output pane", () => {
       },
       { group: "Reviewed pairs", line: "4 rows, not audited: you already checked them." },
     ]);
+  });
+
+  it("names a Classify step's groups, and the rows it had nothing to read in", () => {
+    const classified: AuditReport = {
+      ...judged,
+      stepId: "c1",
+      step: "classify",
+      notAudited: { reviewed: 0, noCloseName: 0, nothingToRead: 2 },
+    };
+    expect(groupLines(classified).map((item) => item.group)).toEqual([
+      "Rows the AI put in a category",
+      "Rows left blank",
+      "Nothing to read",
+    ]);
+    expect(groupLines(classified).at(-1)?.line).toBe(
+      "2 rows, not audited: every column the step reads is blank there.",
+    );
+  });
+});
+
+describe("the audit choices of a Classify or Extract step", () => {
+  const classify: AuditedStep = {
+    stepId: "c1",
+    cardId: "cases",
+    label: "Step 1 on cases.csv (Classify)",
+    tool: "classify",
+    reach: "row",
+    matcher: HAIKU,
+    judgeable: true,
+  };
+  const sizes = { ai: 300, rules: 0, unmatched: 12 };
+  const shape = { columns: 2, categories: 3 };
+
+  it("offers every audit, each costed by the row's columns, and a judge that is not its model", () => {
+    const options = auditOptions(classify, sizes, shape, undefined, MODEL_REGISTRY);
+    expect(options.map((option) => option.kind)).toEqual([
+      "deep",
+      "wide",
+      "custom",
+      "by_hand",
+      "none",
+    ]);
+    expect(options[1]?.hint).toBe(
+      "40 rows from those the AI answered and from those it left blank, judged by a cheaper model.",
+    );
+    // Its model is a cheaper one, so a judge of another tier is preferred.
+    expect(options[1]?.cost).toMatch(/^At most 52 rows judged by Claude Opus 5\.5, /);
+    expect(choiceFor("wide", classify, undefined, MODEL_REGISTRY, () => 1).judge).toEqual({
+      provider: "anthropic",
+      model: "claude-opus-5-5",
+    });
+  });
+
+  it("offers only an audit by hand, or none, when it reads a confidential column", () => {
+    const options = auditOptions(
+      { ...classify, judgeable: false },
+      sizes,
+      shape,
+      undefined,
+      MODEL_REGISTRY,
+    );
+    expect(options.map((option) => option.kind)).toEqual(["by_hand", "none"]);
   });
 });

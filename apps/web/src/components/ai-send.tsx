@@ -1,7 +1,7 @@
 "use client";
 
 import type { AiStepColumns, Plan } from "@crosswalk/contract";
-import type { AiMatchReport } from "@crosswalk/contract/folder";
+import type { AiMatchReport, AiStepReport } from "@crosswalk/contract/folder";
 import type { ModelRegistry } from "@crosswalk/contract/models";
 import Link from "next/link";
 import { useState } from "react";
@@ -9,6 +9,7 @@ import {
   askedLine,
   modelGroups,
   modelLabel,
+  rowsAskedLine,
   SEND_LABELS,
   type SendChoice,
   type SendStep,
@@ -33,6 +34,7 @@ export function AiSendList({
   onChange,
   registry,
   asked = [],
+  rowsAsked = [],
   disabled = false,
 }: {
   steps: readonly AiStepColumns[];
@@ -42,6 +44,8 @@ export function AiSendList({
   registry: ModelRegistry | null;
   /** What the estimate counted for each AI name match. */
   asked?: readonly AiMatchReport[];
+  /** What the estimate counted for each Classify and Extract step. */
+  rowsAsked?: readonly AiStepReport[];
   disabled?: boolean;
 }) {
   // The columns the person chose not to send, which the plan's choices leave out.
@@ -77,10 +81,22 @@ export function AiSendList({
           if (source === undefined) {
             return null;
           }
+          const counted = rowsAsked.find((report) => report.stepId === shownStep.stepId);
           const step = {
             ...shownStep,
-            asked: askedLine(asked.find((report) => report.stepId === shownStep.stepId)),
+            asked:
+              source.row === undefined
+                ? askedLine(asked.find((report) => report.stepId === shownStep.stepId))
+                : rowsAskedLine(counted),
           };
+          const row =
+            source.row === undefined
+              ? undefined
+              : {
+                  writes: shownStep.readsText,
+                  questions: counted?.questions ?? null,
+                  shape: source.row.shape,
+                };
           return (
             <li key={step.stepId} className="border-b border-hair py-3">
               <p className="text-sm font-semibold break-words">{step.label}</p>
@@ -93,6 +109,7 @@ export function AiSendList({
               <ModelChooser
                 step={step}
                 registry={registry}
+                row={row}
                 disabled={disabled}
                 onChoose={(model) => onChange((current) => withModelChoice(current, source, model))}
               />
@@ -117,8 +134,14 @@ export function AiSendList({
                       )}
                       {row.confidential && (
                         <p className="text-xs text-mute">
-                          Confidential, so its values never leave your computer. It can only be sent
-                          as tokens.
+                          {step.readsText
+                            ? "Confidential, so its values never leave your computer, and a token would hide the text this step reads. It cannot be sent."
+                            : "Confidential, so its values never leave your computer. It can only be sent as tokens."}
+                        </p>
+                      )}
+                      {!row.confidential && step.readsText && (
+                        <p className="text-xs text-mute">
+                          This step reads its text, so it is sent as values or not at all.
                         </p>
                       )}
                       <div className="mt-1.5 flex flex-col gap-1.5" role="radiogroup">
@@ -150,11 +173,14 @@ export function AiSendList({
 function ModelChooser({
   step,
   registry,
+  row,
   disabled,
   onChoose,
 }: {
   step: SendStep;
   registry: ModelRegistry | null;
+  /** For Classify or Extract: whether it needs a model that writes, and what the estimate counted. */
+  row: Parameters<typeof modelGroups>[1];
   disabled: boolean;
   onChoose: (model: ModelRegistry["models"][number]) => void;
 }) {
@@ -172,10 +198,26 @@ function ModelChooser({
       </p>
     );
   }
+  if (row?.writes === true && !registry.models.some((model) => model.writesText)) {
+    return (
+      <p className="mt-2 text-sm">
+        This step needs a model that writes its answer, and System 1 models only choose.{" "}
+        <Link href="/account/" className="link font-medium">
+          Add an Anthropic key on the AI keys page
+        </Link>
+        , then estimate again.
+      </p>
+    );
+  }
   return (
     <fieldset disabled={disabled} className="mt-2">
       <legend className="text-sm font-semibold">Model</legend>
-      {modelGroups(registry).map((group) => (
+      {row?.writes === true && registry.models.some((model) => !model.writesText) && (
+        <p className="mt-1 text-xs text-mute">
+          System 1 models only choose among answers, so they cannot find a field.
+        </p>
+      )}
+      {modelGroups(registry, row).map((group) => (
         <div key={group.tier} className="mt-1.5">
           <p className="text-xs font-semibold text-mute">{group.label}</p>
           <div

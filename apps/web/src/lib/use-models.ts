@@ -1,6 +1,6 @@
 "use client";
 
-import { MATCH_PROMPT, type ModelRegistry } from "@crosswalk/contract/models";
+import { MATCH_PROMPT, type ModelRegistry, ROW_PROMPT } from "@crosswalk/contract/models";
 import { useEffect, useState } from "react";
 import { api } from "./api";
 
@@ -25,7 +25,7 @@ export function useModels(wanted: boolean): ModelRegistry | null {
       })
       .catch(() => {
         if (current) {
-          setRegistry({ version: 0, models: [], matchPrompt: MATCH_PROMPT });
+          setRegistry({ version: 0, models: [], matchPrompt: MATCH_PROMPT, rowPrompt: ROW_PROMPT });
         }
       });
     return () => {

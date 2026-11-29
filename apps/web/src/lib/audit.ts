@@ -1,18 +1,18 @@
 import {
   AUDIT_DEFAULT_PER_GROUP,
-  AUDIT_GROUP_LABELS,
   AUDIT_LABELS,
   AUDIT_PER_GROUP,
   type AuditChoice,
   type AuditEstimate,
+  type AuditedStep,
   type AuditKind,
   type AuditSizes,
+  auditGroupLabel,
   auditKindsFor,
   defaultJudge,
   estimateAudit,
   isJudged,
   type Judge,
-  type NameMatchStep,
   type Plan,
 } from "@crosswalk/contract";
 import type { AuditReport } from "@crosswalk/contract/folder";
@@ -22,6 +22,7 @@ import {
   MODEL_PROVIDER_NAMES,
   type ModelProvider,
   type ModelRegistry,
+  type RowShape,
   type RunModel,
 } from "@crosswalk/contract/models";
 import { formatCount, plural } from "./format";
@@ -54,7 +55,7 @@ export function newSeed(): number {
  */
 export function choiceFor(
   kind: AuditKind,
-  step: NameMatchStep,
+  step: AuditedStep,
   before: AuditChoice | undefined,
   registry: ModelRegistry | undefined,
   seed: () => number = newSeed,
@@ -82,7 +83,19 @@ export function choiceFor(
 }
 
 /** How an audit kind is described on the estimate screen. */
-export function auditHint(kind: AuditKind, reach: NameMatchStep["reach"]): string {
+export function auditHint(kind: AuditKind, reach: AuditedStep["reach"]): string {
+  if (reach === "row") {
+    switch (kind) {
+      case "deep":
+        return `${formatCount(AUDIT_PER_GROUP.deep)} rows from those the AI answered and from those it left blank, judged by a more expensive model.`;
+      case "wide":
+        return `${formatCount(AUDIT_PER_GROUP.wide)} rows from those the AI answered and from those it left blank, judged by a cheaper model.`;
+      case "none":
+        return "Its answers are not checked, and the output pane says so.";
+      default:
+        break;
+    }
+  }
   switch (kind) {
     case "deep":
       return `${formatCount(AUDIT_PER_GROUP.deep)} rows from the AI's matches and from the rows with no match, judged by a more expensive model.`;
@@ -138,13 +151,13 @@ export interface AuditOption {
 
 /** The audits a name match is offered, each with what it would sample and cost for it. */
 export function auditOptions(
-  step: NameMatchStep,
+  step: AuditedStep,
   sizes: AuditSizes,
-  shape: MatchShape,
+  shape: MatchShape | RowShape,
   choice: AuditChoice | undefined,
   registry: ModelRegistry | null,
 ): AuditOption[] {
-  return auditKindsFor(step.reach).map((kind) => {
+  return auditKindsFor(step.reach, step.judgeable).map((kind) => {
     const planned =
       choice?.kind === kind
         ? choice
@@ -177,7 +190,7 @@ function sampled(report: AuditReport): number {
 }
 
 /**
- * A name match's audit in one plain line, as the output pane shows it:
+ * An audit in one plain line, as the output pane shows it:
  * "Accuracy 94% (90 to 97%), judged by Claude Haiku 5.5 on 120 sampled rows."
  */
 export function accuracyLine(report: AuditReport): string {
@@ -217,15 +230,21 @@ export function groupLines(report: AuditReport): { group: string; line: string }
           ? "no accuracy yet"
           : `accuracy ${percent(group.accuracy)} (${between(group.interval)})`;
       return {
-        group: AUDIT_GROUP_LABELS[group.group],
+        group: auditGroupLabel(group.group, report.step),
         line: `${formatCount(group.sampled)} of ${plural(group.size, "row")} sampled: ${verdicts}, ${accuracy}.`,
       };
     });
-  const { reviewed, noCloseName } = report.notAudited;
+  const { reviewed, noCloseName, nothingToRead } = report.notAudited;
   if (reviewed > 0) {
     lines.push({
       group: "Reviewed pairs",
       line: `${plural(reviewed, "row")}, not audited: you already checked them.`,
+    });
+  }
+  if (nothingToRead > 0) {
+    lines.push({
+      group: "Nothing to read",
+      line: `${plural(nothingToRead, "row")}, not audited: every column the step reads is blank there.`,
     });
   }
   if (noCloseName > 0) {

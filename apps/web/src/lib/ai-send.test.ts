@@ -5,12 +5,13 @@ import {
   everyStepAgreed,
   modelGroups,
   modelLabel,
+  rowsAskedLine,
   sendSteps,
   withModelChoice,
   withSendChoice,
 } from "./ai-send";
 
-// A made-up AI step: no plan can hold one that sends names yet, so the list is built from its shape.
+// An AI step built from its shape, as aiStepsOf would give a Classify step.
 const STEP: AiStepColumns = {
   stepId: "c1",
   cardId: "firms",
@@ -173,5 +174,85 @@ describe("the model each AI step uses, on the estimate screen", () => {
     expect(modelLabel(null, "typesafe", "jev-latest")).toBe("TypeSafe System One, TypeSafe");
     expect(modelLabel(registryFor([]), "anthropic", "gone-model")).toBe("Anthropic, gone-model");
     expect(modelLabel(MODEL_REGISTRY, null, null)).toBeNull();
+  });
+});
+
+describe("an Extract step on the estimate screen", () => {
+  const EXTRACT: AiStepColumns = {
+    ...STEP,
+    stepId: "x1",
+    label: "Step 3 on firms.csv (Extract)",
+    row: { tool: "extract", shape: { columns: 2, categories: 0 } },
+  };
+
+  it("offers its columns as values or nothing, and a confidential one not at all", () => {
+    const [step] = sendSteps([EXTRACT], undefined);
+    expect(step?.readsText).toBe(true);
+    expect(step?.rows.map((row) => [row.name, row.options])).toEqual([
+      ["firm", ["none"]],
+      ["sector", ["value", "none"]],
+    ]);
+    expect(step?.waiting).toBe(
+      "firm is confidential, and this step needs its text, so it cannot run. Take firm out of the step, or take its confidential mark off.",
+    );
+    // Tokens are never set for it, whatever is asked.
+    expect(withSendChoice(emptyPlan(), EXTRACT, "sector", "tokens")).toEqual(emptyPlan());
+  });
+
+  it("offers only models that write their answer, each with what its counted rows would cost", () => {
+    const groups = modelGroups(MODEL_REGISTRY, {
+      writes: true,
+      questions: 1000,
+      shape: { columns: 2, categories: 0 },
+    });
+    const ids = groups.flatMap((group) => group.options.map((option) => option.model.id));
+    expect(ids).not.toContain("jev-latest");
+    const haiku = groups
+      .flatMap((group) => group.options)
+      .find((option) => option.key.endsWith("haiku-5-5"));
+    // 1,000 requests of 350 + 2 x 40 tokens in and 60 out, at $0.10 and $0.50 a million.
+    expect(haiku?.hint).toContain("1,000 requests for this step, about $0.07");
+    const sector = EXTRACT.columns.filter((column) => !column.confidential);
+    const onSystemOne = {
+      aiSteps: {
+        x1: {
+          provider: "typesafe" as const,
+          model: "jev-latest",
+          columns: [{ columnId: "sector", send: "value" as const }],
+        },
+      },
+    };
+    const [step] = sendSteps([{ ...EXTRACT, columns: sector }], onSystemOne);
+    expect(step?.waiting).toBe(
+      "TypeSafe System One only chooses among answers, so it cannot find a field. Choose a model that writes its answer.",
+    );
+  });
+
+  it("says how many distinct rows the estimate found, and the rows with nothing to read", () => {
+    const report = {
+      stepId: "x1",
+      cardId: "firms",
+      tool: "extract" as const,
+      provider: "anthropic",
+      model: "claude-haiku-5-5",
+      questions: 1200,
+      asked: 0,
+      cached: 0,
+      inputTokens: 0,
+      outputTokens: 0,
+      cost: 0.0004,
+      estimated: true,
+      rows: 1300,
+      answered: 0,
+      blank: 0,
+      nothing: 3,
+    };
+    expect(rowsAskedLine(report)).toBe(
+      "This estimate found 1,200 distinct rows to ask the AI about, less than $0.01 with the model it was made with. 3 rows have nothing to read and stay blank.",
+    );
+    expect(rowsAskedLine({ ...report, model: null, nothing: 0 })).toBe(
+      "This estimate found 1,200 distinct rows to ask the AI about. Choose a model to see the cost.",
+    );
+    expect(rowsAskedLine(undefined)).toBeNull();
   });
 });

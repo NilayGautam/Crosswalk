@@ -185,7 +185,7 @@ test.describe("the AI matcher", () => {
     await sends.scrollIntoViewIfNeeded();
     await page.screenshot({ path: join(SCREENS, "ai-match-estimate-1440.png") });
     // A match with AI decisions has no audit until one is chosen.
-    const audits = files(page).getByRole("list", { name: "How each name match is audited" });
+    const audits = files(page).getByRole("list", { name: "How each step is audited" });
     await audits.getByRole("radio", { name: /^No audit/ }).check();
     await button(page, "Estimate again").click();
     await expect(files(page).getByRole("heading", { name: "The estimate" })).toBeVisible();
@@ -240,7 +240,7 @@ test.describe("the AI matcher", () => {
         .check();
     }
     // Every audit is offered with its sample and cost, and none is chosen for it.
-    const audits = files(page).getByRole("list", { name: "How each name match is audited" });
+    const audits = files(page).getByRole("list", { name: "How each step is audited" });
     const choices = audits.getByRole("radiogroup", {
       name: "Audit of Bring over 1 from firms.csv onto people.csv",
     });

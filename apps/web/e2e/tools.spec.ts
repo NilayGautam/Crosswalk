@@ -55,7 +55,7 @@ async function overlaps(page: Page, a: string, b: string): Promise<boolean> {
 test.afterEach(stopCommands);
 
 test.describe("the toolbar", () => {
-  test("switches tools by click and by key, shows Classify switched off, and Escape returns to Move", async ({
+  test("switches tools by click and by key, Classify and Extract among them, and Escape returns to Move", async ({
     page,
   }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
@@ -109,14 +109,16 @@ test.describe("the toolbar", () => {
     await page.keyboard.press("Escape");
     await expect(move).toHaveAttribute("aria-pressed", "true");
 
+    // Classify and Extract, the AI steps, are switched on and picked up like any tool.
     const classify = toolbar(page).getByRole("button", { name: /^Classify \(I\)/ });
-    await expect(classify).toHaveAttribute("aria-disabled", "true");
-    // A tool that is switched off cannot be clicked into hand, nor picked up by its key.
-    await classify.dispatchEvent("click");
+    const extract = toolbar(page).getByRole("button", { name: /^Extract \(X\)/ });
+    await expect(classify).not.toHaveAttribute("aria-disabled", "true");
     await page.keyboard.press("i");
+    await expect(classify).toHaveAttribute("aria-pressed", "true");
+    await page.keyboard.press("x");
+    await expect(extract).toHaveAttribute("aria-pressed", "true");
+    await page.keyboard.press("Escape");
     await expect(move).toHaveAttribute("aria-pressed", "true");
-    await classify.hover();
-    await expect(page.getByRole("tooltip")).toContainText("Comes with AI steps in v3.");
     await page.screenshot({ path: join(SCREENS, "toolbar-1440.png") });
     await expectNoAccessibilityViolations(page);
 

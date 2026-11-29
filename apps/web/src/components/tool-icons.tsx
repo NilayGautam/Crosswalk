@@ -12,6 +12,7 @@ export const TOOL_PATHS: Record<ToolId, { stroke: string; fill?: string }> = {
   clean: { stroke: "M10 2.5l3.5 3.5-5 5L5 7.5zM5 8.5l-2.5 5 5-2.5" },
   formula: { stroke: "M2.5 2.5h11v11h-11zM5 6.5h6M5 9.5h6" },
   classify: { stroke: "M2.5 2.5h6l5 5-6 6-5-5zM5 5h1.5v1.5H5z" },
+  extract: { stroke: "M2.5 2.5h7l4 4v7h-11zM5 7.5h4M5 10h6M9.5 2.5v4h4" },
   keep: { stroke: "M2 3h12l-4.5 5.5v5l-3 1.5V8.5z" },
   dedupe: { stroke: "M2.5 2.5h7v7h-7zM6.5 9.5v4h7v-7h-4" },
   sample: {

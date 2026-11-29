@@ -2,25 +2,26 @@
 
 import {
   AUDIT_PER_GROUP_MAX,
+  type AuditedStep,
   aiStepsOf,
+  auditedStepsOf,
   auditSizes,
   isJudged,
   judgeProblem,
-  type NameMatchStep,
-  nameMatchesOf,
   type Plan,
   type PlanDataset,
+  rowAuditSizes,
 } from "@crosswalk/contract";
 import type { RunResult } from "@crosswalk/contract/folder";
-import type { ModelRegistry } from "@crosswalk/contract/models";
+import type { MatchShape, ModelRegistry, RowShape } from "@crosswalk/contract/models";
 import { useMemo, useState } from "react";
 import { auditOptions, choiceFor, judgeName, withAuditChoice } from "@/lib/audit";
 import { readWhole } from "@/lib/format";
 import { Choice, Input, Pick } from "./panel";
 
 /**
- * The estimate screen's audit choices: for each name match, how its
- * decisions are checked after the run, each choice with what it would sample
+ * The estimate screen's audit choices: for each name match, Classify, and
+ * Extract, how its judgments are checked after the run, each choice with what it would sample
  * and cost. There is no default for a match with fuzzy or AI decisions, so
  * the files cannot be written until one is chosen; a match by its rules
  * alone needs none. Each answer changes the plan's run choices, so the
@@ -42,9 +43,12 @@ export function AuditList({
   onChange: (edit: (plan: Plan) => Plan) => void;
   disabled?: boolean;
 }) {
-  const steps = useMemo(() => nameMatchesOf(plan, datasets), [plan, datasets]);
+  const steps = useMemo(() => auditedStepsOf(plan, datasets), [plan, datasets]);
   const shapes = useMemo(
-    () => new Map(aiStepsOf(plan, datasets).map((step) => [step.stepId, step.match])),
+    () =>
+      new Map(
+        aiStepsOf(plan, datasets).map((step) => [step.stepId, step.match ?? step.row?.shape]),
+      ),
     [plan, datasets],
   );
   if (steps.length === 0) {
@@ -52,14 +56,15 @@ export function AuditList({
   }
   return (
     <>
-      <h4 className="double-rule mt-5 pb-1.5 text-sm font-bold">How each name match is audited</h4>
+      <h4 className="double-rule mt-5 pb-1.5 text-sm font-bold">How each step is audited</h4>
       <p className="mt-2 text-sm">
-        After the files are written, a seeded sample of each name match's decisions is checked: the
-        AI's matches, the rule and fuzzy matches, and the rows left with no match. Reviewed pairs
-        are not audited. A judge is a second model, never the one that matched, and sees only what
-        the AI step sends.
+        After the files are written, a seeded sample of each step's judgments is checked: for a name
+        match, the AI's matches, the rule and fuzzy matches, and the rows left with no match, though
+        reviewed pairs are not audited; for Classify and Extract, the rows the AI answered and the
+        rows it left blank. A judge is a second model, never the one that decided, and sees only
+        what the AI step sends.
       </p>
-      <ul aria-label="How each name match is audited" className="flex flex-col">
+      <ul aria-label="How each step is audited" className="flex flex-col">
         {steps.map((step) => (
           <AuditStep
             key={step.stepId}
@@ -86,19 +91,22 @@ function AuditStep({
   onChange,
   disabled,
 }: {
-  step: NameMatchStep;
+  step: AuditedStep;
   plan: Plan;
   result: RunResult;
   registry: ModelRegistry | null;
-  shape: { candidates: number; identifiers: number };
+  shape: MatchShape | RowShape;
   onChange: (edit: (plan: Plan) => Plan) => void;
   disabled: boolean;
 }) {
   const choice = plan.runChoices?.audits?.[step.stepId];
-  const sizes = auditSizes(
-    result.decisions.find((item) => item.stepId === step.stepId),
-    result.aiMatches.find((item) => item.stepId === step.stepId),
-  );
+  const sizes =
+    step.reach === "row"
+      ? rowAuditSizes(result.aiSteps.find((item) => item.stepId === step.stepId))
+      : auditSizes(
+          result.decisions.find((item) => item.stepId === step.stepId),
+          result.aiMatches.find((item) => item.stepId === step.stepId),
+        );
   const options = auditOptions(step, sizes, shape, choice, registry);
   // A match by its rules alone is not audited until the person asks for one.
   const shown = choice?.kind ?? (step.reach === "rules" ? "none" : null);
@@ -121,7 +129,7 @@ function AuditStep({
   };
   const judgeSaid =
     choice !== undefined && isJudged(choice.kind)
-      ? judgeProblem(step.label, step.matcher, choice.judge, registry ?? undefined)
+      ? judgeProblem(step.label, step.matcher, choice.judge, registry ?? undefined, step.tool)
       : null;
   const name = `audit-${step.stepId}`;
   return (
@@ -130,6 +138,12 @@ function AuditStep({
         <legend className="text-sm font-semibold break-words">{step.label}</legend>
         {step.reach === "rules" && (
           <p className="text-xs text-mute">It matches by its rules alone, which are not audited.</p>
+        )}
+        {!step.judgeable && (
+          <p className="text-xs text-mute">
+            It reads a confidential column, so its answers are confidential too: no AI judge may see
+            them, and it can be audited by hand only.
+          </p>
         )}
         <div
           className="mt-2 flex flex-col gap-1.5"
@@ -190,7 +204,9 @@ function AuditStep({
           ))}
         </div>
         {shown === null && (
-          <p className="mt-2 text-sm text-mute">Choose how this match is audited.</p>
+          <p className="mt-2 text-sm text-mute">
+            Choose how this {step.tool === "name_match" ? "match" : "step"} is audited.
+          </p>
         )}
         {judgeSaid !== null && <p className="mt-2 text-sm text-rubric-deep">{judgeSaid}</p>}
       </fieldset>
@@ -205,7 +221,7 @@ function JudgeChooser({
   registry,
   onChoose,
 }: {
-  step: NameMatchStep;
+  step: AuditedStep;
   judge: { provider: "anthropic" | "openai" | "typesafe"; model: string } | null;
   registry: ModelRegistry | null;
   onChoose: (judge: { provider: "anthropic" | "openai" | "typesafe"; model: string }) => void;
@@ -248,8 +264,9 @@ function JudgeChooser({
         }}
       />
       <p className="mt-1 text-xs text-mute">
-        The matcher, {step.matcher === null ? "not chosen yet" : judgeName(step.matcher, registry)},
-        cannot judge its own answers.
+        {step.tool === "name_match" ? "The matcher" : "The step's model"},{" "}
+        {step.matcher === null ? "not chosen yet" : judgeName(step.matcher, registry)}, cannot judge
+        its own answers.
       </p>
     </div>
   );

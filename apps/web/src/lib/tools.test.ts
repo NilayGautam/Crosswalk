@@ -10,6 +10,7 @@ describe("the toolbar's tools", () => {
       Clean: "E",
       Formula: "F",
       Classify: "I",
+      Extract: "X",
       Keep: "K",
       Dedupe: "D",
       Sample: "R",
@@ -39,7 +40,9 @@ describe("the toolbar's tools", () => {
     expect(toolForKey("Enter")).toBeNull();
   });
 
-  it("show Classify switched off until AI steps arrive", () => {
-    expect(TOOLS.filter((tool) => !tool.enabled).map((tool) => tool.name)).toEqual(["Classify"]);
+  it("are all switched on, Classify and Extract with them now that AI steps run", () => {
+    expect(TOOLS.filter((tool) => !tool.enabled).map((tool) => tool.name)).toEqual([]);
+    const shape = TOOLS.filter((tool) => tool.group === "shape").map((tool) => tool.name);
+    expect(shape.slice(-2)).toEqual(["Classify", "Extract"]);
   });
 });
