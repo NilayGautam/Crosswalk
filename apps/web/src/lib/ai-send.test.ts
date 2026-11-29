@@ -1,6 +1,14 @@
 import { type AiStepColumns, emptyPlan, type Plan, planSchema } from "@crosswalk/contract";
+import { findModel, MODEL_REGISTRY, registryFor } from "@crosswalk/contract/models";
 import { describe, expect, it } from "vitest";
-import { everyStepAgreed, sendSteps, withSendChoice } from "./ai-send";
+import {
+  everyStepAgreed,
+  modelGroups,
+  modelLabel,
+  sendSteps,
+  withModelChoice,
+  withSendChoice,
+} from "./ai-send";
 
 // A made-up AI step: no plan can hold one that sends names yet, so the list is built from its shape.
 const STEP: AiStepColumns = {
@@ -108,5 +116,58 @@ describe("the columns each AI step would send, on the estimate screen", () => {
 
   it("agrees at once for a plan with no AI step", () => {
     expect(everyStepAgreed(sendSteps([], undefined))).toBe(true);
+  });
+});
+
+describe("the model each AI step uses, on the estimate screen", () => {
+  const opus = findModel("anthropic", "claude-opus-5-5");
+  const systemOne = findModel("typesafe", "jev-latest");
+
+  it("groups the models the person has keys for by tier, with each provider", () => {
+    expect(
+      modelGroups(MODEL_REGISTRY).map((group) => [group.label, group.options.map((o) => o.label)]),
+    ).toEqual([
+      ["System 1 models", ["TypeSafe System One, TypeSafe"]],
+      ["Cheaper LLMs", ["Claude Haiku 5.5, Anthropic", "Claude Sonnet 5.5, Anthropic"]],
+      ["More expensive LLMs", ["Claude Opus 5.5, Anthropic"]],
+    ]);
+    expect(modelGroups(registryFor(["typesafe"])).map((group) => group.tier)).toEqual(["system1"]);
+    expect(modelGroups(registryFor([]))).toEqual([]);
+  });
+
+  it("says each model's price, how many requests it takes, and whether it explains itself", () => {
+    const [expensive] = modelGroups(registryFor(["anthropic"])).slice(-1);
+    expect(expensive?.options[0]?.hint).toBe(
+      "$4.00 in and $20.00 out per million tokens, about 1,000 requests per 1,000 rows, describes each decision in full",
+    );
+    const [system1] = modelGroups(registryFor(["typesafe"]));
+    expect(system1?.options[0]?.hint).toMatch(/^Price per request not confirmed yet, about 1,000/);
+  });
+
+  it("sets the step's provider and model without changing what it sends", () => {
+    if (opus === undefined || systemOne === undefined) {
+      throw new Error("Expected both models in the registry.");
+    }
+    const sending = chosen(emptyPlan(), ["firm", "tokens"], ["sector", "value"]);
+    const withOpus = withModelChoice(sending, STEP, opus);
+    expect(withOpus.runChoices?.aiSteps.c1).toEqual({
+      provider: "anthropic",
+      model: "claude-opus-5-5",
+      columns: sending.runChoices?.aiSteps.c1?.columns,
+    });
+    expect(planSchema.safeParse(withOpus).success).toBe(true);
+    expect(everyStepAgreed(sendSteps([STEP], withOpus.runChoices))).toBe(true);
+    const switched = withModelChoice(withOpus, STEP, systemOne);
+    expect(switched.runChoices?.aiSteps.c1?.provider).toBe("typesafe");
+    expect(withModelChoice(emptyPlan(), STEP, opus).runChoices?.aiSteps.c1?.columns).toEqual([]);
+  });
+
+  it("names a chosen model by its name and provider", () => {
+    expect(modelLabel(MODEL_REGISTRY, "anthropic", "claude-opus-5-5")).toBe(
+      "Claude Opus 5.5, Anthropic",
+    );
+    expect(modelLabel(null, "typesafe", "jev-latest")).toBe("TypeSafe System One, TypeSafe");
+    expect(modelLabel(registryFor([]), "anthropic", "gone-model")).toBe("Anthropic, gone-model");
+    expect(modelLabel(MODEL_REGISTRY, null, null)).toBeNull();
   });
 });

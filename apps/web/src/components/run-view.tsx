@@ -9,8 +9,10 @@ import {
   STEP_LABELS,
 } from "@crosswalk/contract";
 import type { RunProgress, RunRecord, RunResult } from "@crosswalk/contract/folder";
+import type { ModelRegistry } from "@crosswalk/contract/models";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { everyStepAgreed, sendSteps } from "@/lib/ai-send";
+import { api } from "@/lib/api";
 import { runFolderName } from "@/lib/examples";
 import {
   decisionLine,
@@ -52,6 +54,37 @@ function useAiSteps() {
   return { plan, steps, agreed: everyStepAgreed(sendSteps(steps, plan.runChoices)) };
 }
 
+/**
+ * The models the person may choose for an AI step, read once a plan has
+ * one: only those of providers they have a key for. Null while it is read,
+ * and an empty registry when it cannot be.
+ */
+function useModels(wanted: boolean): ModelRegistry | null {
+  const [registry, setRegistry] = useState<ModelRegistry | null>(null);
+  useEffect(() => {
+    if (!wanted) {
+      return;
+    }
+    let current = true;
+    api
+      .aiModels()
+      .then((found) => {
+        if (current) {
+          setRegistry(found);
+        }
+      })
+      .catch(() => {
+        if (current) {
+          setRegistry({ version: 0, models: [] });
+        }
+      });
+    return () => {
+      current = false;
+    };
+  }, [wanted]);
+  return registry;
+}
+
 const HEADINGS: Record<RunRecord["state"], (run: RunRecord) => string> = {
   estimating: () => "Estimating",
   estimated: () => "The estimate",
@@ -77,6 +110,7 @@ export function RunView({
   const { planDatasets } = useWorkspace();
   const stale = useStale(flow, run, reason);
   const ai = useAiSteps();
+  const models = useModels(ai.steps.length > 0);
   const change = usePlanChange();
   const heading = useRef<HTMLHeadingElement>(null);
   const title = HEADINGS[run.state](run);
@@ -131,7 +165,7 @@ export function RunView({
           )}
           <Figures result={run.result} plan={run.plan} datasets={planDatasets} />
           {ai.steps.length > 0 ? (
-            <AiSendList steps={ai.steps} plan={ai.plan} onChange={change} />
+            <AiSendList steps={ai.steps} plan={ai.plan} onChange={change} registry={models} />
           ) : (
             <p className="mt-5 text-sm">
               This run has no AI steps, so no data leaves your computer. The files are written in

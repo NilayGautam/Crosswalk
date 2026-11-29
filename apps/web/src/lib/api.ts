@@ -10,6 +10,7 @@ import type {
   SessionSummary,
   SessionView,
 } from "@crosswalk/contract/folder";
+import type { ModelRegistry } from "@crosswalk/contract/models";
 import type { SaveResult } from "./plan-store";
 
 /** An error whose message is written for the person using the app. */
@@ -219,6 +220,8 @@ export const api = {
       ...(workspaceId === null ? {} : { workspaceId }),
     }),
   removeAiKey: (provider: AiProvider) => request<unknown>(`/api/ai-keys/${provider}`, "DELETE"),
+  /** The run-time models of the providers the user has a key for. */
+  aiModels: () => request<ModelRegistry>("/api/ai-models"),
 
   devices: async () => (await request<{ devices: Device[] }>("/api/devices")).devices,
   unlinkDevice: (id: string) => request<unknown>(`/api/devices/${id}`, "DELETE"),

@@ -1,4 +1,93 @@
 import type { AiStepChoice, AiStepColumns, Plan, RunChoices, SendAs } from "@crosswalk/contract";
+import {
+  findModel,
+  MODEL_PROVIDER_NAMES,
+  type ModelProvider,
+  type ModelRegistry,
+  modelsByTier,
+  type RunModel,
+} from "@crosswalk/contract/models";
+
+/**
+ * The plan with one AI step using this model. Its choices of what each
+ * column sends are kept: choosing a model never changes what is sent.
+ */
+export function withModelChoice(plan: Plan, step: AiStepColumns, model: RunModel): Plan {
+  const before: AiStepChoice = plan.runChoices?.aiSteps[step.stepId] ?? {
+    provider: null,
+    model: null,
+    columns: [],
+  };
+  return {
+    ...plan,
+    runChoices: {
+      aiSteps: {
+        ...plan.runChoices?.aiSteps,
+        [step.stepId]: { ...before, provider: model.provider, model: model.id },
+      },
+    },
+  };
+}
+
+function dollars(amount: number): string {
+  return `$${amount.toFixed(2)}`;
+}
+
+/** A model's price in plain words, or that it is not confirmed yet. */
+export function priceLabel(model: RunModel): string {
+  const price = model.price;
+  if (price.per === "request") {
+    return price.perRequest === null
+      ? "Price per request not confirmed yet"
+      : `${dollars(price.perRequest)} a request`;
+  }
+  return `${dollars(price.inputPerMillion)} in and ${dollars(price.outputPerMillion)} out per million tokens`;
+}
+
+/** One model as the chooser offers it. */
+export interface ModelOption {
+  key: string;
+  model: RunModel;
+  label: string;
+  hint: string;
+}
+
+/** The chooser's models, grouped by tier in tier order, each with its provider and price. */
+export function modelGroups(
+  registry: ModelRegistry,
+): { tier: string; label: string; options: ModelOption[] }[] {
+  return modelsByTier(registry).map((group) => ({
+    tier: group.tier,
+    label: group.label,
+    options: group.models.map((model) => ({
+      key: `${model.provider}/${model.id}`,
+      model,
+      label: `${model.name}, ${MODEL_PROVIDER_NAMES[model.provider]}`,
+      hint: [
+        priceLabel(model),
+        `about ${model.requestsPer1000Rows.toLocaleString("en-US")} requests per 1,000 rows`,
+        model.explains ? "describes each decision in full" : null,
+      ]
+        .filter((part) => part !== null)
+        .join(", "),
+    })),
+  }));
+}
+
+/** How the estimate screen names a step's chosen model: its name and provider, or what was saved. */
+export function modelLabel(
+  registry: ModelRegistry | null,
+  provider: string | null,
+  model: string | null,
+): string | null {
+  if (provider === null || model === null) {
+    return null;
+  }
+  const found =
+    registry === null ? findModel(provider, model) : findModel(provider, model, registry);
+  const providerName = MODEL_PROVIDER_NAMES[provider as ModelProvider] ?? provider;
+  return found === undefined ? `${providerName}, ${model}` : `${found.name}, ${providerName}`;
+}
 
 /** How the estimate screen offers a column to an AI step: its values, its tokens, or nothing. */
 export type SendChoice = SendAs | "none";

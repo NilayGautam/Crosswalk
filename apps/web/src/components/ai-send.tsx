@@ -1,26 +1,42 @@
 "use client";
 
 import type { AiStepColumns, Plan } from "@crosswalk/contract";
+import type { ModelRegistry } from "@crosswalk/contract/models";
+import Link from "next/link";
 import { useState } from "react";
-import { SEND_LABELS, type SendChoice, sendSteps, withSendChoice } from "@/lib/ai-send";
+import {
+  modelGroups,
+  modelLabel,
+  SEND_LABELS,
+  type SendChoice,
+  type SendStep,
+  sendSteps,
+  withModelChoice,
+  withSendChoice,
+} from "@/lib/ai-send";
 import { Choice } from "./panel";
 import { ToolIcon } from "./tool-icons";
 
 /**
  * The estimate screen's list of what each AI step would send: every column
  * it reads, each with "Send values", "Send as tokens", or "Do not send". A
- * confidential column can only be sent as tokens. Each answer changes the
- * plan's run choices, so the estimate is made again before the run can start.
+ * confidential column can only be sent as tokens. Each step also chooses its
+ * model from the registry, among the providers the person has a key for,
+ * grouped by tier. Each answer changes the plan's run choices, so the
+ * estimate is made again before the run can start.
  */
 export function AiSendList({
   steps,
   plan,
   onChange,
+  registry,
   disabled = false,
 }: {
   steps: readonly AiStepColumns[];
   plan: Plan;
   onChange: (edit: (plan: Plan) => Plan) => void;
+  /** The models the person may choose, or null while they are read. */
+  registry: ModelRegistry | null;
   disabled?: boolean;
 }) {
   // The columns the person chose not to send, which the plan's choices leave out.
@@ -61,9 +77,15 @@ export function AiSendList({
               <p className="text-sm font-semibold break-words">{step.label}</p>
               {step.model !== null && (
                 <p className="text-xs text-mute">
-                  {step.provider}, {step.model}
+                  {modelLabel(registry, step.provider, step.model)}
                 </p>
               )}
+              <ModelChooser
+                step={step}
+                registry={registry}
+                disabled={disabled}
+                onChoose={(model) => onChange((current) => withModelChoice(current, source, model))}
+              />
               <ul className="mt-2 flex flex-col gap-3" aria-label={`Columns ${step.label} sends`}>
                 {step.rows.map((row) => (
                   <li key={row.columnId}>
@@ -101,5 +123,59 @@ export function AiSendList({
         })}
       </ul>
     </>
+  );
+}
+
+/** The models one AI step can use, grouped by tier, with each one's provider and price. */
+function ModelChooser({
+  step,
+  registry,
+  disabled,
+  onChoose,
+}: {
+  step: SendStep;
+  registry: ModelRegistry | null;
+  disabled: boolean;
+  onChoose: (model: ModelRegistry["models"][number]) => void;
+}) {
+  if (registry === null) {
+    return <p className="mt-2 text-sm text-mute">Reading the models you have keys for.</p>;
+  }
+  if (registry.models.length === 0) {
+    return (
+      <p className="mt-2 text-sm">
+        Choosing a model needs an AI key.{" "}
+        <Link href="/account/" className="link font-medium">
+          Add one on the AI keys page
+        </Link>
+        , then estimate again.
+      </p>
+    );
+  }
+  return (
+    <fieldset disabled={disabled} className="mt-2">
+      <legend className="text-sm font-semibold">Model</legend>
+      {modelGroups(registry).map((group) => (
+        <div key={group.tier} className="mt-1.5">
+          <p className="text-xs font-semibold text-mute">{group.label}</p>
+          <div
+            className="mt-1 flex flex-col gap-1.5"
+            role="radiogroup"
+            aria-label={`${group.label} for ${step.label}`}
+          >
+            {group.options.map((option) => (
+              <Choice
+                key={option.key}
+                name={`model-${step.stepId}`}
+                label={option.label}
+                hint={option.hint}
+                checked={step.provider === option.model.provider && step.model === option.model.id}
+                onChange={() => onChoose(option.model)}
+              />
+            ))}
+          </div>
+        </div>
+      ))}
+    </fieldset>
   );
 }
