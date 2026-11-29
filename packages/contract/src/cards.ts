@@ -448,7 +448,16 @@ export class PlanReader {
       }
       case "bring_over": {
         const state: CardState = { columns: carried(source), redirects: new Map() };
-        return this.bring(info, state, origin, card.id, origin.restored, origin.from.cardId, label);
+        const brought = this.bring(
+          info,
+          state,
+          origin,
+          card.id,
+          origin.restored,
+          origin.from.cardId,
+          label,
+        );
+        return { columns: brought.columns.map(marked), redirects: brought.redirects };
       }
     }
     return { columns: columns.map(marked), redirects: new Map() };
@@ -626,6 +635,8 @@ export class PlanReader {
       return state;
     }
     const far = this.final(settings.far);
+    const marks = this.confidentialMarks(info.card.id);
+    const markedId = (columnId: string) => marks.card || marks.columns.has(columnId);
     const pairing = orientedPairing(this.plan, settings.pairing, nearCardId, settings.far);
     if (pairing === null) {
       this.say(
@@ -657,7 +668,7 @@ export class PlanReader {
             replaces: null,
             wears,
             formula: false,
-            confidential: false,
+            confidential: markedId(`${madeBy}:count`),
           },
         ],
         redirects: state.redirects,
@@ -678,7 +689,7 @@ export class PlanReader {
         replaces: null,
         wears,
         formula: false,
-        confidential: column.confidential,
+        confidential: column.confidential || markedId(`${madeBy}:${index}`),
       };
       const clash = liveColumns(current).find((item) => key(item.name) === key(column.name));
       if (clash === undefined) {

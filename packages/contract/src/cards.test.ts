@@ -206,6 +206,45 @@ describe("a card as it stands after its steps", () => {
   });
 });
 
+describe("confidential marks on Bring over columns", () => {
+  it("reach the columns a Bring over brings, its count, and a derived Bring over card", () => {
+    const made = plan(
+      [
+        datasetCard("cases", [
+          bring("b1", "firms", ["name"]),
+          bring("b2", "firms", [], { multiple: "count" }),
+        ]),
+        datasetCard("firms", []),
+        derived("d", {
+          kind: "bring_over",
+          from: { cardId: "firms", afterStep: null },
+          far: "cases",
+          columns: ["case_id"],
+          pairing: { kind: "columns", left: "gvkey", right: "gvkey", rule: defaultRule("exact") },
+          multiple: "first",
+          number: 2,
+          color: 1,
+          restored: [],
+        }),
+      ],
+      (p) => {
+        p.marks.push({ id: "k1", ...by, cardId: "cases", columnId: "b1:0" });
+        p.marks.push({ id: "k2", ...by, cardId: "cases", columnId: "b2:count" });
+        p.marks.push({ id: "k3", ...by, cardId: "d", columnId: null });
+      },
+    );
+    const reader = new PlanReader(made, datasets);
+    const flags = (cardId: string) =>
+      reader
+        .final(cardId)
+        .columns.filter((column) => column.madeBy !== null)
+        .map((column) => column.confidential);
+    expect(flags("cases")).toEqual([true, true]);
+    expect(flags("d")).toEqual([true]);
+    expect(reader.final("d").columns.every((column) => column.confidential)).toBe(true);
+  });
+});
+
 describe("derived cards", () => {
   it("start from their source as it stood after the step they name", () => {
     const made = plan([
