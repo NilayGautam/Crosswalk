@@ -147,6 +147,79 @@ describe("mergeChatPlan", () => {
     expect(after.outputs[0]?.proposedFile).toBeUndefined();
   });
 
+  it("gives a proposed file the card the chat chose for it when it adds its first column", () => {
+    const column = { id: "c1", status: "proposed", createdBy: "ai", columnId: "gvkey", name: null };
+    const proposedFile = (cardId: string | null, columns: unknown[]) =>
+      withFile(emptyPlan(), {
+        id: "p",
+        status: "proposed",
+        createdBy: "ai",
+        cardId,
+        columns: columns as Plan["outputs"][number]["columns"],
+      });
+    const base = proposedFile(null, []);
+    const proposed = proposedFile("cases", [column]);
+    const merged = merge(base, base, proposed);
+    expect(merged.outputs[0]).toMatchObject({ cardId: "cases" });
+    expect(merged.outputs[0]?.columns).toHaveLength(1);
+    // The person pointed the file at another card meanwhile: theirs stays, the chat's column is left out.
+    const moved = proposedFile("firms", []);
+    const kept = merge(moved, base, proposed);
+    expect(kept.outputs[0]).toMatchObject({ cardId: "firms" });
+    expect(kept.outputs[0]?.columns).toHaveLength(0);
+  });
+
+  it("points a Bring over at the link the person drew on the same columns", () => {
+    const bring = (linkId: string): Step => ({
+      id: "b1",
+      status: "proposed",
+      createdBy: "ai",
+      tool: "bring_over",
+      far: "firms",
+      columns: ["name"],
+      pairing: { kind: "link", linkId },
+      multiple: "first",
+      restored: [],
+      number: 1,
+      color: 0,
+    });
+    const base = withSteps(emptyPlan(), []);
+    const proposed = { ...withSteps(emptyPlan(), [bring("L")]), links: [link("L", 1, "firms")] };
+    const current = { ...base, links: [link("U", 1, "firms", "confirmed")] };
+    const merged = merge(current, base, proposed);
+    expect(merged.links.map((item) => item.id)).toEqual(["U"]);
+    const step = merged.cards[0]?.steps[0];
+    expect(step?.tool === "bring_over" && step.pairing).toEqual({ kind: "link", linkId: "U" });
+  });
+
+  it("renumbers a new link or Bring over whose number a Bring over by its own rule already has", () => {
+    const own = (id: string, number: number): Step => ({
+      id,
+      status: id === "mine" ? "confirmed" : "proposed",
+      createdBy: id === "mine" ? "user" : "ai",
+      tool: "bring_over",
+      far: "firms",
+      columns: ["name"],
+      pairing: { kind: "columns", left: "gvkey", right: "gvkey", rule: defaultRule("exact") },
+      multiple: "first",
+      restored: [],
+      number,
+      color: number - 1,
+    });
+    const base = withSteps(emptyPlan(), []);
+    const current = withSteps(emptyPlan(), [own("mine", 1)]);
+    const proposed = {
+      ...withSteps(emptyPlan(), [own("ai", 1)]),
+      links: [link("l1", 1)],
+    };
+    const merged = merge(current, base, proposed);
+    const numbers = [
+      ...merged.links.map((item) => item.number),
+      ...(merged.cards[0]?.steps ?? []).map((step) => (step.tool === "bring_over" ? step.number : 0)),
+    ];
+    expect(new Set(numbers).size).toBe(3);
+  });
+
   it("adds files and columns on a file the AI proposed", () => {
     const base = withFile(emptyPlan());
     const proposed = {

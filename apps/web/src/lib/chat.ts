@@ -1,4 +1,6 @@
 import {
+  type BringSettings,
+  bringOvers,
   type Card,
   MATCH_COLOR_COUNT,
   type OutputFile,
@@ -80,7 +82,7 @@ export function mergeChatPlan(
         !current.cards.some((now) => now.id === card.id),
     )
     .map((card): Card => ({ ...card, steps: [] }));
-  const cards = same(
+  const mergedCards = same(
     mergeParts([...current.cards, ...emptied], base.cards, proposed.cards, (now, before, after) => {
       const steps = same(mergeParts(now.steps, before?.steps ?? [], after.steps), now.steps);
       return steps === now.steps ? now : { ...now, steps };
@@ -88,12 +90,20 @@ export function mergeChatPlan(
     current.cards,
   );
   // A dataset's card the chat added a step to is new to the plan, but not to the canvas.
-  const links = mergeParts(current.links, base.links, proposed.links).filter(
-    (link) =>
-      current.links.includes(link) ||
-      !current.links.some((now) => now.id !== link.id && sameColumns(now, link)),
-  );
-  const taken = new Set(current.links.map((link) => link.number));
+  // A new link on columns a current link already joins is dropped; what paired through it follows the current one.
+  const droppedFor = new Map<string, string>();
+  const links = mergeParts(current.links, base.links, proposed.links).filter((link) => {
+    if (current.links.includes(link)) {
+      return true;
+    }
+    const twin = current.links.find((now) => now.id !== link.id && sameColumns(now, link));
+    if (twin !== undefined) {
+      droppedFor.set(link.id, twin.id);
+    }
+    return twin === undefined;
+  });
+  // Links and Bring overs that pair by their own rule share one sequence of numbers.
+  const taken = new Set([...current.links, ...bringOvers(current)].map((item) => item.number));
   const numbered = same(
     links.map((link) => {
       if (current.links.includes(link)) {
@@ -109,18 +119,50 @@ export function mergeChatPlan(
     }),
     current.links,
   );
+  const known = new Set(bringOvers(current).map((bring) => bring.id));
+  const settle = <T extends BringSettings>(bring: T): T => {
+    if (bring.pairing.kind === "link") {
+      const now = droppedFor.get(bring.pairing.linkId);
+      return now === undefined ? bring : { ...bring, pairing: { kind: "link", linkId: now } };
+    }
+    if (!taken.has(bring.number)) {
+      taken.add(bring.number);
+      return bring;
+    }
+    const number = Math.max(0, ...taken) + 1;
+    taken.add(number);
+    return { ...bring, number, color: (number - 1) % MATCH_COLOR_COUNT };
+  };
+  const cards = same(
+    mergedCards.map((card): Card => {
+      const origin =
+        card.origin.kind === "bring_over" && !known.has(card.id) ? settle(card.origin) : card.origin;
+      const steps = card.steps.map((step) =>
+        step.tool === "bring_over" && !known.has(step.id) ? settle(step) : step,
+      );
+      const stepsSame = steps.every((step, index) => step === card.steps[index]);
+      return origin === card.origin && stepsSame
+        ? card
+        : { ...card, origin, ...(stepsSame ? {} : { steps }) };
+    }),
+    mergedCards,
+  );
   const outputs = same(
     mergeParts(current.outputs, base.outputs, proposed.outputs, (now, before, after) => {
-      const columns = same(
-        mergeParts(now.columns, before?.columns ?? [], after.columns),
-        now.columns,
-      );
       const of = (file: OutputFile | undefined) => JSON.stringify(file?.proposedFile ?? null);
       const fresh = of(after) !== of(before) && of(now) === of(before);
-      if (columns === now.columns && !fresh) {
+      // The chat's columns belong to the card it made the file from, which it may have set
+      // on a file that had none. A file the person pointed elsewhere meanwhile keeps their card and takes none of them.
+      const chosen = after.cardId !== (before?.cardId ?? null);
+      const moved = now.cardId !== null && now.cardId !== before?.cardId;
+      const columns = moved
+        ? now.columns
+        : same(mergeParts(now.columns, before?.columns ?? [], after.columns), now.columns);
+      const cardId = chosen && !moved ? after.cardId : now.cardId;
+      if (columns === now.columns && cardId === now.cardId && !fresh) {
         return now;
       }
-      const file: OutputFile = { ...now, columns };
+      const file: OutputFile = { ...now, columns, cardId };
       if (fresh) {
         if (after.proposedFile === undefined) {
           delete file.proposedFile;
