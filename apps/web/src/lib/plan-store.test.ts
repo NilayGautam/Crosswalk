@@ -268,4 +268,28 @@ describe("the plan store", () => {
     await new Promise((resolve) => setTimeout(resolve, 60));
     expect(tries).toBe(1);
   });
+
+  it("sends a change again when the command dropped before saving it", async () => {
+    const server = new FakeServer();
+    let refused = false;
+    const store = createPlanStore(
+      {
+        load: server.load,
+        save: async (plan, revision, keepalive) => {
+          if (!refused) {
+            refused = true;
+            throw new ApiError("The command is not connected.", 409, { code: "disconnected" });
+          }
+          return server.save(plan, revision, keepalive);
+        },
+      },
+      0,
+      5,
+    );
+    await store.getState().load();
+    store.getState().change(named("kept"));
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    expect(store.getState()).toMatchObject({ dirty: false, error: null, revision: 1 });
+    expect(nameOf(server.stored.plan)).toBe("kept");
+  });
 });

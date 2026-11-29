@@ -50,9 +50,16 @@ export const SAVE_DELAY_MS = 400;
 export const RETRY_DELAY_MS = 1000;
 export const MAX_RETRY_MS = 30_000;
 
-/** True for a failure a later try can get past: no answer, a server fault, or the command's timeout. */
+/**
+ * True for a failure a later try can get past: no answer, a server fault, the
+ * command's timeout, or a command that dropped before it saved the change.
+ */
 function transient(error: unknown): boolean {
-  return !(error instanceof ApiError) || error.status === 0 || error.status >= 500;
+  if (!(error instanceof ApiError) || error.status === 0 || error.status >= 500) {
+    return true;
+  }
+  const body = error.body as { code?: unknown } | null;
+  return body?.code === "disconnected";
 }
 
 function messageOf(error: unknown): string {
