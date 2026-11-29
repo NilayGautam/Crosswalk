@@ -357,8 +357,8 @@ describe("a run's audits", () => {
   });
 });
 
-describe("a plan whose AI step is still switched off", () => {
-  it("is refused before any key is unsealed or sent", async () => {
+describe("a Classify step", () => {
+  it("is handed its model's key, and refused until it chooses an audit", async () => {
     const { browser, sessionId, command, ids, userId } = await connected();
     await server.keys.put(userId, "anthropic", { apiKey: ANTHROPIC_KEY, workspaceId: null });
     const plan = matching(ids, "anthropic", "claude-opus-5-5", "c1");
@@ -366,7 +366,7 @@ describe("a plan whose AI step is still switched off", () => {
     if (cases === undefined || firms === undefined) {
       throw new Error("Expected the two cards.");
     }
-    const classifying: Plan = {
+    const classifying = (audits: NonNullable<Plan["runChoices"]>["audits"]): Plan => ({
       ...plan,
       cards: [
         {
@@ -379,19 +379,41 @@ describe("a plan whose AI step is still switched off", () => {
               tool: "classify",
               name: "kind",
               categories: ["bank", "other"],
+              allowUnsure: true,
+              allowOther: false,
               columns: ["case_id"],
+              note: "",
+              keepDecisions: "run_folder",
+              promptVersion: "1",
             },
           ],
         },
         firms,
       ],
-    };
-    const response = await start(browser, sessionId, { kind: "run", plan: classifying });
-    expect(response.status).toBe(409);
-    expect(((await response.json()) as { error: string }).error).toMatch(
-      /Classify comes with AI steps in v3/,
+      runChoices: {
+        aiSteps: {
+          c1: {
+            provider: "anthropic",
+            model: "claude-haiku-5-5",
+            columns: [{ columnId: "case_id", send: "value" }],
+          },
+        },
+        ...(audits === undefined ? {} : { audits }),
+      },
+    });
+    const refused = await start(browser, sessionId, { kind: "run", plan: classifying(undefined) });
+    expect(refused.status).toBe(409);
+    expect(((await refused.json()) as { error: string }).error).toBe(
+      "Step 1 on cases.csv (Classify) has no audit chosen. Choose one on the estimate screen, or choose no audit.",
     );
     expect(command.commands).toEqual([]);
+    const judged = classifying({
+      c1: { kind: "wide", judge: { provider: "anthropic", model: "claude-opus-5-5" }, seed: 4 },
+    });
+    expect((await start(browser, sessionId, { kind: "run", plan: judged })).status).toBe(201);
+    expect(keysOf(await command.nextCommand(0))).toEqual({
+      anthropic: { apiKey: ANTHROPIC_KEY, workspaceId: null },
+    });
   });
 });
 
@@ -410,6 +432,7 @@ describe("the models the estimate screen offers", () => {
       version: MODEL_REGISTRY.version,
       models: [],
       matchPrompt: MODEL_REGISTRY.matchPrompt,
+      rowPrompt: MODEL_REGISTRY.rowPrompt,
     });
 
     await server.keys.put(userId, "typesafe", { apiKey: TYPESAFE_KEY, workspaceId: null });

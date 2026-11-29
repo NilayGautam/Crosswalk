@@ -76,6 +76,7 @@ const written: RunResult = {
     },
   ],
   aiMatches: [],
+  aiSteps: [],
   audits: [],
   rowsAfter: [{ stepId: "k1", cardId: "cases", rows: 3 }],
   seconds: 0.4,

@@ -3,6 +3,7 @@ import { betaZodTool } from "@anthropic-ai/sdk/helpers/beta/zod";
 import {
   cardColumnRefSchema,
   cleanOpsSchema,
+  KEEP_DECISIONS,
   keepRuleSchema,
   matchRuleSchema,
   OUTPUT_FORMATS,
@@ -10,6 +11,7 @@ import {
   pairingSchema,
   SEVERAL_PARTNERS,
   SUMMARY_KINDS,
+  VALUE_TYPES,
 } from "@crosswalk/contract";
 import {
   type ChatDone,
@@ -56,7 +58,8 @@ Each request comes with the canvas as JSON: the cards (ids, names, and their col
 How the plan works:
 - There is no main dataset and no base file. A canvas can make several files, and each file is made from the rows of one card.
 - A card starts from a dataset, or is a derived card made from other cards. Each card has steps, carried out in order.
-- Steps that keep a card's rows: Clean (trim, change case, pad with zeros, strip punctuation, strip legal suffixes, standardize names, parse a date with a pattern, take the year, or rename one column), Formula (a new column), Bring over (columns from another card, paired row by row), Keep (keep rows where a formula is true, or whose value appears in another card's column), Dedupe (one row per value of some columns), and Sample (a random set of rows with a seed). Classify is switched off until AI steps arrive in v3.
+- Steps that keep a card's rows: Clean (trim, change case, pad with zeros, strip punctuation, strip legal suffixes, standardize names, parse a date with a pattern, take the year, or rename one column), Formula (a new column), Bring over (columns from another card, paired row by row), Keep (keep rows where a formula is true, or whose value appears in another card's column), Dedupe (one row per value of some columns), and Sample (a random set of rows with a seed).
+- Two AI steps keep a card's rows too, each adding one column under the name you give it: Classify (each row put into one of the researcher's fixed categories, read from the columns they name, with Unsure for rows it cannot tell and Other for rows that fit none when they allow it) and Extract (a field they describe found in each row, written as text, a number, or a date as YYYY-MM-DD, blank when absent). Each sends the values of its columns to an AI model, which the researcher chooses and agrees to on the estimate screen, and each run of it is audited, so propose one only when the researcher asks for categories or a field that no Clean, Formula, or Keep rule can read. A note holds what makes the step tricky, in the researcher's words; it ends the step's fixed prompt. Extract needs the text, so it cannot read a confidential column. keepDecisions output also adds each row's confidence and reason as columns; run_folder keeps them in the run's folder only, which is the usual choice.
 - Tools that change what one row is make a derived card: Split (one row per value of a cell holding several values, separated by line feeds unless another separator is given), Count (one row per group, with counts, distinct counts, sums, means, smallest, or largest), Spread over years (one row per calendar year from a start date to an end date), and Stack (the rows of two or more cards one after another). A derived card starts from its source as it stands now; later steps on the source do not reach it.
 - Bring over pairs the near card's rows (the card the step is on) with the far card's: exact (the same text), normalized_id (both keys cleaned, optionally confirmed by a second pair of columns), name_match (names cleaned as its settings say, with other identifiers such as state or ticker that can confirm a match), time_aware (keys agree and a date falls within a window around a date), or a link already drawn between the two cards. A name_match can take reviewed pairs, a card of name pairs the researcher already checked with an optional verdict column (same or never), applied before any rule; set it only when they point to such a card. A name_match's depth says how far matching goes after its rules: leave it out, or set fuzzy to null, for rules only. Never choose fuzzy matching unless the researcher asks for it, because fuzzy matching can pair names that are not the same; when they do, say on raw or cleaned names, how many candidates, and the similarity to match at (matchAt, from 0 to 1), and keep ai null. What to do with several partners: first, count, list (all in one cell), or all (one row per pair, which changes what one row is; then say whether to grow the card in place or make a new card).
 - A link says two columns on two cards identify the same thing. It changes no rows by itself; a Bring over can pair through it.
@@ -77,11 +80,19 @@ How to work:
 - A part is ambiguous when two or more cards or columns could each supply it and the choice changes the file, or when it can be read in more than one way that changes the file: which card a file's rows come from, which rows to keep, how rows pair, or what to do with rows that find no partner or several.
 - For an ambiguous part, propose nothing, not even the likelier candidate. Ask one short question that names each candidate exactly, and wait for the answer.
 - Still propose every part of the request that is not ambiguous, and say in the reply which part waits for the answer.
-- If no tool can do a part of the request (a regression, reading facts out of free text, a chart, anything the tools above do not cover), say plainly that Crosswalk cannot do that yet, and call request_template with that part in the researcher's words. Never bend a tool into a rough stand-in for it. Still propose the parts the tools can do.
+- If no tool can do a part of the request (a regression, a chart, anything the tools above do not cover), say plainly that Crosswalk cannot do that yet, and call request_template with that part in the researcher's words. Never bend a tool into a rough stand-in for it. Still propose the parts the tools can do.
 - Reply in a few plain sentences. Say what you proposed and anything the researcher must decide. Do not repeat the plan back in full.`;
 
 const columnId = z.string().describe("A column's id, copied exactly from the canvas JSON.");
 const cardId = z.string().describe("A card's id from the canvas JSON.");
+
+const aiNote = z
+  .string()
+  .max(2000)
+  .describe("What makes the step tricky, in the researcher's words. Empty if nothing.");
+const aiKeep = z
+  .enum(KEEP_DECISIONS)
+  .describe("run_folder, or output to add each row's confidence and reason as columns.");
 
 const stepRequest = z.discriminatedUnion("tool", [
   z.object({ tool: z.literal("clean"), column: columnId, ops: cleanOpsSchema }),
@@ -115,9 +126,30 @@ const stepRequest = z.discriminatedUnion("tool", [
   }),
   z.object({
     tool: z.literal("classify"),
-    name: z.string(),
-    categories: z.array(z.string()),
-    columns: z.array(columnId),
+    name: z.string().min(1).max(200).describe("The new column's name."),
+    columns: z.array(columnId).min(1).max(20).describe("The columns each row is read from."),
+    categories: z
+      .array(z.string().min(1).max(200))
+      .min(1)
+      .max(100)
+      .describe("The researcher's categories, in their words."),
+    allowUnsure: z.boolean().describe("Whether a row may be Unsure when it does not show enough."),
+    allowOther: z.boolean().describe("Whether a row may be Other when it fits no category."),
+    note: aiNote,
+    keepDecisions: aiKeep,
+  }),
+  z.object({
+    tool: z.literal("extract"),
+    name: z.string().min(1).max(200).describe("The new column's name."),
+    columns: z.array(columnId).min(1).max(20).describe("The columns each row is read from."),
+    field: z
+      .string()
+      .min(1)
+      .max(500)
+      .describe("The field to find, in the researcher's words, such as the judge's name."),
+    valueType: z.enum(VALUE_TYPES).describe("text, number, or date (written YYYY-MM-DD)."),
+    note: aiNote,
+    keepDecisions: aiKeep,
   }),
 ]);
 
@@ -191,7 +223,7 @@ function tools(editor: PlanEditor, onPlan: (plan: Plan) => void, requested: stri
     betaZodTool({
       name: "add_step",
       description:
-        "Propose a step on a card: Clean, Formula, Bring over, Keep, Dedupe, or Sample. It goes after the card's last step.",
+        "Propose a step on a card: Clean, Formula, Bring over, Classify, Extract, Keep, Dedupe, or Sample. It goes after the card's last step.",
       inputSchema: z.object({ cardId, step: stepRequest }),
       run: ({ cardId: target, step }) => apply(() => editor.addStep(target, step)),
       eager_input_streaming: true,
