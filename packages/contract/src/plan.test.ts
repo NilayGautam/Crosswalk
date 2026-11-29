@@ -1,8 +1,11 @@
 import { describe, expect, it } from "vitest";
+import { runResultSchema } from "./folder";
 import {
+  DEFAULT_NAME_MATCH,
   defaultRule,
   emptyPlan,
   flipRule,
+  keptDecisions,
   type Link,
   newProposals,
   nextMatchSlot,
@@ -217,5 +220,70 @@ describe("orientedPairing", () => {
     plan.links.push(link("l1", 1));
     expect(orientedPairing(plan, { kind: "link", linkId: "gone" }, "cases", "firms")).toBeNull();
     expect(orientedPairing(plan, { kind: "link", linkId: "l1" }, "cases", "sp500")).toBeNull();
+  });
+});
+
+describe("where a name match keeps its decisions", () => {
+  const withNameMatch = (nameMatch: unknown) => {
+    const plan = emptyPlan();
+    const drawn = link("l1", 1);
+    plan.links.push(drawn);
+    return {
+      ...plan,
+      links: [{ ...drawn, rule: { ...drawn.rule, kind: "name_match", nameMatch } }],
+    };
+  };
+
+  it("reads a plan saved before the choice as keeping them in the run's folder", () => {
+    const { keepDecisions: _kept, ...before } = DEFAULT_NAME_MATCH;
+    const parsed = planSchema.parse(withNameMatch(before));
+    const settings = parsed.links[0]?.rule.nameMatch;
+    expect(settings).not.toHaveProperty("keepDecisions");
+    expect(settings === null || settings === undefined ? null : keptDecisions(settings)).toBe(
+      "run_folder",
+    );
+  });
+
+  it("keeps either choice, refuses another, and keeps it when a link is turned about", () => {
+    for (const keepDecisions of ["run_folder", "output"] as const) {
+      const parsed = planSchema.parse(withNameMatch({ ...DEFAULT_NAME_MATCH, keepDecisions }));
+      const rule = parsed.links[0]?.rule;
+      expect(rule?.nameMatch?.keepDecisions).toBe(keepDecisions);
+      expect(rule === undefined ? null : flipRule(rule).nameMatch?.keepDecisions).toBe(
+        keepDecisions,
+      );
+    }
+    const refused = withNameMatch({ ...DEFAULT_NAME_MATCH, keepDecisions: "columns" });
+    expect(planSchema.safeParse(refused).success).toBe(false);
+  });
+});
+
+describe("runResultSchema", () => {
+  const result = {
+    files: [],
+    bringOvers: [],
+    rowsAfter: [],
+    seconds: 0.1,
+    folder: null,
+  };
+
+  it("reads a result made before name match decisions as having none", () => {
+    expect(runResultSchema.parse(result).decisions).toEqual([]);
+  });
+
+  it("takes each name match's counts by source, and refuses a count that is not one", () => {
+    const decided = {
+      stepId: "b1",
+      cardId: "cases",
+      bySource: { exact: 2, cleaned: 5, identifier: 0, none: 1 },
+    };
+    expect(runResultSchema.parse({ ...result, decisions: [decided] }).decisions).toEqual([decided]);
+    const negative = { ...decided, bySource: { ...decided.bySource, none: -1 } };
+    expect(runResultSchema.safeParse({ ...result, decisions: [negative] }).success).toBe(false);
+    const { none: _none, ...short } = decided.bySource;
+    expect(
+      runResultSchema.safeParse({ ...result, decisions: [{ ...decided, bySource: short }] })
+        .success,
+    ).toBe(false);
   });
 });

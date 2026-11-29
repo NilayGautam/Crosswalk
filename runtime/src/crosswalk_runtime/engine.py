@@ -29,8 +29,20 @@ from crosswalk_runtime.plan import (
 )
 from crosswalk_runtime.table import RunLog, State, free_name, text_frame
 from crosswalk_runtime.templates import reshape, rows
-from crosswalk_runtime.templates.bring import bring, find_partners, report
+from crosswalk_runtime.templates.bring import (
+    bring,
+    find_decisions,
+    find_partners,
+    keeps_decisions,
+    report,
+)
 from crosswalk_runtime.templates.clean import clean_cell, only_renames
+from crosswalk_runtime.templates.match import (
+    Decision,
+    by_source,
+    decisions_frame,
+    decisions_from_frame,
+)
 from crosswalk_runtime.templates.order import sort_rows
 from crosswalk_runtime.values import date_reader
 from crosswalk_runtime.work import Done, Result, Work
@@ -41,12 +53,24 @@ type Node = tuple[str, int]
 ROW_STEPS = ("keep", "dedupe", "sample")
 
 
+@dataclass(frozen=True)
+class Decided:
+    """A name match's decisions for one Bring over: the table, and its counts by source."""
+
+    step_id: str
+    card_id: str
+    frame: pl.DataFrame
+    # decisionReportSchema in folder.ts: counts only, so it may be reported.
+    report: dict[str, object]
+
+
 @dataclass
 class Outcome:
     """What working out the plan gave: each output file's table, and the counts on the way."""
 
     files: list[tuple[Raw, pl.DataFrame]] = field(default_factory=list)
     bring_overs: list[dict[str, object]] = field(default_factory=list)
+    decisions: list[Decided] = field(default_factory=list)
     rows_after: list[dict[str, object]] = field(default_factory=list)
     timings: dict[str, float] = field(default_factory=dict)
 
@@ -388,11 +412,22 @@ class Engine:
         kind = str(origin["kind"])
         part: dict[str, Any] = {"cardId": card.id, "origin": origin}
         far_point: _Point | None = None
+        decided: list[Decision] | None = None
         if kind == "bring_over":
             far_point = self.final(str(origin["far"]))
             inputs.append(far_point.key)
             part["link"] = self._link_part(origin)
             part["farName"] = self.plan.name(str(origin["far"]))
+            decided = self._decide(
+                card.id,
+                sources[0][1].state.carried(),
+                sources[0][1].key,
+                far_point,
+                origin,
+                card.id,
+                str(origin["from"]["cardId"]),
+                label,
+            )
         if kind == "stack":
             part["sources"] = [source.name for source, _ in sources]
 
@@ -494,6 +529,7 @@ class Engine:
                     origin.get("restored", []),
                     str(origin["from"]["cardId"]),
                     label,
+                    decided,
                 )
             if notes:
                 details["notes"] = notes
@@ -534,10 +570,11 @@ class Engine:
         restored: list[str],
         near_id: str,
         label: str,
+        decided: list[Decision] | None,
     ) -> tuple[State, dict[str, object]]:
         far_id = str(settings["far"])
         far_name = self.plan.name(far_id)
-        left, right, rule, _link = resolve_pairing(
+        left, right, rule, link = resolve_pairing(
             self.plan, settings["pairing"], near_id, far_id, near, far, label
         )
         multiple = str(settings["multiple"])
@@ -548,8 +585,22 @@ class Engine:
                 if found is None:
                     raise PlanError(f"{label} brings a column that {far_name} no longer has.")
                 columns.append(found)
-        found_partners = find_partners(near, far, left, right, rule)
-        made = bring(near, far, far_name, columns, found_partners, multiple, made_by, restored)
+        if decided is None:
+            found_partners = find_partners(near, far, left, right, rule)
+        else:
+            found_partners = [list(decision.partnerRows) for decision in decided]
+        number = int((settings if link is None else link)["number"])
+        made = bring(
+            near,
+            far,
+            far_name,
+            columns,
+            found_partners,
+            multiple,
+            made_by,
+            restored,
+            (decided, number) if decided is not None and keeps_decisions(rule) else None,
+        )
         counted = report(made_by, card_id, found_partners)
         self.log.write(
             f"{label} brought {len(columns)} columns from {far_name}: {counted['matchedRows']} of "
@@ -557,6 +608,67 @@ class Engine:
             f"than one; {made.height} rows now."
         )
         return made, counted
+
+    def _decide(
+        self,
+        card_id: str,
+        near: State,
+        near_key: str | None,
+        far: _Point,
+        settings: Raw,
+        made_by: str,
+        near_id: str,
+        label: str,
+    ) -> list[Decision] | None:
+        """A name match's decisions for a Bring over, cached under a key of their own.
+
+        None for a Bring over that does not pair by a name match. The
+        decisions are worked out before the Bring over, so a Bring over
+        reused from the cache still has them for the run's folder.
+        """
+        far_id = str(settings["far"])
+        found = oriented(self.plan, settings["pairing"], near_id, far_id)
+        if found is None or found[2]["kind"] != "name_match":
+            return None
+        left, right, rule, _link = resolve_pairing(
+            self.plan, settings["pairing"], near_id, far_id, near, far.state, label
+        )
+        # Where the decisions are kept changes nothing in them, so it is not in their key.
+        name_match = {
+            key: value for key, value in rule["nameMatch"].items() if key != "keepDecisions"
+        }
+        part = {
+            "cardId": card_id,
+            "stepId": made_by,
+            "left": left,
+            "right": right,
+            "nameMatch": name_match,
+            "names": [near.names[str(pair["left"])] for pair in name_match["identifiers"]],
+        }
+
+        def compute() -> Result:
+            return decisions_frame(find_decisions(near, far.state, left, right, rule)), {}
+
+        done = self.work.step(
+            self.log,
+            f"{label}, its match decisions",
+            1,
+            "decisions",
+            part,
+            [near_key, far.key],
+            compute,
+            watched=False,
+        )
+        decided = decisions_from_frame(done.frame)
+        self.outcome.decisions.append(
+            Decided(
+                made_by,
+                card_id,
+                done.frame,
+                {"stepId": made_by, "cardId": card_id, "bySource": by_source(decided)},
+            )
+        )
+        return decided
 
     def _step(self, card: Card, count: int) -> _Point:
         before = self.at(card.id, count - 1)
@@ -569,11 +681,22 @@ class Engine:
         other_point: _Point | None = None
         if tool == "classify":
             raise PlanError(f"{label}: {CLASSIFY_OFF}")
+        decided: list[Decision] | None = None
         if tool == "bring_over":
             far_point = self.final(str(step["far"]))
             inputs.append(far_point.key)
             part["link"] = self._link_part(step)
             part["farName"] = self.plan.name(str(step["far"]))
+            decided = self._decide(
+                card.id,
+                before.state,
+                before.key,
+                far_point,
+                step,
+                str(step["id"]),
+                card.id,
+                label,
+            )
         if tool == "formula":
             part["step"]["expression"] = canonical(self.plan.formula(str(step["expression"])))
         if tool == "keep":
@@ -620,6 +743,7 @@ class Engine:
                     list(step["restored"]),
                     card.id,
                     label,
+                    decided,
                 )
             elif tool == "keep":
                 rule = step["rule"]
@@ -800,6 +924,7 @@ def result(
             for file, frame in outcome.files
         ],
         "bringOvers": outcome.bring_overs,
+        "decisions": [decided.report for decided in outcome.decisions],
         "rowsAfter": outcome.rows_after,
         "seconds": round(seconds, 3),
         "folder": folder,

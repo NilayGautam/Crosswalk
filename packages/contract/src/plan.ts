@@ -64,6 +64,14 @@ export const IDENTIFIER_MODES = [
 ] as const;
 export type IdentifierMode = (typeof IDENTIFIER_MODES)[number];
 
+/**
+ * Where a name match keeps each near row's decision: only in the run's
+ * folder, or there and also as two columns on the near card, the match
+ * source and the reason.
+ */
+export const KEEP_DECISIONS = ["run_folder", "output"] as const;
+export type KeepDecisions = (typeof KEEP_DECISIONS)[number];
+
 export const SUMMARY_KINDS = ["rows", "distinct", "sum", "mean", "min", "max"] as const;
 export type SummaryKind = (typeof SUMMARY_KINDS)[number];
 
@@ -115,6 +123,8 @@ export const nameMatchSchema = z.object({
   /** Other identifiers in both cards that can confirm a match, such as state, ticker, or CUSIP. */
   identifiers: z.array(pairOfColumns).max(10),
   identifierMode: z.enum(IDENTIFIER_MODES),
+  /** Where each row's match decision is kept. Left out, as in a plan saved before it, it is "run_folder". */
+  keepDecisions: z.enum(KEEP_DECISIONS).optional(),
 });
 export type NameMatch = z.infer<typeof nameMatchSchema>;
 
@@ -580,7 +590,13 @@ export const DEFAULT_NAME_MATCH: NameMatch = {
   clean: { case: true, punctuation: true, legalSuffixes: true, spaces: true },
   identifiers: [],
   identifierMode: "name_no_conflict",
+  keepDecisions: "run_folder",
 };
+
+/** Where a name match keeps its decisions, "run_folder" when its plan does not say. */
+export function keptDecisions(settings: NameMatch): KeepDecisions {
+  return settings.keepDecisions ?? "run_folder";
+}
 
 /** A rule of the kind given, with the settings that kind needs at their defaults. */
 export function defaultRule(

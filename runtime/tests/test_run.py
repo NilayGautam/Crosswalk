@@ -148,6 +148,7 @@ EXPECTED_RESULT = {
             "multipleRows": 0,
         }
     ],
+    "decisions": [],
     "rowsAfter": [
         {"stepId": "k1", "cardId": "cases", "rows": 4},
         {"stepId": "k2", "cardId": "cases", "rows": 3},

@@ -3,6 +3,8 @@
 The four kinds of PLAN.md: exact, normalized ID with its confirming
 columns, the name match by rules only, and time-aware. A near row's
 partners are the far rows that agree with it, in the far card's order.
+A name match also says, for each near row, whether it is a match or no
+match, where that came from, and why: its decisions.
 """
 
 from __future__ import annotations
@@ -10,7 +12,10 @@ from __future__ import annotations
 import datetime as dt
 from collections import defaultdict
 from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
 from typing import Any
+
+import polars as pl
 
 from crosswalk_runtime.templates.text import blank, clean_name
 from crosswalk_runtime.values import read_date
@@ -73,11 +78,13 @@ def partners(
 
     `near` and `far` give a column's cells by its id on each card; `left` is
     the near key and `right` the far key, and the rule's other columns are
-    named the same way, left on the near card and right on the far.
+    named the same way, left on the near card and right on the far. A name
+    match's partners are those of its decisions.
     """
     kind = rule["kind"]
     if kind == "name_match":
-        return _name_match(rule["nameMatch"], near, far, left, right, near_rows)
+        found = name_decisions(rule["nameMatch"], near, far, left, right, near_rows)
+        return [list(decided.partnerRows) for decided in found]
     settings = rule.get("normalize")
 
     def keys(cells: Cells) -> list[str | None]:
@@ -122,18 +129,113 @@ def partners(
     ]
 
 
-def _name_match(
+# Where a name match decision came from. Later steps add their own, such as
+# "fuzzy", "reviewed", and "ai", so a source is any text, not one of these only.
+EXACT = "exact"
+CLEANED = "cleaned"
+IDENTIFIER = "identifier"
+NONE = "none"
+SOURCES = (EXACT, CLEANED, IDENTIFIER, NONE)
+
+
+@dataclass(frozen=True)
+class Decision:
+    """How one near row of a name match ended, and why.
+
+    `nearRow` counts from 0 on the near card as it stands at the step.
+    `partnerRows` are every far row it paired with, in far order, and
+    `partners` and `firstPartnerRow` say the same in brief. The values and
+    keys are cells of the user's files, so a decision never leaves the
+    machine. `confidence` and `model` are for a decision an AI made, and
+    null for a rule's.
+    """
+
+    nearRow: int
+    decision: str
+    source: str
+    partners: int
+    firstPartnerRow: int | None
+    partnerRows: tuple[int, ...]
+    nearValue: str | None
+    nearKey: str | None
+    partnerValue: str | None
+    partnerKey: str | None
+    reason: str
+    confidence: float | None = None
+    model: str | None = None
+
+
+# The decisions as a table, as a run writes them and the cache keeps them.
+DECISION_SCHEMA: dict[str, Any] = {
+    "nearRow": pl.Int64,
+    "decision": pl.String,
+    "source": pl.String,
+    "partners": pl.Int64,
+    "firstPartnerRow": pl.Int64,
+    "partnerRows": pl.List(pl.Int64),
+    "nearValue": pl.String,
+    "nearKey": pl.String,
+    "partnerValue": pl.String,
+    "partnerKey": pl.String,
+    "reason": pl.String,
+    "confidence": pl.Float64,
+    "model": pl.String,
+}
+
+
+def decisions_frame(decisions: Sequence[Decision]) -> pl.DataFrame:
+    """The decisions as a table, one row each, in near order."""
+    columns: dict[str, list[Any]] = {name: [] for name in DECISION_SCHEMA}
+    for decided in decisions:
+        for name in DECISION_SCHEMA:
+            value = getattr(decided, name)
+            columns[name].append(list(value) if name == "partnerRows" else value)
+    return pl.DataFrame(columns, schema=DECISION_SCHEMA)
+
+
+def decisions_from_frame(frame: pl.DataFrame) -> list[Decision]:
+    """The decisions a table holds, as `decisions_frame` wrote them."""
+    return [
+        Decision(**{**row, "partnerRows": tuple(row["partnerRows"] or ())})
+        for row in frame.select(list(DECISION_SCHEMA)).iter_rows(named=True)
+    ]
+
+
+def by_source(decisions: Sequence[Decision]) -> dict[str, int]:
+    """How many decisions came from each source, every known source counted, even at 0."""
+    counts = dict.fromkeys(SOURCES, 0)
+    for decided in decisions:
+        counts[decided.source] = counts.get(decided.source, 0) + 1
+    return counts
+
+
+def _listed(words: Sequence[str]) -> str:
+    """Words joined as a sentence lists them: a, b, and c."""
+    if len(words) <= 2:
+        return " and ".join(words)
+    return f"{', '.join(words[:-1])}, and {words[-1]}"
+
+
+def name_decisions(
     settings: Raw,
     near: Callable[[str], Cells],
     far: Callable[[str], Cells],
     left: str,
     right: str,
     near_rows: int,
-) -> list[list[int]]:
+    named: Callable[[str], str] | None = None,
+) -> list[Decision]:
+    """Every near row of a name match as a match or no match, with its source and reason.
+
+    Names are cleaned as the settings say and compared, and identifiers
+    confirm or replace them by the identifier mode. `named` gives a near
+    column's name for the reasons, which never quote a cell.
+    """
     clean = settings["clean"]
+    exact = bool(settings["expectExact"])
 
     def names(cells: Cells) -> list[str | None]:
-        if settings["expectExact"]:
+        if exact:
             return [None if cell is None else blank(cell.strip()) for cell in cells]
         return [
             clean_name(
@@ -146,53 +248,160 @@ def _name_match(
             for cell in cells
         ]
 
+    def trimmed(cell: str | None) -> str | None:
+        return None if cell is None else blank(cell.strip())
+
+    pairs = list(settings["identifiers"])
+    labels = [str(pair["left"]) if named is None else named(str(pair["left"])) for pair in pairs]
     identifiers = [
         (
             [normalize_cell(cell, IDENTIFIER_CLEANING) for cell in near(str(pair["left"]))],
             [normalize_cell(cell, IDENTIFIER_CLEANING) for cell in far(str(pair["right"]))],
         )
-        for pair in settings["identifiers"]
+        for pair in pairs
     ]
     mode = settings["identifierMode"] if identifiers else "name_no_conflict"
-    near_names = names(near(left)) if mode != "identifiers_only" else []
-    far_names = names(far(right)) if mode != "identifiers_only" else []
+    by_names = mode != "identifiers_only"
+    near_raw = list(near(left))
+    far_raw = list(far(right))
+    near_names = names(near_raw) if by_names else []
+    far_names = names(far_raw) if by_names else []
     by_name = _index(far_names)
     by_identifier = [_index(far_cells) for _, far_cells in identifiers]
+    cleanings = [
+        word
+        for word, chosen in (
+            ("case", clean["case"]),
+            ("punctuation", clean["punctuation"]),
+            ("legal suffixes", clean["legalSuffixes"]),
+            ("spaces", clean["spaces"]),
+        )
+        if chosen
+    ]
+    unnamed = "no name is equal" if exact else "no name equal after cleaning"
 
-    def agreement(row: int, other: int) -> tuple[int, int]:
-        """How many identifier pairs agree and how many disagree for two rows."""
-        agree = disagree = 0
-        for near_cells, far_cells in identifiers:
+    def agreement(row: int, other: int) -> tuple[list[int], list[int]]:
+        """Which identifier pairs agree and which disagree for two rows."""
+        agree: list[int] = []
+        disagree: list[int] = []
+        for at, (near_cells, far_cells) in enumerate(identifiers):
             a, b = near_cells[row], far_cells[other]
             if a is None or b is None:
                 continue
-            if a == b:
-                agree += 1
-            else:
-                disagree += 1
+            (agree if a == b else disagree).append(at)
         return agree, disagree
 
-    found: list[list[int]] = []
+    def short_of(row: int, other: int) -> str:
+        """Why two rows' identifiers do not all agree: the first that disagrees or is blank."""
+        for at, (near_cells, far_cells) in enumerate(identifiers):
+            a, b = near_cells[row], far_cells[other]
+            if a is None or b is None:
+                return f"the {labels[at]} is blank"
+            if a != b:
+                return f"the {labels[at]} disagrees"
+        return "the identifiers do not all agree"
+
+    def agreeing(found: Sequence[int]) -> str:
+        words = [labels[at] for at in found]
+        return f"the {_listed(words)} {'agrees' if len(words) == 1 else 'agree'}"
+
+    decisions: list[Decision] = []
     for row in range(near_rows):
-        name = near_names[row] if near_names else None
-        named = list(by_name.get(name, ())) if name is not None else []
+        name = near_names[row] if by_names else None
+        named_rows = list(by_name.get(name, ())) if name is not None else []
+        # Why the row found no partner, when it found none.
+        missing = unnamed if named_rows or name is not None else "the name is blank"
         if mode == "all_agree":
-            rows = [other for other in named if agreement(row, other)[0] == len(identifiers)]
+            rows = [
+                other for other in named_rows if len(agreement(row, other)[0]) == len(identifiers)
+            ]
+            if named_rows and not rows:
+                missing = short_of(row, named_rows[0])
         elif mode == "any_agrees":
-            candidates = set(named)
+            candidates = set(named_rows)
             for (near_cells, _), index in zip(identifiers, by_identifier, strict=True):
                 key = near_cells[row]
                 if key is not None:
                     candidates.update(index.get(key, ()))
             rows = sorted(candidates)
+            if not rows:
+                missing = (
+                    f"{unnamed}, and no identifier is equal"
+                    if name is not None
+                    else "the name is blank, and no identifier is equal"
+                )
         elif mode == "identifiers_only":
             first_key = identifiers[0][0][row]
             candidates = list(by_identifier[0].get(first_key, ())) if first_key is not None else []
-            rows = [other for other in candidates if agreement(row, other)[0] == len(identifiers)]
+            rows = [
+                other for other in candidates if len(agreement(row, other)[0]) == len(identifiers)
+            ]
+            if first_key is None:
+                missing = f"the {labels[0]} is blank"
+            elif not candidates:
+                missing = f"no row has the same {labels[0]}"
+            elif not rows:
+                missing = short_of(row, candidates[0])
         else:
-            scored = [(other, *agreement(row, other)) for other in named]
-            kept = [(other, agree) for other, agree, disagree in scored if disagree == 0]
+            scored = [(other, *agreement(row, other)) for other in named_rows]
+            kept = [(other, len(agree)) for other, agree, disagree in scored if not disagree]
             most = max((agree for _, agree in kept), default=0)
             rows = [other for other, agree in kept if agree == most]
-        found.append(rows)
-    return found
+            if named_rows and not rows:
+                missing = short_of(row, named_rows[0])
+        if not rows:
+            decisions.append(
+                Decision(
+                    nearRow=row,
+                    decision="no_match",
+                    source=NONE,
+                    partners=0,
+                    firstPartnerRow=None,
+                    partnerRows=(),
+                    nearValue=near_raw[row],
+                    nearKey=identifiers[0][0][row] if not by_names else name,
+                    partnerValue=None,
+                    partnerKey=None,
+                    reason=missing,
+                )
+            )
+            continue
+        first = rows[0]
+        agree, _ = agreement(row, first)
+        if by_names and first in named_rows:
+            same = exact or trimmed(near_raw[row]) == trimmed(far_raw[first])
+            source = EXACT if same else CLEANED
+            reason = (
+                "the names are equal"
+                if same
+                else f"equal after {_listed(cleanings)}"
+                if cleanings
+                else "equal after cleaning"
+            )
+            if agree:
+                reason = f"{reason}, and {agreeing(agree)}"
+            near_key, partner_key = name, far_names[first]
+        else:
+            source = IDENTIFIER
+            if by_names:
+                reason = f"paired by the {_listed([labels[at] for at in agree])} alone"
+            else:
+                reason = agreeing(agree)
+            at = agree[0]
+            near_key, partner_key = identifiers[at][0][row], identifiers[at][1][first]
+        decisions.append(
+            Decision(
+                nearRow=row,
+                decision="match",
+                source=source,
+                partners=len(rows),
+                firstPartnerRow=first,
+                partnerRows=tuple(rows),
+                nearValue=near_raw[row],
+                nearKey=near_key,
+                partnerValue=far_raw[first],
+                partnerKey=partner_key,
+                reason=reason,
+            )
+        )
+    return decisions

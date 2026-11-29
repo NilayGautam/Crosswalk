@@ -80,13 +80,19 @@ class Work:
         part: Mapping[str, Any],
         after: list[str | None],
         compute: Callable[[], Result],
+        *,
+        watched: bool = True,
     ) -> Done:
-        """Carry out a step that starts from the results of the steps keyed `after`."""
+        """Carry out a step that starts from the results of the steps keyed `after`.
+
+        A step that is not `watched` is part of another and is not told to
+        the progress, though it is cached as any step is.
+        """
 
         def inputs() -> list[str] | None:
             return None if any(key is None for key in after) else [str(key) for key in after]
 
-        return self._do(log, label, weight, kind, part, inputs, compute)
+        return self._do(log, label, weight, kind, part, inputs, compute, watched=watched)
 
     def _do(
         self,
@@ -97,9 +103,12 @@ class Work:
         part: Mapping[str, Any],
         inputs: Callable[[], list[str] | None],
         compute: Callable[[], Result],
+        *,
+        watched: bool = True,
     ) -> Done:
-        if self.progress is not None:
-            self.progress.begin(label, weight)
+        progress = self.progress if watched else None
+        if progress is not None:
+            progress.begin(label, weight)
         found = None if self.cache is None else inputs()
         key = None if found is None else step_key(kind, part, found)
         saved = None if key is None or self.cache is None else self.cache.load(key)
@@ -114,6 +123,6 @@ class Work:
                 except OSError as error:
                     # The result stands; only the next run has to work it out again.
                     log.write(f"{label}: could not be kept in the cache ({error.strerror}).")
-        if self.progress is not None:
-            self.progress.end(frame.height, cached=saved is not None)
+        if progress is not None:
+            progress.end(frame.height, cached=saved is not None)
         return Done(frame, details, key)

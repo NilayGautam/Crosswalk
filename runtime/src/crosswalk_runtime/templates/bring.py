@@ -4,7 +4,8 @@ With several partners a near row takes the first, a count, a list in one
 cell, or a row for each partner. A near row with none keeps its place with
 blanks, its count included: a count is never 0, so "not found" never reads
 as "none recorded". A brought column with the name of a near column takes its place,
-unless the step restores the old one.
+unless the step restores the old one. A name match that keeps its decisions
+in the output also brings each near row's match source and reason.
 """
 
 from __future__ import annotations
@@ -16,7 +17,7 @@ import polars as pl
 
 from crosswalk_runtime.formula import column_key
 from crosswalk_runtime.table import State, free_name, text_frame
-from crosswalk_runtime.templates.match import partners
+from crosswalk_runtime.templates.match import Decision, name_decisions, partners
 
 
 def report(made_by: str, card_id: str, found: Sequence[Sequence[int]]) -> dict[str, object]:
@@ -43,6 +44,31 @@ def find_partners(
     return partners(rule, cells(near), cells(far), left, right, near.height)
 
 
+def find_decisions(
+    near: State, far: State, left: str, right: str, rule: Mapping[str, Any]
+) -> list[Decision]:
+    """A name match's decision for each near row, by ids already resolved on each card."""
+    return name_decisions(
+        rule["nameMatch"],
+        near.values,
+        far.values,
+        left,
+        right,
+        near.height,
+        lambda column: near.names.get(column, column),
+    )
+
+
+def keeps_decisions(rule: Mapping[str, Any]) -> bool:
+    """Whether a rule is a name match that brings its decisions on as columns."""
+    settings = rule.get("nameMatch")
+    return (
+        rule["kind"] == "name_match"
+        and settings is not None
+        and settings.get("keepDecisions", "run_folder") == "output"
+    )
+
+
 def bring(
     near: State,
     far: State,
@@ -52,8 +78,49 @@ def bring(
     multiple: str,
     made_by: str,
     restored: Sequence[str],
+    decisions: tuple[Sequence[Decision], int] | None = None,
 ) -> State:
-    """The near card with the far columns brought on, `columns` being far ids already resolved."""
+    """The near card with the far columns brought on, `columns` being far ids already resolved.
+
+    With `decisions`, each near row's decision and the Bring over's number,
+    the match source and reason come on last as two columns of their own.
+    """
+    made = _bring(near, far, far_name, columns, found, multiple, made_by, restored)
+    if decisions is None:
+        return made
+    decided, number = decisions
+    rows = (
+        [row for row, partners_ in enumerate(found) for _ in partners_ or [None]]
+        if multiple == "all"
+        else list(range(near.height))
+    )
+    names = dict(made.names)
+    taken = list(made.live_names)
+    added: dict[str, list[str | None]] = {}
+    for suffix, field, words in (
+        ("match_source", "source", "match source"),
+        ("match_reason", "reason", "match reason"),
+    ):
+        column = f"{made_by}:{suffix}"
+        names[column] = free_name(taken, f"Bring over {number} {words}")
+        taken.append(names[column])
+        added[column] = [getattr(decided[row], field) for row in rows]
+    frame = made.frame.with_columns(
+        [pl.Series(column, cells, pl.String) for column, cells in added.items()]
+    )
+    return State(frame, names, made.redirects, made.pairs)
+
+
+def _bring(
+    near: State,
+    far: State,
+    far_name: str,
+    columns: Sequence[str],
+    found: Sequence[Sequence[int]],
+    multiple: str,
+    made_by: str,
+    restored: Sequence[str],
+) -> State:
     if multiple == "all":
         near_rows: list[int] = []
         far_rows: list[int | None] = []

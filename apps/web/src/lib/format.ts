@@ -47,6 +47,24 @@ export function plural(count: number, noun: string): string {
   return `${formatCount(count)} ${count === 1 ? noun : `${noun}s`}`;
 }
 
+/** A name match's rows counted by where each decision came from, in one plain sentence. */
+export function decisionLine(bySource: {
+  exact: number;
+  cleaned: number;
+  identifier: number;
+  none: number;
+}): string {
+  const parts = [
+    `${formatCount(bySource.exact)} with equal names`,
+    `${formatCount(bySource.cleaned)} equal after cleaning`,
+    ...(bySource.identifier > 0
+      ? [`${formatCount(bySource.identifier)} by an identifier alone`]
+      : []),
+    `${formatCount(bySource.none)} with no match`,
+  ];
+  return `Decided: ${parts.join(", ")}.`;
+}
+
 /** A share from 0 to 1 as a percentage that never rounds a small share down to nothing. */
 export function formatShare(share: number): string {
   if (share <= 0) {

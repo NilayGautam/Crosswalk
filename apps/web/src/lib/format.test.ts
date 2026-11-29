@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { errorMessage } from "./api";
 import {
+  decisionLine,
   formatBytes,
   formatDuration,
   formatShare,
@@ -189,5 +190,16 @@ describe("readDays", () => {
     expect(readDays("0")).toBe(0);
     expect(readDays("-4")).toBeNull();
     expect(readDays("2.5")).toBeNull();
+  });
+});
+
+describe("decisionLine", () => {
+  it("counts a name match's rows by where each decision came from", () => {
+    expect(decisionLine({ exact: 3, cleaned: 1200, identifier: 0, none: 1 })).toBe(
+      "Decided: 3 with equal names, 1,200 equal after cleaning, 1 with no match.",
+    );
+    expect(decisionLine({ exact: 0, cleaned: 0, identifier: 2, none: 0 })).toBe(
+      "Decided: 0 with equal names, 0 equal after cleaning, 2 by an identifier alone, 0 with no match.",
+    );
   });
 });

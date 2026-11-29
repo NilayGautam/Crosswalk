@@ -146,6 +146,8 @@ def result_problem(result: dict) -> str | None:
     """What the server's runResultSchema (packages/contract/src/folder.ts) refuses, or None."""
     if len(result["files"]) > 100 or len(result["bringOvers"]) > 2000:
         return "A result has too many files or Bring overs."
+    if len(result.get("decisions", [])) > 2000:
+        return "A result has too many name match decisions."
     if len(result["rowsAfter"]) > 5000:
         return "A result has too many steps that remove rows."
     for item in result["files"]:
@@ -2018,6 +2020,14 @@ def test_a_result_over_the_servers_limits_is_reported_cut_to_them(
                 }
             ],
             "bringOvers": [],
+            "decisions": [
+                {
+                    "stepId": f"b{n}",
+                    "cardId": "d1",
+                    "bySource": {"exact": 1, "cleaned": 0, "identifier": 0, "none": 0},
+                }
+                for n in range(2500)
+            ],
             "rowsAfter": [{"stepId": f"k{n}", "cardId": "d1", "rows": 1} for n in range(6000)],
             "seconds": 1.0,
             "folder": "crosswalk/survey-panel/runs/x",
@@ -2031,6 +2041,7 @@ def test_a_result_over_the_servers_limits_is_reported_cut_to_them(
     final = server.reports[-1][1]
     assert final["state"] == "succeeded"
     assert len(final["result"]["rowsAfter"]) == 5000
+    assert len(final["result"]["decisions"]) == 2000
     assert final["result"]["files"][0]["fileName"].startswith("fff")
     assert utf16(final["result"]["files"][0]["fileName"]) <= 200
 

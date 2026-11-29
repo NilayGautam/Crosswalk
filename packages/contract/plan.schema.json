@@ -575,6 +575,13 @@
                                           "any_agrees",
                                           "identifiers_only"
                                         ]
+                                      },
+                                      "keepDecisions": {
+                                        "type": "string",
+                                        "enum": [
+                                          "run_folder",
+                                          "output"
+                                        ]
                                       }
                                     },
                                     "required": [
@@ -1105,6 +1112,13 @@
                                             "all_agree",
                                             "any_agrees",
                                             "identifiers_only"
+                                          ]
+                                        },
+                                        "keepDecisions": {
+                                          "type": "string",
+                                          "enum": [
+                                            "run_folder",
+                                            "output"
                                           ]
                                         }
                                       },
@@ -1762,6 +1776,13 @@
                           "all_agree",
                           "any_agrees",
                           "identifiers_only"
+                        ]
+                      },
+                      "keepDecisions": {
+                        "type": "string",
+                        "enum": [
+                          "run_folder",
+                          "output"
                         ]
                       }
                     },

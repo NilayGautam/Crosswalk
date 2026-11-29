@@ -104,6 +104,25 @@ export const bringReportSchema = z.object({
 });
 export type BringReport = z.infer<typeof bringReportSchema>;
 
+/**
+ * How a name match's rows ended, counted by where each decision came from:
+ * equal names, names equal after cleaning, an identifier alone, or no match.
+ * Counts only, never a value; the decisions themselves stay in the run's folder.
+ */
+export const decisionReportSchema = z.object({
+  /** The Bring over's step, or its derived card when it made one. */
+  stepId: z.string(),
+  /** The card whose rows were decided. */
+  cardId: z.string(),
+  bySource: z.object({
+    exact: z.number().int().min(0),
+    cleaned: z.number().int().min(0),
+    identifier: z.number().int().min(0),
+    none: z.number().int().min(0),
+  }),
+});
+export type DecisionReport = z.infer<typeof decisionReportSchema>;
+
 /** The rows a card has after a step that removes rows: Keep, Dedupe, or Sample. */
 export const rowsAfterSchema = z.object({
   stepId: z.string(),
@@ -129,6 +148,8 @@ export const runResultSchema = z.object({
   files: z.array(fileResultSchema).max(100),
   /** Every Bring over that was carried out, in the order it was. */
   bringOvers: z.array(bringReportSchema).max(2000),
+  /** Every name match's decisions in counts, in the order they were made; empty in a result made before them. */
+  decisions: z.array(decisionReportSchema).max(2000).default([]),
   /** The rows left after each step that removes rows, in the order they were carried out. */
   rowsAfter: z.array(rowsAfterSchema).max(5000),
   seconds: z.number().min(0),

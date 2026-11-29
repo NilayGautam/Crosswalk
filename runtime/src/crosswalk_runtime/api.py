@@ -20,7 +20,15 @@ import polars as pl
 
 from crosswalk_runtime.cache import Cache
 from crosswalk_runtime.compile import VERSION, check_plan, script_text
-from crosswalk_runtime.engine import Engine, Prepared, carry_out, prepare, resolve_pairing, result
+from crosswalk_runtime.engine import (
+    Engine,
+    Outcome,
+    Prepared,
+    carry_out,
+    prepare,
+    resolve_pairing,
+    result,
+)
 from crosswalk_runtime.errors import PlanError, Stopped
 from crosswalk_runtime.plan import Dataset, header_row, load_datasets, load_plan
 from crosswalk_runtime.progress import Progress
@@ -41,6 +49,9 @@ RUNNING = "running.lock"
 ESTIMATE_CACHE = "estimate-cache"
 # An estimate's cache not used for this long is deleted instead of reused.
 ESTIMATE_CACHE_SECONDS = 24 * 60 * 60
+# Inside a run's folder: each name match's decisions, one Parquet file per Bring over.
+DECISIONS = "decisions"
+_SAFE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}")
 _RUN_NAME = re.compile(r"(\d{4}-\d{2}-\d{2}-\d{6})(?:-(\d+))?")
 
 
@@ -222,6 +233,34 @@ def _json(value: object) -> str:
     return json.dumps(value, indent=2, sort_keys=True, ensure_ascii=False) + "\n"
 
 
+def _write_decisions(outcome: Outcome, run_folder: Path, log: RunLog) -> list[dict[str, object]]:
+    """Each name match's decisions as `decisions/<stepId>.parquet` in the run's folder.
+
+    Gives what run.json lists of them: the step, the file relative to the
+    run's folder, and its rows. A step id that is not a plain file name is
+    written under a numbered name instead.
+    """
+    listed: list[dict[str, object]] = []
+    taken: set[str] = set()
+    for number, decided in enumerate(outcome.decisions, start=1):
+        stem = decided.step_id
+        if _SAFE_NAME.fullmatch(stem) is None or stem.lower() in taken:
+            stem = f"bring-over-{number}"
+        taken.add(stem.lower())
+        path = run_folder / DECISIONS / f"{stem}.parquet"
+        path.parent.mkdir(exist_ok=True)
+        decided.frame.write_parquet(path)
+        log.write(f"Wrote {DECISIONS}/{path.name}: {decided.frame.height} match decisions.")
+        listed.append(
+            {
+                "stepId": decided.step_id,
+                "file": path.relative_to(run_folder).as_posix(),
+                "rows": decided.frame.height,
+            }
+        )
+    return listed
+
+
 def _start_cache(work: Path, run_folder: Path) -> Path:
     """A new run's cache: the estimates' cache, taken over. Every earlier run's cache is deleted.
 
@@ -286,6 +325,7 @@ def run(
             for path in run_folder.iterdir():
                 if path.name not in (RUN_CACHE, RUNNING) and not path.is_dir():
                     path.unlink()
+            shutil.rmtree(run_folder / DECISIONS, ignore_errors=True)
             kept = run_folder / RUN_CACHE if cache else None
         return _carry_out_run(
             plan, datasets, prepared, root, run_folder, kept, now, progress, resume, started
@@ -351,6 +391,7 @@ def _carry_out_run(
                 )
             log.write(f"Wrote {output.name}: {frame.height} rows.")
             paths[str(file["id"])] = output.relative_to(root).as_posix()
+        record["decisions"] = _write_decisions(outcome, run_folder, log)
         if progress is not None:
             progress.finish()
         if stata:

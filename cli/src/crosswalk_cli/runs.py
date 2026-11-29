@@ -77,6 +77,7 @@ MOST_MEASURE_ERROR = 1000
 # The most of each list, and the longest of each text, a run's result may hold (runResultSchema).
 MOST_FILES = 100
 MOST_BRING_OVERS = 2000
+MOST_DECISIONS = 2000
 MOST_ROWS_AFTER = 5000
 MOST_FILE_NAME = 200
 MOST_FORMAT = 10
@@ -148,6 +149,8 @@ def _fitted(result: dict[str, Any]) -> dict[str, Any]:
         "bringOvers": result["bringOvers"][:MOST_BRING_OVERS],
         "rowsAfter": result["rowsAfter"][:MOST_ROWS_AFTER],
         "folder": path(result["folder"]),
+        # A runtime from before name match decisions gives none, and the server reads that as [].
+        **({"decisions": result["decisions"][:MOST_DECISIONS]} if "decisions" in result else {}),
     }
 
 

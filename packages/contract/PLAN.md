@@ -125,6 +125,14 @@ Two cells agree through a link by the link's kind:
     - `identifiers_only`: names are not compared, and a pair of rows is a partner when every identifier pair agrees.
   - With no identifiers, every mode is the same: the names agree.
   - The several-partners choice of the Bring over applies to the partners left after these rules.
+  - Every near row ends as a decision: `match` when it has a partner and `no_match` when it has none, with the source and a short plain reason.
+    The source is `exact` when the trimmed names of the row and its first partner are equal, `cleaned` when they are equal only after the chosen cleaning, `identifier` when the first partner was paired by an identifier alone (under `any_agrees` with names that differ, or under `identifiers_only`), and `none` for no match.
+    Later phases add sources of their own, such as `fuzzy`, `reviewed`, and `ai`, so a source is not limited to these four.
+    A reason names columns by their names on the near card, never a cell, such as "equal after case, punctuation, and legal suffixes", "the ticker disagrees", or "no name equal after cleaning".
+  - `keepDecisions` says where the decisions are kept: `run_folder`, the default and what a plan without it means, keeps them only in the run's folder; `output` also brings two columns onto the near card through the Bring over, the match source and the match reason.
+    They come after the brought columns, with ids `<Bring over id>:match_source` and `<Bring over id>:match_reason`, and are named `Bring over <number> match source` and `Bring over <number> match reason`, the number being the one the Bring over wears, with a number after it when the card has the name already.
+    With `all`, each row of a pair carries its near row's decision; with `count`, they come after the count.
+    The choice changes no partner and no decision.
   - In a later phase, a name that finds no partner by these rules may be given to an AI that chooses only among close candidates, using the identifier columns too; that never changes the rules above for rows they pair.
 - **time_aware**: the keys agree, exactly or, when `normalize` is set, after that cleaning, and a date on the card the columns come from falls within a window around a date on the card that receives them, with both ends of the window and whether they are included given as settings.
   The window is from `daysBefore` days before the left date to `daysAfter` days after it, and `includeEnds` says whether a date on either end is inside.
@@ -156,6 +164,8 @@ The card the columns come from is the **far** card.
 - A brought column keeps its far card's name, and a name already on the near card is the changed-column case above.
 - A brought column wears the number and colour of the link it was paired through, and a Bring over that paired by its own settings gets a number and colour of its own from the same sequence.
 - An estimate or run reports, for every Bring over it carried out, the near rows that found a partner, the rows that found none, and the rows that found more than one.
+  For a name match it also reports how many near rows each source decided, in counts only.
+- A run writes each name match's decisions to `decisions/<Bring over id>.parquet` in its folder, one row per near row, and lists them in `run.json`; an estimate writes none.
 
 ## Steps on a card
 
@@ -258,6 +268,8 @@ The same Plan and the same input files give byte-identical files with or without
 - A read's inputs are the SHA-256 of the dataset's file, and its part is the file's path, sheet, and format.
 - Every later step's inputs are the keys of the steps it starts from, and of the last step of every card it reads, such as a Bring over's far card or a Keep rule's other card, so a key covers everything upstream of it.
   A step's part is its tool and settings, with every formula in canonical form and every card it names by its id.
+- A name match's decisions are a step of their own, worked out before its Bring over, keyed by the pairing and its two cards, so a Bring over taken from the cache still has them for the run's folder.
+  Where they are kept is not part of their key, since it changes no decision.
 - A card that several output files or steps read is worked out once and shared by them.
 - A step whose key is in the cache is not carried out again, so changing one output file's columns does not read or join the files again, and changing a file redoes only the steps that depend on it.
 - An entry is written in a folder of its own and then renamed into place, so it is either whole or absent.

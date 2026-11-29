@@ -9,7 +9,14 @@ import {
 } from "@crosswalk/contract";
 import type { RunProgress, RunRecord, RunResult } from "@crosswalk/contract/folder";
 import { useEffect, useMemo, useRef } from "react";
-import { formatBytes, formatCount, formatDuration, formatShare, plural } from "@/lib/format";
+import {
+  decisionLine,
+  formatBytes,
+  formatCount,
+  formatDuration,
+  formatShare,
+  plural,
+} from "@/lib/format";
 import { type RunFlow, staleReason } from "@/lib/run-flow";
 import { usePlan, useWorkspace } from "@/lib/workspace";
 import { Chip } from "./plan-ui";
@@ -233,6 +240,7 @@ function Figures({
           <ul aria-label="How each Bring over paired rows" className="flex flex-col">
             {result.bringOvers.map((report) => {
               const bring = brings.find((item) => item.id === report.stepId);
+              const decided = result.decisions.find((item) => item.stepId === report.stepId);
               const label =
                 bring === undefined
                   ? "A Bring over that is no longer in the plan"
@@ -262,6 +270,9 @@ function Figures({
                         : formatShare(report.matchedRows / report.nearRows)}
                     </Leader>
                   </dl>
+                  {decided !== undefined && (
+                    <p className="mt-1 text-sm text-mute">{decisionLine(decided.bySource)}</p>
+                  )}
                 </li>
               );
             })}

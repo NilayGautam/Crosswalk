@@ -4,6 +4,7 @@ import {
   type CardColumn,
   IDENTIFIER_MODES,
   type IdentifierMode,
+  keptDecisions,
   type MatchRule,
   type NameMatch,
   type Pairing,
@@ -61,11 +62,13 @@ export function NameMatchSettings({
 }) {
   const { sessionId } = useWorkspace();
   const plan = usePlan((state) => state.plan);
+  // Where the decisions are kept changes no count, so it is left out of what is measured.
+  const { keepDecisions: _kept, ...measuredSettings } = settings;
   const ruleFor = (mode: IdentifierMode): MatchRule => ({
     kind: "name_match",
     normalize: null,
     confirmWith: null,
-    nameMatch: { ...settings, identifierMode: mode },
+    nameMatch: { ...measuredSettings, identifierMode: mode },
     window: null,
   });
   const modes =
@@ -223,6 +226,25 @@ export function NameMatchSettings({
           ),
         )}
         <MeasuredNote />
+      </Question>
+
+      <Question
+        title="Where should each row's match decision be kept?"
+        hint="Every row ends as a match or no match, with where it came from and why."
+      >
+        <Choice
+          name="keep-decisions"
+          label="Keep each row's match decision in the run's folder"
+          checked={keptDecisions(settings) === "run_folder"}
+          onChange={() => set({ keepDecisions: "run_folder" })}
+        />
+        <Choice
+          name="keep-decisions"
+          label="Also add the match source and reason as columns"
+          hint="They can then go into an output file like any other column."
+          checked={keptDecisions(settings) === "output"}
+          onChange={() => set({ keepDecisions: "output" })}
+        />
       </Question>
     </div>
   );

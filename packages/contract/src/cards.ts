@@ -4,6 +4,7 @@ import {
   bringOvers,
   type Card,
   type CardOrigin,
+  keptDecisions,
   type MatchRule,
   orientedPairing,
   type Plan,
@@ -667,9 +668,43 @@ export class PlanReader {
       link === undefined
         ? { number: settings.number, color: settings.color }
         : { number: link.number, color: link.color };
+    const rule = pairing?.rule;
+    const keeps =
+      rule?.kind === "name_match" &&
+      rule.nameMatch !== null &&
+      keptDecisions(rule.nameMatch) === "output";
+    /** A name match that keeps its decisions in the output brings each row's source and reason last. */
+    const decided = (current: CardState): CardState => {
+      if (!keeps) {
+        return current;
+      }
+      const taken = liveColumns(current).map((column) => column.name);
+      const made = (suffix: string, words: string): CardColumn => {
+        const name = freeName(taken, `Bring over ${wears.number} ${words}`);
+        taken.push(name);
+        return {
+          id: `${madeBy}:${suffix}`,
+          name,
+          madeBy,
+          replacedBy: null,
+          replaces: null,
+          wears,
+          formula: false,
+          confidential: markedId(`${madeBy}:${suffix}`),
+        };
+      };
+      return {
+        columns: [
+          ...current.columns,
+          made("match_source", "match source"),
+          made("match_reason", "match reason"),
+        ],
+        redirects: current.redirects,
+      };
+    };
     if (settings.multiple === "count") {
       const live = liveColumns(state).map((column) => column.name);
-      return {
+      return decided({
         columns: [
           ...state.columns,
           {
@@ -684,7 +719,7 @@ export class PlanReader {
           },
         ],
         redirects: state.redirects,
-      };
+      });
     }
     let current = state;
     settings.columns.forEach((columnId, index) => {
@@ -731,7 +766,7 @@ export class PlanReader {
         );
       }
     });
-    return current;
+    return decided(current);
   }
 
   private checkRule(
