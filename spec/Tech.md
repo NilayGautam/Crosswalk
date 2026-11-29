@@ -183,7 +183,8 @@ Each tool on the toolbar writes one kind of Plan part, and each kind of step is 
 | Spread over years | A derived card                                                   | Reshape: one row per year between two dates                            |
 | Dedupe            | A step on the card                                               | Rows: remove duplicates                                                |
 | Sample            | A step on the card                                               | Rows: seeded sample                                                    |
-| Classify          | A step on the card, adding the category and its confidence       | Enrich: classify each row with AI; switched off until v3               |
+| Classify          | A step on the card, adding the category                          | Enrich: classify each row into fixed categories with AI                |
+| Extract           | A step on the card, adding the field found in each row           | Enrich: extract a field with AI                                        |
 | Confidential      | A confidential mark on a dataset's column or on a card           | None: enforced by the outbound gate                                    |
 | Output            | An output file, or a column added to one                         | Write                                                                  |
 
@@ -205,7 +206,11 @@ Each tool on the toolbar writes one kind of Plan part, and each kind of step is 
 - When a Bring over keeps every partner, its dialog asks whether to make a new card or grow the card in place, with measured counts and a small before-and-after picture for each, and a warning on growing in place that later steps and outputs will count one row per pair.
   Clicking a name match's line opens the same settings.
 - A Bring over that counts partners writes a blank, never 0, for a row with no partner.
-- **Classify** is in the toolbar but switched off, saying it comes with AI steps in v3.
+- **Classify** (I) and **Extract** (X) are the AI steps, beside Formula in the toolbar.
+  Clicking a column with either in hand opens its panel on that card with the column chosen, and each further click on the card adds or takes out a column.
+  The panel asks for the columns the AI reads, Classify's categories one a line with whether Unsure and Other are allowed, or Extract's field in the person's words and whether it is text, a number, or a date, the new column's name, the person's note, and where each row's confidence and reason are kept.
+  It shows the fixed prompt as it will be sent, with the note at its end, which is how the person changes it.
+  Extract refuses a confidential column in the panel, since its text cannot leave the machine.
 - The **toolbar** switches the cursor between tools, each with a one-letter shortcut and a cursor that shows it.
   Move is the default, and Escape returns to it.
 - The **output pane** is fixed beside the canvas and is not part of it, so output cards cannot be moved.
@@ -326,7 +331,7 @@ The planning models in the first two AI rows are paid for with the user's own An
 - The model sees the datasets as names, column names, types, and profiles, and the Plan as JSON.
   It never sees a cell value, because the server never has one.
   A confidential dataset is shown to it the same way, since confidential governs cell values, not names or profiles.
-- It changes the Plan only through tools that mirror the toolbar: `add_link`, `add_step` (Bring over, Clean, Keep, Formula, Dedupe, or Sample on a card, and Classify once it is switched on in v3), `add_derived_card` (Split, Count, Spread over years, or Stack), `mark_confidential`, `add_output_file`, `add_output_column`, `set_output_file` for a file's name and format, and `withdraw` for its own proposals.
+- It changes the Plan only through tools that mirror the toolbar: `add_link`, `add_step` (Bring over, Clean, Keep, Formula, Classify, Extract, Dedupe, or Sample on a card), `add_derived_card` (Split, Count, Spread over years, or Stack), `mark_confidential`, `add_output_file`, `add_output_column`, `set_output_file` for a file's name and format, and `withdraw` for its own proposals.
   Every part it adds is `proposed`, it cannot change or remove a part the user confirmed, and its formulas pass the same checks as the canvas's.
   `set_output_file` only proposes a name and format, held on that output file as `proposedFile`; the file keeps the user's until they accept it.
   A Bring over it proposes states its pairing and what to do with several matches, like any other setting, and the user sees both before accepting; it is a proposal, not a recommendation made inside the dialog.
@@ -359,7 +364,7 @@ How this is built so far:
   TypeSafe's price per request is null until it is confirmed, and the estimate screen says so rather than guessing.
 - A name match usually makes one request per distinct name the rules left without a partner, so every model says 1,000 requests per 1,000 rows.
 - Speed and tested templates are still to come.
-- `MODEL_REGISTRY_VERSION` is 2: the registry also holds `matchPrompt`, what one AI match question holds in tokens.
+- `MODEL_REGISTRY_VERSION` is 3: the registry also holds `matchPrompt`, what one AI match question holds in tokens.
   The fixed prompt is about 400 tokens, each candidate it may choose adds a line of about 15, every name or identifier sent adds about 12, and the answer is about 300 tokens from a model that describes its decision in full and about 60 from one that gives a sentence.
   The figures come from the runtime's prompt at four characters a token, and a runtime test checks they still fit it.
 - `estimateMatch` in `models.ts` is the pure estimate of an AI name match, and `estimate_match` in the runtime's `registry.py` does the same arithmetic on counted questions:
@@ -367,6 +372,9 @@ How this is built so far:
   input tokens a request = 400 + candidates x 15 + (1 + candidates) x (1 + identifiers) x 12;
   output tokens a request = 300 or 60;
   cost = requests x the price per request, or (input x the input price + output x the output price) / 1,000,000, and null while a price is not confirmed.
+- It also holds `rowPrompt`, what one Classify or Extract question holds in tokens: about 350 for the fixed prompt, 15 for each category offered, 40 for each column sent, and the same answers as a match question.
+  `estimateRows` in `models.ts` and `estimate_rows` in `registry.py` price a step's distinct rows with it: one request a row, input tokens a request = 350 + categories x 15 + columns x 40, and the cost as above.
+- Each model says whether it writes an answer of its own (`writesText`), as Extract needs: the Claude models do, and System One only chooses among the answers it is offered, so Extract is never offered it and its client refuses a prompt that asks for text.
 - On the estimate screen, each AI step chooses its model among the registry the browser was given, grouped by tier, each with its provider, price, and requests per 1,000 rows.
   Choosing one sets the step's provider and model in the plan's run choices and keeps what its columns send.
   With no key at all, the step says to add one on the AI keys page.
@@ -552,7 +560,7 @@ Cell values leave the machine only for an AI step, and only to the AI provider.
 How this is built:
 
 - `PlanReader` in `packages/contract/src/cards.ts` gives each column of a card at each point of its steps a `confidential` flag, which the canvas shows.
-  A column is confidential when its dataset was sent as confidential, when it or its card is marked, or when a Clean, a Formula, a Bring over of a confidential far column, a Split, a Count summary of it, a Spread over years, a Stack, or Classify made it from a confidential column.
+  A column is confidential when its dataset was sent as confidential, when it or its card is marked, or when a Clean, a Formula, a Bring over of a confidential far column, a Split, a Count summary of it, a Spread over years, a Stack, or a Classify or an Extract made it from a confidential column.
 - The runtime works out the same flags in `confidential.py`, from the cards as the engine made them and never from the cache, so a mark added after a step was cached still counts.
   A column made in a way those rules do not know is confidential whenever anything its card read was.
   `packages/contract/fixtures/confidential.json` holds the two to the same answers.
@@ -565,12 +573,14 @@ How this is built:
 - An AI name match is a Bring over whose name match ends with an AI step, its own rule or its link's, and its run choices are kept under the Bring over's id, or its derived card's.
   It reads two cards, so its columns are named `near:<columnId>` and `far:<columnId>`, each with the name of its card.
   It sends the near name, the far name of each candidate, and the confirming identifiers of both cards, which are marked as evidence: they are not names compared, so a confidential one may be kept back or sent as tokens without refusing the plan.
-- `planProblems` lets an AI name match run, while Classify stays switched off until it arrives.
-  The server checks every plan with `planProblems` alone; the test-only way around it is gone.
+- Classify and Extract read one card, so their columns are named by their ids on it.
+  Extract reads the text of its columns, which a token would hide, so `planProblems` refuses a column of it sent as tokens, any confidential column it reads, and a model that does not write its answer.
+  The server checks every plan with `planProblems` alone.
 - `gate_match` in `outbound.py` gates both cards of an AI name match with the same rules, and gives one row: the near row's columns, named `near: <column>`, then each candidate's, named `candidate <n>: <column>`.
 - `gate` in `runtime/src/crosswalk_runtime/outbound.py` takes the step, the columns it asks for, the card with its confidential columns, the rows, and the choices, and gives an `Outbound` holding only what was approved.
   Only the gate can make an `Outbound`: made any other way, copied, pickled, or changed, it refuses, and its text shows counts only.
 - The gate refuses a step with no choices or no model, a column chosen not to be sent, and a confidential column chosen as values.
+  A step marked `reads_text`, as Extract is, is also refused a column as tokens and any confidential column.
   Every refusal names the step and the column and never a value, so no value reaches an error, the log, or `run.json`.
 - A token is `tok_` and the first 24 hex digits of the HMAC-SHA256 of the trimmed value under the data folder's `crosswalk/token-key`, and a blank stays blank.
 
@@ -589,7 +599,9 @@ This is the same idea as the pointer tokens in `src/lex_machina_vault`, made gen
    These are counts only, so they may go to the server, which reads a result without them as having none.
    For each AI step it lists the columns it would send, each with "Send values", "Send as tokens", or "Do not send", which leaves the step unable to run, and it offers a confidential column only as tokens or not at all.
    For an AI name match it also says how many distinct names the estimate found to ask about, and their cost with the model chosen, from `aiMatches` in the result.
-   The files cannot be written until every AI step can run as chosen and every name match with fuzzy or AI decisions has its audit.
+   For Classify and Extract it says how many distinct rows the estimate found to ask about, how many have nothing to read, and their cost, from `aiSteps`, and each model it offers says what those rows would cost with it.
+   An Extract column is offered as values or not at all, and only models that write their answer are offered for Extract.
+   The files cannot be written until every AI step can run as chosen, and every name match with fuzzy or AI decisions and every Classify and Extract has its audit.
    When no step of the Plan is an AI step, it says that no data leaves the computer, and the list is not shown.
    An estimate describes the Plan it was made from: once the Plan changes, the screen says so and only a new estimate can lead to a run.
    The user agrees.
@@ -642,21 +654,24 @@ It holds the templates, and it is where the accumulated judgment lives.
 - **Outbound gate** that enforces confidential and tokenized columns, and the only maker of what is sent to a provider.
 - **Auditor**, described below.
 - **Run record**: input hashes, the Plan, template versions, models, token counts, cost, row counts at every step, and the audit result.
-  `run.json` lists each name match's decisions as `decisions: [{stepId, file, rows}]`, where `file` is `decisions/<stepId>.parquet` in the run's folder.
+  `run.json` lists each name match's decisions, and each Classify and Extract step's answers, as `decisions: [{stepId, file, rows}]`, where `file` is `decisions/<stepId>.parquet` in the run's folder.
   Its result holds `aiMatches`, one for each AI name match: the provider and model, the distinct questions, how many were asked and how many came from the AI cache, the tokens, and the cost, or the estimate of them.
+  It holds `aiSteps`, one for each Classify and Extract step, with the same figures and the step's tool, its rows with something to read, those answered and left blank, and those with nothing to read (`aiStepReportSchema` in folder.ts).
   It lists each draw of examples as `examples: [{stepId, kind, count, seed, file, createdAt}]`, where `file` is `examples/<stepId>-<kind>-<seed>.csv` in the run's folder.
-  It lists each name match's audit as `audits: [{stepId, cardId, kind, seed, judge, state, groups, notAudited, correct, wrong, unsure, accuracy, interval, asked, cached, cost, sheet, error, rows, file}]`, described under The auditor.
+  It lists each audit as `audits: [{stepId, cardId, step, kind, seed, judge, state, groups, notAudited, correct, wrong, unsure, accuracy, interval, asked, cached, cost, sheet, error, rows, file}]`, described under The auditor.
 
 A change to a template or a prompt bumps its version, which invalidates the matching cache entries.
 
 ### The AI client
 
 The AI client is `runtime/src/crosswalk_runtime/ai/`.
-The AI matcher asks through it, and `ask_rows` is the way in for a step that reads one card, as Classify will.
+The AI steps ask through it: the AI matcher in `templates/ai_match.py`, and Classify and Extract in `templates/ai_rows.py`.
+Each gates every question before it sends any, then asks `decide_all` about the distinct ones through one `Counted` client, which counts what was really asked and the tokens it took.
 
 - Every client has one method, `decide(prompt, payload)`, which takes a template's fixed `Prompt` and an `Outbound` from the gate, and gives an `Answer`: one of the prompt's choices, the AI's confidence, its reason, the model that answered, and the tokens it used.
   A client refuses anything but an `Outbound`, and one made for another provider or model.
 - `AnthropicClient` uses the official `anthropic` Python SDK's Messages API, with structured output that holds the answer to a JSON schema whose choice can only be one the prompt offered.
+  A `Prompt` whose `answer` is `text`, as Extract's is, offers no choices, and the schema then takes any text, an empty one for none; only such a prompt names its answer in its cache key, so every other prompt's answers stay cached.
   A model that explains its decisions is asked for a full description, and the others for one short sentence.
   It sends the workspace in the `anthropic-workspace-id` header when the key has one.
   A refusal or an answer cut short is an error that names the model, never the row.
@@ -745,6 +760,53 @@ How it is shown:
 - The Bring over dialog keeps the choice for the Bring over it makes, and a link's panel writes it for every Bring over that pairs through the link.
   A confidential name starts as tokens, the one way it can go, which the estimate screen still shows and lets the person change.
 
+### Classify and Extract
+
+Classify and Extract are AI steps on a card: each asks a model about every row, one row at a time, and adds one column under the name the person gives it.
+They are `templates/ai_rows.py` in the runtime, and their prompts and new columns are `packages/contract/src/ai-steps.ts`.
+
+- A Classify step is `{ name, columns, categories, allowUnsure, allowOther, note, keepDecisions, promptVersion }`, and an Extract step `{ name, columns, field, valueType, note, keepDecisions, promptVersion }`, where `valueType` is `text`, `number`, or `date`.
+- Classify adds `<step id>:category`, holding one of the person's categories, or `Unsure` or `Other` when they allow it.
+  Extract adds `<step id>:value`, holding the field as text, a number in plain digits, or a date written `YYYY-MM-DD`, blank when the row does not hold it.
+- With `keepDecisions` set to `output`, either also adds `<step id>:confidence` and `<step id>:reason`, named `<name> confidence` and `<name> reason`; with `run_folder`, the default, they are kept only in the run's `decisions/<step id>.parquet`.
+- The new columns' ids, names, and types are `madeColumns` in the contract and `made_columns` in the runtime, and `fixtures/ai-steps.json` holds the two to the same answers, with the rows a fake model's answers give.
+- Each row goes alone through `gate`, every row is gated before anything is sent, and rows that would send exactly the same thing are asked once.
+  A row whose columns are all blank is not asked, and stays blank with the reason that there was nothing to read.
+- Every answer is kept in the AI cache, so a run asked again, or resumed after it stopped, asks only what it has not.
+- Each row gets a confidence, and a reason: a model that explains its decisions gives its own, and System One, which gives none, gets one written for it, such as "System 1 chose company."
+- An answer that is not one of the categories, a number or a date that does not read as one, or an answer that does not read at all, leaves the row blank with its reason, so the step never invents a category or a value.
+  A category answered in another case or with other spaces is read as that category; a number may have thousands separators in their usual places, and nothing else.
+- Extract needs the text of its columns, so the gate refuses a column of it sent as tokens and any confidential column, and the step refuses a model that does not write its answer; Classify may send a confidential column as tokens, like any AI step.
+  The columns either makes are confidential when any column it reads is.
+- An estimate, a measure, and the check on made-up rows ask nothing: an estimate counts the distinct rows a run would ask about and prices them with `estimate_rows`, and its answers are cached apart from a run's.
+- Each step's run choices are kept under its own id, like any AI step's, and each must choose an audit before a run, as described under The auditor.
+- The prompts are fixed and versioned (`CLASSIFY_PROMPT_VERSION` and `EXTRACT_PROMPT_VERSION` in `plan.ts`, both "1", and `AI_ROW_TEMPLATE_VERSION`, "1").
+  Their only part the person writes is the note, which ends the instructions as "The person who set up this step noted: <note>".
+  The step's panel shows the prompt as it will be sent.
+
+Classify asks the question `category`, with the person's categories as its choices, each meaning `The row belongs in the category "<category>".`, then `Unsure` ("The row does not show enough to tell.") and `Other` ("The row fits none of the categories.") when allowed.
+Its task and instructions, with Unsure allowed, are:
+
+> Put the row into the one category that fits it best.
+>
+> The row holds the columns this step reads, each under its name on the card.
+> Choose the one category, of those listed, that fits the row best, reading every column it holds.
+> Answer Unsure when the row does not show enough to tell.
+> Never answer with a category that is not listed.
+
+With Other allowed it adds "Answer Other when the row fits none of the categories." after that, and with neither allowed it says "Choose the closest category even when none fits well, and say so in your reason." instead.
+
+Extract asks the question `value`, writes its own answer, and offers no choices.
+For a field such as "the amount claimed, in dollars", to be written as a number, its task and instructions are:
+
+> Find one field in the row: the amount claimed, in dollars.
+>
+> The row holds the columns this step reads, each under its name on the card.
+> Write the field as the row gives it, as a number in digits only, such as 1234.5, with no thousands separators, units, or currency signs.
+> Leave the answer empty when the row does not hold the field, and never guess a value the row does not show.
+
+A text field is written "as text, with no words of your own around it", and a date "as a date written YYYY-MM-DD, such as 2019-03-01".
+
 ### The auditor
 
 The auditor is modeled on how accuracy was checked by hand in this repo: `scripts/evaluation/sample_final_audit.py` draws the sample and `scripts/evaluation/score_company_group_holdout.py` scores it.
@@ -811,12 +873,21 @@ It is `runtime/src/crosswalk_runtime/audit.py`, and its choices and costs are `p
   `crosswalk audit [sheet]`, run in the data folder, scores it, or the one sheet still waiting when none is named, prints the accuracy and each group, and saves the score in the run's run.json.
   A sheet not done yet, a verdict it cannot read, or a row that is not one the audit sampled is refused with the sheet's row numbers, never what was written in them.
   The canvas shows the score the run reported, so a sheet scored later is read in run.json and the terminal.
+- **Classify and Extract.**
+  Each Classify and Extract step chooses its audit the same way, and every audit is offered for it.
+  Its answers fall into two groups: the rows the AI answered (`ai`, shown as "Rows the AI put in a category" or "Rows the AI found a value for") and the rows it was asked about and left blank (`unmatched`, "Rows left blank"); deep and wide both sample the two.
+  Rows with nothing to read were not asked, so they are counted as not audited (`notAudited.nothingToRead`), and the sample is drawn over distinct inputs.
+  A step that reads a confidential column gives confidential answers, which no AI judge may see, so it is offered an audit by hand or none.
+  Its judge sees the row's columns as the step was agreed to send them, and the step's answer beside them, read from the card just after the step, through the same gate; the judge's prompt (`ROW_JUDGE_PROMPT_VERSION`, "1") is brief, names the categories or the field, and ends with the step's note.
+  An estimate counts the rows with something to read as the most either group could hold, and a judge's request is priced as the row's question with its answer: 350 + categories x 15 + (columns + 1) x 40 tokens in, and a short answer out.
+  Its sheet has the answer, what the row read, the reason, the AI's own answer, the confidence, the model, and the row on the card.
 - **No feedback.**
   The auditor never changes the output it audited, and its sample is never used to tune a prompt or a template.
 
 ### Examples to see
 
-- After a run, every step that made a judgment (a name match that is not exact, an AI match, a Classify) offers "See examples" on its card.
+- After a run, every step that made a judgment (a name match that is not exact, an AI match, a Classify, an Extract) offers "See examples" on its card.
+  See examples is built for name matches; Classify and Extract keep their answers in the run's folder for it, and their own button is still to come.
   For name matches, the button is under each Bring over's counts in the output pane, once the run has written its folder.
 - The browser asks how many (20 at first, from 1 to 500) and which kind (matches, rows with no match, both, or, once the run was audited, the audited rows), and sends only that request to the command.
   It is the `examples` command, `{examplesId, runFolder, stepId, kind, count}`, which the server passes on like a measure.

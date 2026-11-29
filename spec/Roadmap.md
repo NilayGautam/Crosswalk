@@ -255,8 +255,13 @@ Decided with the user on 2026-11-29:
       It sees the latest evidence measured on the canvas for each pair of columns; it does not ask for new measures itself.
 - [ ] Time-aware match template.
       Moved to Canvas tools: Bring over pairs rows within a date window, and Link has the time-aware kind.
-- [ ] AI classify and AI extract templates, with their prompts shown and editable through the nuance note.
-- [ ] The Classify tool, shown but switched off since Canvas tools, is switched on, going through every AI step rule: columns shown, consent, confidential, estimate, and audit.
+- [x] AI classify and AI extract templates, with their prompts shown and editable through the nuance note.
+      Classify and Extract are steps on a card; the step's panel shows the fixed, versioned prompt as it is sent, and the note ends it.
+      An answer outside the categories, or a number or date that does not read, leaves the row blank with its reason.
+- [x] The Classify tool, shown but switched off since Canvas tools, is switched on, going through every AI step rule: columns shown, consent, confidential, estimate, and audit.
+      Extract sits beside it in the toolbar (X) and goes through the same rules; it reads text, so it takes no column as tokens and no confidential column.
+      The chat can propose both.
+      See examples for them is still to come.
 - [x] The AI matcher chooses among close name candidates for names the rules left without a partner, and uses the confirming identifiers from the name match settings as evidence.
       Chosen on the "Which matcher?" panel among System 1 matches and cheaper and more expensive models that explain each decision, each with its typical requests and estimated cost.
 - [x] AI client with retries, bounded concurrency, and a versioned, checkpointed cache.
@@ -267,7 +272,7 @@ Decided with the user on 2026-11-29:
 - [x] Confidential columns and datasets, sending a column as tokens, and the outbound gate, with tests that try to leak a value.
       Nothing calls a provider yet: the AI client and the AI steps come next, and each call goes through the gate.
 - [x] The estimate screen lists the columns each AI step would send and asks for each.
-      The AI matcher is the first AI step that runs; Classify uses the same list when it is switched on.
+      The AI matcher is the first AI step that runs; Classify and Extract use the same list.
 - [x] Every row ends as a match or no match, with the source and confidence recorded and nothing withheld.
 - [x] The auditor: seeded sampling across AI matches, exact matches, and unmatched rows.
       Stratified over the AI's matches, the rule and fuzzy matches, and the rows with no match that had close names; reviewed pairs and rows with no close name are counted as not audited.
