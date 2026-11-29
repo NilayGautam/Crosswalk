@@ -2,9 +2,11 @@
 # It signs in as a managed identity trusted only for this repository's production
 # environment, may push images to Crosswalk's registry, and may change only rg-crosswalk.
 
+# GitHub names the repository in its token by owner and repository ids as well as
+# names, so a renamed or recreated repository of the same name is not trusted.
 variable "github_repository" {
   type    = string
-  default = "NilayGautam/Crosswalk"
+  default = "NilayGautam@210865144/Crosswalk@1473962356"
 }
 
 resource "azurerm_user_assigned_identity" "deploy" {
