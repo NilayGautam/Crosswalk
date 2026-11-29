@@ -141,6 +141,8 @@ export type Dataset = z.infer<typeof canvasDatasetSchema>;
 
 export interface PublicConfig {
   googleSignIn: boolean;
+  /** Whether a new account must confirm its email before it can log in. */
+  emailVerification: boolean;
   /** The address of the web app. */
   publicUrl: string;
 }

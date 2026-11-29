@@ -28,6 +28,8 @@ export interface AppDeps {
   anthropic: AnthropicFactory;
   trustedOrigins: string[];
   googleSignIn: boolean;
+  /** Whether a new account must confirm its email before it can log in. */
+  emailVerification: boolean;
   publicUrl: string;
   webDist: string | null;
 }
@@ -46,6 +48,7 @@ export function createApp(deps: AppDeps) {
   app.get("/api/config", (c) => {
     const config: PublicConfig = {
       googleSignIn: deps.googleSignIn,
+      emailVerification: deps.emailVerification,
       publicUrl: deps.publicUrl,
     };
     return c.json(config);

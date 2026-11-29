@@ -14,6 +14,12 @@ if (config.google === null) {
   );
 }
 
+if (config.email === null) {
+  console.log(
+    "Email is not set up, so each email is printed here and new accounts need no confirmation. Set CROSSWALK_EMAIL_CONNECTION and CROSSWALK_EMAIL_FROM to send it.",
+  );
+}
+
 let stopping = false;
 async function stop(): Promise<void> {
   if (stopping) {

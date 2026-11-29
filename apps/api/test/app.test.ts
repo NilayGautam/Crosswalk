@@ -81,9 +81,13 @@ describe("accounts", () => {
     expect(response.status).toBe(400);
   });
 
-  it("says whether Google sign-in is on", async () => {
+  it("says whether Google sign-in and email verification are on", async () => {
     const response = await server.request("/api/config");
-    expect(await response.json()).toEqual({ googleSignIn: false, publicUrl: ORIGIN });
+    expect(await response.json()).toEqual({
+      googleSignIn: false,
+      emailVerification: false,
+      publicUrl: ORIGIN,
+    });
   });
 });
 

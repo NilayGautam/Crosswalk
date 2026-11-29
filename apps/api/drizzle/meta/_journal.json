@@ -43,6 +43,13 @@
       "when": 1795853903045,
       "tag": "0005_flaky_invisible_woman",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1795976626246,
+      "tag": "0006_verify_existing_users",
+      "breakpoints": true
     }
   ]
 }
