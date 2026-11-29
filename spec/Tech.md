@@ -358,7 +358,15 @@ How this is built so far:
   The prices are kept in one place in `models.ts`, with where they came from: Anthropic's standard rates as its model table listed them on 2026-11-03, still to be checked against its pricing page before a release.
   TypeSafe's price per request is null until it is confirmed, and the estimate screen says so rather than guessing.
 - A name match usually makes one request per distinct name the rules left without a partner, so every model says 1,000 requests per 1,000 rows.
-- Speed, tested templates, and the `strong` and `fast` tags come with the auditor and the AI matcher.
+- Speed, tested templates, and the `strong` and `fast` tags come with the auditor.
+- `MODEL_REGISTRY_VERSION` is 2: the registry also holds `matchPrompt`, what one AI match question holds in tokens.
+  The fixed prompt is about 400 tokens, each candidate it may choose adds a line of about 15, every name or identifier sent adds about 12, and the answer is about 300 tokens from a model that describes its decision in full and about 60 from one that gives a sentence.
+  The figures come from the runtime's prompt at four characters a token, and a runtime test checks they still fit it.
+- `estimateMatch` in `models.ts` is the pure estimate of an AI name match, and `estimate_match` in the runtime's `registry.py` does the same arithmetic on counted questions:
+  requests = ceil(names x requestsPer1000Rows / 1000);
+  input tokens a request = 400 + candidates x 15 + (1 + candidates) x (1 + identifiers) x 12;
+  output tokens a request = 300 or 60;
+  cost = requests x the price per request, or (input x the input price + output x the output price) / 1,000,000, and null while a price is not confirmed.
 - On the estimate screen, each AI step chooses its model among the registry the browser was given, grouped by tier, each with its provider, price, and requests per 1,000 rows.
   Choosing one sets the step's provider and model in the plan's run choices and keeps what its columns send.
   With no key at all, the step says to add one on the AI keys page.
@@ -554,6 +562,12 @@ How this is built:
 - The choices are part of the Plan, so a run carries exactly the choices that were estimated and agreed to, and changing one makes the estimate out of date, as any change to the Plan does.
   The chat cannot set them.
 - `aiStepsOf` lists each AI step with the columns it would send, and `planProblems` refuses a confidential column chosen as values, and a name compare on a confidential column that is not sent as tokens.
+- An AI name match is a Bring over whose name match ends with an AI step, its own rule or its link's, and its run choices are kept under the Bring over's id, or its derived card's.
+  It reads two cards, so its columns are named `near:<columnId>` and `far:<columnId>`, each with the name of its card.
+  It sends the near name, the far name of each candidate, and the confirming identifiers of both cards, which are marked as evidence: they are not names compared, so a confidential one may be kept back or sent as tokens without refusing the plan.
+- `planProblems` lets an AI name match run, while Classify stays switched off until it arrives.
+  The server checks every plan with `planProblems` alone; the test-only way around it is gone.
+- `gate_match` in `outbound.py` gates both cards of an AI name match with the same rules, and gives one row: the near row's columns, named `near: <column>`, then each candidate's, named `candidate <n>: <column>`.
 - `gate` in `runtime/src/crosswalk_runtime/outbound.py` takes the step, the columns it asks for, the card with its confidential columns, the rows, and the choices, and gives an `Outbound` holding only what was approved.
   Only the gate can make an `Outbound`: made any other way, copied, pickled, or changed, it refuses, and its text shows counts only.
 - The gate refuses a step with no choices or no model, a column chosen not to be sent, and a confidential column chosen as values.
@@ -571,9 +585,10 @@ This is the same idea as the pointer tokens in `src/lex_machina_vault`, made gen
 5. The command does a dry run on the real data: it runs every deterministic step that any output file needs, counts the rows that still need AI, and reports the estimated time and cost for the run and for each audit option.
 6. The estimate screen shows that, the columns each AI step would send, and the audit choices, for every output file of the canvas.
    For each file it shows its rows and columns, and for each card the file is made from it shows each Bring over's paired and unpaired rows and pairing rate and the rows left after each step that removes rows, with the time the estimate took.
-   Under a name match's pairing rate, one line counts its rows by how each was decided: equal names, equal after cleaning, an identifier alone, a reviewed pair, the closest name, and no match.
+   Under a name match's pairing rate, one line counts its rows by how each was decided: equal names, equal after cleaning, an identifier alone, a reviewed pair, the closest name, the AI, and no match.
    These are counts only, so they may go to the server, which reads a result without them as having none.
    For each AI step it lists the columns it would send, each with "Send values", "Send as tokens", or "Do not send", which leaves the step unable to run, and it offers a confidential column only as tokens or not at all.
+   For an AI name match it also says how many distinct names the estimate found to ask about, and their cost with the model chosen, from `aiMatches` in the result.
    The files cannot be written until every AI step can run as chosen.
    When no step of the Plan is an AI step, it says that no data leaves the computer, and the list is not shown.
    An estimate describes the Plan it was made from: once the Plan changes, the screen says so and only a new estimate can lead to a run.
@@ -628,6 +643,7 @@ It holds the templates, and it is where the accumulated judgment lives.
 - **Auditor**, described below.
 - **Run record**: input hashes, the Plan, template versions, models, token counts, cost, row counts at every step, and the audit result.
   `run.json` lists each name match's decisions as `decisions: [{stepId, file, rows}]`, where `file` is `decisions/<stepId>.parquet` in the run's folder.
+  Its result holds `aiMatches`, one for each AI name match: the provider and model, the distinct questions, how many were asked and how many came from the AI cache, the tokens, and the cost, or the estimate of them.
   It lists each draw of examples as `examples: [{stepId, kind, count, seed, file, createdAt}]`, where `file` is `examples/<stepId>-<kind>-<seed>.csv` in the run's folder.
 
 A change to a template or a prompt bumps its version, which invalidates the matching cache entries.
@@ -635,7 +651,7 @@ A change to a template or a prompt bumps its version, which invalidates the matc
 ### The AI client
 
 The AI client is `runtime/src/crosswalk_runtime/ai/`.
-No step uses it yet: the AI matcher comes next, and until then only the tests call it, through `ask_rows`.
+The AI matcher asks through it, and `ask_rows` is the way in for a step that reads one card, as Classify will.
 
 - Every client has one method, `decide(prompt, payload)`, which takes a template's fixed `Prompt` and an `Outbound` from the gate, and gives an `Answer`: one of the prompt's choices, the AI's confidence, its reason, the model that answered, and the tokens it used.
   A client refuses anything but an `Outbound`, and one made for another provider or model.
@@ -651,6 +667,8 @@ No step uses it yet: the AI matcher comes next, and until then only the tests ca
   The SDK's own retries are off, so both providers are tried again the same way.
   A refused key, 401 or 403, is never tried again and ends with "<Provider> did not accept your key. Add it again on the AI keys page, then press Run again."
   Any other error ends the call at once.
+- An answer that is not one of the prompt's choices, or that does not read, is `Unreadable`, an `AiError` a step may take as no decision, as the AI matcher does.
+- `CROSSWALK_TYPESAFE_URL` points the TypeSafe client at a stand-in, for tests that run the real command; it is taken only for an address on this machine, so a key is never sent anywhere else.
 - Every error is an `AiError`, a `PlanError` whose sentence is written in the client and never holds a key, a value, or the provider's own text, and it is raised with the provider's error left out of its traceback.
 - `decide_all` asks about many payloads with at most four calls going at once and no more than eight waiting, and gives the answers back in the payloads' order, as the research pipeline's `_iter_jev_responses` does, so a failure still keeps every answer before it.
 - `AnswerCache` keeps the answers in `crosswalk/<canvas-name>/ai-cache/<provider>-<model>.json`, under the SHA-256 of the provider, the model, the prompt's version, the template's version, and the exact data the request sends, prompt text included.
@@ -663,7 +681,7 @@ No step uses it yet: the AI matcher comes next, and until then only the tests ca
 A match template gives every row one of two answers, `match` or `no_match`.
 There is no uncertain answer, no threshold that withholds a match, and no approval step.
 Each decision records its source, its reason, and, for an AI decision, the model and the AI's confidence.
-The name match's rules give the sources `exact` (the trimmed names are equal), `cleaned` (equal after the chosen cleaning), `identifier` (paired by an identifier alone), and `none`; a fuzzy step gives `fuzzy`, and AI steps add their own later.
+The name match's rules give the sources `exact` (the trimmed names are equal), `cleaned` (equal after the chosen cleaning), `identifier` (paired by an identifier alone), and `none`; a fuzzy step gives `fuzzy`, and an AI step gives `ai`.
 Reviewed pairs, a card of name pairs the person already trusts, are applied before any rule and give the source `reviewed`, as the research pipeline this grew from applied its reviewed company relationships first.
 Each pair says a near name is the far name ("same", "yes", "true", or "1", or a blank verdict) or never is ("never", "no", "false", or "0"), read ignoring case, and its names are cleaned as the match cleans the data's.
 A "same" pair matches the row with every far row of that name, with the reason "a reviewed pair", and a "never" pair takes its partner out of what the rules find, leaving the row no_match with the reason "a reviewed pair says these are different" when none is left.
@@ -679,13 +697,51 @@ On a laptop, 5,000 unmatched rows against 20,000 far names take about two second
 Candidates are ordered by similarity and then by the far name's text, so they are the same on every run and in any order of the rows.
 With a similarity to match at, the closest name at or above it is a match with every far row of that name, with source `fuzzy`, its score, and a reason such as "closest name, 0.93 similar", the score rounded down to two decimals.
 Two names equally close at the top make no match, with the reason "two names are equally close", and a closest name under the similarity makes none, with the reason saying how close it was.
-Without a similarity, fuzzy matching only finds candidates for an AI step, and the row stays no_match with source `none` and a reason such as "3 candidates found for the AI step"; until the AI matcher arrives, a fuzzy step must have a similarity, which the contract and the runtime both check.
+Without a similarity, fuzzy matching only finds candidates for an AI step, and the row stays no_match with source `none` and a reason such as "3 candidates found for the AI step"; a fuzzy step with no AI step must have a similarity, which the contract and the runtime both check.
 A decision also holds its `score`, null for a rule, and its `candidates`, a list of the far row, the far name as written, and the score, kept in the decisions file on the machine.
 A depth of rules only is left out of the decisions' cache key, so a plan saved before depths keeps its cache, and any other depth is part of it.
 A decision holds the near row, the partners' count and rows, the first partner's row, the near and partner names as read and as compared, and a short plain reason that names columns but never quotes a cell; confidence and model are null for a rule.
 Decisions are cached under a step key of their own, and a run writes them to `decisions/<stepId>.parquet` in its folder; an estimate writes none.
 Cell values in them never leave the machine: the server sees only the counts by source.
 The person chooses, per name match, to keep them in the run's folder only, or also as two columns on the near card, `Bring over <n> match source` and `Bring over <n> match reason`.
+
+### The AI matcher
+
+An AI step at the end of a name match chooses among the close names the fuzzy step found, for the rows still without a partner.
+
+- The depth's `ai` is `null` or `{ promptVersion }`, and needs a fuzzy step.
+  The model and what each column sends are the Bring over's run choices, `runChoices.aiSteps[<Bring over id>]`.
+- With a similarity to match at, the rows at or above it match by fuzzy matching, and only the rest go to the AI; without one, the AI decides every row the rules left that has candidates.
+- Reviewed pairs, the rules, and the fuzzy step decide first, so the AI never changes their decisions, and a "never" pair or identifiers that disagree keep a far name out of the candidates, so the AI can never pick it.
+- Each question goes through `gate_match`, and every question is gated before anything is sent.
+  Rows that would send exactly the same thing are asked once, and the answers are kept in the AI cache, so a run asked again or resumed asks only what it has not.
+- The answer is a candidate's number or `none`, with a confidence; a model that explains its decisions also gives its reason.
+  A number with no candidate, or anything else, is no_match with the reason "the model's answer was not one of the candidates", so the AI never invents a partner.
+- Every row it decides gets source `ai`, the model, the confidence, `aiAnswer` (what it answered), and a reason: the model's own, or one written for it, such as "System 1 chose candidate 2" or "System 1 chose none of the candidates".
+  A pick matches the row with every far row of that candidate's name that the identifiers let pair.
+- An estimate, a measure, and the check on made-up rows ask nothing.
+  An estimate counts the distinct questions a run would ask and prices them with `estimate_match`, and its decisions and Bring over are cached apart from a run's, so a run never reuses an estimate's unasked rows.
+- The prompt is fixed and versioned (`AI_MATCH_PROMPT_VERSION` in `plan.ts`, `PROMPT_VERSION` in `ai_match.py`, both "1").
+  Its only part the person writes is the note on the link, which ends the instructions as "The person who set up this match noted: <note>".
+  The question is `same_entity`, the choices are `1` to the number of candidates and `none`, and the task and instructions are:
+
+> Decide which of the numbered candidate names, if any, is the same entity as the near name.
+>
+> The row holds one name from the near file, in the columns whose names start with "near:", and the close names found for it in the far file, in the columns that start with "candidate 1:", "candidate 2:", and so on, the closest first.
+> Beside each name are its identifiers, such as a state, a ticker, or a CUSIP, as evidence: an identifier that agrees makes the two more likely the same entity, one that disagrees makes them less likely, and a blank one says nothing.
+> A candidate is the same entity only when both names refer to the same organization or person, not to a related one such as a parent, a subsidiary, or another with a similar name.
+> Choose the number of the one candidate that is the same entity, or none when no candidate is.
+> Never choose a number that has no candidate in the row.
+
+- The command hands the run the keys it holds for that run, and the runtime passes them only to the client that calls the provider.
+
+How it is shown:
+
+- "Then an AI step" in "How far should matching go?" opens the AI step's settings: which names the fuzzy step compares, how many close names it offers for each row, whether the closest name still matches without asking when it is very similar, and "Which matcher?".
+- "Which matcher?" offers three kinds from the whole registry: "System 1 matches" (TypeSafe's System One, fast and cheap, answering with a choice and a confidence), "Cheaper models that explain each decision", and "More expensive models that explain each decision".
+  Each model shows its provider, about how many requests this match takes, from the distinct names the measure found without a partner, and its estimated cost from `estimateMatch`; a model whose provider the person has no key for says so and cannot be chosen.
+- The Bring over dialog keeps the choice for the Bring over it makes, and a link's panel writes it for every Bring over that pairs through the link.
+  A confidential name starts as tokens, the one way it can go, which the estimate screen still shows and lets the person change.
 
 ### The auditor
 
@@ -732,7 +788,7 @@ The user chooses on the estimate screen, where each option shows its sample size
   For both, the count is split in half, the odd one going to the matches, and a kind with fewer rows than its half leaves the rest to the other.
   A count larger than there are takes them all.
 - It writes them to `examples/<stepId>-<kind>-<seed>.csv` in the run's folder, one row per example: the decision, its source, its reason, its score, the near name and key, the partner name and key, the number of partners, the row on the card, and the closest names a fuzzy step found, one a line with its score.
-  An AI decision will add the AI's answer with its candidates, its confidence, and its model.
+  The closest names are numbered, and the AI's answer, its confidence, and its model follow, blank for a rule's decision.
 - It opens the file with the computer's default app for it (`open` on macOS, `xdg-open` on Linux), unless the command was started with `--no-browser`, and says so in the terminal.
 - It answers the server with the file's name, how many matches and rows with no match it holds, and whether it was opened; no example passes through the server.
 - A run whose decisions are gone, or a command that is not connected, gets a plain sentence in the dialog instead.

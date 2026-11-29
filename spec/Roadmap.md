@@ -246,8 +246,8 @@ Decided with the user on 2026-11-29:
 - The first providers are Anthropic and TypeSafe, for the matcher and the auditor.
 - See examples comes first, for rule matches, and asks how many matches, unmatched rows, or both to show, on the person's own machine.
 
-- [ ] Name match template: clean, match exactly, retrieve candidates, AI picks only from candidates.
-      Moved in part to Canvas tools: v2's name match is rules only, cleaning names as its settings say and pairing the ones that come out equal, and the AI choosing among close candidates stays here.
+- [x] Name match template: clean, match exactly, retrieve candidates, AI picks only from candidates.
+      Rules and reviewed pairs came with Canvas tools, close candidates with the fuzzy step, and the AI matcher picks only among them.
 - [x] Match evidence: the folder's command measures how many keys find a partner under each cleaning, and sends back counts only.
       The measuring of counts per pairing option, for the Bring over dialog and the name match settings, came with Canvas tools.
 - [x] The match panel shows the evidence and suggests the cleaning that fits best.
@@ -257,7 +257,8 @@ Decided with the user on 2026-11-29:
       Moved to Canvas tools: Bring over pairs rows within a date window, and Link has the time-aware kind.
 - [ ] AI classify and AI extract templates, with their prompts shown and editable through the nuance note.
 - [ ] The Classify tool, shown but switched off since Canvas tools, is switched on, going through every AI step rule: columns shown, consent, confidential, estimate, and audit.
-- [ ] The AI matcher chooses among close name candidates for names the rules left without a partner, and uses the confirming identifiers from the name match settings as evidence.
+- [x] The AI matcher chooses among close name candidates for names the rules left without a partner, and uses the confirming identifiers from the name match settings as evidence.
+      Chosen on the "Which matcher?" panel among System 1 matches and cheaper and more expensive models that explain each decision, each with its typical requests and estimated cost.
 - [x] AI client with retries, bounded concurrency, and a versioned, checkpointed cache.
       Anthropic through its SDK and TypeSafe's System One as the research pipeline calls it; no step uses them until the AI matcher.
 - [x] The key handed to the linked CLI for one run and held in memory only.
@@ -265,9 +266,9 @@ Decided with the user on 2026-11-29:
       TypeSafe's price per request is not confirmed yet, and the Anthropic prices still need checking before a release.
 - [x] Confidential columns and datasets, sending a column as tokens, and the outbound gate, with tests that try to leak a value.
       Nothing calls a provider yet: the AI client and the AI steps come next, and each call goes through the gate.
-- [ ] The estimate screen lists the columns each AI step would send and asks for each.
-      The list and its choices are built against the plan's run choices and tested with a made-up step; no plan can hold an AI step that runs until Classify or the AI matcher is switched on.
-- [ ] Every row ends as a match or no match, with the source and confidence recorded and nothing withheld.
+- [x] The estimate screen lists the columns each AI step would send and asks for each.
+      The AI matcher is the first AI step that runs; Classify uses the same list when it is switched on.
+- [x] Every row ends as a match or no match, with the source and confidence recorded and nothing withheld.
 - [ ] The auditor: seeded sampling across AI matches, exact matches, and unmatched rows.
 - [ ] Audit choices on the estimate screen with their cost: deep, wide, custom, by hand, none.
 - [ ] Accuracy shown in the output pane and saved in the run record.
