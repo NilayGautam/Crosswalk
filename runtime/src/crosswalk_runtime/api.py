@@ -340,7 +340,7 @@ def _carry_out_run(
             frame = tables[str(file["id"])]
             if progress is not None:
                 progress.begin(f"Writing {output.name}", writing)
-            renamed = write_output(frame, output, str(file["format"]), now)
+            renamed = write_output(frame, output, str(file["format"]))
             if progress is not None:
                 progress.end(frame.height)
             if renamed:

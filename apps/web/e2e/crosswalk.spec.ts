@@ -140,6 +140,33 @@ test.describe("the account", () => {
     await expect(page.getByText(/run crosswalk to open it again/)).toBeVisible();
     await expectNoAccessibilityViolations(page);
   });
+
+  test("a canvas link with no canvas in it says so, and does not promise to look", async ({
+    page,
+  }) => {
+    await signUp(page);
+    await page.goto("/canvas/");
+    await expect(
+      page.getByRole("heading", { name: "This link has no canvas in it" }),
+    ).toBeVisible();
+    await expect(page.getByText(/every few seconds/)).toHaveCount(0);
+    await expect(page.getByText(/comes back on its own/)).toHaveCount(0);
+    await expectNoAccessibilityViolations(page);
+  });
+
+  test("one part of the account that cannot be read hides none of the others", async ({ page }) => {
+    await signUp(page);
+    await page.route("**/api/ai-keys", (route) =>
+      route.fulfill({ status: 500, contentType: "application/json", body: "{}" }),
+    );
+    await page.goto("/");
+    await expect(page.getByText(/^Your keys could not be read\./)).toBeVisible();
+    await expect(page.getByText("Reading your keys.")).toHaveCount(0);
+    await expect(
+      page.getByText("No computer is linked yet. The first run of crosswalk links it."),
+    ).toBeVisible();
+    await expect(page.getByText(/No canvas is open\./)).toBeVisible();
+  });
 });
 
 test.describe("the command line tool and the canvas", () => {

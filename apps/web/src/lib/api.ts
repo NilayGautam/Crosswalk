@@ -155,9 +155,19 @@ export const api = {
     request<unknown>(at(sessionId, `/datasets/${datasetId}`), "DELETE"),
 
   plan: (sessionId: string) => request<StoredPlan>(at(sessionId, "/plan")),
-  savePlan: async (sessionId: string, plan: Plan, revision: number): Promise<SaveResult> => {
+  savePlan: async (
+    sessionId: string,
+    plan: Plan,
+    revision: number,
+    keepalive = false,
+  ): Promise<SaveResult> => {
     try {
-      const stored = await request<StoredPlan>(at(sessionId, "/plan"), "PUT", { plan, revision });
+      const stored = await request<StoredPlan>(
+        at(sessionId, "/plan"),
+        "PUT",
+        { plan, revision },
+        keepalive,
+      );
       return { ok: true, stored };
     } catch (error) {
       if (error instanceof ApiError && error.status === 409) {

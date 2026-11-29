@@ -38,7 +38,27 @@ function CanvasPage() {
       view.stage === "canvas" && name !== null ? `${name} - Crosswalk` : "New canvas - Crosswalk";
   }, [view, name]);
 
-  if (sessionId === null || state.status === "gone") {
+  if (sessionId === null) {
+    return (
+      <Page
+        account={account}
+        title="This link has no canvas in it"
+        lede="A canvas opens from the link its crosswalk command prints or opens in the browser."
+      >
+        <div className="flex flex-col items-start gap-4">
+          <p className="max-w-[62ch]">
+            Open a terminal in the data folder and run <code className="font-mono">crosswalk</code>,
+            or use the link it printed.
+          </p>
+          <Link href="/" className="link font-medium">
+            Go to your account
+          </Link>
+        </div>
+      </Page>
+    );
+  }
+
+  if (state.status === "gone") {
     return (
       <Page
         account={account}

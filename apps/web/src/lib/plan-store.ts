@@ -7,7 +7,8 @@ export type SaveResult = { ok: true; stored: StoredPlan } | { ok: false; current
 /** Where the plan is saved: through the server, by the canvas's command, or a stand-in for it. */
 export interface PlanBackend {
   load: () => Promise<StoredPlan>;
-  save: (plan: Plan, revision: number) => Promise<SaveResult>;
+  /** Saves the plan; `keepalive` asks for a save that outlives the page it was sent from. */
+  save: (plan: Plan, revision: number, keepalive: boolean) => Promise<SaveResult>;
 }
 
 export const CONFLICT_NOTICE =
@@ -34,9 +35,10 @@ export interface PlanState {
    * not taken, since it could not be saved.
    */
   change: (edit: (plan: Plan) => Plan) => void;
+  /** Sets whether changes can be saved; a change still waiting is sent once they can be again. */
   setWritable: (writable: boolean) => void;
-  /** Sends a waiting change now. */
-  flush: () => Promise<void>;
+  /** Sends a waiting change now, with `keepalive` when the page is going away. */
+  flush: (options?: { keepalive?: boolean }) => Promise<void>;
   dismissNotice: () => void;
 }
 
@@ -59,7 +61,7 @@ export function createPlanStore(backend: PlanBackend, delayMs = SAVE_DELAY_MS): 
   let inFlight: Promise<void> | null = null;
 
   const store = createStore<PlanState>((set, get) => {
-    async function send(): Promise<void> {
+    async function send(keepalive = false): Promise<void> {
       while (inFlight !== null) {
         await inFlight;
       }
@@ -69,7 +71,7 @@ export function createPlanStore(backend: PlanBackend, delayMs = SAVE_DELAY_MS): 
       }
       const attempt = (async () => {
         try {
-          const result = await backend.save(plan, revision);
+          const result = await backend.save(plan, revision, keepalive);
           if (result.ok) {
             const unchanged = get().plan === plan;
             set({ revision: result.stored.revision, dirty: !unchanged, error: null });
@@ -146,14 +148,20 @@ export function createPlanStore(backend: PlanBackend, delayMs = SAVE_DELAY_MS): 
         set({ plan: after, dirty: true, notice: null });
         schedule();
       },
-      flush: async () => {
+      flush: async (options) => {
         if (timer !== null) {
           clearTimeout(timer);
           timer = null;
         }
-        await send();
+        await send(options?.keepalive ?? false);
       },
-      setWritable: (writable) => set({ writable }),
+      setWritable: (writable) => {
+        const reopened = writable && !get().writable;
+        set({ writable });
+        if (reopened && get().dirty) {
+          schedule();
+        }
+      },
       dismissNotice: () => set({ notice: null }),
     };
   });

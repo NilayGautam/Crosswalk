@@ -2,7 +2,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { defaultRule, emptyPlan, type Plan } from "@crosswalk/contract";
 import { expect, type Page, test } from "@playwright/test";
-import { type Running, waitForOutput } from "./cli";
+import { waitForOutput } from "./cli";
 import {
   expectNoAccessibilityViolations,
   openCanvas,
@@ -10,6 +10,7 @@ import {
   SCREENS,
   savePlan,
   signUp,
+  stopCommands,
 } from "./helpers";
 
 const CASES = [
@@ -141,17 +142,11 @@ function figure(page: Page, group: string, label: string) {
 }
 
 test.describe("running the plan", () => {
-  let running: Running | null = null;
-
-  test.afterEach(async () => {
-    await running?.stop();
-    running = null;
-  });
+  test.afterEach(stopCommands);
 
   test("estimate, then write the file with the folder's command", async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     const folder = await connectedFolder(page);
-    running = folder.running;
     await savePlan(page, folder.sessionId, panelPlan(folder.cases, folder.firms));
     await expect(button(page, "Run")).toBeEnabled();
 
@@ -226,7 +221,6 @@ test.describe("running the plan", () => {
   test("an estimate made before the plan changed must be made again", async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     const folder = await connectedFolder(page);
-    running = folder.running;
     await savePlan(page, folder.sessionId, panelPlan(folder.cases, folder.firms));
     await button(page, "Run").click();
     await expect(button(page, "Write the files")).toBeEnabled();
@@ -250,7 +244,6 @@ test.describe("running the plan", () => {
     // With the command stopped, starting says what to do.
     await button(page, "Cancel").click();
     await folder.running.stop();
-    running = null;
     await expect(page.getByText("Command not connected")).toBeVisible();
     await expect(
       page.getByRole("status").filter({ hasText: /is not connected, so nothing can be changed/ }),
@@ -264,7 +257,6 @@ test.describe("running the plan", () => {
   test("an estimate that stops on the data says why and can be tried again", async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     const folder = await connectedFolder(page);
-    running = folder.running;
     await savePlan(page, folder.sessionId, misalignedPlan(folder.cases, false));
     await button(page, "Run").click();
     await expect(files(page).getByRole("heading", { name: "The estimate stopped" })).toBeVisible();
@@ -291,7 +283,6 @@ test.describe("running the plan", () => {
   test("a run started in another window is shown in this one too", async ({ page, context }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     const folder = await connectedFolder(page);
-    running = folder.running;
     await savePlan(page, folder.sessionId, panelPlan(folder.cases, folder.firms));
     await button(page, "Run").click();
     await expect(button(page, "Write the files")).toBeEnabled();
@@ -317,7 +308,6 @@ test.describe("running the plan", () => {
   test("the figures of a run name the parts of the plan that ran", async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     const folder = await connectedFolder(page);
-    running = folder.running;
     await savePlan(page, folder.sessionId, panelPlan(folder.cases, folder.firms));
     await button(page, "Run").click();
     await button(page, "Write the files").click();
@@ -352,7 +342,6 @@ test.describe("running the plan", () => {
       many.push(`C-${row},00${1001 + (row % 2)},${2019 + (row % 3)}`);
     }
     const folder = await connectedFolder(page, FIRMS, `${many.join("\n")}\n`);
-    running = folder.running;
     await savePlan(page, folder.sessionId, panelPlan(folder.cases, folder.firms));
     await button(page, "Run").click();
     await expect(button(page, "Write the files")).toBeEnabled({ timeout: 30_000 });
@@ -402,7 +391,6 @@ test.describe("running the plan", () => {
       many.push(`C-${row},00${1001 + (row % 2)},${2019 + (row % 3)}`);
     }
     const folder = await connectedFolder(page, FIRMS, `${many.join("\n")}\n`);
-    running = folder.running;
     // A workbook takes long enough to write that Ctrl+C lands while it is written.
     const plan = panelPlan(folder.cases, folder.firms);
     const [file] = plan.outputs;
@@ -419,7 +407,6 @@ test.describe("running the plan", () => {
     const ended = folder.running.stop();
     folder.running.resume();
     const { output } = await ended;
-    running = null;
     expect(output).toContain("Stopping the run before its next step.");
     expect(output).not.toMatch(/Wrote crosswalk/);
     await expect(files(page).getByRole("heading", { name: "The run stopped" })).toBeVisible();
@@ -435,7 +422,7 @@ test.describe("running the plan", () => {
 
     // Starting the command again resumes the canvas, says the run did not finish, and the
     // canvas offers it.
-    running = folder.terminal.start(["--no-browser"]);
+    const running = folder.terminal.start(["--no-browser"]);
     await waitForOutput(
       running.output,
       new RegExp(`The run in crosswalk/firm-panel/runs/${stopped} did not finish\\.`),

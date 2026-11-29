@@ -134,7 +134,7 @@ export function Canvas({
     () =>
       createPlanStore({
         load: () => api.plan(sessionId),
-        save: (plan, revision) => api.savePlan(sessionId, plan, revision),
+        save: (plan, revision, keepalive) => api.savePlan(sessionId, plan, revision, keepalive),
       }),
     [sessionId],
   );
@@ -151,11 +151,11 @@ export function Canvas({
 
   // A change still waiting to be saved is sent when the page goes away.
   useEffect(() => {
-    const flush = () => void store.getState().flush();
-    window.addEventListener("pagehide", flush);
+    const leave = () => void store.getState().flush({ keepalive: true });
+    window.addEventListener("pagehide", leave);
     return () => {
-      window.removeEventListener("pagehide", flush);
-      flush();
+      window.removeEventListener("pagehide", leave);
+      void store.getState().flush();
     };
   }, [store]);
 

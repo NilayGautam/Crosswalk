@@ -233,7 +233,7 @@ def test_the_cache_holds_only_finished_entries(tmp_path: Path) -> None:
         assert saved["key"] == entry.name
 
 
-@pytest.mark.parametrize("format", ["csv", "dta"])
+@pytest.mark.parametrize("format", ["csv", "xlsx", "dta"])
 def test_the_output_is_byte_identical_with_and_without_the_cache(
     tmp_path: Path, format: str
 ) -> None:
@@ -258,6 +258,32 @@ def test_the_output_is_byte_identical_with_and_without_the_cache(
     assert counts(without) == counts(filling) == counts(cached) == expected
     if format == "csv":
         assert outputs[0].decode("utf-8") == EXPECTED_CSV
+
+
+@pytest.mark.parametrize("format", ["csv", "xlsx", "dta"])
+def test_runs_at_different_times_write_the_same_bytes(
+    tmp_path: Path, format: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import xlsxwriter.core
+
+    class Clock(dt.datetime):
+        ticks = 0
+
+        @classmethod
+        def now(cls, tz: dt.tzinfo | None = None) -> Clock:
+            cls.ticks += 1
+            return cls(2026, 11, 27, 14, 2, 5, tzinfo=tz) + dt.timedelta(hours=cls.ticks)
+
+    monkeypatch.setattr(xlsxwriter.core, "datetime", Clock)
+    folder = make_folder(tmp_path)
+    raw = full_plan(format=format)
+    out = folder / "crosswalk" / "panel"
+    first = run(raw, DATASETS, folder, out, NOW, cache=False)
+    later = run(raw, DATASETS, folder, out, NOW + dt.timedelta(days=1), cache=False)
+    assert first["files"][0]["path"] != later["files"][0]["path"]
+    assert (folder / first["files"][0]["path"]).read_bytes() == (
+        folder / later["files"][0]["path"]
+    ).read_bytes()
 
 
 def test_a_cached_bring_over_keeps_the_same_column_names(tmp_path: Path) -> None:

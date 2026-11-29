@@ -17,6 +17,8 @@ from crosswalk_runtime.errors import PlanError
 EXCEL_ROWS = 1_048_576
 EXCEL_COLUMNS = 16_384
 EXCEL_CELL = 32_767
+# The time every file records where its format keeps one, so the same Plan gives the same bytes.
+FILE_STAMP = dt.datetime(2000, 1, 1)
 STATA_NAME = 32
 # Longer text needs Stata's strL type.
 STATA_STR = 2045
@@ -85,7 +87,7 @@ STATA_RESERVED = {
 _STR_TYPE = re.compile(r"str[0-9]+")
 
 
-def write_output(frame: pl.DataFrame, file: Path, format: str, now: dt.datetime) -> dict[str, str]:
+def write_output(frame: pl.DataFrame, file: Path, format: str) -> dict[str, str]:
     """Write the file, which must not exist yet.
 
     Gives the Stata name of every column whose name had to change, which is
@@ -98,7 +100,7 @@ def write_output(frame: pl.DataFrame, file: Path, format: str, now: dt.datetime)
     if format == "xlsx":
         _write_xlsx(frame, file)
         return {}
-    return _write_dta(frame, file, now)
+    return _write_dta(frame, file)
 
 
 def _write_xlsx(frame: pl.DataFrame, file: Path) -> None:
@@ -119,6 +121,7 @@ def _write_xlsx(frame: pl.DataFrame, file: Path) -> None:
     # Text stays text: nothing that looks like a formula, a number, or a link is converted.
     options = {"strings_to_formulas": False, "strings_to_numbers": False, "strings_to_urls": False}
     with file.open("xb") as handle, xlsxwriter.Workbook(handle, options) as workbook:
+        workbook.set_properties({"created": FILE_STAMP})
         frame.write_excel(workbook, worksheet="Sheet1", autofilter=False)
 
 
@@ -141,7 +144,7 @@ def stata_names(names: list[str]) -> list[str]:
     return made
 
 
-def _write_dta(frame: pl.DataFrame, file: Path, now: dt.datetime) -> dict[str, str]:
+def _write_dta(frame: pl.DataFrame, file: Path) -> dict[str, str]:
     import pandas as pd
 
     names = stata_names(frame.columns)
@@ -164,7 +167,7 @@ def _write_dta(frame: pl.DataFrame, file: Path, now: dt.datetime) -> dict[str, s
             handle,
             write_index=False,
             version=118,
-            time_stamp=now,
+            time_stamp=FILE_STAMP,
             variable_labels=labels,
             convert_strl=long,
         )

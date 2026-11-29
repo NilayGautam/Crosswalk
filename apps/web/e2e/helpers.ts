@@ -3,7 +3,7 @@ import AxeBuilder from "@axe-core/playwright";
 import type { Plan } from "@crosswalk/contract";
 import { expect, type Page } from "@playwright/test";
 import { SERVER_URL } from "../playwright.config";
-import { type Running, Terminal, waitForOutput } from "./cli";
+import { type Running, stopEveryCommand, Terminal, waitForOutput } from "./cli";
 
 /** Where the tests save the screenshots a person reviews. */
 export const SCREENS = join(import.meta.dirname, "..", "test-results", "screens");
@@ -109,15 +109,9 @@ export const DEFAULT_FILES: Record<string, string[]> = {
   "sp500.csv": ["gvkey", "ticker"],
 };
 
-/** Every command a test started, so each is stopped when its test ends. */
-const started: Running[] = [];
-
+/** Stops every command the test started that is still running, however it was started. */
 export async function stopCommands(): Promise<void> {
-  for (const running of started.splice(0)) {
-    if (running.process.exitCode === null) {
-      await running.stop();
-    }
-  }
+  await stopEveryCommand();
 }
 
 /**
@@ -138,7 +132,6 @@ export async function openCanvas(
     terminal.write(file, content);
   }
   const running = await startAndLink(page, terminal);
-  started.push(running);
   const url = await openApproval(page, running);
   await page.getByLabel("Name of this canvas").fill(name);
   await page.getByRole("button", { name: "Send" }).click();

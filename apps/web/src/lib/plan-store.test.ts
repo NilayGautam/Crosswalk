@@ -18,11 +18,13 @@ import { CONFLICT_NOTICE, createPlanStore, type PlanBackend } from "./plan-store
 class FakeServer implements PlanBackend {
   stored: StoredPlan = { plan: emptyPlan(), revision: 0, updatedAt: "" };
   saves: { fileName: string; revision: number }[] = [];
+  keepalives: boolean[] = [];
   failNext = false;
 
   load = async (): Promise<StoredPlan> => structuredClone(this.stored);
 
-  save = async (plan: Plan, revision: number) => {
+  save = async (plan: Plan, revision: number, keepalive: boolean) => {
+    this.keepalives.push(keepalive);
     await new Promise((resolve) => setTimeout(resolve, 5));
     if (this.failNext) {
       this.failNext = false;
@@ -173,5 +175,32 @@ describe("the plan store", () => {
     await settle(store);
     expect(store.getState().error).toBeNull();
     expect(nameOf(server.stored.plan)).toBe("kept");
+  });
+
+  it("sends a change that failed while the command was away once the command is back", async () => {
+    const server = new FakeServer();
+    const store = createPlanStore(server, 0);
+    await store.getState().load();
+    server.failNext = true;
+    store.getState().change(named("kept"));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(store.getState().dirty).toBe(true);
+    store.getState().setWritable(false);
+    store.getState().setWritable(true);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(store.getState()).toMatchObject({ dirty: false, error: null, revision: 1 });
+    expect(nameOf(server.stored.plan)).toBe("kept");
+  });
+
+  it("asks for a save that outlives the page only when the page is going away", async () => {
+    const server = new FakeServer();
+    const store = createPlanStore(server, 1000);
+    await store.getState().load();
+    store.getState().change(named("first"));
+    await store.getState().flush();
+    store.getState().change(named("leaving"));
+    await store.getState().flush({ keepalive: true });
+    expect(server.keepalives).toEqual([false, true]);
+    expect(nameOf(server.stored.plan)).toBe("leaving");
   });
 });

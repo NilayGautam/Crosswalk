@@ -25,6 +25,21 @@ export interface Running {
   resume: () => void;
 }
 
+/** How long a command left running when its test ends has to stop before it is killed. */
+const STOP_TIMEOUT_MS = 10_000;
+
+/** Ends every command still running, with everything it started. */
+const ends = new Set<() => Promise<void>>();
+
+/**
+ * Stops every command a test started that is still running: Ctrl+C to its
+ * whole process group, waking it first if it was frozen, then a kill if it
+ * has not ended in time.
+ */
+export async function stopEveryCommand(): Promise<void> {
+  await Promise.all([...ends].map((end) => end()));
+}
+
 /** One person's terminal: its own token store and its own folder of datasets. */
 export class Terminal {
   readonly home = mkdtempSync(join(tmpdir(), "crosswalk-e2e-"));
@@ -69,7 +84,13 @@ export class Terminal {
     );
     const group = (signal: NodeJS.Signals) => {
       if (child.pid !== undefined) {
-        process.kill(-child.pid, signal);
+        try {
+          process.kill(-child.pid, signal);
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== "ESRCH") {
+            throw error;
+          }
+        }
       }
     };
     let output = "";
@@ -83,6 +104,26 @@ export class Terminal {
       child.on("error", reject);
       child.on("close", (code) => resolve({ code, output }));
     });
+    const end = async () => {
+      group("SIGCONT");
+      group("SIGINT");
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const late = new Promise<"late">((resolve) => {
+        timer = setTimeout(() => resolve("late"), STOP_TIMEOUT_MS);
+      });
+      const ended = done.then(
+        () => "ended" as const,
+        () => "ended" as const,
+      );
+      if ((await Promise.race([ended, late])) === "late") {
+        group("SIGKILL");
+        await ended;
+      }
+      clearTimeout(timer);
+    };
+    ends.add(end);
+    child.on("close", () => ends.delete(end));
+    child.on("error", () => ends.delete(end));
     return {
       process: child,
       done,

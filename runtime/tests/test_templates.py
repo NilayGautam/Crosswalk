@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import datetime as dt
 import warnings
 from pathlib import Path
 
@@ -21,8 +20,6 @@ from crosswalk_runtime.templates.match import normalize_cell, partners
 from crosswalk_runtime.templates.order import sort_rows
 from crosswalk_runtime.templates.text import clean_name, strip_legal_suffixes
 from crosswalk_runtime.templates.write import stata_names, write_output
-
-NOW = dt.datetime(2026, 11, 27, 14, 2, 5)
 
 
 def state(header: list[str], data: list[list[str | None]]) -> State:
@@ -376,7 +373,7 @@ OUTPUT = frame(
 
 
 def test_write_csv(tmp_path: Path) -> None:
-    write_output(OUTPUT, tmp_path / "out.csv", "csv", NOW)
+    write_output(OUTPUT, tmp_path / "out.csv", "csv")
     assert (tmp_path / "out.csv").read_bytes() == (
         b"firm id,1st,if,note\n007,=1+1,x,\n010,http://example.com,y,a\n"
     )
@@ -385,12 +382,12 @@ def test_write_csv(tmp_path: Path) -> None:
 def test_write_never_replaces_a_file(tmp_path: Path) -> None:
     (tmp_path / "out.csv").write_text("keep", encoding="utf-8")
     with pytest.raises(FileExistsError):
-        write_output(OUTPUT, tmp_path / "out.csv", "csv", NOW)
+        write_output(OUTPUT, tmp_path / "out.csv", "csv")
     assert (tmp_path / "out.csv").read_text(encoding="utf-8") == "keep"
 
 
 def test_write_xlsx_keeps_every_cell_as_text(tmp_path: Path) -> None:
-    write_output(OUTPUT, tmp_path / "out.xlsx", "xlsx", NOW)
+    write_output(OUTPUT, tmp_path / "out.xlsx", "xlsx")
     sheet = fastexcel.read_excel(tmp_path / "out.xlsx").load_sheet(0)
     back = sheet.to_polars()
     assert back.columns == OUTPUT.columns
@@ -401,7 +398,7 @@ def test_write_xlsx_keeps_every_cell_as_text(tmp_path: Path) -> None:
 def test_write_xlsx_refuses_a_cell_excel_cannot_hold(tmp_path: Path) -> None:
     long = frame(["a"], [["x" * 32_768]])
     with pytest.raises(PlanError) as refused:
-        write_output(long, tmp_path / "out.xlsx", "xlsx", NOW)
+        write_output(long, tmp_path / "out.xlsx", "xlsx")
     assert "Choose csv or dta" in str(refused.value)
 
 
@@ -419,7 +416,7 @@ def test_stata_names_are_safe_and_unique() -> None:
 
 
 def test_write_dta_records_the_new_names(tmp_path: Path) -> None:
-    renamed = write_output(OUTPUT, tmp_path / "out.dta", "dta", NOW)
+    renamed = write_output(OUTPUT, tmp_path / "out.dta", "dta")
     assert renamed == {"firm id": "firm_id", "1st": "v1st", "if": "if_"}
     back, meta = pyreadstat.read_dta(str(tmp_path / "out.dta"))
     assert list(back.columns) == ["firm_id", "v1st", "if_", "note"]
@@ -441,9 +438,7 @@ def test_write_dta_records_every_rename_of_a_reserved_word(tmp_path: Path) -> No
     out = tmp_path / "out.dta"
     with warnings.catch_warnings():
         warnings.simplefilter("error")
-        renamed = write_output(
-            frame(names, [[f"v{i}" for i in range(len(names))]]), out, "dta", NOW
-        )
+        renamed = write_output(frame(names, [[f"v{i}" for i in range(len(names))]]), out, "dta")
     back, meta = pyreadstat.read_dta(str(out))
     assert renamed == {word: f"{word}_" for word in PANDAS_RESERVED}
     assert list(back.columns) == [renamed.get(name, name) for name in names]
@@ -454,8 +449,6 @@ def test_write_dta_records_every_rename_of_a_reserved_word(tmp_path: Path) -> No
 
 def test_write_dta_with_long_text_and_an_empty_column(tmp_path: Path) -> None:
     long = "x" * 3000
-    write_output(
-        frame(["empty", "text"], [[None, long], [None, "é"]]), tmp_path / "o.dta", "dta", NOW
-    )
+    write_output(frame(["empty", "text"], [[None, long], [None, "é"]]), tmp_path / "o.dta", "dta")
     back, _ = pyreadstat.read_dta(str(tmp_path / "o.dta"))
     assert back.values.tolist() == [["", long], ["", "é"]]
