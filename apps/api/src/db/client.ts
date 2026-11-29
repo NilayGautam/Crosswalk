@@ -45,6 +45,12 @@ export async function openDatabase(dataDir?: string, from?: PGlite): Promise<Dat
  */
 export async function openPostgres(url: string): Promise<DatabaseHandle> {
   const pool = new pg.Pool({ connectionString: url, max: 5 });
+  // An idle connection the server drops (a restart, a failover, a network
+  // blip) is reported here; without a listener it would crash the process.
+  // The pool replaces it on the next query.
+  pool.on("error", (error) => {
+    console.error(`A database connection was lost: ${error.message}`);
+  });
   const db = drizzlePostgres(pool, { schema });
   await migratePostgres(db, { migrationsFolder: MIGRATIONS_FOLDER });
   return { db: db as unknown as Database, close: () => pool.end() };

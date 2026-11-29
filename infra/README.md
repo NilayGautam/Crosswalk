@@ -61,6 +61,18 @@ az containerapp hostname bind -g rg-crosswalk -n ca-crosswalk --hostname crosswa
   --environment cae-stepwise --validation-method CNAME
 ```
 
+## Recovering a password
+
+There is no password reset by email yet, so a forgotten password is reset with the API's script, run inside the container.
+The container already holds the database address and secrets, and only it is let through the database's firewall:
+
+```sh
+az containerapp exec -g rg-crosswalk -n ca-crosswalk \
+  --command "node --import tsx scripts/reset-password.ts ada@example.com"
+```
+
+The script asks for the new password twice and never shows it.
+
 ## Not done yet
 
 - Email verification and password reset.

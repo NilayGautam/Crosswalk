@@ -38,14 +38,24 @@ jobs:
       - name: Roll the container app onto it
         run: |
           az containerapp update --resource-group rg-crosswalk --name ca-crosswalk --image "$IMAGE" --output none
-      - name: Check the live site answers
+      - name: Check the new revision is live
+        # Azure keeps the old revision serving until the new one is ready, so the
+        # site answering is not enough: the newest revision must also be the ready one.
         run: |
           for attempt in $(seq 1 30); do
+            answered=false
             if curl -fsS "https://${{ vars.APP_HOSTNAME }}/api/auth/get-session" > /dev/null; then
-              echo "Live."
+              answered=true
+            fi
+            revisions=$(az containerapp show --resource-group rg-crosswalk --name ca-crosswalk \
+              --query "[properties.latestRevisionName, properties.latestReadyRevisionName]" --output tsv)
+            latest=$(echo "$revisions" | sed -n 1p)
+            ready=$(echo "$revisions" | sed -n 2p)
+            if [ "$answered" = true ] && [ "$latest" = "$ready" ]; then
+              echo "Live on $latest."
               exit 0
             fi
             sleep 10
           done
-          echo "The site did not answer after the deploy." >&2
+          echo "The new revision ($latest) did not become ready; the site is still on $ready." >&2
           exit 1
