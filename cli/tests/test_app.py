@@ -17,7 +17,7 @@ from typer.testing import CliRunner
 from crosswalk_cli import app as cli
 from crosswalk_cli import runs, store
 from crosswalk_cli.api import ApiError, Client
-from crosswalk_cli.datasets import find_files, scan
+from crosswalk_cli.datasets import LEFT_OUT, Header, find_files, read_cards, scan
 from crosswalk_cli.workspace import CanvasFolder, Workspace, in_use, read_canvas
 
 SERVER = "http://crosswalk.test"
@@ -1500,36 +1500,105 @@ def test_a_table_whose_first_row_may_be_data_is_sent_when_the_person_says_it_is_
 ):
     link()
     (folder / "codes.csv").write_text(UNSURE_CODES, encoding="utf-8")
-    left = answering(monkeypatch, ["yes", "enter"])
+    # Enter on row 1, where the cursor starts, then Enter on the file list.
+    left = answering(monkeypatch, ["enter", "enter"])
     server = Server([stream(READY, STOP)])
     result = run(monkeypatch, server)
     assert result.exit_code == 0, result.output
     assert left == []
-    assert "Is the first row of codes.csv column names?" in result.output
+    assert "Which row of codes.csv holds the column names?" in result.output
+    assert "Row 1 of codes.csv holds the column names." in result.output
     [scan] = server.scans
-    assert [item["key"] for item in scan["datasets"]] == ["codes.csv"]
-    assert [column["name"] for column in scan["datasets"][0]["columns"]] == ["E11", "AB12"]
+    [card] = scan["datasets"]
+    assert card["key"] == "codes.csv"
+    assert [column["name"] for column in card["columns"]] == ["E11", "AB12"]
+    assert card["header"] == {"row": 1}
 
 
-def test_a_table_the_person_says_has_no_header_row_is_held_back(folder: Path, monkeypatch):
+# An export stamped with the day it was made above its column names: its first row looks like data.
+STAMPED = '"Made by hand, 2024",2024-11-01\nfirm_id,filed\n001001,2020-01-05\n001002,2021-03-01\n'
+
+
+def test_the_person_chooses_the_row_that_holds_the_column_names(folder: Path, monkeypatch):
+    link()
+    (folder / "report.csv").write_text(STAMPED, encoding="utf-8")
+    # The cursor starts on no column names; Home and Down reach row 2.
+    answering(monkeypatch, ["home", "down", "enter", "enter"])
+    server = Server([stream(READY, STOP)])
+    result = run(monkeypatch, server)
+    assert result.exit_code == 0, result.output
+    assert "Row 2 of report.csv holds the column names." in result.output
+    [scan] = server.scans
+    [card] = scan["datasets"]
+    assert [column["name"] for column in card["columns"]] == ["firm_id", "filed"]
+    assert (card["rowCount"], card["header"]) == (2, {"row": 2})
+    # The row above the names is neither counted nor sent.
+    sent = json.dumps(scan)
+    for value in ("Made by hand", "2024-11-01", "001001", "2020-01-05"):
+        assert value not in sent
+
+
+def test_a_row_whose_names_look_like_values_is_refused_and_chosen_again(folder: Path, monkeypatch):
+    link()
+    (folder / "report.csv").write_text(STAMPED, encoding="utf-8")
+    answering(monkeypatch, ["home", "down", "down", "enter", "up", "enter", "enter"])
+    server = Server([stream(READY, STOP)])
+    result = run(monkeypatch, server)
+    assert result.exit_code == 0, result.output
+    [scan] = server.scans
+    assert scan["datasets"][0]["header"] == {"row": 2}
+
+
+def test_a_table_the_person_says_has_no_column_names_is_named_by_position(
+    folder: Path, monkeypatch
+):
+    link()
+    (folder / "firms.csv").write_text(
+        "001001,Northwind Traders,2019\n001002,Contoso Ltd,2020\n", encoding="utf-8"
+    )
+    # Over a first row that looks like data, the cursor starts on no column names.
+    answering(monkeypatch, ["enter", "enter"])
+    server = Server([stream(READY, STOP)])
+    result = run(monkeypatch, server)
+    assert result.exit_code == 0, result.output
+    assert "firms.csv has no column names, so its columns are named by position." in result.output
+    [scan] = server.scans
+    [card] = scan["datasets"]
+    assert [column["name"] for column in card["columns"]] == ["column_1", "column_2", "column_3"]
+    assert (card["rowCount"], card["header"]) == (2, {"none": True})
+    for value in ("001001", "Northwind", "2019"):
+        assert value not in json.dumps(scan)
+
+
+def test_a_table_the_person_leaves_out_is_held_back(folder: Path, monkeypatch):
     link()
     (folder / "codes.csv").write_text(UNSURE_CODES, encoding="utf-8")
     (folder / "firms.csv").write_text("firm_id,firm_name\nA1,Northwind\n", encoding="utf-8")
-    answering(monkeypatch, ["no", "enter"])
+    answering(monkeypatch, ["end", "enter", "enter"])
     server = Server([stream(READY, STOP)])
     result = run(monkeypatch, server)
     assert result.exit_code == 0, result.output
     [scan] = server.scans
     assert [item["key"] for item in scan["datasets"]] == ["firms.csv"]
-    assert scan["notRead"] == [
-        {
-            "path": "codes.csv",
-            "reason": "header",
-            "detail": "Its first row looks like data rather than column names. "
-            "Column names are sent, so add a header row and run crosswalk again.",
-        }
-    ]
+    assert scan["notRead"] == [{"path": "codes.csv", "reason": "header", "detail": LEFT_OUT}]
     assert "E11" not in json.dumps(scan)
+
+
+def test_a_header_row_saved_with_the_canvas_is_used_without_asking(folder: Path, monkeypatch):
+    link()
+    (folder / "report.csv").write_text(STAMPED, encoding="utf-8")
+    [card] = read_cards(folder / "report.csv", "report.csv", {"report.csv": Header(2)})
+    path = saved_canvas(folder, "Survey panel", [card.to_json()])
+    assert read_canvas(path)["datasets"][0]["header"] == {"row": 2}
+    # Nobody is at the terminal, and the saved choice is used.
+    server = Server([stream(READY, STOP)])
+    result = run(monkeypatch, server)
+    assert result.exit_code == 0, result.output
+    assert "Which row" not in result.output
+    [sent] = server.scans
+    assert [item["key"] for item in sent["datasets"]] == ["report.csv"]
+    assert sent["datasets"][0]["header"] == {"row": 2}
+    assert (sent["changedKeys"], sent["notRead"]) == ([], [])
 
 
 def test_with_no_terminal_a_table_whose_first_row_may_be_data_is_held_back(

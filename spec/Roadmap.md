@@ -66,7 +66,7 @@ v2 has no AI steps: Classify is in the toolbar but switched off, marked as comin
 - [x] It links the computer through the browser when needed, with no separate login command.
 - [x] The approval page: pick or create the project, see every dataset with every column name, and send.
       Replaced by Local-first: the page names a new canvas instead of picking a project.
-- [ ] The header check, with a way to say which row holds the headers.
+- [x] The header check, with a way to say which row holds the headers.
 - [x] A "not read" list on the approval page: other file types, links, and files that could not be opened.
 - [x] The folder's choices are remembered, so a second start goes straight to the canvas.
       Replaced by Local-first: the terminal lists the saved canvases, and a resumed canvas with unchanged files opens without approval.

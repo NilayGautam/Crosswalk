@@ -579,5 +579,6 @@ export function runDatasets(canvas: CanvasFile): RunDataset[] {
     format: dataset.format,
     name: dataset.name,
     columns: dataset.columns,
+    ...(dataset.header === undefined ? {} : { header: dataset.header }),
   }));
 }

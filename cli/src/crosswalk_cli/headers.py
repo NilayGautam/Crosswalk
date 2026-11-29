@@ -21,6 +21,10 @@ a code. When every other name of the table looks like a name, the row is
 taken for a header. Otherwise only the person can tell, so the table is
 asked about rather than read or held back here.
 
+A table whose first row looks like data, or may be data, is not read as it
+is: in a terminal the person says which row holds its column names, or that
+it has none, and the names of a row they choose are checked again here.
+
 A name over a column with no values is taken for a value when it is an email
 address, a whole number, or a date. A table with no rows beneath its first row
 is held back whatever its names are, since nothing tells that row apart from
@@ -62,8 +66,9 @@ class HeaderLooksLikeData(Exception):
     def __init__(self, suspects: list[str], message: str | None = None) -> None:
         super().__init__(
             message
-            or "Its first row looks like data rather than column names. "
-            "Column names are sent, so add a header row and run crosswalk again."
+            or "Its first row looks like data rather than column names, and column names are "
+            "sent. Run crosswalk in a terminal to say which row holds them, or that the file "
+            "has none."
         )
         self.suspects = suspects
 
@@ -88,8 +93,8 @@ _OUTLINE = "outline"
 # A table with nothing beneath its first row gives no values to tell names by.
 NO_ROWS = (
     "It has no rows beneath its first row, so Crosswalk cannot tell whether that row is "
-    "column names or data. Column names are sent, so add a header row over the data and "
-    "run crosswalk again."
+    "column names or data. Column names are sent, so run crosswalk in a terminal to say "
+    "which row holds them, or that the file has none."
 )
 
 

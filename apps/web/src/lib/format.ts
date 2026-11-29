@@ -1,4 +1,4 @@
-import type { ColumnProfile, ColumnType, DatasetFormat } from "@crosswalk/contract";
+import type { ColumnProfile, ColumnType, DatasetCard, DatasetFormat } from "@crosswalk/contract";
 
 const NUMBER = new Intl.NumberFormat("en-US");
 
@@ -25,6 +25,22 @@ export function readWhole(text: string): number | null {
 export function readDays(text: string): number | null {
   const value = readWhole(text);
   return value !== null && value >= 0 ? value : null;
+}
+
+/**
+ * How a dataset's column names were read, when the person chose its header
+ * row in the terminal: from a row below the first, or by position. Null when
+ * they came from the first row as usual.
+ */
+export function headerNote(card: Pick<DatasetCard, "header" | "sheet">): string | null {
+  if (card.header === undefined) {
+    return null;
+  }
+  if ("none" in card.header) {
+    const where = card.sheet === null ? "in the file" : "on the sheet";
+    return `No column names ${where}; named by position.`;
+  }
+  return card.header.row === 1 ? null : `Column names from row ${card.header.row}.`;
 }
 
 export function plural(count: number, noun: string): string {

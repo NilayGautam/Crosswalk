@@ -7,9 +7,10 @@ waits for the server's commands until it is stopped.
 
 The command is the source of truth: it saves the canvas in the data folder's
 crosswalk/ folder, and the server only passes on what the browser asks for.
-Choosing the canvas, choosing the files, and saying whether a table's first
-row is column names when only the person can tell, are the only things it
-asks in the terminal, and only when a person is there to press keys.
+Choosing the canvas, choosing the files, and saying which row of a table
+holds its column names when its first row may be data, are the only things
+it asks in the terminal, and only when a person is there to press keys. The
+row chosen is saved with the dataset, so a resumed canvas does not ask again.
 """
 
 from __future__ import annotations
@@ -37,7 +38,17 @@ from crosswalk_cli.api import (
     SessionGone,
     parse_command,
 )
-from crosswalk_cli.datasets import LIMITS, DatasetCard, NotRead, Unsure, find_files, scan
+from crosswalk_cli.datasets import (
+    LIMITS,
+    DatasetCard,
+    Header,
+    NotRead,
+    Unsure,
+    find_files,
+    scan,
+    shown,
+)
+from crosswalk_cli.headers import HeaderLooksLikeData
 from crosswalk_cli.runs import MeasureWorker, PlanWorker
 from crosswalk_cli.screen import Screen, Welcome, count, make
 from crosswalk_cli.workspace import (
@@ -591,7 +602,7 @@ def _scan_folder(
 ) -> Scanned:
     """Read the folder, let the person choose what to send when `choose`, and fit it to a request.
 
-    A table whose first row may be data is asked about when `ask`, and held
+    A table whose header row may be data is asked about when `ask`, and held
     back otherwise. A card the server would refuse whatever else is sent
     cannot be chosen; it is listed as not read. Files the person unticks are
     left out entirely, and only their number is given back, beside what is
@@ -613,7 +624,7 @@ def _scan_folder(
         )
         with progress:
             task = progress.add_task("", total=len(found.files))
-            for file, outcome in scan(folder, found.files):
+            for file, outcome in scan(folder, found.files, _chosen_headers(canvas)):
                 progress.update(task, advance=1, description=file.name)
                 for item in outcome:
                     if isinstance(item, NotRead):
@@ -624,7 +635,7 @@ def _scan_folder(
                         cards.append(item)
     # Asked once the files are read, so the question is not drawn over the progress bar.
     for item in unsure:
-        settled = item.settle(_ask_header(item) if ask else None)
+        settled = _ask_header(item) if ask else item.held
         (not_read if isinstance(settled, NotRead) else cards).append(settled)
     sendable: list[DatasetCard] = []
     for card in cards:
@@ -663,10 +674,46 @@ def _missing_labels(canvas: dict[str, Any] | None, marks: Marks) -> list[str]:
     ]
 
 
-def _ask_header(item: Unsure) -> bool:
+def _chosen_headers(canvas: dict[str, Any] | None) -> dict[str, Header]:
+    """The header rows the person chose before, as the canvas saved them, by dataset key."""
+    datasets = [] if canvas is None else canvas["datasets"]
+    return {
+        dataset["key"]: Header.from_json(dataset["header"])
+        for dataset in datasets
+        if dataset.get("header") is not None
+    }
+
+
+def _ask_header(item: Unsure) -> DatasetCard | NotRead:
+    """Ask which row of the table holds its column names. Gives its card, or why it is left out.
+
+    A row whose names look like values too is refused, and the person chooses again.
+    """
+    cards: dict[Header, DatasetCard] = {}
+
+    def refuse(header: Header) -> str | None:
+        try:
+            cards[header] = item.take(header)
+        except HeaderLooksLikeData as held:
+            # Said in one line under the list, so the row's number comes first.
+            if not held.suspects:
+                return f"Row {header.row} has no rows beneath it. Choose another."
+            return f"Row {header.row} looks like data too: {shown(held.suspects)}."
+        return None
+
     # Closed after the answer, so the terminal is put back before anything else is drawn.
     with closing(picker.terminal_keys()) as keys:
-        return picker.ask_header(item.label, item.suspects, keys, console)
+        header = picker.choose_header(
+            item.label,
+            item.preview(),
+            item.suspects,
+            keys,
+            console,
+            refuse=refuse,
+            first_may_be_names=item.first_may_be_names,
+            noun=item.noun,
+        )
+    return item.left_out() if header is None else cards[header]
 
 
 def _spaced(code: str) -> str:

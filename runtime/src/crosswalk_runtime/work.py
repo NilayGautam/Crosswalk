@@ -63,7 +63,12 @@ class Work:
                 return None
             return [self.fingerprint(dataset)]
 
-        part = {"path": dataset.path, "sheet": dataset.sheet, "format": dataset.format}
+        part = {
+            "path": dataset.path,
+            "sheet": dataset.sheet,
+            "format": dataset.format,
+            "header": dataset.header,
+        }
         return self._do(log, label, weight, "read", part, file_inputs, lambda: (read(), {}))
 
     def step(

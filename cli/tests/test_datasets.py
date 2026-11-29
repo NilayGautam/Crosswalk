@@ -6,7 +6,7 @@ import xlwt
 
 from conftest import HEADERS, ROWS, sample_frame
 from crosswalk_cli import datasets
-from crosswalk_cli.datasets import NotRead, find_files, read_cards, scan
+from crosswalk_cli.datasets import Header, NotRead, Unsure, find_files, read_cards, scan
 from crosswalk_cli.workspace import Workspace
 
 
@@ -95,9 +95,16 @@ def test_headers_without_rows(tmp_path: Path):
     assert card.row_count == 0
     assert [column.type for column in card.columns] == ["empty", "empty"]
     (tmp_path / "empty.csv").write_text("a,b\n", encoding="utf-8")
-    [held] = read_cards(tmp_path / "empty.csv", "empty.csv")
-    assert isinstance(held, NotRead)
-    assert held.reason == "header"
+    [unsure] = read_cards(tmp_path / "empty.csv", "empty.csv")
+    # It is left for the person to settle, and held back when nobody can be asked.
+    assert isinstance(unsure, Unsure)
+    assert unsure.held.reason == "header"
+    # Said to have no column names, its only row is a row of data.
+    card = unsure.take(Header(None))
+    assert (card.row_count, [column.name for column in card.columns]) == (
+        1,
+        ["column_1", "column_2"],
+    )
 
 
 def test_large_file_is_profiled_from_a_sample_but_counted_in_full(tmp_path, monkeypatch):

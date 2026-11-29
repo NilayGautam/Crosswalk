@@ -1,6 +1,6 @@
 """The choices made in the terminal: which saved canvas to open, which of the
-files found are sent, and whether a table's first row is column names when
-only the person can tell.
+files found are sent, and which row of a table holds its column names when
+its first row may be data.
 
 The saved canvases are listed by name, most recent first and chosen, with
 "Start a new canvas" at the end, so Enter at once resumes the most recent.
@@ -23,7 +23,7 @@ import select
 import sys
 import termios
 import tty
-from collections.abc import Generator, Iterable, Sequence
+from collections.abc import Callable, Generator, Iterable, Sequence
 from dataclasses import dataclass
 
 from rich.cells import cell_len
@@ -31,7 +31,7 @@ from rich.console import Console, Group
 from rich.live import Live
 from rich.text import Text
 
-from crosswalk_cli.datasets import DatasetCard, NotRead
+from crosswalk_cli.datasets import DatasetCard, Header, NotRead, shown
 from crosswalk_cli.workspace import Saved
 
 CANVAS_HEADER = "Choose a canvas."
@@ -39,6 +39,10 @@ CANVAS_KEYS = "Up and Down move, Enter opens the chosen one."
 NEW_CANVAS = "Start a new canvas"
 CHANGED = "Changed since the canvas was saved."
 MISSING = "Missing since the canvas was saved."
+
+HEADER_KEYS = "Up and Down move, Enter chooses."
+# The widest a cell is shown when choosing a table's header row.
+HEADER_CELL_WIDTH = 16
 
 HEADER = "Choose the files to send."
 KEYS = "Up and Down move, Space ticks or unticks, Enter sends the ticked files."
@@ -306,26 +310,185 @@ def choose_canvas(
     raise EOFError("The terminal closed before a canvas was chosen.")
 
 
-def ask_header(label: str, suspects: Sequence[str], keys: Iterable[str], console: Console) -> bool:
-    """Ask whether a table's first row is column names, and follow the answer, Y or N.
+@dataclass(frozen=True)
+class HeaderChoice:
+    """One row of the header question: a row that holds the column names, none, or leaving out.
 
-    The names that may be values are shown, since this terminal is on the
-    person's own machine. Raises EOFError when the keys end before an answer.
+    `header` is what choosing it gives: a Header for a row or for no column
+    names, or None to leave the table out. `cells` are the row's cells, which
+    are shown in this terminal only.
     """
-    shown = ", ".join(suspects[:3]) + (", ..." if len(suspects) > 3 else "")
-    question = Text.assemble(
-        ("Is the first row of ", "bold"),
-        (label, "bold"),
-        (" column names?", "bold"),
-        f" These names in it may be values instead: {shown}. Column names are sent, "
-        "so press Y only if that row is names. Y for yes, N for no.",
+
+    label: str
+    cells: list[str]
+    header: Header | None
+
+    @property
+    def is_row(self) -> bool:
+        return self.header is not None and self.header.row is not None
+
+
+def header_choices(rows: Sequence[tuple[int, Sequence[str]]], noun: str) -> list[HeaderChoice]:
+    """A choice for each row shown, then no column names, then leaving the table out."""
+    choices = [HeaderChoice(f"Row {number}", list(cells), Header(number)) for number, cells in rows]
+    choices.append(HeaderChoice(f"This {noun} has no column names", [], Header(None)))
+    choices.append(HeaderChoice(f"Leave this {noun} out", [], None))
+    return choices
+
+
+def _cell(text: str) -> str:
+    """A cell on one line, with its line breaks and tabs as spaces."""
+    return " ".join(text.split())
+
+
+def _cells_line(cells: Sequence[str], widths: Sequence[int]) -> Text:
+    line = Text()
+    for index, cell in enumerate(cells):
+        if index:
+            line.append("  ")
+        text = Text(_cell(cell))
+        text.truncate(widths[index], overflow="ellipsis", pad=index < len(cells) - 1)
+        line.append_text(text)
+    return line
+
+
+def _about(choice: HeaderChoice) -> str:
+    """What the choice under the cursor means, said under the list."""
+    if choice.header is None:
+        return "It is not sent; the approval page lists it as not read."
+    row = choice.header.row
+    if row is None:
+        return "Every row is data; columns are named column_1, column_2, ..."
+    if row == 1:
+        return "Row 1 holds the column names."
+    above = {2: "row 1 is", 3: "rows 1 and 2 are"}.get(row, f"rows 1 to {row - 1} are")
+    return f"Row {row} holds the column names; {above} left out."
+
+
+def _chosen(label: str, choice: HeaderChoice) -> str:
+    """What was chosen, said once the list is gone."""
+    if choice.header is None:
+        return f"{label} is left out."
+    if choice.header.row is None:
+        return f"{label} has no column names, so its columns are named by position."
+    return f"Row {choice.header.row} of {label} holds the column names."
+
+
+class HeaderPicker:
+    """The header question's list: where the cursor is, and why the last choice was refused."""
+
+    def __init__(
+        self, rows: Sequence[tuple[int, Sequence[str]]], noun: str, first_may_be_names: bool
+    ) -> None:
+        self.choices = header_choices(rows, noun)
+        shown_rows = [choice for choice in self.choices if choice.is_row]
+        columns = max((len(choice.cells) for choice in shown_rows), default=0)
+        self.widths = [
+            min(
+                max(
+                    cell_len(_cell(row.cells[column]))
+                    for row in shown_rows
+                    if len(row.cells) > column
+                ),
+                HEADER_CELL_WIDTH,
+            )
+            for column in range(columns)
+        ]
+        self.label_width = max((cell_len(choice.label) for choice in shown_rows), default=0)
+        # The first row when it may be names, and no column names when it looks like data.
+        self.cursor = 0 if first_may_be_names and shown_rows else len(self.choices) - 2
+        self.problem: str | None = None
+
+    @property
+    def chosen(self) -> HeaderChoice:
+        return self.choices[self.cursor]
+
+    def move(self, key: str) -> bool:
+        """Move the cursor for one key. False for a key that does not move it."""
+        last = len(self.choices) - 1
+        moves = {"up": self.cursor - 1, "down": self.cursor + 1, "home": 0, "end": last}
+        if key not in moves:
+            return False
+        self.cursor = min(max(moves[key], 0), last)
+        self.problem = None
+        return True
+
+    def lines(self, width: int) -> list[Text]:
+        """The list as it is drawn, each line at most `width` cells wide."""
+        lines = [Text(HEADER_KEYS, style="dim")]
+        for index, choice in enumerate(self.choices):
+            pointer = ">" if index == self.cursor else " "
+            if choice.is_row:
+                name = Text(choice.label)
+                name.truncate(self.label_width, pad=True)
+                cells = _cells_line(choice.cells, self.widths)
+                line = Text.assemble(f"{pointer} ", name, "  ", cells)
+            else:
+                line = Text.assemble(f"{pointer} ", choice.label)
+            if index == self.cursor:
+                line.stylize("reverse")
+            lines.append(line)
+        if self.problem:
+            lines.append(Text(self.problem, style="bold"))
+        else:
+            lines.append(Text(_about(self.chosen), style="dim"))
+        for line in lines:
+            line.no_wrap = True
+            line.truncate(width, overflow="ellipsis")
+        return lines
+
+
+def choose_header(
+    label: str,
+    rows: Sequence[tuple[int, Sequence[str]]],
+    suspects: Sequence[str],
+    keys: Iterable[str],
+    console: Console,
+    *,
+    refuse: Callable[[Header], str | None],
+    first_may_be_names: bool = True,
+    noun: str = "file",
+) -> Header | None:
+    """Ask which row of a table holds its column names, and follow the keys until one is chosen.
+
+    The table's first rows are shown, each cut to the width of the terminal,
+    since this terminal is on the person's own machine. They choose a row,
+    that the table has no column names, or to leave it out, which gives None.
+    `refuse` says why a row cannot be used, as when its names look like
+    values too; the list then stays open and says so. Raises EOFError when
+    the keys end before a choice.
+    """
+    chooser = HeaderPicker(rows, noun, first_may_be_names)
+    state = "may be" if first_may_be_names else "looks like"
+    names = f" These names in it may be values: {shown(list(suspects))}." if suspects else ""
+    console.print(
+        Text.assemble(
+            ("Which row of ", "bold"),
+            (label, "bold"),
+            (" holds the column names?", "bold"),
+            f" Its first row {state} data rather than column names.{names} Column names are "
+            f"sent, so choose the row that holds them, or say the {noun} has none.",
+        ),
+        soft_wrap=True,
     )
-    console.print(question, soft_wrap=True)
-    for key in keys:
-        if key in ("yes", "no"):
-            console.print("Yes, it is column names." if key == "yes" else "No, it is data.")
-            return key == "yes"
-    raise EOFError("The terminal closed before the question was answered.")
+
+    def drawn() -> Group:
+        return Group(*chooser.lines(console.size.width))
+
+    with Live(drawn(), console=console, auto_refresh=False, transient=True) as live:
+        for key in keys:
+            if key == "enter":
+                header = chooser.chosen.header
+                chooser.problem = None if header is None else refuse(header)
+                if chooser.problem is None:
+                    break
+            elif not chooser.move(key):
+                continue
+            live.update(drawn(), refresh=True)
+        else:
+            raise EOFError("The terminal closed before the header row was chosen.")
+    console.print(_chosen(label, chooser.chosen))
+    return chooser.chosen.header
 
 
 def decode_keys(data: bytes) -> list[str]:

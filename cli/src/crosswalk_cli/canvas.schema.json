@@ -130,6 +130,37 @@
               "additionalProperties": false
             }
           },
+          "header": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "row": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 2147483647
+                  }
+                },
+                "required": [
+                  "row"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "none": {
+                    "type": "boolean",
+                    "const": true
+                  }
+                },
+                "required": [
+                  "none"
+                ],
+                "additionalProperties": false
+              }
+            ]
+          },
           "id": {
             "type": "string",
             "minLength": 1,

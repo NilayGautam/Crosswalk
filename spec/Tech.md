@@ -350,7 +350,7 @@ Prices are updated from the providers' published pricing, never guessed.
   - An Office lock file (`~$name.xlsx`) means the workbook is open in Excel; the list says so and suggests closing it and starting again.
   - Hidden files are listed too, at the end, so nothing is skipped without the user seeing it.
   - For a resumed canvas, files that changed or vanished since it was saved are marked.
-  - Choosing the canvas, this, and saying whether a file's first row is column names when the header check cannot tell, are the only choices made in the terminal; everything else happens in the browser.
+  - Choosing the canvas, this, and saying which row of a file holds its column names when the header check finds its first row may be data, are the only choices made in the terminal; everything else happens in the browser.
   - With `--all`, or when the terminal is not interactive (its input or output is not a terminal), the choice is skipped and every readable file is sent.
   - The list is drawn one row per line, each cut to the terminal's width, and scrolls when it is longer than the terminal; the reasons cut short there are printed in full once the choice is made.
   - The keys are read from the terminal with Python's standard library and the list is drawn with Rich, so the choice needs no further library.
@@ -420,20 +420,36 @@ The approval page lists every dataset the command found, with its row count and 
 
 ### Header check
 
-Every reader treats the first row of a file as its column names, and column names are sent.
+Every reader treats the first row of a file as its column names, unless the user said which row holds them, and column names are sent.
 A file whose first row is really data would leak cell values that way.
 
 - The command checks each file's first row before offering it.
   Names that look like values mark the file as suspect: a decimal number, a whole number or a date with the very shape of the values beneath it, an email address over email addresses, a name holding a digit with the exact pattern of the values beneath it (a code such as `A-001` over `A-002`), or a name that appears again among its own column's values.
   A year over counts, as in a wide panel, and names made only of words are kept as names.
   A name holding a digit with only the outline of the values beneath it, the same runs of letters, digits, and signs but not the same lengths (`icd10` over `E11` and `J45`), is kept as a name when every other name of the file looks like a name.
-  Otherwise, in an interactive terminal, the command asks whether that file's first row is column names, naming the file, and follows the answer; without one, it holds the file back and says that running `crosswalk` in a terminal includes it.
   Over a column with no values, an email address, a whole number, or a date is taken for a value, since nothing shows it is a name.
   A file with no rows beneath its first row is suspect whatever its names are.
-- A suspect file is held back and shown on the approval page with the reason.
+  In a workbook, a first row holding a cell stored as a date or as true or false is suspect too.
+- In an interactive terminal, the command asks about each suspect file, naming it, before the file list and before the live screen starts.
+  It shows the file's first rows, up to 8, each cut to the terminal's width, since the terminal is on the user's own machine.
+  The arrow keys and Enter choose the row that holds the column names, that the file has no column names, or to leave the file out.
+  The cursor starts on row 1 when it may be names, and on "has no column names" when it looks like data.
+  Rows are numbered as the file numbers them: a sheet's rows as Excel does, and a CSV or TSV file's rows leaving out blank lines at the top.
+- The rows above the chosen row are skipped: they are not read, counted, profiled, or sent.
+  The chosen row's names are checked again, and a row whose names look like values too is refused in the terminal, so the user chooses again.
+- A file with no column names has its columns named by position, `column_1`, `column_2`, and so on, and every row is data.
+  No cell is ever sent as a name.
+- The choice is sent with the dataset's card as `header`, `{ "row": 3 }` or `{ "none": true }`, and saved with the dataset in canvas.json.
+  A dataset without it is read from its first row, as before.
+  A resumed canvas reads the file the same way without asking again, even when the terminal is not interactive.
+  A saved row whose names now look like values is asked about again.
+- Runs, estimates, and measures read the file as the saved choice says, so the plan's column names are the ones the canvas shows.
+- Parquet and Stata files carry their column names in their schema and are never asked about.
+- A suspect file is held back and shown on the approval page with the reason when nobody can be asked, or when the user leaves it out.
   What is sent about it never quotes the row; the names that looked like values are printed in the terminal only.
-  For now the user adds a header row to the file and runs `crosswalk` again.
-  Saying which row holds the headers, or that the file has none so its columns are named by position, is later work.
+  The reason says that running `crosswalk` in a terminal lets the user say which row holds the column names, or that the file has none.
+- The approval page notes a dataset read from a chosen row, such as "Column names from row 3.", or "No column names in the file; named by position."
+- A file whose first row looks like names, such as a title above the real header, is read as it is; the check only asks about rows that look like data.
 
 ### Match evidence
 
