@@ -6,6 +6,7 @@
       "**",
       "!**/drizzle/meta",
       "!**/.impeccable",
+      "!apps/web/DESIGN.md",
       "!**/next-env.d.ts",
       "!cli",
       "!packages/contract/plan.schema.json",

@@ -72,8 +72,24 @@ az containerapp exec -g rg-crosswalk -n ca-crosswalk \
 
 The script asks for the new password twice and never shows it.
 
+## Email
+
+Azure Communication Services sends the confirmation and password reset emails from `crosswalk@mail.nilaygautam.com` (`infra/terraform/email.tf`).
+The sending domain is a subdomain, so its SPF, DKIM, and DMARC records in Cloudflare leave the root domain's mail alone.
+The container app gets the connection string as the `email-connection` secret, and the server refuses to start without it.
+After the first apply adds the DNS records, the domain is verified once:
+
+```sh
+az communication email domain initiate-verification -g rg-crosswalk --email-service-name ecs-crosswalk \
+  --domain-name mail.nilaygautam.com --verification-type Domain
+az communication email domain initiate-verification -g rg-crosswalk --email-service-name ecs-crosswalk \
+  --domain-name mail.nilaygautam.com --verification-type SPF
+az communication email domain initiate-verification -g rg-crosswalk --email-service-name ecs-crosswalk \
+  --domain-name mail.nilaygautam.com --verification-type DKIM
+az communication email domain initiate-verification -g rg-crosswalk --email-service-name ecs-crosswalk \
+  --domain-name mail.nilaygautam.com --verification-type DKIM2
+```
+
 ## Not done yet
 
-- Email verification and password reset.
-  Until they exist, anyone can make an account with any email address, so the site should not be announced publicly.
 - Google sign-in, which needs a Google OAuth client for this domain.
