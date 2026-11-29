@@ -149,9 +149,8 @@ test.describe("the AI matcher", () => {
       "Needs your Anthropic key, which you can add on the AI keys page.",
     );
     await systemOne.check();
-    await expect(
-      depth.getByLabel(/^Match the closest name without asking the AI/),
-    ).not.toBeChecked();
+    // With an AI step, fuzzy matching only finds candidates: there is no similarity to match at.
+    await expect(depth.getByLabel(/Match the closest name when it is at least/)).toHaveCount(0);
     await matcher.scrollIntoViewIfNeeded();
     await page.screenshot({ path: join(SCREENS, "ai-matcher-1440.png") });
     await expectNoAccessibilityViolations(page);

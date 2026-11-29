@@ -135,10 +135,10 @@ export type ReviewedPairs = z.infer<typeof reviewedPairsSchema>;
 /**
  * A fuzzy step: the rows the rules left with no match get the far names
  * closest to theirs, `candidates` of them, compared on raw or cleaned names.
- * With `matchAt`, the closest name at least that similar, from 0 to 1, is a
- * match, unless another is just as close, and the AI step, if there is one,
- * asks only about the rest; null leaves every candidate for an AI step,
- * which then must be there.
+ * With no AI step, `matchAt` must be set: the closest name at least that
+ * similar, from 0 to 1, is a match, unless another is just as close. With an
+ * AI step, `matchAt` must be null: the fuzzy step only finds candidates, and
+ * the AI decides every row the rules left.
  */
 export const fuzzySchema = z.object({
   on: z.enum(FUZZY_ON),

@@ -728,8 +728,8 @@ An AI step at the end of a name match chooses among the close names the fuzzy st
 
 - The depth's `ai` is `null` or `{ promptVersion }`, and needs a fuzzy step.
   The model and what each column sends are the Bring over's run choices, `runChoices.aiSteps[<Bring over id>]`.
-- With a similarity to match at, the rows at or above it match by fuzzy matching, and only the rest go to the AI; without one, the AI decides every row the rules left that has candidates.
-- Reviewed pairs, the rules, and the fuzzy step decide first, so the AI never changes their decisions, and a "never" pair or identifiers that disagree keep a far name out of the candidates, so the AI can never pick it.
+- With an AI step, the fuzzy step only finds candidates and takes no similarity to match at: the AI decides every row the rules left that has candidates, and the contract and the runtime refuse a plan that sets both.
+- Reviewed pairs and the rules decide first, so the AI never changes their decisions, and a "never" pair or identifiers that disagree keep a far name out of the candidates, so the AI can never pick it.
 - Each question goes through `gate_match`, and every question is gated before anything is sent.
   Rows that would send exactly the same thing are asked once, and the answers are kept in the AI cache, so a run asked again or resumed asks only what it has not.
 - The answer is a candidate's number or `none`, with a confidence; a model that explains its decisions also gives its reason.
@@ -754,7 +754,7 @@ An AI step at the end of a name match chooses among the close names the fuzzy st
 
 How it is shown:
 
-- "Then an AI step" in "How far should matching go?" opens the AI step's settings: which names the fuzzy step compares, how many close names it offers for each row, whether the closest name still matches without asking when it is very similar, and "Which matcher?".
+- "Then an AI step" in "How far should matching go?" opens the AI step's settings: which names the fuzzy step compares, how many close names it offers for each row, and "Which matcher?".
 - "Which matcher?" offers three kinds from the whole registry: "System 1 matches" (TypeSafe's System One, fast and cheap, answering with a choice and a confidence), "Cheaper models that explain each decision", and "More expensive models that explain each decision".
   Each model shows its provider, about how many requests this match takes, from the distinct names the measure found without a partner, and its estimated cost from `estimateMatch`; a model whose provider the person has no key for says so and cannot be chosen.
 - The Bring over dialog keeps the choice for the Bring over it makes, and a link's panel writes it for every Bring over that pairs through the link.

@@ -34,10 +34,10 @@ export function depthChoice(settings: NameMatch): DepthChoice {
 
 /**
  * The depth a choice makes, keeping the names compared and the number of
- * candidates already chosen. An AI step starts with fuzzy matching on the
- * names already chosen, or cleaned ones, only finding candidates: the AI
- * decides every row the rules left, unless a similarity to match at is set
- * after. Fuzzy matching with no AI step always stops at a similarity.
+ * candidates already chosen. An AI step has fuzzy matching on the names
+ * already chosen, or cleaned ones, only find candidates: the AI decides every
+ * row the rules left. Fuzzy matching with no AI step always stops at a
+ * similarity.
  */
 export function withDepthChoice(settings: NameMatch, choice: DepthChoice): Depth {
   const depth = matchDepth(settings);
@@ -47,7 +47,7 @@ export function withDepthChoice(settings: NameMatch, choice: DepthChoice): Depth
   const fuzzy = depth.fuzzy ?? DEFAULT_FUZZY;
   if (choice === "ai") {
     return {
-      fuzzy: { ...fuzzy, matchAt: depth.ai === null ? null : fuzzy.matchAt },
+      fuzzy: { ...fuzzy, matchAt: null },
       ai: depth.ai ?? DEFAULT_AI_MATCH,
     };
   }
@@ -78,20 +78,6 @@ export function withCandidates(settings: NameMatch, candidates: number): NameMat
   }
   const count = Math.min(10, Math.max(1, Math.round(candidates)));
   return { ...settings, depth: { ...depth, fuzzy: { ...depth.fuzzy, candidates: count } } };
-}
-
-/**
- * With an AI step, whether the closest name also matches without asking the
- * AI when it is similar enough: on, at the similarity chosen before or 0.9,
- * or off, so the AI decides every row the rules left.
- */
-export function withFuzzyFirst(settings: NameMatch, on: boolean): NameMatch {
-  const depth = matchDepth(settings);
-  if (depth.fuzzy === null) {
-    return settings;
-  }
-  const matchAt = on ? (depth.fuzzy.matchAt ?? DEFAULT_FUZZY.matchAt) : null;
-  return { ...settings, depth: { ...depth, fuzzy: { ...depth.fuzzy, matchAt } } };
 }
 
 /** A similarity typed by the person: a number from 0 to 1, or a plain sentence saying why not. */

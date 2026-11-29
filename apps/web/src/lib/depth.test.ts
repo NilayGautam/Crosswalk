@@ -14,7 +14,6 @@ import {
   similarityText,
   withCandidates,
   withDepthChoice,
-  withFuzzyFirst,
   withFuzzyOn,
   withMatchAt,
 } from "./depth";
@@ -59,15 +58,13 @@ describe("how far a name match goes", () => {
     });
     const settings = { ...DEFAULT_NAME_MATCH, depth: ai };
     expect(depthChoice(settings)).toBe("ai");
-    // Choosing it again keeps its similarity, and leaving it for fuzzy matching gives one back.
-    const first = withFuzzyFirst(settings, true);
-    expect(first.depth?.fuzzy?.matchAt).toBe(0.9);
-    expect(withDepthChoice(first, "ai").fuzzy?.matchAt).toBe(0.9);
+    // An AI step never keeps a similarity, and leaving it for fuzzy matching gives one back.
+    const withSimilarity = { ...DEFAULT_NAME_MATCH, depth: { ...ai, fuzzy: { ...DEFAULT_FUZZY } } };
+    expect(withDepthChoice(withSimilarity, "ai").fuzzy?.matchAt).toBeNull();
     expect(withDepthChoice(settings, "fuzzy_cleaned")).toEqual({
       fuzzy: { on: "cleaned", candidates: 3, matchAt: 0.9 },
       ai: null,
     });
-    expect(withFuzzyFirst(first, false).depth?.fuzzy?.matchAt).toBeNull();
     expect(depthChoice({ ...settings, depth: withDepthChoice(settings, "rules") })).toBe("rules");
   });
 
@@ -80,7 +77,6 @@ describe("how far a name match goes", () => {
     for (const change of [
       withFuzzyOn(DEFAULT_NAME_MATCH, "raw"),
       withCandidates(DEFAULT_NAME_MATCH, 3),
-      withFuzzyFirst(DEFAULT_NAME_MATCH, true),
     ]) {
       expect(change).toEqual(DEFAULT_NAME_MATCH);
     }

@@ -193,6 +193,51 @@ test.describe("the account", () => {
     ).toBeVisible();
     await expect(page.getByText(/No canvas is open\./)).toBeVisible();
   });
+
+  test("the install step folds away only once a computer is linked", async ({ page }) => {
+    await signUp(page);
+    const install = page.getByRole("heading", { name: "Install the command line tool, once" });
+    const folded = page.getByText("Install crosswalk on another computer");
+    await expect(page.getByText("No computer is linked yet.")).toBeVisible();
+    await expect(install).toBeVisible();
+    await expect(folded).toHaveCount(0);
+
+    // Devices that cannot be read are no sign that crosswalk was installed.
+    await page.route("**/api/devices", (route) =>
+      route.fulfill({ status: 500, contentType: "application/json", body: "{}" }),
+    );
+    await page.goto("/canvases/");
+    await expect(page.getByText(/^Your computers could not be read\./)).toBeVisible();
+    await expect(install).toBeVisible();
+    await expect(folded).toHaveCount(0);
+
+    await page.unroute("**/api/devices");
+    await page.route("**/api/devices", (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          devices: [
+            {
+              id: "d1",
+              label: "crosswalk on macOS",
+              linkedAt: "2026-11-28T09:00:00.000Z",
+              lastUsedAt: "2026-11-29T09:00:00.000Z",
+              current: false,
+            },
+          ],
+        }),
+      }),
+    );
+    await page.goto("/canvases/");
+    await expect(page.getByRole("heading", { name: "Run it in your data folder" })).toBeVisible();
+    await expect(install).toHaveCount(0);
+    await expect(folded).toBeVisible();
+    await folded.click();
+    await expect(
+      page.getByText(/It works on macOS and Linux\. Run it again to update\./),
+    ).toBeVisible();
+  });
 });
 
 test.describe("the command line tool and the canvas", () => {

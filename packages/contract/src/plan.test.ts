@@ -367,17 +367,25 @@ describe("how far a name match goes", () => {
     expect(planSchema.safeParse(withAi).success).toBe(false);
   });
 
-  it("takes an AI step after fuzzy matching, with or without a similarity to match at", () => {
+  it("takes an AI step after fuzzy matching that only finds candidates", () => {
     expect(DEFAULT_AI_MATCH).toEqual({ promptVersion: AI_MATCH_PROMPT_VERSION });
-    for (const matchAt of [null, 0.95]) {
-      const rule = ruleOf({
-        ...DEFAULT_NAME_MATCH,
-        depth: { fuzzy: { ...DEFAULT_FUZZY, matchAt }, ai: DEFAULT_AI_MATCH },
-      });
-      expect(rule.nameMatch?.depth?.ai).toEqual(DEFAULT_AI_MATCH);
-      expect(flipRule(rule).nameMatch?.depth).toEqual(rule.nameMatch?.depth);
-      expect(ruleProblems(rule, "Link 1")).toEqual([]);
-    }
+    const rule = ruleOf({
+      ...DEFAULT_NAME_MATCH,
+      depth: { fuzzy: { ...DEFAULT_FUZZY, matchAt: null }, ai: DEFAULT_AI_MATCH },
+    });
+    expect(rule.nameMatch?.depth?.ai).toEqual(DEFAULT_AI_MATCH);
+    expect(flipRule(rule).nameMatch?.depth).toEqual(rule.nameMatch?.depth);
+    expect(ruleProblems(rule, "Link 1")).toEqual([]);
+  });
+
+  it("says fuzzy matching makes no match of its own before an AI step", () => {
+    const fuzzyFirst = ruleOf({
+      ...DEFAULT_NAME_MATCH,
+      depth: { fuzzy: { ...DEFAULT_FUZZY, matchAt: 0.95 }, ai: DEFAULT_AI_MATCH },
+    });
+    expect(ruleProblems(fuzzyFirst, "Link 1")).toEqual([
+      "Link 1 has an AI step, which decides every row the rules left, so its fuzzy step only finds close names and takes no similarity to match at.",
+    ]);
   });
 
   it("says an AI step needs fuzzy matching, and a prompt this version knows", () => {
@@ -387,7 +395,7 @@ describe("how far a name match goes", () => {
     ]);
     const newer = ruleOf({
       ...DEFAULT_NAME_MATCH,
-      depth: { fuzzy: DEFAULT_FUZZY, ai: { promptVersion: "99" } },
+      depth: { fuzzy: { ...DEFAULT_FUZZY, matchAt: null }, ai: { promptVersion: "99" } },
     });
     expect(ruleProblems(newer, "Link 1")).toEqual([
       "Link 1 asks the AI with a prompt this version of Crosswalk does not know. Choose the AI step again.",

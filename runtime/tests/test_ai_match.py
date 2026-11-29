@@ -104,36 +104,29 @@ def test_every_row_ends_as_a_match_or_no_match_with_its_source_and_reason() -> N
     assert [decided.source for decided in found] == ["cleaned", "ai", "none", "none", "cleaned"]
 
 
-def test_rules_reviewed_and_fuzzy_decide_first_and_the_ai_sees_only_what_is_left() -> None:
+def test_rules_and_reviewed_decide_first_and_the_ai_sees_only_what_is_left() -> None:
     asked = Asked(lambda question: AiPick("2", 0.7, "the second fits", "m", "the model"))
     found = decide(
-        ["Acme", "Initech Systemss", "Orbital Holdingss", "Umbrella Corp"],
-        ["ACME", "INITECH SYSTEMS", "ORBITAL HOLDING", "ORBITAL GROUP HOLDING", "UMBRELLA"],
+        ["Acme", "Orbital Holdingss", "Umbrella Corp"],
+        ["ACME", "ORBITAL HOLDING", "ORBITAL GROUP HOLDING", "UMBRELLA"],
         asked,
         reviewed=[("Umbrella Corp", "UMBRELLA", True)],
-        fuzzy=depth(match_at=0.9),
     )
-    assert [decided.source for decided in found] == ["cleaned", "fuzzy", "ai", "reviewed"]
+    assert [decided.source for decided in found] == ["cleaned", "ai", "reviewed"]
     # Only the row nothing before it decided is asked about, with its candidates in order.
     [question] = asked.questions
-    assert question.nearRow == 2 and question.farRows[0] == 2
-    assert found[2].partnerRows == (question.farRows[1],)
-    assert (found[2].confidence, found[2].model, found[2].reason) == (0.7, "m", "the second fits")
-    assert found[2].aiAnswer == "2"
-    assert found[2].score is not None
+    assert question.nearRow == 1 and question.farRows[0] == 1
+    assert found[1].partnerRows == (question.farRows[1],)
+    assert (found[1].confidence, found[1].model, found[1].reason) == (0.7, "m", "the second fits")
+    assert found[1].aiAnswer == "2"
+    assert found[1].score is not None
 
 
-def test_rows_under_the_similarity_go_to_the_ai_and_those_above_match_by_fuzzy() -> None:
+def test_with_an_ai_step_even_a_very_close_name_is_asked_about_and_never_a_fuzzy_match() -> None:
     asked = Asked()
-    found = decide(
-        ["Initech Systemz", "Orbitall"],
-        ["INITECH SYSTEMS", "ORBITAL"],
-        asked,
-        fuzzy=depth(match_at=0.85),
-    )
-    assert found[0].source == "fuzzy"
-    assert [question.nearRow for question in asked.questions] == [1]
-    assert found[1].source == "ai"
+    found = decide(["Initech Systemz", "Orbitall"], ["INITECH SYSTEMS", "ORBITAL"], asked)
+    assert [question.nearRow for question in asked.questions] == [0, 1]
+    assert [decided.source for decided in found] == ["ai", "ai"]
 
 
 def test_an_invented_or_malformed_answer_is_no_match_and_never_a_partner() -> None:
@@ -220,6 +213,11 @@ def test_the_settings_need_fuzzy_matching_and_a_known_prompt() -> None:
         "step again."
     ]
     assert rule_problems(rule("name_match", names={**name_match(), "depth": depth()}), "L") == []
+    fuzzy_first = {**name_match(), "depth": depth(match_at=0.95)}
+    assert rule_problems(rule("name_match", names=fuzzy_first), "Link 1") == [
+        "Link 1 has an AI step, which decides every row the rules left, so its fuzzy step only "
+        "finds close names and takes no similarity to match at."
+    ]
 
 
 # The prompt and its estimate.

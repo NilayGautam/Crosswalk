@@ -3347,6 +3347,140 @@
       "error": "finds close names for an AI step it does not have, so it needs the similarity to match at"
     },
     {
+      "name": "name match refuses a similarity to match at before an AI step",
+      "datasets": [
+        {
+          "id": "people",
+          "name": "people.csv",
+          "columns": ["id", "firm"],
+          "rows": [
+            ["p1", "Acme, Inc."],
+            ["p2", "Orbital Holdingss"],
+            ["p3", "Globex Holdings"],
+            ["p4", "Nothing Alike"]
+          ]
+        },
+        {
+          "id": "firms",
+          "name": "firms.csv",
+          "columns": ["name", "code"],
+          "rows": [
+            ["ACME", "F1"],
+            ["Orbital Holdings", "F2"],
+            ["ORBITAL HOLDINGS", "F3"],
+            ["Globex Holdings X", "F4"],
+            ["X Globex Holdings", "F5"]
+          ]
+        }
+      ],
+      "plan": {
+        "version": 2,
+        "cards": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "people",
+            "name": null,
+            "origin": {
+              "kind": "dataset",
+              "datasetId": "people"
+            },
+            "steps": [
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "b1",
+                "tool": "bring_over",
+                "far": "firms",
+                "columns": ["code"],
+                "pairing": {
+                  "kind": "columns",
+                  "left": "firm",
+                  "right": "name",
+                  "rule": {
+                    "kind": "name_match",
+                    "normalize": null,
+                    "confirmWith": null,
+                    "nameMatch": {
+                      "expectExact": false,
+                      "clean": {
+                        "case": true,
+                        "punctuation": true,
+                        "legalSuffixes": true,
+                        "spaces": true
+                      },
+                      "identifiers": [],
+                      "identifierMode": "name_no_conflict",
+                      "keepDecisions": "output",
+                      "depth": {
+                        "fuzzy": {
+                          "on": "cleaned",
+                          "candidates": 3,
+                          "matchAt": 0.9
+                        },
+                        "ai": {
+                          "promptVersion": "1"
+                        }
+                      }
+                    },
+                    "window": null
+                  }
+                },
+                "multiple": "list",
+                "number": 1,
+                "color": 0,
+                "restored": []
+              }
+            ]
+          }
+        ],
+        "links": [],
+        "outputs": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "f",
+            "fileName": "f",
+            "format": "csv",
+            "cardId": "people",
+            "columns": [
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "f-0",
+                "columnId": "id",
+                "name": null
+              },
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "f-1",
+                "columnId": "b1:0",
+                "name": null
+              },
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "f-2",
+                "columnId": "b1:match_source",
+                "name": null
+              },
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "f-3",
+                "columnId": "b1:match_reason",
+                "name": null
+              }
+            ],
+            "order": []
+          }
+        ],
+        "marks": []
+      },
+      "error": "has an AI step, which decides every row the rules left, so its fuzzy step only finds close names and takes no similarity to match at"
+    },
+    {
       "name": "time-aware pairs within the window around the near date, ends included",
       "datasets": [
         {

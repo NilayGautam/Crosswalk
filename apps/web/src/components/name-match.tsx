@@ -21,7 +21,6 @@ import {
   similarityText,
   withCandidates,
   withDepthChoice,
-  withFuzzyFirst,
   withFuzzyOn,
   withMatchAt,
 } from "@/lib/depth";
@@ -479,8 +478,7 @@ function MatchDepth({
 
 /**
  * The AI step's own settings: which names the fuzzy step compares to find the
- * close ones, how many it offers the AI, and whether the closest name may
- * still match without asking when it is similar enough; then which matcher.
+ * close ones and how many it offers the AI; then which matcher.
  */
 function AiStep({
   settings,
@@ -519,18 +517,6 @@ function AiStep({
           onChange={(value) => onChange(withCandidates(settings, Number(value)))}
         />
       </div>
-      <Check
-        label="Match the closest name without asking the AI when it is very similar"
-        hint="Rows at or above the similarity match by fuzzy matching, and only the rest go to the AI."
-        checked={fuzzy.matchAt !== null}
-        onChange={(on) => onChange(withFuzzyFirst(settings, on))}
-      />
-      {fuzzy.matchAt !== null && (
-        <Similarity
-          value={fuzzy.matchAt}
-          onChange={(matchAt) => onChange(withMatchAt(settings, matchAt))}
-        />
-      )}
       <MatcherChoice
         names={names}
         shape={{ candidates: fuzzy.candidates, identifiers: settings.identifiers.length }}

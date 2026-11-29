@@ -1015,6 +1015,11 @@ export function ruleProblems(rule: MatchRule, label: string): string[] {
         `${label} has an AI step, which chooses among close names, so it needs fuzzy matching to find them.`,
       );
     }
+    if (depth.fuzzy !== null && depth.fuzzy.matchAt !== null) {
+      problems.push(
+        `${label} has an AI step, which decides every row the rules left, so its fuzzy step only finds close names and takes no similarity to match at.`,
+      );
+    }
     if (depth.ai.promptVersion !== AI_MATCH_PROMPT_VERSION) {
       problems.push(
         `${label} asks the AI with a prompt this version of Crosswalk does not know. Choose the AI step again.`,

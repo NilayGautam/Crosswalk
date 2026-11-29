@@ -310,6 +310,11 @@ def rule_problems(rule: Raw, label: str) -> list[str]:
                 f"{label} has an AI step, which chooses among close names, so it needs fuzzy "
                 "matching to find them."
             )
+        if fuzzy is not None and fuzzy.get("matchAt") is not None:
+            problems.append(
+                f"{label} has an AI step, which decides every row the rules left, so its fuzzy "
+                "step only finds close names and takes no similarity to match at."
+            )
         if ai.get("promptVersion") != AI_MATCH_PROMPT_VERSION:
             problems.append(
                 f"{label} asks the AI with a prompt this version of Crosswalk does not know. "
