@@ -20,6 +20,8 @@ class FakeServer implements PlanBackend {
   saves: { fileName: string; revision: number }[] = [];
   keepalives: boolean[] = [];
   failNext = false;
+  /** How many saves after failNext to refuse as well. */
+  failMore = 0;
 
   load = async (): Promise<StoredPlan> => structuredClone(this.stored);
 
@@ -27,7 +29,8 @@ class FakeServer implements PlanBackend {
     this.keepalives.push(keepalive);
     await new Promise((resolve) => setTimeout(resolve, 5));
     if (this.failNext) {
-      this.failNext = false;
+      this.failNext = this.failMore > 0;
+      this.failMore = Math.max(0, this.failMore - 1);
       throw new Error("Crosswalk could not be reached.");
     }
     this.saves.push({ fileName: nameOf(plan), revision });
@@ -202,5 +205,18 @@ describe("the plan store", () => {
     await store.getState().flush({ keepalive: true });
     expect(server.keepalives).toEqual([false, true]);
     expect(nameOf(server.stored.plan)).toBe("leaving");
+  });
+
+  it("sends a change again on its own when a save fails while the command stays connected", async () => {
+    const server = new FakeServer();
+    const store = createPlanStore(server, 0, 5);
+    await store.getState().load();
+    server.failNext = true;
+    server.failMore = 1;
+    store.getState().change(named("kept"));
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(store.getState()).toMatchObject({ dirty: false, error: null, revision: 1 });
+    expect(nameOf(server.stored.plan)).toBe("kept");
+    expect(server.keepalives).toHaveLength(3);
   });
 });

@@ -45,6 +45,9 @@ export interface PlanState {
 export type PlanStore = StoreApi<PlanState>;
 
 export const SAVE_DELAY_MS = 400;
+/** The wait before a failed save is sent again, doubled after each failure up to MAX_RETRY_MS. */
+export const RETRY_DELAY_MS = 1000;
+export const MAX_RETRY_MS = 30_000;
 
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : "Something went wrong.";
@@ -56,9 +59,14 @@ function messageOf(error: unknown): string {
  * When the server says the plan changed elsewhere first, the server's plan
  * wins and the user is told.
  */
-export function createPlanStore(backend: PlanBackend, delayMs = SAVE_DELAY_MS): PlanStore {
+export function createPlanStore(
+  backend: PlanBackend,
+  delayMs = SAVE_DELAY_MS,
+  retryMs = RETRY_DELAY_MS,
+): PlanStore {
   let timer: ReturnType<typeof setTimeout> | null = null;
   let inFlight: Promise<void> | null = null;
+  let failures = 0;
 
   const store = createStore<PlanState>((set, get) => {
     async function send(keepalive = false): Promise<void> {
@@ -72,6 +80,7 @@ export function createPlanStore(backend: PlanBackend, delayMs = SAVE_DELAY_MS): 
       const attempt = (async () => {
         try {
           const result = await backend.save(plan, revision, keepalive);
+          failures = 0;
           if (result.ok) {
             const unchanged = get().plan === plan;
             set({ revision: result.stored.revision, dirty: !unchanged, error: null });
@@ -89,6 +98,10 @@ export function createPlanStore(backend: PlanBackend, delayMs = SAVE_DELAY_MS): 
           }
         } catch (error) {
           set({ error: `The plan was not saved. ${messageOf(error)}` });
+          failures += 1;
+          if (get().writable) {
+            schedule(Math.min(MAX_RETRY_MS, retryMs * 2 ** (failures - 1)));
+          }
         }
       })();
       inFlight = attempt;
@@ -96,14 +109,14 @@ export function createPlanStore(backend: PlanBackend, delayMs = SAVE_DELAY_MS): 
       inFlight = null;
     }
 
-    function schedule() {
+    function schedule(wait = delayMs) {
       if (timer !== null) {
         clearTimeout(timer);
       }
       timer = setTimeout(() => {
         timer = null;
         void send();
-      }, delayMs);
+      }, wait);
     }
 
     return {
