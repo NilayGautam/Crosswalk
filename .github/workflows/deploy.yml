@@ -1,0 +1,61 @@
+name: Deploy
+
+# Builds the server image, pushes it to Crosswalk's registry, and rolls the
+# container app onto it. Signs in to Azure with OpenID Connect: no Azure secret
+# is stored in GitHub. See infra/README.md.
+on:
+  push:
+    branches: [main, feat/deploy]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment: production
+    env:
+      REGISTRY: ${{ vars.ACR_NAME }}.azurecr.io
+      IMAGE: ${{ vars.ACR_NAME }}.azurecr.io/crosswalk:${{ github.sha }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - name: Build and push the image
+        run: |
+          az acr login --name "${{ vars.ACR_NAME }}"
+          docker build -t "$IMAGE" .
+          docker push "$IMAGE"
+      - name: Roll the container app onto it
+        run: |
+          az containerapp update --resource-group rg-crosswalk --name ca-crosswalk --image "$IMAGE" --output none
+      - name: Check the new revision is live
+        # Azure keeps the old revision serving until the new one is ready, so the
+        # site answering is not enough: the newest revision must also be the ready one.
+        run: |
+          for attempt in $(seq 1 30); do
+            answered=false
+            if curl -fsS "https://${{ vars.APP_HOSTNAME }}/api/auth/get-session" > /dev/null; then
+              answered=true
+            fi
+            revisions=$(az containerapp show --resource-group rg-crosswalk --name ca-crosswalk \
+              --query "[properties.latestRevisionName, properties.latestReadyRevisionName]" --output tsv)
+            latest=$(echo "$revisions" | sed -n 1p)
+            ready=$(echo "$revisions" | sed -n 2p)
+            if [ "$answered" = true ] && [ "$latest" = "$ready" ]; then
+              echo "Live on $latest."
+              exit 0
+            fi
+            sleep 10
+          done
+          echo "The new revision ($latest) did not become ready; the site is still on $ready." >&2
+          exit 1

@@ -18,7 +18,7 @@ import keyring.errors
 
 from crosswalk_cli.api import ApiError
 
-DEFAULT_SERVER = "http://localhost:8787"
+DEFAULT_SERVER = "https://crosswalk.nilaygautam.com"
 KEYCHAIN_SERVICE = "crosswalk"
 
 
