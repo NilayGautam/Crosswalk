@@ -563,6 +563,7 @@ It holds the templates, and it is where the accumulated judgment lives.
 - **Auditor**, described below.
 - **Run record**: input hashes, the Plan, template versions, models, token counts, cost, row counts at every step, and the audit result.
   `run.json` lists each name match's decisions as `decisions: [{stepId, file, rows}]`, where `file` is `decisions/<stepId>.parquet` in the run's folder.
+  It lists each draw of examples as `examples: [{stepId, kind, count, seed, file, createdAt}]`, where `file` is `examples/<stepId>-<kind>-<seed>.csv` in the run's folder.
 
 A change to a template or a prompt bumps its version, which invalidates the matching cache entries.
 
@@ -615,10 +616,18 @@ The user chooses on the estimate screen, where each option shows its sample size
 ### Examples to see
 
 - After a run, every step that made a judgment (a name match that is not exact, an AI match, a Classify) offers "See examples" on its card.
-- The browser asks how many and which kind (matches, rows left unmatched, or both), and sends only that request to the command.
-- The command draws the examples on the user's machine, seeded, from the run's decision columns: the row, its partner or label, and the reason (the cleaning or identifier that paired it, or the AI's answer with its candidates).
-- It writes them as a file in the run's folder and opens it on the user's machine; no example passes through the server.
-- The seed and count are added to the run record, and drawing examples never changes an output.
+  For name matches, the button is under each Bring over's counts in the output pane, once the run has written its folder.
+- The browser asks how many (20 at first, from 1 to 500) and which kind (matches, rows with no match, or both), and sends only that request to the command.
+  It is the `examples` command, `{examplesId, runFolder, stepId, kind, count}`, which the server passes on like a measure.
+- The command draws the examples on the user's machine from the run's decisions file, with a seed it chooses, so the same seed always gives the same rows.
+  For both, the count is split in half, the odd one going to the matches, and a kind with fewer rows than its half leaves the rest to the other.
+  A count larger than there are takes them all.
+- It writes them to `examples/<stepId>-<kind>-<seed>.csv` in the run's folder, one row per example: the decision, its source, its reason, the near name and key, the partner name and key, the number of partners, and the row on the card.
+  An AI decision will add the AI's answer with its candidates, its confidence, and its model.
+- It opens the file with the computer's default app for it (`open` on macOS, `xdg-open` on Linux), unless the command was started with `--no-browser`, and says so in the terminal.
+- It answers the server with the file's name, how many matches and rows with no match it holds, and whether it was opened; no example passes through the server.
+- A run whose decisions are gone, or a command that is not connected, gets a plain sentence in the dialog instead.
+- The seed and count are added to the run record, and drawing examples never changes an output: only `examples/` and `run.json` are written.
 
 ### Evaluation across runs (later)
 

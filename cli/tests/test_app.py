@@ -174,7 +174,7 @@ class Server:
 
     `upgrade` gives the canvas the server converted for a session opened
     with a canvas, as the real server does with one saved before Canvas
-    tools. Each measure's answer is kept in `measured`. An answer to a change
+    tools. Each answer to a measure or to examples is kept in `measured`. An answer to a change
     in `lose_answers` is lost on the way, answered 503.
     """
 
@@ -249,9 +249,9 @@ class Server:
                     "upgraded": None if canvas is None else self.upgrade(canvas),
                 },
             )
-        measured = re.fullmatch(r"/api/sessions/(\w+)/measures/([\w-]+)", path)
+        measured = re.fullmatch(r"/api/sessions/(\w+)/(measures|examples)/([\w-]+)", path)
         if measured is not None:
-            session, measure_id = measured.groups()
+            session, _kind, measure_id = measured.groups()
             self.measured.append((session, measure_id, json.loads(request.content)))
             return httpx.Response(200, json={"ok": True})
         match = re.fullmatch(r"/api/sessions/(\w+)/(commands|reports|changes/\w+)", path)
@@ -2062,3 +2062,203 @@ def test_a_measure_options_long_error_is_cut_to_the_servers_limit(
     error = answer["counts"][0]["error"]
     assert error.startswith("The pairing cannot be counted.")
     assert utf16(error) <= 1000
+
+
+# Examples of a run's name match, drawn from the run the canvas made.
+
+PEOPLE_CSV = 'id,firm\np1,"Acme, Inc."\np2,Beta\np3,Nobody\n'
+COMPANIES_CSV = "name,code\nACME,F1\nBeta,F2\n"
+
+
+def file_dataset(dataset_id: str, columns: list[str]) -> dict:
+    return {
+        "datasetId": dataset_id,
+        "key": f"{dataset_id}.csv",
+        "path": f"{dataset_id}.csv",
+        "sheet": None,
+        "format": "csv",
+        "name": f"{dataset_id}.csv",
+        "columns": [
+            {
+                "name": column,
+                "type": "text",
+                "nullRate": 0,
+                "distinctCount": 3,
+                "uniqueRate": 1,
+                "shape": "text",
+            }
+            for column in columns
+        ],
+    }
+
+
+def name_match_plan() -> dict:
+    """A file of the people with the code of the company each one's firm names, by a name match."""
+    by = {"status": "confirmed", "createdBy": "user"}
+    names = {
+        "expectExact": False,
+        "clean": {"case": True, "punctuation": True, "legalSuffixes": True, "spaces": True},
+        "identifiers": [],
+        "identifierMode": "name_no_conflict",
+    }
+    bring = {
+        **by,
+        "id": "b1",
+        "tool": "bring_over",
+        "far": "companies",
+        "columns": ["code"],
+        "pairing": {
+            "kind": "columns",
+            "left": "firm",
+            "right": "name",
+            "rule": {
+                "kind": "name_match",
+                "normalize": None,
+                "confirmWith": None,
+                "nameMatch": names,
+                "window": None,
+            },
+        },
+        "multiple": "first",
+        "restored": [],
+        "number": 2,
+        "color": 1,
+    }
+    return {
+        "version": 2,
+        "cards": [
+            {
+                **by,
+                "id": "people",
+                "name": None,
+                "origin": {"kind": "dataset", "datasetId": "people"},
+                "steps": [bring],
+            }
+        ],
+        "links": [],
+        "marks": [],
+        "outputs": [
+            {
+                **by,
+                "id": "f1",
+                "fileName": "people_out",
+                "format": "csv",
+                "cardId": "people",
+                "columns": [
+                    {**by, "id": "o1", "columnId": "id", "name": None},
+                    {**by, "id": "o2", "columnId": "b1:0", "name": None},
+                ],
+                "order": [],
+            }
+        ],
+    }
+
+
+def made_run(folder: Path, canvas: Path) -> str:
+    """A run of the name match plan in the canvas's folder, as an earlier start made it."""
+    (folder / "people.csv").write_text(PEOPLE_CSV, encoding="utf-8")
+    (folder / "companies.csv").write_text(COMPANIES_CSV, encoding="utf-8")
+    datasets = [file_dataset("people", ["id", "firm"]), file_dataset("companies", ["name", "code"])]
+    done = runs.run(name_match_plan(), datasets, folder, canvas, datetime(2026, 11, 27, 14, 2, 5))
+    return Path(done["folder"]).name
+
+
+def examples_command(run_folder: str, kind: str = "both", count: int = 20) -> tuple[str, str]:
+    body = {
+        "type": "examples",
+        "examplesId": "e1",
+        "runFolder": run_folder,
+        "stepId": "b1",
+        "kind": kind,
+        "count": count,
+    }
+    return ("command", json.dumps(body))
+
+
+@pytest.fixture
+def files_opened(monkeypatch) -> list[Path]:
+    """Every file the command opened with the computer's default app."""
+    paths: list[Path] = []
+    monkeypatch.setattr(cli, "open_file", lambda path: paths.append(path) or True)
+    return paths
+
+
+def test_examples_are_drawn_opened_and_answered_without_a_value(
+    folder: Path, monkeypatch, opened: list[str], files_opened: list[Path]
+):
+    link()
+    canvas = saved_canvas(folder)
+    name = made_run(folder, canvas)
+    out = canvas / "runs" / name / "people_out.csv"
+    before = out.read_bytes()
+    monkeypatch.setattr(runs.secrets, "randbelow", lambda _most: 4242)
+    server = Server([])
+    server.streams = [measuring_stream(server, READY, examples_command(name))]
+    result = run(monkeypatch, server)
+    assert result.exit_code == 0, result.output
+    answer = {
+        "ok": True,
+        "fileName": "b1-both-4242.csv",
+        "matches": 2,
+        "noMatches": 1,
+        "opened": True,
+    }
+    assert server.measured == [("s1", "e1", answer)]
+    # Only the file's name and counts are sent: no name from the files.
+    sent = json.dumps(server.measured)
+    for value in ("Acme", "ACME", "Beta", "Nobody", "F1"):
+        assert value not in sent
+    drawn = canvas / "runs" / name / "examples" / "b1-both-4242.csv"
+    assert files_opened == [drawn]
+    assert "Acme, Inc." in drawn.read_text(encoding="utf-8-sig")
+    assert out.read_bytes() == before
+    record = json.loads((canvas / "runs" / name / "run.json").read_text(encoding="utf-8"))
+    assert [(item["kind"], item["count"], item["seed"]) for item in record["examples"]] == [
+        ("both", 3, 4242)
+    ]
+    shown = drawn.relative_to(folder).as_posix()
+    assert f"Opened 3 examples of Bring over 2 in {shown}" in " ".join(result.output.split())
+
+
+def test_examples_are_written_and_not_opened_with_no_browser(
+    folder: Path, monkeypatch, opened: list[str], files_opened: list[Path]
+):
+    link()
+    canvas = saved_canvas(folder)
+    name = made_run(folder, canvas)
+    server = Server([])
+    server.streams = [measuring_stream(server, READY, examples_command(name, "match", 1))]
+    result = run(monkeypatch, server, ["--no-browser"])
+    assert result.exit_code == 0, result.output
+    [(_session, _id, answer)] = server.measured
+    assert (answer["matches"], answer["noMatches"], answer["opened"]) == (1, 0, False)
+    assert files_opened == []
+    assert "Wrote 1 example of Bring over 2 in" in " ".join(result.output.split())
+
+
+def test_examples_of_a_run_whose_decisions_are_gone_say_so(
+    folder: Path, monkeypatch, opened: list[str], files_opened: list[Path]
+):
+    link()
+    canvas = saved_canvas(folder)
+    name = made_run(folder, canvas)
+    (canvas / "runs" / name / "decisions" / "b1.parquet").unlink()
+    server = Server([])
+    server.streams = [measuring_stream(server, READY, examples_command(name))]
+    assert run(monkeypatch, server).exit_code == 0
+    [(_session, _id, answer)] = server.measured
+    assert answer["ok"] is False
+    assert "no longer in its folder" in answer["error"]
+    assert files_opened == []
+
+
+def test_examples_before_the_canvas_is_made_are_answered_plainly(
+    folder: Path, monkeypatch, opened: list[str]
+):
+    link()
+    server = Server([])
+    server.streams = [measuring_stream(server, READY, examples_command("2026-11-27-140205"))]
+    assert run(monkeypatch, server).exit_code == 0
+    assert server.measured == [
+        ("s1", "e1", {"ok": False, "error": "Send the datasets onto the canvas first."})
+    ]

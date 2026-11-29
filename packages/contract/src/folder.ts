@@ -42,6 +42,12 @@ import { type Plan, pairingSchema, planSchema } from "./plan";
  *    with counts only, with `POST /api/sessions/:id/measures/:measureId`.
  *    The browser asks for it with `POST /api/sessions/:id/measure`, which
  *    answers `{ answer }` once the command has.
+ * 7. Seeing examples of a finished run's name match is an `examples`
+ *    command: the command draws them from the run's decisions, writes them
+ *    to a file in the run's folder, opens it on the person's computer, and
+ *    answers with counts and the file's name only, with
+ *    `POST /api/sessions/:id/examples/:examplesId`. The browser asks for it
+ *    with `POST /api/sessions/:id/examples`, which answers `{ answer }`.
  *
  * When the command disconnects, the canvas is read-only. The server keeps the
  * session for 5 minutes, so a network blip or a laptop sleeping does not end
@@ -327,6 +333,45 @@ export interface RunDataset {
   header?: DatasetHeader;
 }
 
+/** Which examples of a name match to see: rows it matched, rows it left with no match, or both. */
+export const EXAMPLE_KINDS = ["match", "no_match", "both"] as const;
+export type ExampleKind = (typeof EXAMPLE_KINDS)[number];
+
+/** The most examples drawn at once, and how many the dialog offers first. */
+export const EXAMPLES_MAX = 500;
+export const EXAMPLES_DEFAULT = 20;
+
+/**
+ * Which examples to draw: from the decisions of the name match `stepId`
+ * made in the run `runFolder` of the canvas's runs/, `count` of `kind`.
+ * For both, the count is split fairly between matches and rows with no match.
+ */
+export const examplesRequestSchema = z.object({
+  runFolder: runFolderSchema,
+  stepId: z.string().min(1).max(200),
+  kind: z.enum(EXAMPLE_KINDS),
+  count: z.number().int().min(1).max(EXAMPLES_MAX),
+});
+export type ExamplesRequest = z.infer<typeof examplesRequestSchema>;
+
+/**
+ * What the command answers examples with: the name of the file it wrote in
+ * the run's folder, how many of each kind it holds, and whether the file was
+ * opened on the person's computer; or why there are none. Never a value.
+ */
+export const examplesAnswerSchema = z.discriminatedUnion("ok", [
+  z.object({
+    ok: z.literal(true),
+    fileName: z.string().min(1).max(300),
+    matches: z.number().int().min(0).max(EXAMPLES_MAX),
+    noMatches: z.number().int().min(0).max(EXAMPLES_MAX),
+    /** False when the command was started with --no-browser, or nothing could open the file. */
+    opened: z.boolean(),
+  }),
+  z.object({ ok: z.literal(false), error: z.string().min(1).max(1000) }),
+]);
+export type ExamplesAnswer = z.infer<typeof examplesAnswerSchema>;
+
 /** Commands the server sends to the running command. */
 export const commandSchema = z.discriminatedUnion("type", [
   /** Save a change to the canvas, then answer it by its id. */
@@ -360,6 +405,14 @@ export const commandSchema = z.discriminatedUnion("type", [
     plan: planSchema,
     datasets: z.array(z.custom<RunDataset>()),
     request: z.lazy(() => measureRequestSchema),
+  }),
+  /**
+   * Draw examples of a finished run's name match, write them to a file in
+   * the run's folder, and open it. The command answers by the examples' id.
+   */
+  examplesRequestSchema.extend({
+    type: z.literal("examples"),
+    examplesId: z.string().min(1),
   }),
   /** The computer was unlinked, or the session was closed. */
   z.object({ type: z.literal("stop"), reason: z.string() }),

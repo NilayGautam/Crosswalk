@@ -266,7 +266,8 @@ Decided with the user on 2026-11-29:
 - [ ] The auditor: seeded sampling across AI matches, exact matches, and unmatched rows.
 - [ ] Audit choices on the estimate screen with their cost: deep, wide, custom, by hand, none.
 - [ ] Accuracy shown in the output pane and saved in the run record.
-- [ ] See examples: after a step that made a judgment, the user asks for a number of examples of matches, unmatched rows, or both, drawn seeded and shown on their machine with the reason for each, never changing the output.
+- [x] See examples: after a step that made a judgment, the user asks for a number of examples of matches, unmatched rows, or both, drawn seeded and shown on their machine with the reason for each, never changing the output.
+      Built for rule matches: the output pane's See examples opens a file of them on the user's computer; AI reasons come with the AI matcher.
 - [ ] Reviewed pairs: a name match can take a card of pairs the user already trusts (this name is that one, or this name is never that one), applied before any rule or AI.
 - [ ] **Replace-me check:** I run a name match on files of my own, read the accuracy, and then check it with a by-hand audit of the same run.
 

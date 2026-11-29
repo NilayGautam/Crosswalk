@@ -18,6 +18,7 @@ import {
 } from "@crosswalk/contract/canvas";
 import type {
   Command,
+  ExamplesAnswer,
   MeasureAnswer,
   NotRead,
   OpenSessionBody,
@@ -73,11 +74,20 @@ interface Pending {
   settle: (outcome: ChangeOutcome<unknown>) => void;
 }
 
-/** How a measure ended, as the route that asked for it answers the browser. */
-export type MeasureOutcome =
-  | { status: "answered"; answer: MeasureAnswer }
+/** How a question to the command ended, as the route that asked it answers the browser. */
+export type AskOutcome<A> =
+  | { status: "answered"; answer: A }
   | { status: "disconnected" }
   | { status: "timeout" };
+
+/** What the server asks the command and waits for: a measure's counts, or examples drawn. */
+type AskKind = "measure" | "examples";
+
+/** How a measure ended. */
+export type MeasureOutcome = AskOutcome<MeasureAnswer>;
+
+/** How drawing examples ended. */
+export type ExamplesOutcome = AskOutcome<ExamplesAnswer>;
 
 /** An estimate or run as the server keeps it for the session. */
 export interface StoredRun extends Omit<RunRecord, "updatedAt"> {
@@ -133,7 +143,11 @@ export class LiveSession {
   gone = false;
   private readonly listeners = new Map<(event: SessionEvent) => void, () => void>();
   private readonly pending = new Map<string, Pending>();
-  private readonly measures = new Map<string, (outcome: MeasureOutcome) => void>();
+  /** The measures and examples waiting for the command's answer, by their id. */
+  private readonly asked = new Map<
+    string,
+    { kind: AskKind; settle: (outcome: AskOutcome<unknown>) => void }
+  >();
   private queue: Promise<unknown> = Promise.resolve();
 
   constructor(
@@ -302,7 +316,7 @@ export class LiveSession {
     for (const pending of this.pending.values()) {
       pending.settle({ status: "disconnected" });
     }
-    for (const settle of [...this.measures.values()]) {
+    for (const { settle } of [...this.asked.values()]) {
       settle({ status: "disconnected" });
     }
   }
@@ -312,31 +326,55 @@ export class LiveSession {
    * its counts. Nothing about it is kept once it settles.
    */
   measure(build: (measureId: string) => Command): Promise<MeasureOutcome> {
+    return this.ask<MeasureAnswer>("measure", build);
+  }
+
+  /** The command's answer to a measure. False when nothing with that id is waiting. */
+  answerMeasure(measureId: string, answer: MeasureAnswer): boolean {
+    return this.answerAsked("measure", measureId, answer);
+  }
+
+  /**
+   * Asks the command to draw examples of a run's name match on the person's
+   * computer, and settles with the file's name and counts. Nothing about it
+   * is kept once it settles.
+   */
+  examples(build: (examplesId: string) => Command): Promise<ExamplesOutcome> {
+    return this.ask<ExamplesAnswer>("examples", build);
+  }
+
+  /** The command's answer to examples. False when nothing with that id is waiting. */
+  answerExamples(examplesId: string, answer: ExamplesAnswer): boolean {
+    return this.answerAsked("examples", examplesId, answer);
+  }
+
+  /** Sends the command a question by a new id, and settles with its answer, or why there is none. */
+  private ask<A>(kind: AskKind, build: (id: string) => Command): Promise<AskOutcome<A>> {
     const link = this.link;
     if (this.gone || link === null) {
       return Promise.resolve({ status: "disconnected" });
     }
-    const measureId = randomUUID();
+    const id = randomUUID();
     return new Promise((resolve) => {
       const timer = setTimeout(() => settle({ status: "timeout" }), this.measureTimeoutMs);
-      const settle = (outcome: MeasureOutcome) => {
-        if (this.measures.delete(measureId)) {
+      const settle = (outcome: AskOutcome<unknown>) => {
+        if (this.asked.delete(id)) {
           clearTimeout(timer);
-          resolve(outcome);
+          resolve(outcome as AskOutcome<A>);
         }
       };
-      this.measures.set(measureId, settle);
-      link.send(build(measureId));
+      this.asked.set(id, { kind, settle });
+      link.send(build(id));
     });
   }
 
-  /** The command's answer to a measure. False when no measure with that id is waiting. */
-  answerMeasure(measureId: string, answer: MeasureAnswer): boolean {
-    const settle = this.measures.get(measureId);
-    if (settle === undefined) {
+  /** Settles the question `id` of this kind with the command's answer. False when none is waiting. */
+  private answerAsked(kind: AskKind, id: string, answer: unknown): boolean {
+    const asked = this.asked.get(id);
+    if (asked === undefined || asked.kind !== kind) {
       return false;
     }
-    settle({ status: "answered", answer });
+    asked.settle({ status: "answered", answer });
     return true;
   }
 
@@ -414,7 +452,7 @@ export interface HubOptions {
   reconnectWindowMs: number;
   /** How long a change waits for the command to answer. */
   changeTimeoutMs: number;
-  /** How long a measure waits for the command's counts, which read the files in full. */
+  /** How long a measure or examples wait for the command, which reads the files in full. */
   measureTimeoutMs: number;
 }
 

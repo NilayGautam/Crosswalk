@@ -171,6 +171,17 @@ def test_a_measure_is_answered_by_its_id():
     assert seen == [("/api/sessions/s1/measures/m1", {"ok": False, "error": "No."})]
 
 
+def test_examples_are_answered_by_their_id():
+    seen: list[tuple[str, object]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append((request.url.path, json.loads(request.content)))
+        return httpx.Response(200, json={"ok": True})
+
+    client(handler, "t").answer_examples("s1", "e1", {"ok": False, "error": "No."})
+    assert seen == [("/api/sessions/s1/examples/e1", {"ok": False, "error": "No."})]
+
+
 def test_a_change_is_answered_by_its_id():
     seen: list[tuple[str, object]] = []
 
@@ -231,6 +242,7 @@ def test_a_command_must_have_a_type_and_the_fields_its_type_needs():
         '{"type": "run", "runId": "r", "plan": {}, "datasets": []}',
         '{"type": "estimate", "runId": 4, "plan": {}, "datasets": []}',
         '{"type": "measure", "measureId": "m1", "plan": {}, "datasets": []}',
+        '{"type": "examples", "examplesId": "e1", "runFolder": "r", "stepId": "b", "kind": "both"}',
     ):
         with pytest.raises(ValueError):
             parse_command(data)

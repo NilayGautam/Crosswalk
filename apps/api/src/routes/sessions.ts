@@ -12,6 +12,8 @@ import {
 } from "@crosswalk/contract/canvas";
 import {
   approveSessionBodySchema,
+  examplesAnswerSchema,
+  examplesRequestSchema,
   measureAnswerSchema,
   measureBodySchema,
   type OpenSessionResponse,
@@ -46,6 +48,8 @@ const TIMED_OUT =
 const NOT_SENT = "This canvas has not been named and sent yet.";
 const MEASURE_TIMED_OUT =
   "The crosswalk command did not finish counting in time. Check its terminal, then try again.";
+const EXAMPLES_TIMED_OUT =
+  "The crosswalk command did not finish drawing the examples in time. Check its terminal, then try again.";
 
 /** The plan a session holds, as the canvas reads it. */
 export function storedPlan(canvas: CanvasFile): StoredPlan {
@@ -483,6 +487,59 @@ export function sessionRoutes(deps: SessionRouteDeps) {
     }
     if (!session.answerMeasure(c.req.param("measureId"), parsed.data)) {
       return c.json({ error: "No measure with that id is waiting." }, 404);
+    }
+    return c.json({ ok: true });
+  });
+
+  // Seeing examples of a run's name match. The examples are drawn, written,
+  // and opened on the person's computer; only the file's name and counts
+  // come back, and nothing about them is kept once they are answered.
+  routes.post("/sessions/:sessionId/examples", async (c) => {
+    const refused = await browserOnly(c);
+    if (refused !== null) {
+      return refused;
+    }
+    const session = found(c);
+    if (session instanceof Response) {
+      return session;
+    }
+    const parsed = examplesRequestSchema.safeParse(await readJson(c));
+    if (!parsed.success) {
+      return c.json({ error: firstIssue(parsed.error) }, 400);
+    }
+    if (session.canvas === null || session.stage !== "canvas") {
+      return c.json({ error: NOT_SENT }, 409);
+    }
+    const outcome = await session.examples((examplesId) => ({
+      type: "examples",
+      examplesId,
+      ...parsed.data,
+    }));
+    switch (outcome.status) {
+      case "answered":
+        return c.json({ answer: outcome.answer });
+      case "disconnected":
+        return c.json({ error: DISCONNECTED, code: "disconnected" }, 409);
+      case "timeout":
+        return c.json({ error: EXAMPLES_TIMED_OUT }, 504);
+    }
+  });
+
+  routes.post("/sessions/:sessionId/examples/:examplesId", async (c) => {
+    const refused = await cliOnly(c, "answers examples");
+    if (refused !== null) {
+      return refused;
+    }
+    const session = found(c);
+    if (session instanceof Response) {
+      return session;
+    }
+    const parsed = examplesAnswerSchema.safeParse(await readJson(c));
+    if (!parsed.success) {
+      return c.json({ error: firstIssue(parsed.error) }, 400);
+    }
+    if (!session.answerExamples(c.req.param("examplesId"), parsed.data)) {
+      return c.json({ error: "No examples with that id are waiting." }, 404);
     }
     return c.json({ ok: true });
   });

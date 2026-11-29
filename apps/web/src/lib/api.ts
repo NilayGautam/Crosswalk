@@ -1,6 +1,8 @@
 import type { Plan, PublicConfig, StoredPlan } from "@crosswalk/contract";
 import type { AiKeySummary, AiProvider, ChatEntry, PutKeyResponse } from "@crosswalk/contract/ai";
 import type {
+  ExamplesAnswer,
+  ExamplesRequest,
   MeasureAnswer,
   MeasureRequest,
   RunKind,
@@ -167,6 +169,12 @@ export const api = {
   /** Asks the canvas's command to measure how two cards' rows pair, for each option. Counts only. */
   measure: async (sessionId: string, body: MeasureRequest & { plan: Plan }) =>
     (await request<{ answer: MeasureAnswer }>(at(sessionId, "/measure"), "POST", body)).answer,
+  /**
+   * Asks the canvas's command to draw examples of a run's name match, and to
+   * open them on the person's computer. Only the file's name and counts come back.
+   */
+  examples: async (sessionId: string, body: ExamplesRequest) =>
+    (await request<{ answer: ExamplesAnswer }>(at(sessionId, "/examples"), "POST", body)).answer,
   removeDataset: (sessionId: string, datasetId: string) =>
     request<unknown>(at(sessionId, `/datasets/${datasetId}`), "DELETE"),
 

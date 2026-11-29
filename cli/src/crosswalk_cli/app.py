@@ -49,7 +49,7 @@ from crosswalk_cli.datasets import (
     shown,
 )
 from crosswalk_cli.headers import HeaderLooksLikeData
-from crosswalk_cli.runs import MeasureWorker, PlanWorker
+from crosswalk_cli.runs import ExamplesWorker, MeasureWorker, PlanWorker, open_file
 from crosswalk_cli.screen import Screen, Welcome, count, make
 from crosswalk_cli.workspace import (
     CanvasFolder,
@@ -304,6 +304,13 @@ class Connection:
             folder, lambda: None if self.canvas is None else self.canvas.path, say=say
         )
         self.browser = browser
+        # Examples open with the computer's default app, unless nothing is to be opened.
+        self.examples = ExamplesWorker(
+            folder,
+            lambda: None if self.canvas is None else self.canvas.path,
+            say=say,
+            opener=open_file if browser else None,
+        )
         self.backoff = Backoff(screen)
         # The client and session the command holds now, which every report goes to,
         # including those of a run that started before the command reconnected.
@@ -512,6 +519,11 @@ class Connection:
             self.measures.submit(
                 command,
                 lambda body: client.answer_measure(session.id, command["measureId"], body),
+            )
+        elif kind == "examples":
+            self.examples.submit(
+                command,
+                lambda body: client.answer_examples(session.id, command["examplesId"], body),
             )
         elif kind in ("estimate", "run"):
             self.screen.say(

@@ -192,6 +192,7 @@ Leave `crosswalk` running in the folder, and press Run in the Files pane.
    The pane shows where each file was written.
 3. Each run writes every file into one new folder, `crosswalk/<canvas name>/runs/<date and time>/`, beside the `script.py` that made them, `run.json` with the plan and the input files' hashes, and `log.txt`.
    Each name match also writes its row-by-row match decisions to `decisions/<step id>.parquet` there.
+   After the run, See examples under a name match in the Files pane asks how many matches, rows with no match, or both you want to see, then `crosswalk` writes them to `examples/` in the run's folder and opens the file on your computer.
    The input files are only read.
 
 While an estimate or run works, the terminal's status box keeps itself up to date with the step, a bar of the steps done, the rows so far, the time so far and the time left, and how much the run has written to disk.

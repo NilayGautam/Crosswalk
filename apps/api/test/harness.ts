@@ -533,6 +533,10 @@ export class FakeCommand {
     return this.send(`/api/sessions/${this.sessionId}/measures/${measureId}`, "POST", answer);
   }
 
+  answerExamples(examplesId: string, answer: unknown): Promise<Response> {
+    return this.send(`/api/sessions/${this.sessionId}/examples/${examplesId}`, "POST", answer);
+  }
+
   report(body: unknown): Promise<Response> {
     return this.send(`/api/sessions/${this.sessionId}/reports`, "POST", body);
   }

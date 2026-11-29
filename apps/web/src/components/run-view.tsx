@@ -8,7 +8,8 @@ import {
   STEP_LABELS,
 } from "@crosswalk/contract";
 import type { RunProgress, RunRecord, RunResult } from "@crosswalk/contract/folder";
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { runFolderName } from "@/lib/examples";
 import {
   decisionLine,
   formatBytes,
@@ -19,7 +20,8 @@ import {
 } from "@/lib/format";
 import { type RunFlow, staleReason } from "@/lib/run-flow";
 import { usePlan, useWorkspace } from "@/lib/workspace";
-import { Chip } from "./plan-ui";
+import { ExamplesDialog } from "./examples-dialog";
+import { Chip, SmallButton } from "./plan-ui";
 import { Button, Leader, Problem, Skeleton } from "./ui";
 
 /** Why the shown estimate no longer describes the plan and its datasets, or null while it does. */
@@ -128,7 +130,12 @@ export function RunView({
           <p className="mt-2 text-xs text-mute">
             The same folder holds the script that made them and a record of the run.
           </p>
-          <Figures result={run.result} plan={run.plan} datasets={planDatasets} />
+          <Figures
+            result={run.result}
+            plan={run.plan}
+            datasets={planDatasets}
+            runFolder={run.result.folder === null ? null : runFolderName(run.result.folder)}
+          />
         </>
       )}
       {run.state === "failed" && (
@@ -191,18 +198,24 @@ function Going({ progress }: { progress: RunProgress }) {
 /**
  * The counts of an estimate or a run: each file's size, each Bring over's
  * pairing, and the rows left after each step that removes rows, named from
- * the plan the run was made from.
+ * the plan the run was made from. A run that wrote its folder offers to show
+ * examples of each name match's decisions.
  */
 function Figures({
   result,
   plan,
   datasets,
+  runFolder = null,
 }: {
   result: RunResult;
   plan: Plan;
   datasets: PlanDataset[];
+  /** The run's folder in the canvas's runs/, once a run has written it; null for an estimate. */
+  runFolder?: string | null;
 }) {
   const reader = useMemo(() => new PlanReader(plan, datasets), [plan, datasets]);
+  // The name match whose examples are being asked for, by its step.
+  const [examplesOf, setExamplesOf] = useState<string | null>(null);
   const brings = useMemo(() => bringOvers(plan), [plan]);
   const stepLabel = (cardId: string, stepId: string) => {
     const steps = reader.card(cardId)?.card.steps ?? [];
@@ -272,6 +285,34 @@ function Figures({
                   </dl>
                   {decided !== undefined && (
                     <p className="mt-1 text-sm text-mute">{decisionLine(decided.bySource)}</p>
+                  )}
+                  {decided !== undefined && runFolder !== null && (
+                    <SmallButton
+                      className="mt-2"
+                      aria-haspopup="dialog"
+                      aria-expanded={examplesOf === report.stepId}
+                      onClick={() => setExamplesOf(report.stepId)}
+                    >
+                      See examples
+                    </SmallButton>
+                  )}
+                  {decided !== undefined && runFolder !== null && examplesOf === report.stepId && (
+                    <ExamplesDialog
+                      runFolder={runFolder}
+                      stepId={report.stepId}
+                      bring={
+                        bring === undefined ? null : { number: bring.number, color: bring.color }
+                      }
+                      far={bring === undefined ? "a removed card" : reader.name(bring.far)}
+                      near={reader.name(report.cardId)}
+                      matched={
+                        decided.bySource.exact +
+                        decided.bySource.cleaned +
+                        decided.bySource.identifier
+                      }
+                      unmatched={decided.bySource.none}
+                      onClose={() => setExamplesOf(null)}
+                    />
                   )}
                 </li>
               );
