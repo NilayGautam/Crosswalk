@@ -118,8 +118,24 @@ export const api = {
   config: () => request<PublicConfig>("/api/config"),
   me: () => request<Account>("/api/me"),
 
-  signUp: (name: string, email: string, password: string) =>
-    request<unknown>("/api/auth/sign-up/email", "POST", { name, email, password }),
+  /**
+   * Makes an account. The answer has no token when the address must be
+   * confirmed first: the emailed link signs the person in and opens callbackURL.
+   */
+  signUp: (name: string, email: string, password: string, callbackURL: string) =>
+    request<{ token: string | null }>("/api/auth/sign-up/email", "POST", {
+      name,
+      email,
+      password,
+      callbackURL,
+    }),
+  sendVerificationEmail: (email: string, callbackURL: string) =>
+    request<unknown>("/api/auth/send-verification-email", "POST", { email, callbackURL }),
+  /** Answers the same whether or not the address has an account. */
+  requestPasswordReset: (email: string) =>
+    request<unknown>("/api/auth/request-password-reset", "POST", { email }),
+  resetPassword: (token: string, newPassword: string) =>
+    request<unknown>("/api/auth/reset-password", "POST", { token, newPassword }),
   signIn: (email: string, password: string) =>
     request<unknown>("/api/auth/sign-in/email", "POST", { email, password }),
   signOut: () => request<unknown>("/api/auth/sign-out", "POST", {}),

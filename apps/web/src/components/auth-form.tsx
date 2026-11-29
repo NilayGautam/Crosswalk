@@ -3,13 +3,19 @@
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { type FormEvent, useEffect, useState } from "react";
-import { ApiError, api } from "@/lib/api";
-import { SIGNED_IN_HOME, safeNextPath } from "@/lib/format";
+import { api } from "@/lib/api";
+import {
+  explainAuthError,
+  explainSendError,
+  MIN_PASSWORD,
+  needsVerification,
+  verifyEmailPath,
+  withNext,
+} from "@/lib/auth-flow";
+import { safeNextPath } from "@/lib/format";
 import { useSession } from "@/lib/session";
-import { Logo } from "./logo";
-import { Button, Field, Problem } from "./ui";
-
-const MIN_PASSWORD = 8;
+import { AuthPanel } from "./auth-panel";
+import { Button, Field, Notice, Problem } from "./ui";
 
 function GoogleMark() {
   return (
@@ -34,11 +40,101 @@ function GoogleMark() {
   );
 }
 
+/** Sends the confirmation link again, and says how that went. */
+function useResend(email: string, next: string) {
+  const [busy, setBusy] = useState(false);
+  const [sent, setSent] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+
+  async function resend() {
+    setBusy(true);
+    setSent(false);
+    setProblem(null);
+    try {
+      await api.sendVerificationEmail(email, verifyEmailPath(next));
+      setSent(true);
+    } catch (error) {
+      setProblem(explainSendError(error));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return { busy, sent, problem, resend };
+}
+
+/** What sign up shows once the account is made and its address must be confirmed. */
+function CheckEmail({
+  email,
+  next,
+  onDifferentEmail,
+}: {
+  email: string;
+  next: string;
+  onDifferentEmail: () => void;
+}) {
+  const { busy, sent, problem, resend } = useResend(email, next);
+  return (
+    <AuthPanel
+      title="Check your email"
+      footer={
+        <>
+          Already confirmed?{" "}
+          <Link href={withNext("/login/", next)} className="link font-medium">
+            Log in
+          </Link>
+        </>
+      }
+    >
+      <p>
+        We sent a link to <strong className="font-semibold wrap-anywhere">{email}</strong>. Open it
+        to confirm your address, and you are signed in.
+      </p>
+      <p className="text-sm text-mute">
+        The link works for one day. If it has not arrived in a few minutes, look in your spam
+        folder.
+      </p>
+      {sent && <Notice>We sent another link. Use the newest one.</Notice>}
+      {problem !== null && <Problem>{problem}</Problem>}
+      <div className="flex flex-col gap-2">
+        <Button busy={busy} busyLabel="Sending" onClick={() => void resend()} className="min-h-11">
+          Send the link again
+        </Button>
+        <button
+          type="button"
+          onClick={onDifferentEmail}
+          className="link self-start text-sm font-medium"
+        >
+          Use a different email
+        </button>
+      </div>
+    </AuthPanel>
+  );
+}
+
+/** What log in shows when the password was right but the address is not confirmed yet. */
+function Unconfirmed({ email, next }: { email: string; next: string }) {
+  const { busy, sent, problem, resend } = useResend(email, next);
+  return (
+    <div className="flex flex-col gap-3">
+      <Problem>
+        Confirm your email before you log in. We sent a link to {email} when you made the account.
+      </Problem>
+      {sent && <Notice>We sent a new link. Open it to confirm your address and log in.</Notice>}
+      {problem !== null && <Problem>{problem}</Problem>}
+      <Button busy={busy} busyLabel="Sending" onClick={() => void resend()} className="self-start">
+        Send the link again
+      </Button>
+    </div>
+  );
+}
+
 /** Log in and sign up share one form. Sign up adds a name and stricter checks. */
 export function AuthForm({ mode }: { mode: "login" | "signup" }) {
   const router = useRouter();
   const params = useSearchParams();
   const next = safeNextPath(params.get("next"));
+  const passwordChanged = mode === "login" && params.get("reset") === "done";
   const { state, refresh } = useSession();
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
@@ -47,6 +143,12 @@ export function AuthForm({ mode }: { mode: "login" | "signup" }) {
   const [problem, setProblem] = useState<string | null>(null);
   const [passwordError, setPasswordError] = useState<string | null>(null);
   const [google, setGoogle] = useState(false);
+  const [verification, setVerification] = useState(false);
+  /** The address a confirmation link was sent to after sign up. */
+  const [checkEmail, setCheckEmail] = useState<string | null>(null);
+  /** The address log in refused until it is confirmed. */
+  const [unconfirmed, setUnconfirmed] = useState<string | null>(null);
+  const [changingEmail, setChangingEmail] = useState(false);
   const signingUp = mode === "signup";
 
   useEffect(() => {
@@ -56,6 +158,7 @@ export function AuthForm({ mode }: { mode: "login" | "signup" }) {
       .then((config) => {
         if (current) {
           setGoogle(config.googleSignIn);
+          setVerification(config.emailVerification);
         }
       })
       .catch(() => {
@@ -76,20 +179,31 @@ export function AuthForm({ mode }: { mode: "login" | "signup" }) {
     event.preventDefault();
     setProblem(null);
     setPasswordError(null);
+    setUnconfirmed(null);
     if (signingUp && password.length < MIN_PASSWORD) {
       setPasswordError(`Use at least ${MIN_PASSWORD} characters.`);
       return;
     }
     setBusy(true);
+    const address = email.trim();
     try {
       if (signingUp) {
-        await api.signUp(name.trim(), email.trim(), password);
+        const created = await api.signUp(name.trim(), address, password, verifyEmailPath(next));
+        if (created.token === null) {
+          // The account waits for its address to be confirmed before anyone is signed in.
+          setCheckEmail(address);
+          return;
+        }
       } else {
-        await api.signIn(email.trim(), password);
+        await api.signIn(address, password);
       }
       await refresh();
     } catch (error) {
-      setProblem(explain(error, signingUp));
+      if (!signingUp && needsVerification(error)) {
+        setUnconfirmed(address);
+      } else {
+        setProblem(explainAuthError(error, signingUp));
+      }
     } finally {
       setBusy(false);
     }
@@ -106,95 +220,97 @@ export function AuthForm({ mode }: { mode: "login" | "signup" }) {
     }
   }
 
+  if (checkEmail !== null) {
+    return (
+      <CheckEmail
+        email={checkEmail}
+        next={next}
+        onDifferentEmail={() => {
+          setCheckEmail(null);
+          setEmail("");
+          setChangingEmail(true);
+        }}
+      />
+    );
+  }
+
   const other = signingUp ? "/login/" : "/signup/";
-  const otherHref = next === SIGNED_IN_HOME ? other : `${other}?next=${encodeURIComponent(next)}`;
 
   return (
-    <div className="grid min-h-dvh place-items-center px-4 py-12">
-      <main className="w-full max-w-sm">
-        <p>
-          <Logo />
-        </p>
-        <div className="mt-4 border border-ink bg-leaf">
-          <h1 className="double-rule px-6 pt-5 pb-4 text-xl font-bold tracking-tight">
-            {signingUp ? "Create your account" : "Log in"}
-          </h1>
-          <form onSubmit={submit} className="flex flex-col gap-4 px-6 py-6" noValidate={false}>
-            {problem !== null && <Problem>{problem}</Problem>}
-            {signingUp && (
-              <Field
-                id="name"
-                label="Name"
-                autoComplete="name"
-                required
-                value={name}
-                onChange={(event) => setName(event.target.value)}
-              />
-            )}
-            <Field
-              id="email"
-              label="Email"
-              type="email"
-              autoComplete="email"
-              inputMode="email"
-              required
-              value={email}
-              onChange={(event) => setEmail(event.target.value)}
-            />
-            <Field
-              id="password"
-              label="Password"
-              type="password"
-              autoComplete={signingUp ? "new-password" : "current-password"}
-              required
-              hint={signingUp ? `At least ${MIN_PASSWORD} characters.` : undefined}
-              error={passwordError}
-              value={password}
-              onChange={(event) => setPassword(event.target.value)}
-            />
-            <Button
-              type="submit"
-              kind="primary"
-              busy={busy}
-              busyLabel={signingUp ? "Creating account" : "Logging in"}
-              className="mt-1 min-h-11"
-            >
-              {signingUp ? "Create account" : "Log in"}
-            </Button>
-            {google && (
-              <Button onClick={continueWithGoogle} disabled={busy} className="min-h-11">
-                <GoogleMark />
-                Continue with Google
-              </Button>
-            )}
-          </form>
-        </div>
-        <p className="mt-5 text-sm text-mute">
+    <AuthPanel
+      title={signingUp ? "Create your account" : "Log in"}
+      footer={
+        <>
           {signingUp ? "Already have an account? " : "New to Crosswalk? "}
-          <Link href={otherHref} className="link font-medium">
+          <Link href={withNext(other, next)} className="link font-medium">
             {signingUp ? "Log in" : "Create an account"}
           </Link>
-        </p>
-      </main>
-    </div>
+        </>
+      }
+    >
+      <form onSubmit={submit} className="flex flex-col gap-4" noValidate={false}>
+        {passwordChanged && problem === null && unconfirmed === null && (
+          <Notice>Your password was changed. Log in with the new one.</Notice>
+        )}
+        {problem !== null && <Problem>{problem}</Problem>}
+        {unconfirmed !== null && <Unconfirmed email={unconfirmed} next={next} />}
+        {signingUp && (
+          <Field
+            id="name"
+            label="Name"
+            autoComplete="name"
+            required
+            value={name}
+            onChange={(event) => setName(event.target.value)}
+          />
+        )}
+        <Field
+          id="email"
+          label="Email"
+          type="email"
+          autoComplete="email"
+          inputMode="email"
+          required
+          // Coming back to type another address puts the cursor in this field.
+          autoFocus={changingEmail}
+          hint={signingUp && verification ? "We send a link to confirm it." : undefined}
+          value={email}
+          onChange={(event) => setEmail(event.target.value)}
+        />
+        <div className="flex flex-col gap-1.5">
+          <Field
+            id="password"
+            label="Password"
+            type="password"
+            autoComplete={signingUp ? "new-password" : "current-password"}
+            required
+            hint={signingUp ? `At least ${MIN_PASSWORD} characters.` : undefined}
+            error={passwordError}
+            value={password}
+            onChange={(event) => setPassword(event.target.value)}
+          />
+          {!signingUp && (
+            <Link href="/forgot-password/" className="link self-start text-sm">
+              Forgot your password?
+            </Link>
+          )}
+        </div>
+        <Button
+          type="submit"
+          kind="primary"
+          busy={busy}
+          busyLabel={signingUp ? "Creating account" : "Logging in"}
+          className="mt-1 min-h-11"
+        >
+          {signingUp ? "Create account" : "Log in"}
+        </Button>
+        {google && (
+          <Button onClick={continueWithGoogle} disabled={busy} className="min-h-11">
+            <GoogleMark />
+            Continue with Google
+          </Button>
+        )}
+      </form>
+    </AuthPanel>
   );
-}
-
-function explain(error: unknown, signingUp: boolean): string {
-  if (!(error instanceof ApiError)) {
-    return "Something went wrong. Try again.";
-  }
-  if (error.status === 0) {
-    return error.message;
-  }
-  if (!signingUp && error.status === 401) {
-    return "That email and password do not match an account. Check both and try again.";
-  }
-  if (signingUp && /exist|already/i.test(error.message)) {
-    return "There is already an account for that email. Log in instead.";
-  }
-  if (/email/i.test(error.message)) {
-    return "That does not look like an email address.";
-  }
-  return error.message;
 }
