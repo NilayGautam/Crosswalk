@@ -62,8 +62,35 @@ from crosswalk_runtime import (
 )
 
 from crosswalk_cli.limits import shorten
+from crosswalk_cli.workspace import Damaged, read_canvas
 
 Report = Callable[[dict[str, Any]], None]
+
+
+def with_saved_marks(datasets: list[dict[str, Any]], work: Path) -> list[dict[str, Any]]:
+    """The run's datasets, each confidential when the server or the canvas's canvas.json says so.
+
+    The canvas folder on this machine is the source of truth, so a dataset it
+    saved as confidential stays so whatever the server sent, and the outbound
+    gate never sends its values.
+    """
+    try:
+        saved = read_canvas(work)
+    except Damaged:
+        saved = {}
+    marked = {
+        str(dataset["id"])
+        for dataset in saved.get("datasets", [])
+        if isinstance(dataset, dict) and dataset.get("confidential") is True
+    }
+    return [
+        {
+            **dataset,
+            "confidential": dataset.get("confidential") is True
+            or str(dataset.get("datasetId")) in marked,
+        }
+        for dataset in datasets
+    ]
 
 
 class Say(Protocol):
@@ -263,7 +290,8 @@ class Job:
 
     def _final(self) -> dict[str, Any]:
         """Carry out the command, and give its last report."""
-        run_id, plan, datasets = self.run_id, self.command["plan"], self.command["datasets"]
+        run_id, plan = self.run_id, self.command["plan"]
+        datasets = with_saved_marks(self.command["datasets"], self.work)
         try:
             self.send(_body(run_id, self.started, "Checking the plan on made-up rows"))
             # The made-up rows are shaped by each dataset's profiled columns.

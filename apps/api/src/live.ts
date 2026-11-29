@@ -646,5 +646,6 @@ export function runDatasets(canvas: CanvasFile): RunDataset[] {
     name: dataset.name,
     columns: dataset.columns,
     ...(dataset.header === undefined ? {} : { header: dataset.header }),
+    confidential: dataset.confidential,
   }));
 }

@@ -16,8 +16,10 @@ from typing import Any
 
 import polars as pl
 
+from crosswalk_runtime.confidential import confidential_at
 from crosswalk_runtime.errors import PlanError
 from crosswalk_runtime.formula import canonical, column_key
+from crosswalk_runtime.outbound import CardRows
 from crosswalk_runtime.plan import (
     CLASSIFY_OFF,
     Card,
@@ -404,6 +406,8 @@ class Engine:
         self.log = log
         self.work = work
         self.points: dict[Node, _Point] = {}
+        # The ids of each point's confidential columns, worked out beside it and never cached.
+        self.secret: dict[Node, frozenset[str]] = {}
         self.outcome = Outcome()
         self.sizes = {
             dataset_id: max(work.size(prepared.datasets[dataset_id]), 1)
@@ -441,9 +445,31 @@ class Engine:
             for each in self.prepared.nodes:
                 if each not in self.points:
                     self.points[each] = self._make(each)
+                    self.secret[each] = confidential_at(
+                        self.plan,
+                        self.prepared.datasets,
+                        each,
+                        self.points[each].state,
+                        self._known,
+                    )
                 if each == node:
                     break
         return self.points[node]
+
+    def _known(self, node: Node) -> tuple[State, frozenset[str]]:
+        return self.points[node].state, self.secret[node]
+
+    def confidential(self, card_id: str, count: int | None = None) -> frozenset[str]:
+        """The ids of a card's confidential columns, after `count` steps or after all of them."""
+        card = self.plan.cards[card_id]
+        node = (card_id, len(card.steps) if count is None else count)
+        self.at(*node)
+        return self.secret[node]
+
+    def card_rows(self, card_id: str, count: int) -> CardRows:
+        """A card after `count` steps, as an AI step there reads it, for the outbound gate."""
+        point = self.at(card_id, count)
+        return CardRows(point.state, self.secret[(card_id, count)])
 
     def _make(self, node: Node) -> _Point:
         card = self.plan.cards[node[0]]

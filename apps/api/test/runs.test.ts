@@ -176,6 +176,8 @@ describe("starting a run", () => {
         path: "cases.csv",
         name: "cases.csv",
         columns: datasets[0]?.columns,
+        // The command's outbound gate keeps every column of a confidential dataset back.
+        confidential: false,
       }),
     ]);
     expect(await latest(browser, sessionId)).toMatchObject({ id: run.id });

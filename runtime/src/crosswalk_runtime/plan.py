@@ -54,6 +54,8 @@ class Dataset:
     # The row that holds the column names, counting from 1, or None when the
     # file has none and its columns are named by position.
     header: int | None = 1
+    # Sent as confidential, which makes every column of its card confidential.
+    confidential: bool = False
 
 
 def header_row(raw: object) -> int | None:
@@ -154,6 +156,7 @@ def load_datasets(datasets: Sequence[Mapping[str, Any]]) -> dict[str, Dataset]:
                     for column in raw["columns"]
                 ),
                 header=header_row(raw.get("header")),
+                confidential=raw.get("confidential") is True,
             )
             for raw in datasets
         ]

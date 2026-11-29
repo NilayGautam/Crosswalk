@@ -11,7 +11,9 @@ import threading
 from pathlib import Path
 
 import pytest
+from crosswalk_runtime.outbound import TokenKey
 
+from crosswalk_cli.runs import with_saved_marks
 from crosswalk_cli.workspace import (
     CanvasFolder,
     CanvasInUse,
@@ -133,6 +135,45 @@ def test_the_folder_is_made_with_its_marker_and_one_token_key_for_every_canvas(t
     assert (tmp_path / "crosswalk" / "token-key").stat().st_mode & 0o777 == 0o600
     first.release()
     second.release()
+
+
+def test_the_runtime_gives_one_token_per_value_in_a_folder_and_another_in_another_folder(
+    tmp_path: Path,
+):
+    tokens = []
+    for name in ("one", "two"):
+        folder = tmp_path / name
+        folder.mkdir()
+        workspace = Workspace(folder)
+        first = workspace.create(canvas("First"))
+        second = workspace.create(canvas("Second"))
+        # Every canvas of the folder reads the same key, so a value gets the same token in each.
+        made = [TokenKey.of_folder(folder).token("Acme Holdings") for _ in (first, second)]
+        assert made[0] == made[1]
+        tokens.append(made[0])
+        first.release()
+        second.release()
+    assert tokens[0] != tokens[1]
+
+
+def test_a_run_keeps_a_dataset_confidential_when_the_canvas_saved_it_so(tmp_path: Path):
+    workspace = Workspace(tmp_path)
+    saved = canvas("Firm panel", card("firms.csv"), card("cases.csv"))
+    saved["datasets"][0]["confidential"] = True
+    folder = workspace.create(saved)
+    sent = [
+        {"datasetId": "d1", "confidential": False},
+        {"datasetId": "d2"},
+        {"datasetId": "d3", "confidential": True},
+    ]
+    assert [item["confidential"] for item in with_saved_marks(sent, folder.path)] == [
+        True,
+        False,
+        True,
+    ]
+    # A canvas folder that cannot be read changes nothing the server sent.
+    assert with_saved_marks(sent, tmp_path / "gone")[2]["confidential"] is True
+    folder.release()
 
 
 def test_a_top_level_crosswalk_that_is_not_crosswalks_is_refused_and_left_alone(tmp_path: Path):
