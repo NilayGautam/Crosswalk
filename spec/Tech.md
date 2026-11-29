@@ -122,7 +122,7 @@ There are three parts.
 - Keys are managed only from a browser; the linked CLI is refused.
 - For a run, the server hands the needed key to the user's own linked CLI over its authenticated connection.
   The CLI holds it in memory for that run and never writes it to disk.
-- When the browser starts a run whose plan has AI steps, the server unseals the user's keys for exactly the providers those steps use and puts them on that one `run` command as `aiKeys: { anthropic?: { apiKey, workspaceId }, typesafe?: { apiKey } }`.
+- When the browser starts a run whose plan has AI steps, the server unseals the user's keys for exactly the providers those steps and their audits' judges use and puts them on that one `run` command as `aiKeys: { anthropic?: { apiKey, workspaceId }, typesafe?: { apiKey } }`.
   The contract takes `aiKeys` on the run command only: any other command, and the browser's request to start a run, loses it.
 - The server keeps no copy: the run it holds for the canvas has the plan and never the keys, nothing logs them, and no command is ever sent again.
   Every run, a resumed one too, unseals the keys afresh, so a key replaced or removed since the last run is never used.
@@ -343,7 +343,7 @@ The planning models in the first two AI rows are paid for with the user's own An
 ### Model registry
 
 The registry is one versioned file that lists each run-time model Crosswalk supports, with its provider, price per token, typical speed, and which templates it has been tested on.
-Each model is also tagged `strong` or `fast`, which is what the deep and wide audits choose from.
+Each model's tier is also what the audits choose their judge from: a deep audit prefers the more expensive tier, and a wide one the cheaper.
 The chooser picks the cheapest model that has passed the template's test set, among the providers the user has keys for.
 Prices are updated from the providers' published pricing, never guessed.
 
@@ -358,7 +358,7 @@ How this is built so far:
   The prices are kept in one place in `models.ts`, with where they came from: Anthropic's standard rates as its model table listed them on 2026-11-03, still to be checked against its pricing page before a release.
   TypeSafe's price per request is null until it is confirmed, and the estimate screen says so rather than guessing.
 - A name match usually makes one request per distinct name the rules left without a partner, so every model says 1,000 requests per 1,000 rows.
-- Speed, tested templates, and the `strong` and `fast` tags come with the auditor.
+- Speed and tested templates are still to come.
 - `MODEL_REGISTRY_VERSION` is 2: the registry also holds `matchPrompt`, what one AI match question holds in tokens.
   The fixed prompt is about 400 tokens, each candidate it may choose adds a line of about 15, every name or identifier sent adds about 12, and the answer is about 300 tokens from a model that describes its decision in full and about 60 from one that gives a sentence.
   The figures come from the runtime's prompt at four characters a token, and a runtime test checks they still fit it.
@@ -582,14 +582,14 @@ This is the same idea as the pointer tokens in `src/lex_machina_vault`, made gen
 2. The server sends the Plan to the canvas's running command.
 3. The command compiles the Plan into a script with its templates.
 4. The command runs the script on synthetic data built from the profiles, to catch crashes before touching real data.
-5. The command does a dry run on the real data: it runs every deterministic step that any output file needs, counts the rows that still need AI, and reports the estimated time and cost for the run and for each audit option.
+5. The command does a dry run on the real data: it runs every deterministic step that any output file needs, counts the rows that still need AI, and reports the estimated time and cost for the run; the browser prices each audit option from those counts.
 6. The estimate screen shows that, the columns each AI step would send, and the audit choices, for every output file of the canvas.
    For each file it shows its rows and columns, and for each card the file is made from it shows each Bring over's paired and unpaired rows and pairing rate and the rows left after each step that removes rows, with the time the estimate took.
    Under a name match's pairing rate, one line counts its rows by how each was decided: equal names, equal after cleaning, an identifier alone, a reviewed pair, the closest name, the AI, and no match.
    These are counts only, so they may go to the server, which reads a result without them as having none.
    For each AI step it lists the columns it would send, each with "Send values", "Send as tokens", or "Do not send", which leaves the step unable to run, and it offers a confidential column only as tokens or not at all.
    For an AI name match it also says how many distinct names the estimate found to ask about, and their cost with the model chosen, from `aiMatches` in the result.
-   The files cannot be written until every AI step can run as chosen.
+   The files cannot be written until every AI step can run as chosen and every name match with fuzzy or AI decisions has its audit.
    When no step of the Plan is an AI step, it says that no data leaves the computer, and the list is not shown.
    An estimate describes the Plan it was made from: once the Plan changes, the screen says so and only a new estimate can lead to a run.
    The user agrees.
@@ -600,7 +600,7 @@ This is the same idea as the pointer tokens in `src/lex_machina_vault`, made gen
    Each report carries them as counts and times only: steps done and in all, steps taken from the cache, rows so far, time so far and left, and bytes written.
    They are reported as each step begins and every two seconds between, which also keeps a long step from looking like a command that died.
    The time left is the input still to work through, by bytes, at the pace of the steps worked out so far.
-8. The chosen audit runs, and the result is shown in the output pane and saved with the files.
+8. The chosen audits run once the decisions are written, and their accuracy is shown in the output pane and saved in run.json.
 
 ### Caching and resuming
 
@@ -645,6 +645,7 @@ It holds the templates, and it is where the accumulated judgment lives.
   `run.json` lists each name match's decisions as `decisions: [{stepId, file, rows}]`, where `file` is `decisions/<stepId>.parquet` in the run's folder.
   Its result holds `aiMatches`, one for each AI name match: the provider and model, the distinct questions, how many were asked and how many came from the AI cache, the tokens, and the cost, or the estimate of them.
   It lists each draw of examples as `examples: [{stepId, kind, count, seed, file, createdAt}]`, where `file` is `examples/<stepId>-<kind>-<seed>.csv` in the run's folder.
+  It lists each name match's audit as `audits: [{stepId, cardId, kind, seed, judge, state, groups, notAudited, correct, wrong, unsure, accuracy, interval, asked, cached, cost, sheet, error, rows, file}]`, described under The auditor.
 
 A change to a template or a prompt bumps its version, which invalidates the matching cache entries.
 
@@ -668,7 +669,8 @@ The AI matcher asks through it, and `ask_rows` is the way in for a step that rea
   A refused key, 401 or 403, is never tried again and ends with "<Provider> did not accept your key. Add it again on the AI keys page, then press Run again."
   Any other error ends the call at once.
 - An answer that is not one of the prompt's choices, or that does not read, is `Unreadable`, an `AiError` a step may take as no decision, as the AI matcher does.
-- `CROSSWALK_TYPESAFE_URL` points the TypeSafe client at a stand-in, for tests that run the real command; it is taken only for an address on this machine, so a key is never sent anywhere else.
+- `CROSSWALK_TYPESAFE_URL` points the TypeSafe client at a stand-in, for tests that run the real command, and `CROSSWALK_ANTHROPIC_URL` does the same for the Anthropic client; each is taken only for an address on this machine, so a key is never sent anywhere else.
+- A `Prompt` can be `brief`, as the judge's is, which asks even a model that explains its decisions for one short sentence; only a brief prompt says so in its cache key, so every other prompt's answers stay cached.
 - Every error is an `AiError`, a `PlanError` whose sentence is written in the client and never holds a key, a value, or the provider's own text, and it is raised with the provider's error left out of its traceback.
 - `decide_all` asks about many payloads with at most four calls going at once and no more than eight waiting, and gives the answers back in the payloads' order, as the research pipeline's `_iter_jev_responses` does, so a failure still keeps every answer before it.
 - `AnswerCache` keeps the answers in `crosswalk/<canvas-name>/ai-cache/<provider>-<model>.json`, under the SHA-256 of the provider, the model, the prompt's version, the template's version, and the exact data the request sends, prompt text included.
@@ -746,49 +748,84 @@ How it is shown:
 ### The auditor
 
 The auditor is modeled on how accuracy was checked by hand in this repo: `scripts/evaluation/sample_final_audit.py` draws the sample and `scripts/evaluation/score_company_group_holdout.py` scores it.
+It is `runtime/src/crosswalk_runtime/audit.py`, and its choices and costs are `packages/contract/src/audit.ts`.
 
-| Audit     | Sample size                     | Judge                        |
-| --------- | ------------------------------- | ---------------------------- |
-| `deep`    | 10% of matches, at most 100     | A `strong` model             |
-| `wide`    | 20% of matches, at most 1,000   | A `fast` model               |
-| `custom`  | A share and a cap the user sets | A model the user picks       |
-| `by_hand` | Chosen by the user              | The user, in a verdict sheet |
-| `none`    | None                            | None                         |
+| Audit     | Sample                                                            | Judge                                             |
+| --------- | ----------------------------------------------------------------- | ------------------------------------------------- |
+| `deep`    | 100 rows from each of the AI's matches and the rows with no match | A more expensive model, unless the matcher is one |
+| `wide`    | 40 rows from every group                                          | A cheaper model, unless the matcher is one        |
+| `custom`  | The rows from each group the person sets, 30 at first             | The model the person picks                        |
+| `by_hand` | The rows from each group the person sets, 20 at first             | The person, in a verdict sheet                    |
+| `none`    | None                                                              | None                                              |
 
-There is no default.
-The user chooses on the estimate screen, where each option shows its sample size and cost.
-
+- **Choosing.**
+  Each name match's audit is part of the plan's run choices, `runChoices.audits[<Bring over id>] = { kind, judge: { provider, model } | null, perGroup?, seed }`.
+  There is no default: the estimate screen asks under "How each name match is audited", and "Write the files" stays off until every name match with fuzzy or AI decisions has chosen.
+  A name match by its rules alone needs none, and its choice reads "Rules alone are not audited."
+  An AI judge sends what the AI step was agreed to send, so it is offered only for a match with an AI step; a match with a fuzzy step alone can be audited by hand or not at all.
+  The seed is drawn in the browser when an audit is first chosen and kept when the kind changes, so a sample can always be drawn again.
+  `auditProblems` names what stops a run: a match with no audit, an AI judge where there is no AI step, and a judge that is missing, not in the registry, or the matcher.
+  The server checks it before a run is started, and the runtime again before a run's folder is made; an estimate needs none.
+- **Costs.**
+  Each choice shows what it would sample and cost from `estimateAudit`, a pure function like `estimateMatch`: at most the rows per group, or the group's size when smaller, for each group it samples, and for a judged audit one request a row, priced as a match question with a short answer.
+  An estimate asks no AI, so the AI's matches and the rows with no match are counted at most, and the screen says "At most".
+- **Groups.**
+  A name match's decisions fall into the AI's matches (`ai`), the rule and fuzzy matches (`rules`: exact, cleaned, identifier, and fuzzy), and the rows left with no match that had close names to choose from (`unmatched`, the AI's "none" among them).
+  Reviewed pairs are trusted and never audited, and a row with no close name gave nothing to choose from; both are counted as not audited, and the output pane says so.
 - **Sampling.**
-  Seeded, without replacement, over unique keys rather than rows, so a name that appears a thousand times is judged once.
-  The sample is split across three groups: matches chosen by AI, matches made by exact rules, and rows left unmatched.
-  The seed and the sampled keys are written to the run record.
+  Seeded, without replacement, and stratified: each group is sampled on its own, over distinct pairs of near and partner keys, so a name that appears a thousand times is judged once.
+  The groups are drawn in a fixed order from one `random.Random(seed)`, so the same seed and decisions always give the same rows.
+  The seed and the sampled rows, by their row on the near card, are written to run.json; no key or value is.
 - **Judging.**
-  The judge is a different model from the matcher when the user's providers allow it.
-  It sees the row, the chosen match, and the candidate list, and answers `correct` or `incorrect`.
-  For an unmatched row it answers whether any candidate should have been chosen.
-  A by-hand reviewer may also answer `uncertain`, which is left out of the score and counted separately.
+  The judge must be a different model from the matcher, and a different tier is preferred; the same model is refused with "<Bring over> would be judged by <model>, the model that made its matches. A model cannot check its own answers, so choose a different judge."
+  It sees the same gated payload as the matcher, through `gate_match` with the judge's provider and model and the AI step's column choices, so a confidential column still goes only as tokens.
+  A match is sent with its partner as candidate 1, then its other close names; a row with no match is sent with its close names.
+  Its prompt is fixed and versioned (`JUDGE_PROMPT_VERSION`, "1"), brief, and ends with the person's note on the link, like the matcher's.
+  The question is `decision_right`, the choices are `correct`, `wrong`, and `unsure`, and the task and instructions for a match are:
+
+> Judge whether a name match decided this row rightly.
+>
+> The row holds one name from the near file, in the columns whose names start with "near:", and the name the match paired it with, in the columns that start with "candidate 1:".
+> Any further candidates, "candidate 2:" and on, are other close names the match could have chosen.
+> Beside each name are its identifiers, such as a state, a ticker, or a CUSIP, as evidence: an identifier that agrees makes the two more likely the same entity, one that disagrees makes them less likely, and a blank one says nothing.
+> Two names are the same entity only when both refer to the same organization or person, not to a related one such as a parent, a subsidiary, or another with a similar name.
+> Answer unsure when the row does not show enough to tell, and give a one-line reason.
+
+  For a row with no match, the second paragraph says instead that the close names are in the "candidate" columns and that the match decided none of them is the same entity, and `correct` means no candidate is.
+  An answer that does not read counts as unsure.
+  The judge's answers are kept in the AI cache like the matcher's, so a run asked again pays nothing twice.
+  A judge that fails, or a gate that refuses, fails that audit with its plain sentence and leaves the run's files as they are.
 - **Scoring.**
-  Accuracy, match precision, and the missed-match rate among unmatched rows, each with its sample size, and the same numbers per group.
-  Every disagreement is listed with both answers.
-- **Naming.**
-  The result is called accuracy.
-  The report states which audit produced it, the sample size, and the judge.
+  Accuracy is correct over correct and wrong, per group and over all groups, each group weighted by its rows.
+  Unsure verdicts are left out of it, and counted on their own.
+  Each accuracy has its 95% Wilson interval; the overall one is Wilson's at the effective sample size of the weighted estimate, p(1 - p) over its variance, which for one group is exactly that group's interval.
+- **Reporting.**
+  run.json keeps each audit with its sampled rows and its sheet, and the run's result carries it as `audits`, counts only (`auditReportSchema` in folder.ts).
+  The output pane shows, under the name match's counts, "Accuracy 94% (90 to 97%), judged by Claude Haiku 5.5 on 120 sampled rows", with how many unsure verdicts were left out, and each group's verdicts and the rows not audited when it is opened.
+  An audit of `none` reads "Not audited."
+- **Sheets.**
+  A judged audit writes its sample with each verdict and the judge's reason to `audits/<stepId>-<kind>-<seed>.csv` in the run's folder, on the person's machine only.
+- **By hand.**
+  A by-hand audit writes the same sheet with an empty Verdict column, which the command opens on the person's computer, as it opens examples, unless it was started with `--no-browser`.
+  The person writes correct, wrong, or unsure in each row (right, yes, no, uncertain, and the like are read too, ignoring case) and saves it.
+  `crosswalk audit [sheet]`, run in the data folder, scores it, or the one sheet still waiting when none is named, prints the accuracy and each group, and saves the score in the run's run.json.
+  A sheet not done yet, a verdict it cannot read, or a row that is not one the audit sampled is refused with the sheet's row numbers, never what was written in them.
+  The canvas shows the score the run reported, so a sheet scored later is read in run.json and the terminal.
 - **No feedback.**
   The auditor never changes the output it audited, and its sample is never used to tune a prompt or a template.
-- **By hand.**
-  The verdict sheet is a file in the output folder that the user fills in, and the score appears once it is complete.
 
 ### Examples to see
 
 - After a run, every step that made a judgment (a name match that is not exact, an AI match, a Classify) offers "See examples" on its card.
   For name matches, the button is under each Bring over's counts in the output pane, once the run has written its folder.
-- The browser asks how many (20 at first, from 1 to 500) and which kind (matches, rows with no match, or both), and sends only that request to the command.
+- The browser asks how many (20 at first, from 1 to 500) and which kind (matches, rows with no match, both, or, once the run was audited, the audited rows), and sends only that request to the command.
   It is the `examples` command, `{examplesId, runFolder, stepId, kind, count}`, which the server passes on like a measure.
 - The command draws the examples on the user's machine from the run's decisions file, with a seed it chooses, so the same seed always gives the same rows.
   For both, the count is split in half, the odd one going to the matches, and a kind with fewer rows than its half leaves the rest to the other.
   A count larger than there are takes them all.
 - It writes them to `examples/<stepId>-<kind>-<seed>.csv` in the run's folder, one row per example: the decision, its source, its reason, its score, the near name and key, the partner name and key, the number of partners, the row on the card, and the closest names a fuzzy step found, one a line with its score.
   The closest names are numbered, and the AI's answer, its confidence, and its model follow, blank for a rule's decision.
+  Last come the audit's verdict and why, read from the audit's sheet, blank for a row the audit did not sample.
 - It opens the file with the computer's default app for it (`open` on macOS, `xdg-open` on Linux), unless the command was started with `--no-browser`, and says so in the terminal.
 - It answers the server with the file's name, how many matches and rows with no match it holds, and whether it was opened; no example passes through the server.
 - A run whose decisions are gone, or a command that is not connected, gets a plain sentence in the dialog instead.

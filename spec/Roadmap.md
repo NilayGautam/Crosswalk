@@ -269,9 +269,12 @@ Decided with the user on 2026-11-29:
 - [x] The estimate screen lists the columns each AI step would send and asks for each.
       The AI matcher is the first AI step that runs; Classify uses the same list when it is switched on.
 - [x] Every row ends as a match or no match, with the source and confidence recorded and nothing withheld.
-- [ ] The auditor: seeded sampling across AI matches, exact matches, and unmatched rows.
-- [ ] Audit choices on the estimate screen with their cost: deep, wide, custom, by hand, none.
-- [ ] Accuracy shown in the output pane and saved in the run record.
+- [x] The auditor: seeded sampling across AI matches, exact matches, and unmatched rows.
+      Stratified over the AI's matches, the rule and fuzzy matches, and the rows with no match that had close names; reviewed pairs and rows with no close name are counted as not audited.
+- [x] Audit choices on the estimate screen with their cost: deep, wide, custom, by hand, none.
+      An AI judge is offered only for a match with an AI step, whose columns were agreed to; a match with a fuzzy step alone is audited by hand or not at all.
+- [x] Accuracy shown in the output pane and saved in the run record.
+      A by-hand sheet is scored afterwards with `crosswalk audit`, into run.json and the terminal; the canvas shows the score a run reported.
 - [x] See examples: after a step that made a judgment, the user asks for a number of examples of matches, unmatched rows, or both, drawn seeded and shown on their machine with the reason for each, never changing the output.
       Built for rule matches: the output pane's See examples opens a file of them on the user's computer; AI reasons come with the AI matcher.
 - [x] Reviewed pairs: a name match can take a card of pairs the user already trusts (this name is that one, or this name is never that one), applied before any rule or AI.
