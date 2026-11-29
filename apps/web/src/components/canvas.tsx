@@ -156,6 +156,7 @@ export function Canvas({
     return () => {
       window.removeEventListener("pagehide", leave);
       void store.getState().flush();
+      store.getState().setWritable(false);
     };
   }, [store]);
 

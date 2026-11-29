@@ -562,17 +562,23 @@ export function bringOverOntoFile(
   };
 }
 
+/** The file without this column, its sort on that column, or its card once no column is left. */
+function withoutColumn(file: OutputFile, id: string): OutputFile {
+  const removed = file.columns.find((column) => column.id === id);
+  if (removed === undefined) {
+    return file;
+  }
+  const columns = file.columns.filter((column) => column !== removed);
+  return {
+    ...file,
+    columns,
+    order: file.order.filter((sort) => sort.columnId !== removed.columnId),
+    cardId: columns.length === 0 ? null : file.cardId,
+  };
+}
+
 export function removeOutputColumn(plan: Plan, fileId: string, id: string): Plan {
-  return mapFile(plan, fileId, (file) => {
-    const columns = file.columns.filter((column) => column.id !== id);
-    const removed = file.columns.find((column) => column.id === id);
-    return {
-      ...file,
-      columns,
-      order: file.order.filter((sort) => sort.columnId !== removed?.columnId),
-      cardId: columns.length === 0 ? null : file.cardId,
-    };
-  });
+  return mapFile(plan, fileId, (file) => withoutColumn(file, id));
 }
 
 export function moveOutputColumn(plan: Plan, fileId: string, id: string, delta: -1 | 1): Plan {
@@ -643,7 +649,13 @@ function mapParts(plan: Plan, id: string, keep: boolean): Plan {
     ...plan,
     cards: withoutEmptyCards(cards),
     links: settle(plan.links),
-    outputs: settle(plan.outputs).map((file) => ({ ...file, columns: settle(file.columns) })),
+    outputs: settle(plan.outputs).map((file) =>
+      keep
+        ? { ...file, columns: settle(file.columns) }
+        : file.columns.some((column) => column.id === id && column.status === "proposed")
+          ? withoutColumn(file, id)
+          : file,
+    ),
     marks: settle(plan.marks),
   };
   const rejected = plan.cards.some(

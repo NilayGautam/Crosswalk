@@ -258,6 +258,7 @@ export function Input({
   max?: number;
   step?: number;
   placeholder?: string;
+  onBlur?: () => void;
 }) {
   const id = useId();
   return (

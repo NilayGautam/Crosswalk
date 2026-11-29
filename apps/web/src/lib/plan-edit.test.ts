@@ -515,6 +515,29 @@ describe("proposals and marks", () => {
     expect(rejectPart(accepted, made.id)).toEqual(accepted);
   });
 
+  it("rejects a proposed file column with the sort on it, leaving nothing to block Run", () => {
+    const { plan, id } = addOutputFile(emptyPlan());
+    const filled = addOutputColumns(plan, datasets, id, "cases", ["case_id"]).plan;
+    const proposed: Plan = {
+      ...filled,
+      outputs: filled.outputs.map((file) => ({
+        ...file,
+        columns: file.columns.map((column) => ({
+          ...column,
+          status: "proposed" as const,
+          createdBy: "ai" as const,
+        })),
+        order: [{ columnId: "case_id", direction: "asc" as const }],
+      })),
+    };
+    const column = proposed.outputs[0]?.columns[0]?.id ?? "";
+    const rejected = rejectPart(proposed, column);
+    expect(rejected.outputs[0]).toMatchObject({ columns: [], order: [], cardId: null });
+    expect(planProblems(rejected, datasets)).not.toContainEqual(
+      expect.stringMatching(/sorted by a column/),
+    );
+  });
+
   it("marks a column confidential and takes the mark off again", () => {
     const marked = toggleMark(emptyPlan(), "cases", "gvkey");
     const state = new PlanReader(marked, datasets).final("cases");

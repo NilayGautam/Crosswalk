@@ -1,5 +1,6 @@
 import { emptyPlan, type Plan, type StoredPlan } from "@crosswalk/contract";
 import { createStore, type StoreApi } from "zustand/vanilla";
+import { ApiError } from "./api";
 
 /** What saving a plan can come back with. */
 export type SaveResult = { ok: true; stored: StoredPlan } | { ok: false; current: StoredPlan };
@@ -48,6 +49,11 @@ export const SAVE_DELAY_MS = 400;
 /** The wait before a failed save is sent again, doubled after each failure up to MAX_RETRY_MS. */
 export const RETRY_DELAY_MS = 1000;
 export const MAX_RETRY_MS = 30_000;
+
+/** True for a failure a later try can get past: no answer, a server fault, or the command's timeout. */
+function transient(error: unknown): boolean {
+  return !(error instanceof ApiError) || error.status === 0 || error.status >= 500;
+}
 
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : "Something went wrong.";
@@ -99,7 +105,7 @@ export function createPlanStore(
         } catch (error) {
           set({ error: `The plan was not saved. ${messageOf(error)}` });
           failures += 1;
-          if (get().writable) {
+          if (get().writable && transient(error)) {
             schedule(Math.min(MAX_RETRY_MS, retryMs * 2 ** (failures - 1)));
           }
         }

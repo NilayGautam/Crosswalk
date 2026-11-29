@@ -11,7 +11,7 @@ import {
   resolveColumn,
 } from "@crosswalk/contract";
 import { useState } from "react";
-import { daysFrom } from "@/lib/format";
+import { readDays } from "@/lib/format";
 import { useMeasure } from "@/lib/measure";
 import { acceptPart, rejectPart, removeLink, updateLink } from "@/lib/plan-edit";
 import {
@@ -331,7 +331,9 @@ function LinkForm({ link }: { link: Link }) {
 
 /**
  * A count of days the user can clear while typing: the field shows what is typed,
- * and only a number is saved, so a cleared field neither saves 0 nor snaps back.
+ * and only a whole number of 0 or more is saved, so a cleared field neither saves
+ * 0 nor snaps back. Anything else is named as wrong, and leaving the field shows
+ * the saved count again.
  */
 function DaysInput({
   label,
@@ -354,14 +356,20 @@ function DaysInput({
       type="number"
       min={0}
       value={text}
+      error={
+        text.trim() !== "" && readDays(text) === null
+          ? "Type a whole number of days, 0 or more."
+          : null
+      }
       onChange={(next) => {
         setText(next);
-        const value = daysFrom(next, days);
-        if (value !== days) {
+        const value = readDays(next);
+        if (value !== null && value !== days) {
           setShown(value);
           onChange(value);
         }
       }}
+      onBlur={() => setText(String(days))}
     />
   );
 }

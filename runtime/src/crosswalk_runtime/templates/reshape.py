@@ -113,12 +113,12 @@ def spread(
     open_end_year: int,
     card_id: str,
     notes: list[str],
-    card_name: str,
 ) -> State:
     """One row per calendar year from the start date's year to the end date's, both included.
 
     What it left out is added to `notes`, which the engine keeps with the step's
-    result so a cached step reports it too.
+    result so a cached step reports it too. A note never names the card, whose
+    name can change without changing the step; the engine adds it when it logs.
     """
     taken = state.live_names
     year_name = free_name(taken, "year")
@@ -146,7 +146,7 @@ def spread(
             out[open_id].append("true" if still_open else "false")
     if skipped:
         notes.append(
-            f"{card_name} gave no rows for {skipped} rows whose start date was blank or did not "
+            f"no rows came from {skipped} rows whose start date was blank or did not "
             "read, or whose end came before their start."
         )
     names = {
@@ -202,9 +202,7 @@ def stack(
             name for key, name in zip(keys, names, strict=True) if key not in by_key and not key[0]
         ]
         if missing:
-            notes.append(
-                f"{card_name}: {source} has no column {', '.join(missing)}, so it is blank there."
-            )
+            notes.append(f"{source} has no column {', '.join(missing)}, so it is blank there.")
         for key, item in zip(keys, ids, strict=True):
             column = by_key.get(key)
             out[item].extend(state.values(column) if column is not None else [None] * state.height)

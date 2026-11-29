@@ -309,7 +309,7 @@ def test_spread_gives_one_row_per_year_and_runs_open_rows_to_the_year_set() -> N
         ],
     )
     notes: list[str] = []
-    made = reshape.spread(card, "start", "end", "YYYY-MM-DD", 2025, "years", notes, "years")
+    made = reshape.spread(card, "start", "end", "YYYY-MM-DD", 2025, "years", notes)
     assert made.live_names == ["id", "start", "end", "year", "still open"]
     assert [(row[0], row[3], row[4]) for row in made.frame.rows()] == [
         ("a", "2019", "false"),

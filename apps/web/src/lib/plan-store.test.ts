@@ -12,6 +12,7 @@ function nameOf(plan: Plan): string {
   return plan.outputs[0]?.fileName ?? "output";
 }
 
+import { ApiError } from "./api";
 import { CONFLICT_NOTICE, createPlanStore, type PlanBackend } from "./plan-store";
 
 /** A stand-in for the server that keeps one plan and refuses stale revisions, as the server does. */
@@ -218,5 +219,53 @@ describe("the plan store", () => {
     expect(store.getState()).toMatchObject({ dirty: false, error: null, revision: 1 });
     expect(nameOf(server.stored.plan)).toBe("kept");
     expect(server.keepalives).toHaveLength(3);
+  });
+
+  it("does not send again a change the server refused as wrong", async () => {
+    const server = new FakeServer();
+    let tries = 0;
+    const store = createPlanStore(
+      {
+        load: server.load,
+        save: async () => {
+          tries += 1;
+          throw new ApiError("That plan is not valid.", 400);
+        },
+      },
+      0,
+      5,
+    );
+    await store.getState().load();
+    store.getState().change(named("bad"));
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    expect(tries).toBe(1);
+    expect(store.getState()).toMatchObject({
+      dirty: true,
+      error: "The plan was not saved. That plan is not valid.",
+    });
+  });
+
+  it("sends nothing more once the canvas has gone, even after a save that failed", async () => {
+    const server = new FakeServer();
+    let tries = 0;
+    const store = createPlanStore(
+      {
+        load: server.load,
+        save: async () => {
+          tries += 1;
+          await new Promise((resolve) => setTimeout(resolve, 5));
+          throw new ApiError("Crosswalk could not be reached.", 0);
+        },
+      },
+      1000,
+      5,
+    );
+    await store.getState().load();
+    store.getState().change(named("left"));
+    const leaving = store.getState().flush();
+    store.getState().setWritable(false);
+    await leaving;
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    expect(tries).toBe(1);
   });
 });

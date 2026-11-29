@@ -12,6 +12,7 @@ import json
 import os
 import time
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -615,7 +616,7 @@ def test_a_reused_step_reports_what_it_left_out_as_a_fresh_one_does(tmp_path: Pa
 
     def notes(log: str) -> list[str]:
         lines = log.splitlines()
-        return [line for line in lines if "gave no rows" in line or "has no column" in line]
+        return [line for line in lines if "no rows came from" in line or "has no column" in line]
 
     cold = run(notes_plan, sets, folder, work, NOW, cache=False)
     cold_log = (folder / str(cold["files"][0]["path"])).parent.joinpath("log.txt")
@@ -626,3 +627,35 @@ def test_a_reused_step_reports_what_it_left_out_as_a_fresh_one_does(tmp_path: Pa
     warm_log = warm_path.read_text("utf-8")
     assert "reused from the cache" in warm_log
     assert notes(warm_log) == notes(cold_log.read_text("utf-8"))
+
+
+def test_a_reused_step_reports_under_the_card_name_it_has_now(tmp_path: Path) -> None:
+    folder = tmp_path / "renamed"
+    folder.mkdir()
+    write_csv(
+        folder,
+        "terms.csv",
+        ["id", "start", "end"],
+        [["a", "2019-01-01", "2020-01-01"], ["b", None, "2020-01-01"]],
+    )
+
+    def spells(name: str) -> dict[str, Any]:
+        origin = {
+            "kind": "spread",
+            "from": start("terms"),
+            "start": "start",
+            "end": "end",
+            "pattern": "YYYY-MM-DD",
+            "openEndYear": 2025,
+        }
+        return plan(
+            output("years-file", "years", ["id"]), cards=[derived("years", origin, name=name)]
+        )
+
+    work = folder / "crosswalk" / "panel"
+    estimate(spells("Spells"), [dataset("terms")], folder, work)
+    done = run(spells("Tenure"), [dataset("terms")], folder, work, NOW)
+    log = (folder / str(done["files"][0]["path"])).parent.joinpath("log.txt").read_text("utf-8")
+    assert "Making Tenure: reused from the cache." in log
+    assert "Tenure: no rows came from 1 rows" in log
+    assert "Spells" not in log

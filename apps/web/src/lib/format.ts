@@ -21,10 +21,10 @@ export function readWhole(text: string): number | null {
   return value !== null && Number.isInteger(value) ? value : null;
 }
 
-/** A count of days a field now holds, or the one it held before while it is empty or not a number. */
-export function daysFrom(text: string, previous: number): number {
+/** The count of days a field holds, or null while it is empty or not a whole number of 0 or more. */
+export function readDays(text: string): number | null {
   const value = readWhole(text);
-  return value === null ? previous : Math.max(0, value);
+  return value !== null && value >= 0 ? value : null;
 }
 
 export function plural(count: number, noun: string): string {

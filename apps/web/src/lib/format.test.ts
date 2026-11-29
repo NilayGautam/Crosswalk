@@ -1,13 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { errorMessage } from "./api";
 import {
-  daysFrom,
   formatBytes,
   formatDuration,
   formatShare,
   formatUserCode,
   plural,
   profileLines,
+  readDays,
   readNumber,
   readWhole,
   safeNextPath,
@@ -166,13 +166,13 @@ describe("reading a number field", () => {
   });
 });
 
-describe("daysFrom", () => {
-  it("keeps the earlier number while the field is cleared, and never goes below zero", () => {
-    expect(daysFrom("", 30)).toBe(30);
-    expect(daysFrom(" ", 30)).toBe(30);
-    expect(daysFrom("7", 30)).toBe(7);
-    expect(daysFrom("0", 30)).toBe(0);
-    expect(daysFrom("-4", 30)).toBe(0);
-    expect(daysFrom("2.5", 30)).toBe(30);
+describe("readDays", () => {
+  it("reads a whole number of 0 or more, and nothing else", () => {
+    expect(readDays("")).toBeNull();
+    expect(readDays(" ")).toBeNull();
+    expect(readDays("7")).toBe(7);
+    expect(readDays("0")).toBe(0);
+    expect(readDays("-4")).toBeNull();
+    expect(readDays("2.5")).toBeNull();
   });
 });

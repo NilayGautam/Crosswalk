@@ -464,7 +464,6 @@ class Engine:
                     int(origin["openEndYear"]),
                     card.id,
                     notes,
-                    card.name,
                 )
             elif kind == "stack":
                 made = reshape.stack(
@@ -495,7 +494,7 @@ class Engine:
         point = self._done(done)
         # What the step left out is in its details, so a step reused from the cache reports it too.
         for note in done.details.get("notes", []):
-            self.log.write(note)
+            self.log.write(f"{card.name}: {note}")
         if "report" in done.details:
             self.outcome.bring_overs.append(done.details["report"])
         self.log.write(f"Made {card.name}: {point.state.height} rows.")
