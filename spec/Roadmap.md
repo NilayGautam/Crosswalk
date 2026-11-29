@@ -246,7 +246,6 @@ Decided with the user on 2026-11-29:
 - The first providers are Anthropic and TypeSafe, for the matcher and the auditor.
 - See examples comes first, for rule matches, and asks how many matches, unmatched rows, or both to show, on the person's own machine.
 
-
 - [ ] Name match template: clean, match exactly, retrieve candidates, AI picks only from candidates.
       Moved in part to Canvas tools: v2's name match is rules only, cleaning names as its settings say and pairing the ones that come out equal, and the AI choosing among close candidates stays here.
 - [ ] Match evidence: the folder's command measures how many keys find a partner under each cleaning, and sends back counts only.
