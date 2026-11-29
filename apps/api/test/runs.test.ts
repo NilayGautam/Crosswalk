@@ -174,6 +174,33 @@ describe("starting a run", () => {
     expect(await latest(browser, sessionId)).toMatchObject({ id: run.id });
   });
 
+  it("sends each dataset's chosen header row with it, so the command reads the file the same way", async () => {
+    const opened = await openCanvas(server, [
+      { ...card("cases.csv", ["case_id", "gvkey"]), header: { row: 3 } },
+      { ...card("codes.csv", ["column_1", "column_2"]), header: { none: true } },
+      card("firms.csv", ["gvkey", "name"]),
+    ]);
+    const { browser, sessionId, command } = opened;
+    const datasets = command.canvas?.datasets ?? [];
+    expect(datasets.map((dataset) => dataset.header)).toEqual([
+      { row: 3 },
+      { none: true },
+      undefined,
+    ]);
+    const plan = completePlan(datasets[0]?.id ?? "");
+    expect((await start(browser, sessionId, { kind: "estimate", plan })).status).toBe(201);
+    const sent = await command.nextCommand(0);
+    if (sent.type !== "estimate") {
+      throw new Error("Expected an estimate.");
+    }
+    expect(sent.datasets.map((dataset) => dataset.header)).toEqual([
+      { row: 3 },
+      { none: true },
+      undefined,
+    ]);
+    expect(sent.datasets[2]).not.toHaveProperty("header");
+  });
+
   it("refuses a second estimate or run while one is going, until it finishes", async () => {
     const { browser, sessionId, command, datasets } = await connected();
     const plan = completePlan(datasets[0]?.id ?? "");

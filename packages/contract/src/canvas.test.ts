@@ -139,6 +139,20 @@ describe("canvasFileSchema", () => {
     const { x: _x, ...unplaced } = first ?? {};
     expect(canvasFileSchema.safeParse({ ...canvas(), datasets: [unplaced] }).success).toBe(false);
   });
+
+  it("keeps a dataset's chosen header row, and refuses one in another form", () => {
+    const [first] = canvas().datasets;
+    if (first === undefined) {
+      throw new Error("Expected a dataset.");
+    }
+    const withHeader = (header: unknown) => ({ ...canvas(), datasets: [{ ...first, header }] });
+    for (const header of [{ row: 3 }, { none: true }]) {
+      expect(canvasFileSchema.parse(withHeader(header)).datasets[0]?.header).toEqual(header);
+    }
+    for (const header of [{ row: 0 }, { row: 1.5 }, { none: false }, { row: 2, none: true }, {}]) {
+      expect(canvasFileSchema.safeParse(withHeader(header)).success).toBe(false);
+    }
+  });
 });
 
 describe("a canvas saved before Canvas tools", () => {

@@ -4,7 +4,7 @@ import { CANVAS_NAME_MAX, canvasNameSchema, type DatasetCard } from "@crosswalk/
 import type { NotRead, SessionView } from "@crosswalk/contract/folder";
 import { type FormEvent, type ReactNode, useId, useState } from "react";
 import { api } from "@/lib/api";
-import { plural } from "@/lib/format";
+import { headerNote, plural } from "@/lib/format";
 import { Button, Field, Problem } from "./ui";
 
 const REASONS: Record<NotRead["reason"], string> = {
@@ -233,6 +233,7 @@ function DatasetRow({
 }) {
   const inputId = useId();
   const hintId = useId();
+  const note = headerNote(card);
   return (
     <li className="border-b border-hair py-4">
       <div className="flex flex-col gap-y-1 sm:flex-row sm:items-baseline">
@@ -252,6 +253,7 @@ function DatasetRow({
       {card.path !== card.name && (
         <p className="mt-0.5 font-mono text-sm break-words text-mute">{card.path}</p>
       )}
+      {note !== null && <p className="mt-0.5 text-sm text-mute">{note}</p>}
       <ul aria-label={`Columns of ${card.name}`} className="mt-2 flex flex-wrap gap-x-4 gap-y-0.5">
         {card.columns.map((column, index) => (
           // Two columns can share a name, so the position keeps them apart.

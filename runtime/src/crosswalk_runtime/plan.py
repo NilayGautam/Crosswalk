@@ -51,6 +51,26 @@ class Dataset:
     format: str
     # The column names on the dataset's card, when the server sent them.
     columns: tuple[str, ...] | None = None
+    # The row that holds the column names, counting from 1, or None when the
+    # file has none and its columns are named by position.
+    header: int | None = 1
+
+
+def header_row(raw: object) -> int | None:
+    """The header row a dataset's "header" setting names (DatasetHeader in index.ts).
+
+    Left out, the first row holds the column names. `{"row": n}` names row n,
+    and `{"none": true}` says there are no column names, which gives None.
+    """
+    if raw is None:
+        return 1
+    if isinstance(raw, Mapping):
+        if raw.get("none") is True and len(raw) == 1:
+            return None
+        row = raw.get("row")
+        if isinstance(row, int) and not isinstance(row, bool) and row >= 1 and len(raw) == 1:
+            return row
+    raise PlanError("A dataset's header row is not in the expected form.")
 
 
 @dataclass(frozen=True)
@@ -133,6 +153,7 @@ def load_datasets(datasets: Sequence[Mapping[str, Any]]) -> dict[str, Dataset]:
                     str(column["name"]) if isinstance(column, Mapping) else str(column)
                     for column in raw["columns"]
                 ),
+                header=header_row(raw.get("header")),
             )
             for raw in datasets
         ]

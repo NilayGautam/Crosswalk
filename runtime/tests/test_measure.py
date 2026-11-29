@@ -163,6 +163,42 @@ def test_an_option_that_cannot_be_measured_says_why_and_the_rest_are_counted(
     assert counts[2]["error"] is None
 
 
+def test_files_are_measured_from_their_chosen_header_rows(tmp_path: Path) -> None:
+    # The cases file has a title row above its names, and the firms file has no names at all.
+    (tmp_path / "cases.csv").write_text(
+        "Cases kept by hand\ncase_id,gvkey\nC1,1004\nC2,77\nC3,\n", encoding="utf-8"
+    )
+    (tmp_path / "firms.csv").write_text("1004,ACME\n000077,Gamma\n", encoding="utf-8")
+    datasets = [
+        dataset("cases", header={"row": 2}),
+        dataset("firms", header={"none": True}),
+    ]
+    request = {
+        "near": "cases",
+        "far": "firms",
+        "options": [
+            columns_pairing("gvkey", "column_1"),
+            columns_pairing(
+                "gvkey",
+                "column_1",
+                rule(
+                    "normalized_id",
+                    normalize={
+                        "trim": True,
+                        "stripPunctuation": False,
+                        "case": None,
+                        "padZerosTo": 6,
+                    },
+                ),
+            ),
+        ],
+    }
+    counts = measure(plan(), datasets, tmp_path, tmp_path / "crosswalk" / "panel", request)
+    # The title row is neither a case nor a name, and the firms' first row is a firm.
+    assert [(count["nearRows"], count["farRows"]) for count in counts["counts"]] == [(3, 2)] * 2
+    assert [count["matchedRows"] for count in counts["counts"]] == [1, 2]
+
+
 def test_a_card_that_is_gone_stops_the_measure(tmp_path: Path) -> None:
     root = folder_with_files(tmp_path)
     with pytest.raises(PlanError, match="no longer on the canvas"):

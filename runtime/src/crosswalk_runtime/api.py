@@ -22,7 +22,7 @@ from crosswalk_runtime.cache import Cache
 from crosswalk_runtime.compile import VERSION, check_plan, script_text
 from crosswalk_runtime.engine import Engine, Prepared, carry_out, prepare, resolve_pairing, result
 from crosswalk_runtime.errors import PlanError, Stopped
-from crosswalk_runtime.plan import Dataset, load_datasets, load_plan
+from crosswalk_runtime.plan import Dataset, header_row, load_datasets, load_plan
 from crosswalk_runtime.progress import Progress
 from crosswalk_runtime.synthetic import synthetic_frame
 from crosswalk_runtime.table import RunLog
@@ -443,10 +443,13 @@ def synthetic_check(plan: Mapping[str, Any], cards: Sequence[Mapping[str, Any]])
                 sheet=card.get("sheet"),
                 format=str(card["format"]),
                 columns=tuple(str(column["name"]) for column in card["columns"]),
+                header=header_row(card.get("header")),
             )
             for card in cards
         }
         frames = {str(card["id"]): synthetic_frame(card) for card in cards}
+    except PlanError as error:
+        return [str(error)]
     except (KeyError, TypeError, ValueError) as error:
         return [f"A dataset card is not in the expected form ({error})."]
     try:

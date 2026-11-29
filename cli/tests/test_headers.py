@@ -6,19 +6,39 @@ from pathlib import Path
 import polars as pl
 import pytest
 
-from crosswalk_cli.datasets import DatasetCard, NotRead, find_files, scan
+from crosswalk_cli.datasets import (
+    LEFT_OUT,
+    DatasetCard,
+    Header,
+    NotRead,
+    Unsure,
+    find_files,
+    read_cards,
+    scan,
+)
 from crosswalk_cli.headers import HeaderLooksLikeData, check_header
 
 
 def outcome(folder: Path, name: str):
-    """What a single-table file gives: its card, or why it was held back."""
+    """What a single-table file gives with nobody to ask: its card, or why it was held back."""
     [single] = outcomes(folder, name)
     return single
 
 
 def outcomes(folder: Path, name: str):
+    return [item.held if isinstance(item, Unsure) else item for item in scanned(folder, name)]
+
+
+def scanned(folder: Path, name: str):
+    """What a file gives, with the tables left for the person to settle as they are."""
     found = find_files(folder)
     return dict(scan(folder, found.files))[folder / name]
+
+
+def asked(folder: Path, name: str) -> Unsure:
+    [single] = scanned(folder, name)
+    assert isinstance(single, Unsure)
+    return single
 
 
 def test_a_csv_with_no_header_row_is_held_back(tmp_path: Path):
@@ -195,57 +215,153 @@ def test_a_code_name_over_codes_of_its_outline_is_read_when_the_other_names_are_
 
 
 def test_an_outline_match_with_no_other_plain_name_is_asked_about(tmp_path: Path):
-    from crosswalk_cli.datasets import Unsure
-
     (tmp_path / "codes.csv").write_text("E11,AB12\nJ4599,CD345\nK210,EF3\n", encoding="utf-8")
-    unsure = outcome(tmp_path, "codes.csv")
-    assert isinstance(unsure, Unsure)
+    unsure = asked(tmp_path, "codes.csv")
     assert unsure.label == "codes.csv"
     assert unsure.suspects == ["E11", "AB12"]
+    assert unsure.first_may_be_names
     # A one-column table has no other names to show its first row is a header.
     (tmp_path / "single.csv").write_text("icd10\nE11\nJ45\n", encoding="utf-8")
-    assert isinstance(outcome(tmp_path, "single.csv"), Unsure)
+    assert asked(tmp_path, "single.csv").first_may_be_names
 
 
-def test_an_exact_shape_match_is_still_held_back_without_asking(tmp_path: Path):
+def test_an_exact_shape_match_looks_like_data(tmp_path: Path):
     text = "E11,Northwind\nJ45,Contoso\nI10,Fabrikam\n"
     assert held_names(tmp_path, "codes.csv", text) == "These names look like values: E11."
+    assert not asked(tmp_path, "codes.csv").first_may_be_names
 
 
-def test_an_unsure_table_is_read_when_the_person_says_its_first_row_is_names(tmp_path: Path):
+def test_an_unsure_table_is_read_from_the_row_the_person_chooses(tmp_path: Path):
     (tmp_path / "codes.csv").write_text("E11,AB12\nJ4599,CD345\nK210,EF3\n", encoding="utf-8")
-    unsure = outcome(tmp_path, "codes.csv")
-    card = unsure.settle(True)
+    unsure = asked(tmp_path, "codes.csv")
+    card = unsure.take(Header(1))
     assert isinstance(card, DatasetCard)
     assert [column.name for column in card.columns] == ["E11", "AB12"]
+    assert card.row_count == 2
+    assert card.to_json()["header"] == {"row": 1}
 
-    said_no = unsure.settle(False)
-    assert isinstance(said_no, NotRead)
-    assert said_no.reason == "header"
-    assert said_no.detail == str(HeaderLooksLikeData([]))
-    assert said_no.local == "These names look like values: E11, AB12."
+    left_out = unsure.left_out()
+    assert left_out.reason == "header"
+    assert left_out.detail == LEFT_OUT
+    assert left_out.local == "These names may be values: E11, AB12."
 
-    unasked = unsure.settle(None)
-    assert isinstance(unasked, NotRead)
+    unasked = unsure.held
     assert unasked.reason == "header"
     assert "Run crosswalk in a terminal" in unasked.detail
     assert "E11" not in json.dumps(unasked.to_json())
 
 
+# An export stamped with the day it was made, above its column names: its first row looks like data.
+REPORT = '"Made by hand, 2024",2024-11-01\nfirm_id,filed\n001001,2020-01-05\n001002,2021-03-01\n'
+
+
+def test_the_first_rows_are_shown_numbered_as_the_file_numbers_them(tmp_path: Path):
+    (tmp_path / "report.csv").write_text("\n" + REPORT, encoding="utf-8")
+    unsure = asked(tmp_path, "report.csv")
+    assert not unsure.first_may_be_names
+    # A blank line at the top is not counted, as the reader skips it.
+    assert unsure.preview() == [
+        (1, ["Made by hand, 2024", "2024-11-01"]),
+        (2, ["firm_id", "filed"]),
+        (3, ["001001", "2020-01-05"]),
+        (4, ["001002", "2021-03-01"]),
+    ]
+
+
+def test_a_chosen_header_row_skips_the_rows_above_and_sends_only_its_names(tmp_path: Path):
+    (tmp_path / "report.csv").write_text(REPORT, encoding="utf-8")
+    unsure = asked(tmp_path, "report.csv")
+    card = unsure.take(Header(2))
+    assert [column.name for column in card.columns] == ["firm_id", "filed"]
+    # The stamped row is neither counted nor sent.
+    assert (card.row_count, card.profiled_rows) == (2, 2)
+    sent = json.dumps(card.to_json())
+    assert card.to_json()["header"] == {"row": 2}
+    for value in ("2024-11-01", "Made by hand", "001001", "2020-01-05"):
+        assert value not in sent
+
+
+def test_a_chosen_row_whose_names_look_like_values_is_refused(tmp_path: Path):
+    (tmp_path / "report.csv").write_text(REPORT, encoding="utf-8")
+    unsure = asked(tmp_path, "report.csv")
+    with pytest.raises(HeaderLooksLikeData) as refused:
+        unsure.take(Header(3))
+    assert refused.value.suspects == ["001001", "2020-01-05"]
+
+
+def test_a_table_with_no_column_names_is_named_by_position(tmp_path: Path):
+    (tmp_path / "firms.csv").write_text(
+        "001001,Northwind Traders,2019\n001002,Contoso Ltd,2020\n", encoding="utf-8"
+    )
+    unsure = asked(tmp_path, "firms.csv")
+    card = unsure.take(Header(None))
+    assert [column.name for column in card.columns] == ["column_1", "column_2", "column_3"]
+    assert card.row_count == 2
+    sent = json.dumps(card.to_json())
+    assert card.to_json()["header"] == {"none": True}
+    for value in ("001001", "Northwind", "2019"):
+        assert value not in sent
+
+
+def test_a_header_row_chosen_before_is_used_without_asking(tmp_path: Path):
+    (tmp_path / "report.csv").write_text(REPORT, encoding="utf-8")
+    [card] = read_cards(tmp_path / "report.csv", "report.csv", {"report.csv": Header(2)})
+    assert isinstance(card, DatasetCard)
+    assert [column.name for column in card.columns] == ["firm_id", "filed"]
+    (tmp_path / "firms.csv").write_text("A1,Northwind\nB2,Contoso\n", encoding="utf-8")
+    [card] = read_cards(tmp_path / "firms.csv", "firms.csv", {"firms.csv": Header(None)})
+    assert [column.name for column in card.columns] == ["column_1", "column_2"]
+
+
+def test_a_header_row_chosen_before_that_now_looks_like_data_is_asked_again(tmp_path: Path):
+    (tmp_path / "report.csv").write_text(REPORT, encoding="utf-8")
+    [unsure] = read_cards(tmp_path / "report.csv", "report.csv", {"report.csv": Header(3)})
+    assert isinstance(unsure, Unsure)
+    assert unsure.held.detail.startswith("Row 3, chosen to hold its column names, now looks")
+    assert "001001" not in json.dumps(unsure.held.to_json())
+
+
 def test_an_unsure_single_sheet_workbook_is_named_by_its_file_as_a_held_one_is(tmp_path: Path):
     import xlsxwriter
-
-    from crosswalk_cli.datasets import Unsure
 
     with xlsxwriter.Workbook(tmp_path / "book.xlsx") as book:
         sheet = book.add_worksheet("Codes")
         for index, row in enumerate([["E11", "AB12"], ["J4599", "CD345"], ["K210", "EF3"]]):
             sheet.write_row(index, 0, row)
-    unsure = outcome(tmp_path, "book.xlsx")
-    assert isinstance(unsure, Unsure)
+    unsure = asked(tmp_path, "book.xlsx")
     assert unsure.label == "book.xlsx"
-    assert unsure.settle(None).path == "book.xlsx"
-    assert unsure.settle(True).sheet == "Codes"
+    assert unsure.noun == "file"
+    assert unsure.held.path == "book.xlsx"
+    assert unsure.take(Header(1)).sheet == "Codes"
+
+
+def test_a_sheet_is_read_from_the_row_the_person_chooses_counted_as_the_sheet_does(
+    tmp_path: Path,
+):
+    import xlsxwriter
+
+    with xlsxwriter.Workbook(tmp_path / "book.xlsx") as book:
+        data = book.add_worksheet("Data")
+        data.write_row(0, 0, ["firm_id", "firm_name"])
+        data.write_row(1, 0, ["A1", "Northwind"])
+        sheet = book.add_worksheet("Report")
+        # Rows 1 and 2 are blank; the day it was made is in row 3 and the names in row 4.
+        sheet.write_row(2, 0, ["Made by hand", "2024-11-01"])
+        sheet.write_row(3, 0, ["firm_id", "filed"])
+        sheet.write_row(4, 0, ["001001", "2020-01-05"])
+        sheet.write_row(5, 0, ["001002", "2021-03-01"])
+    [_, unsure] = scanned(tmp_path, "book.xlsx")
+    assert isinstance(unsure, Unsure)
+    assert unsure.noun == "sheet"
+    preview = unsure.preview()
+    assert [number for number, _ in preview] == [3, 4, 5, 6]
+    assert preview[1] == (4, ["firm_id", "filed"])
+    card = unsure.take(Header(4))
+    assert [column.name for column in card.columns] == ["firm_id", "filed"]
+    assert card.row_count == 2
+    named = unsure.take(Header(None))
+    assert [column.name for column in named.columns] == ["column_1", "column_2"]
+    assert named.row_count == 4
 
 
 @pytest.mark.parametrize(

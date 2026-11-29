@@ -5,6 +5,7 @@ import {
   formatDuration,
   formatShare,
   formatUserCode,
+  headerNote,
   plural,
   profileLines,
   readDays,
@@ -13,6 +14,20 @@ import {
   safeNextPath,
   timeAgo,
 } from "./format";
+
+describe("headerNote", () => {
+  it("says where the column names came from when the person chose the header row", () => {
+    expect(headerNote({ sheet: null })).toBeNull();
+    expect(headerNote({ sheet: null, header: { row: 1 } })).toBeNull();
+    expect(headerNote({ sheet: null, header: { row: 3 } })).toBe("Column names from row 3.");
+    expect(headerNote({ sheet: null, header: { none: true } })).toBe(
+      "No column names in the file; named by position.",
+    );
+    expect(headerNote({ sheet: "Codes", header: { none: true } })).toBe(
+      "No column names on the sheet; named by position.",
+    );
+  });
+});
 
 describe("plural", () => {
   it("groups thousands and agrees with the count", () => {

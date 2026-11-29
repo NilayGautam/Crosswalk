@@ -5,6 +5,7 @@ import {
   type ColumnProfile,
   type Dataset,
   type DatasetCard,
+  type DatasetHeader,
   datasetCardSchema,
   MAX_DATASETS_PER_REQUEST,
 } from "./index";
@@ -301,6 +302,8 @@ export interface RunDataset {
   name: string;
   /** The profiled columns, so the command can try the plan on made-up rows first. */
   columns: ColumnProfile[];
+  /** Which row holds the column names, when the person chose it; left out for the first row. */
+  header?: DatasetHeader;
 }
 
 /** Commands the server sends to the running command. */
