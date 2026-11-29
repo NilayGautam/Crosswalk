@@ -256,7 +256,7 @@ function tools(editor: PlanEditor, onPlan: (plan: Plan) => void, requested: stri
     betaZodTool({
       name: "request_template",
       description:
-        "Record a part of the request that no tool can do yet, so the people who build Crosswalk see it. It changes nothing on the canvas.",
+        "Record a part of the request that no tool can do yet. It is kept with the canvas in the researcher's folder, and changes nothing on the canvas.",
       inputSchema: z.object({
         request: z
           .string()
