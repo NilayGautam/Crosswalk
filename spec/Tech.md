@@ -122,8 +122,18 @@ There are three parts.
 - Keys are managed only from a browser; the linked CLI is refused.
 - For a run, the server hands the needed key to the user's own linked CLI over its authenticated connection.
   The CLI holds it in memory for that run and never writes it to disk.
+- When the browser starts a run whose plan has AI steps, the server unseals the user's keys for exactly the providers those steps use and puts them on that one `run` command as `aiKeys: { anthropic?: { apiKey, workspaceId }, typesafe?: { apiKey } }`.
+  The contract takes `aiKeys` on the run command only: any other command, and the browser's request to start a run, loses it.
+- The server keeps no copy: the run it holds for the canvas has the plan and never the keys, nothing logs them, and no command is ever sent again.
+  Every run, a resumed one too, unseals the keys afresh, so a key replaced or removed since the last run is never used.
+- A run whose AI step uses a provider with no key is refused with a sentence naming the key to add, and so is a step whose model the registry does not offer.
+  An estimate calls no provider and is handed no key.
+- The command takes the keys off the run command before it keeps the command, so the command it reports, carries when it opens its session again, or resends never holds them.
+  It holds them as `AiKeys` in the runtime, whose text, copies, and pickles never show a key, and lets them go when the run ends.
+  A run that needs a key it was not handed fails and asks for it again.
 - AI calls then go from the user's machine straight to the provider, so cell values never pass through Crosswalk's server.
 - The model registry offers only models from providers the user has a key for, and a plan that needs AI cannot be confirmed until one is added.
+  `GET /api/ai-models` gives the browser the registry cut down to those providers, and says nothing about the keys but which providers have one.
 - Later, credits will let a user skip keys altogether.
   Credit calls are made through Crosswalk's server, which is the one case where values pass through it, and that needs its own privacy terms first.
 
@@ -337,6 +347,22 @@ Each model is also tagged `strong` or `fast`, which is what the deep and wide au
 The chooser picks the cheapest model that has passed the template's test set, among the providers the user has keys for.
 Prices are updated from the providers' published pricing, never guessed.
 
+How this is built so far:
+
+- `MODEL_REGISTRY` in `packages/contract/src/models.ts`, with `MODEL_REGISTRY_VERSION`, is the one file.
+  `pnpm --filter @crosswalk/contract schema` writes the runtime's copy, `runtime/src/crosswalk_runtime/ai/models.json`, and a contract test checks the two are the same.
+- Its providers are Anthropic and TypeSafe.
+  Each model has its provider, id, display name, tier, whether it explains its decisions in full, its price, and the requests a name match usually makes per 1,000 rows.
+- The tiers are the estimate screen's three kinds of matcher: `system1` for TypeSafe's System One (`jev-latest`), `cheaper` for Claude Haiku 5.5 and Claude Sonnet 5.5, and `expensive` for Claude Opus 5.5, the one that describes each decision in full.
+- An LLM is priced per million input and output tokens, and System One per request.
+  The prices are kept in one place in `models.ts`, with where they came from: Anthropic's standard rates as its model table listed them on 2026-11-03, still to be checked against its pricing page before a release.
+  TypeSafe's price per request is null until it is confirmed, and the estimate screen says so rather than guessing.
+- A name match usually makes one request per distinct name the rules left without a partner, so every model says 1,000 requests per 1,000 rows.
+- Speed, tested templates, and the `strong` and `fast` tags come with the auditor and the AI matcher.
+- On the estimate screen, each AI step chooses its model among the registry the browser was given, grouped by tier, each with its provider, price, and requests per 1,000 rows.
+  Choosing one sets the step's provider and model in the plan's run choices and keeps what its columns send.
+  With no key at all, the step says to add one on the AI keys page.
+
 ## The CLI
 
 ### One command
@@ -386,6 +412,7 @@ The folder is the project.
 - `canvas.json` is written atomically, to a temporary file that is then renamed into place.
   It carries a schema version and is validated against the contract when it is read.
 - `runs/<timestamp>/` in that subfolder holds each run's output, run record, and script, and its `cache/` while the run is incomplete.
+- `ai-cache/` in that subfolder keeps the answers AI steps were given, one file per provider and model.
 - This layout replaces the old `.crosswalk/folder.json` and the `crosswalk_out/` output folder.
 - While a command has a canvas open, it holds a lock file in the canvas's subfolder.
   A second command for the same canvas is refused with a plain message.
@@ -596,6 +623,7 @@ It holds the templates, and it is where the accumulated judgment lives.
 - **Formula evaluator** for computed columns.
 - **Cell tools** for columns that hold several values per cell, which keep every derived column aligned.
 - **AI client** with retries, bounded concurrency, results consumed in order, and a versioned cache that is saved in checkpoints so an interrupted run resumes without paying twice.
+  It is described under The AI client below.
 - **Outbound gate** that enforces confidential and tokenized columns, and the only maker of what is sent to a provider.
 - **Auditor**, described below.
 - **Run record**: input hashes, the Plan, template versions, models, token counts, cost, row counts at every step, and the audit result.
@@ -603,6 +631,32 @@ It holds the templates, and it is where the accumulated judgment lives.
   It lists each draw of examples as `examples: [{stepId, kind, count, seed, file, createdAt}]`, where `file` is `examples/<stepId>-<kind>-<seed>.csv` in the run's folder.
 
 A change to a template or a prompt bumps its version, which invalidates the matching cache entries.
+
+### The AI client
+
+The AI client is `runtime/src/crosswalk_runtime/ai/`.
+No step uses it yet: the AI matcher comes next, and until then only the tests call it, through `ask_rows`.
+
+- Every client has one method, `decide(prompt, payload)`, which takes a template's fixed `Prompt` and an `Outbound` from the gate, and gives an `Answer`: one of the prompt's choices, the AI's confidence, its reason, the model that answered, and the tokens it used.
+  A client refuses anything but an `Outbound`, and one made for another provider or model.
+- `AnthropicClient` uses the official `anthropic` Python SDK's Messages API, with structured output that holds the answer to a JSON schema whose choice can only be one the prompt offered.
+  A model that explains its decisions is asked for a full description, and the others for one short sentence.
+  It sends the workspace in the `anthropic-workspace-id` header when the key has one.
+  A refusal or an answer cut short is an error that names the model, never the row.
+- `TypeSafeClient` posts to `https://api.typesafe.ai/v1/systemone` with httpx, exactly as the research pipeline's `call_jev` does.
+  The body is `{ model, state: { task, rows, prompt_version }, questions: { <name>: { type: "choice", instructions, criteria } } }`, the key goes in `Authorization: Bearer`, and the host is reached over IPv4 only.
+  The answer is `answers.<name>.choice`, with its confidence, or the choice's probability when there is none; System One gives no reason.
+  Columns sent as tokens are named in `state.columns_sent_as_tokens`, and Claude is told the same.
+- Both try again with a growing wait, up to 30 seconds, or as long as the provider asks, on 408, 409, 429, 500, 502, 503, 504, and 529, a dropped connection, and a timeout, eight tries in all.
+  The SDK's own retries are off, so both providers are tried again the same way.
+  A refused key, 401 or 403, is never tried again and ends with "<Provider> did not accept your key. Add it again on the AI keys page, then press Run again."
+  Any other error ends the call at once.
+- Every error is an `AiError`, a `PlanError` whose sentence is written in the client and never holds a key, a value, or the provider's own text, and it is raised with the provider's error left out of its traceback.
+- `decide_all` asks about many payloads with at most four calls going at once and no more than eight waiting, and gives the answers back in the payloads' order, as the research pipeline's `_iter_jev_responses` does, so a failure still keeps every answer before it.
+- `AnswerCache` keeps the answers in `crosswalk/<canvas-name>/ai-cache/<provider>-<model>.json`, under the SHA-256 of the provider, the model, the prompt's version, the template's version, and the exact data the request sends, prompt text included.
+  The file carries `CACHE_SCHEMA_VERSION`, and one of another version is read as empty.
+  It is written whole and renamed into place every 100 new answers and whenever the work stops, so an interrupted run resumes from its last checkpoint without paying twice.
+  Unlike a run's step cache, it is kept after the run, because its answers were paid for; deleting it asks again.
 
 ### Match decisions
 

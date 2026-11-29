@@ -258,9 +258,11 @@ Decided with the user on 2026-11-29:
 - [ ] AI classify and AI extract templates, with their prompts shown and editable through the nuance note.
 - [ ] The Classify tool, shown but switched off since Canvas tools, is switched on, going through every AI step rule: columns shown, consent, confidential, estimate, and audit.
 - [ ] The AI matcher chooses among close name candidates for names the rules left without a partner, and uses the confirming identifiers from the name match settings as evidence.
-- [ ] AI client with retries, bounded concurrency, and a versioned, checkpointed cache.
-- [ ] The key handed to the linked CLI for one run and held in memory only.
-- [ ] Model registry, limited to the providers the user has keys for.
+- [x] AI client with retries, bounded concurrency, and a versioned, checkpointed cache.
+      Anthropic through its SDK and TypeSafe's System One as the research pipeline calls it; no step uses them until the AI matcher.
+- [x] The key handed to the linked CLI for one run and held in memory only.
+- [x] Model registry, limited to the providers the user has keys for.
+      TypeSafe's price per request is not confirmed yet, and the Anthropic prices still need checking before a release.
 - [x] Confidential columns and datasets, sending a column as tokens, and the outbound gate, with tests that try to leak a value.
       Nothing calls a provider yet: the AI client and the AI steps come next, and each call goes through the gate.
 - [ ] The estimate screen lists the columns each AI step would send and asks for each.
