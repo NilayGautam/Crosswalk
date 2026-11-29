@@ -1,10 +1,12 @@
 "use client";
 
 import type { AiStepColumns, Plan } from "@crosswalk/contract";
+import type { AiMatchReport } from "@crosswalk/contract/folder";
 import type { ModelRegistry } from "@crosswalk/contract/models";
 import Link from "next/link";
 import { useState } from "react";
 import {
+  askedLine,
   modelGroups,
   modelLabel,
   SEND_LABELS,
@@ -30,6 +32,7 @@ export function AiSendList({
   plan,
   onChange,
   registry,
+  asked = [],
   disabled = false,
 }: {
   steps: readonly AiStepColumns[];
@@ -37,6 +40,8 @@ export function AiSendList({
   onChange: (edit: (plan: Plan) => Plan) => void;
   /** The models the person may choose, or null while they are read. */
   registry: ModelRegistry | null;
+  /** What the estimate counted for each AI name match. */
+  asked?: readonly AiMatchReport[];
   disabled?: boolean;
 }) {
   // The columns the person chose not to send, which the plan's choices leave out.
@@ -67,11 +72,15 @@ export function AiSendList({
         without reading them.
       </p>
       <ul aria-label="What each AI step sends" className="flex flex-col">
-        {shown.map((step, index) => {
+        {shown.map((shownStep, index) => {
           const source = steps[index];
           if (source === undefined) {
             return null;
           }
+          const step = {
+            ...shownStep,
+            asked: askedLine(asked.find((report) => report.stepId === shownStep.stepId)),
+          };
           return (
             <li key={step.stepId} className="border-b border-hair py-3">
               <p className="text-sm font-semibold break-words">{step.label}</p>
@@ -80,6 +89,7 @@ export function AiSendList({
                   {modelLabel(registry, step.provider, step.model)}
                 </p>
               )}
+              {step.asked !== null && <p className="mt-1 text-sm">{step.asked}</p>}
               <ModelChooser
                 step={step}
                 registry={registry}
@@ -93,8 +103,18 @@ export function AiSendList({
                       <legend className="flex items-center gap-1.5 font-mono text-sm font-bold break-all">
                         {row.confidential && <ToolIcon tool="confidential" size={12} />}
                         {row.name}
+                        {row.card !== null && (
+                          <span className="font-sans text-xs font-normal text-mute">
+                            in <span className="font-mono">{row.card}</span>
+                          </span>
+                        )}
                         {row.confidential && <span className="sr-only">, confidential</span>}
                       </legend>
+                      {row.evidence && (
+                        <p className="text-xs text-mute">
+                          An identifier, sent beside each name as evidence.
+                        </p>
+                      )}
                       {row.confidential && (
                         <p className="text-xs text-mute">
                           Confidential, so its values never leave your computer. It can only be sent

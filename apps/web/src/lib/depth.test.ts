@@ -1,4 +1,10 @@
-import { DEFAULT_NAME_MATCH, type NameMatch, RULES_ONLY } from "@crosswalk/contract";
+import {
+  AI_MATCH_PROMPT_VERSION,
+  DEFAULT_FUZZY,
+  DEFAULT_NAME_MATCH,
+  type NameMatch,
+  RULES_ONLY,
+} from "@crosswalk/contract";
 import type { MeasureCount } from "@crosswalk/contract/folder";
 import { describe, expect, it } from "vitest";
 import {
@@ -6,7 +12,10 @@ import {
   fuzzyLine,
   readSimilarity,
   similarityText,
+  withCandidates,
   withDepthChoice,
+  withFuzzyFirst,
+  withFuzzyOn,
   withMatchAt,
 } from "./depth";
 
@@ -33,13 +42,48 @@ describe("how far a name match goes", () => {
       fuzzy: { on: "raw", candidates: 3, matchAt: 0.8 },
       ai: null,
     });
-    // With no AI step yet, fuzzy matching always stops at a similarity.
+    // With no AI step, fuzzy matching always stops at a similarity.
     expect(withDepthChoice(fuzzyOn("raw", null), "fuzzy_raw").fuzzy?.matchAt).toBe(0.9);
     expect(withDepthChoice(fuzzyOn("raw"), "rules")).toEqual(RULES_ONLY);
   });
 
-  it("leaves the depth as it is when the AI step is chosen, as it is not offered yet", () => {
-    expect(withDepthChoice(fuzzyOn("raw"), "ai")).toEqual(fuzzyOn("raw").depth);
+  it("opens an AI step on the names already chosen, the AI deciding every row the rules left", () => {
+    const ai = withDepthChoice(fuzzyOn("raw"), "ai");
+    expect(ai).toEqual({
+      fuzzy: { on: "raw", candidates: 3, matchAt: null },
+      ai: { promptVersion: AI_MATCH_PROMPT_VERSION },
+    });
+    expect(withDepthChoice(DEFAULT_NAME_MATCH, "ai").fuzzy).toEqual({
+      ...DEFAULT_FUZZY,
+      matchAt: null,
+    });
+    const settings = { ...DEFAULT_NAME_MATCH, depth: ai };
+    expect(depthChoice(settings)).toBe("ai");
+    // Choosing it again keeps its similarity, and leaving it for fuzzy matching gives one back.
+    const first = withFuzzyFirst(settings, true);
+    expect(first.depth?.fuzzy?.matchAt).toBe(0.9);
+    expect(withDepthChoice(first, "ai").fuzzy?.matchAt).toBe(0.9);
+    expect(withDepthChoice(settings, "fuzzy_cleaned")).toEqual({
+      fuzzy: { on: "cleaned", candidates: 3, matchAt: 0.9 },
+      ai: null,
+    });
+    expect(withFuzzyFirst(first, false).depth?.fuzzy?.matchAt).toBeNull();
+    expect(depthChoice({ ...settings, depth: withDepthChoice(settings, "rules") })).toBe("rules");
+  });
+
+  it("changes the AI step's names and candidates only when fuzzy matching is on", () => {
+    const settings = { ...DEFAULT_NAME_MATCH, depth: withDepthChoice(DEFAULT_NAME_MATCH, "ai") };
+    expect(withFuzzyOn(settings, "raw").depth?.fuzzy?.on).toBe("raw");
+    expect(withCandidates(settings, 8).depth?.fuzzy?.candidates).toBe(8);
+    expect(withCandidates(settings, 40).depth?.fuzzy?.candidates).toBe(10);
+    expect(withCandidates(settings, 0).depth?.fuzzy?.candidates).toBe(1);
+    for (const change of [
+      withFuzzyOn(DEFAULT_NAME_MATCH, "raw"),
+      withCandidates(DEFAULT_NAME_MATCH, 3),
+      withFuzzyFirst(DEFAULT_NAME_MATCH, true),
+    ]) {
+      expect(change).toEqual(DEFAULT_NAME_MATCH);
+    }
   });
 
   it("changes the similarity only when fuzzy matching is on", () => {

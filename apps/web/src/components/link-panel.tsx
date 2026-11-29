@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  bringOvers,
   DEFAULT_NAME_MATCH,
   DEFAULT_NORMALIZE,
   defaultRule,
@@ -12,6 +13,7 @@ import {
 } from "@crosswalk/contract";
 import { useState } from "react";
 import { readDays } from "@/lib/format";
+import { chosenMatcher, withMatcher } from "@/lib/matcher";
 import { useMeasure } from "@/lib/measure";
 import { acceptPart, rejectPart, removeLink, updateLink } from "@/lib/plan-edit";
 import {
@@ -67,7 +69,7 @@ export function LinkPanel({ linkId }: { linkId: string }) {
 
 function LinkForm({ link }: { link: Link }) {
   const reader = useReader();
-  const { sessionId } = useWorkspace();
+  const { sessionId, planDatasets } = useWorkspace();
   const plan = usePlan((state) => state.plan);
   const writable = usePlan((state) => state.writable);
   const change = usePlanChange();
@@ -85,6 +87,10 @@ function LinkForm({ link }: { link: Link }) {
   const nameOf = (state: typeof leftState, id: string) =>
     columnName(resolveColumn(state, id)?.name ?? "a removed column");
   const { rule } = link;
+  // The Bring overs that pair through this link, each an AI step when its name match has one.
+  const using = bringOvers(plan)
+    .filter((bring) => bring.pairing.kind === "link" && bring.pairing.linkId === link.id)
+    .map((bring) => bring.id);
   const setRule = (next: MatchRule) =>
     change((current) => updateLink(current, link.id, { rule: next }));
   const pairingFor = (made: MatchRule) => ({
@@ -268,6 +274,19 @@ function LinkForm({ link }: { link: Link }) {
               near={link.left.cardId}
               far={link.right.cardId}
               pairing={pairingFor}
+              matcher={
+                using.length === 0
+                  ? {
+                      chosen: null,
+                      unavailable:
+                        "No Bring over uses this link yet. Choose the matcher when one does, in the Bring over or on the estimate screen.",
+                    }
+                  : {
+                      chosen: chosenMatcher(plan, using[0] ?? null),
+                      onChoose: (model) =>
+                        change((current) => withMatcher(current, planDatasets, using, model)),
+                    }
+              }
             />
           </div>
         )}

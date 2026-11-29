@@ -10,6 +10,7 @@ import {
   type Pairing,
   RULES_ONLY,
 } from "@crosswalk/contract";
+import type { RunModel } from "@crosswalk/contract/models";
 import { useEffect, useId, useState } from "react";
 import {
   DEPTH_CHOICES,
@@ -18,15 +19,29 @@ import {
   fuzzyLine,
   readSimilarity,
   similarityText,
+  withCandidates,
   withDepthChoice,
+  withFuzzyFirst,
+  withFuzzyOn,
   withMatchAt,
 } from "@/lib/depth";
+import { unmatchedNames } from "@/lib/matcher";
 import { type Measured, useMeasure } from "@/lib/measure";
 import { moveReviewed, pairsCards, startReviewed } from "@/lib/reviewed";
 import { columnName, usePlan, useReader, useWorkspace } from "@/lib/workspace";
 import { MatchEvidence } from "./match-evidence";
+import { MatcherChoice } from "./matcher";
 import { Check, Choice, Counts, MeasuredNote, Pick, Question } from "./panel";
 import { SmallButton } from "./plan-ui";
+
+/** The AI step's matcher, as the place that holds the name match chooses and keeps it. */
+export interface MatcherProps {
+  chosen: { provider: string; model: string } | null;
+  /** Left out where no matcher can be chosen yet. */
+  onChoose?: (model: RunModel) => void;
+  /** Why no matcher can be chosen here, when it cannot. */
+  unavailable?: string;
+}
 
 export const MODE_WORDS: Record<IdentifierMode, { label: string; hint: string }> = {
   name_no_conflict: {
@@ -56,7 +71,8 @@ export const MODE_WORDS: Record<IdentifierMode, { label: string; hint: string }>
  *
  * `left` and `right` are the two cards: the near and far cards of a Bring
  * over, or a link's two ends. `pairing` makes the option measured for a
- * given rule.
+ * given rule. `matcher` is the AI step's matcher, chosen on the deeper panel
+ * that an AI step opens.
  */
 export function NameMatchSettings({
   settings,
@@ -66,6 +82,7 @@ export function NameMatchSettings({
   near,
   far,
   pairing,
+  matcher,
 }: {
   settings: NameMatch;
   onChange: (settings: NameMatch) => void;
@@ -74,6 +91,7 @@ export function NameMatchSettings({
   near: string;
   far: string;
   pairing: (rule: MatchRule) => Pairing | null;
+  matcher: MatcherProps;
 }) {
   const { sessionId } = useWorkspace();
   const plan = usePlan((state) => state.plan);
@@ -352,6 +370,7 @@ export function NameMatchSettings({
         onChange={onChange}
         measured={measured}
         index={Math.max(0, (modes as readonly IdentifierMode[]).indexOf(settings.identifierMode))}
+        matcher={matcher}
       />
 
       <Question
@@ -378,20 +397,23 @@ export function NameMatchSettings({
 
 /**
  * How far matching goes after the rules: no further, fuzzy matching on raw
- * or cleaned names stopping at a similarity, or an AI step, which comes with
- * the AI matcher. The count fuzzy matching would add is measured with the
- * other counts, for the way of combining chosen.
+ * or cleaned names stopping at a similarity, or an AI step, which opens the
+ * deeper panel of its own settings and its matcher. The count fuzzy matching
+ * would add is measured with the other counts, for the way of combining
+ * chosen.
  */
 function MatchDepth({
   settings,
   onChange,
   measured,
   index,
+  matcher,
 }: {
   settings: NameMatch;
   onChange: (settings: NameMatch) => void;
   measured: Measured;
   index: number;
+  matcher: MatcherProps;
 }) {
   const chosen = depthChoice(settings);
   const byIdentifiers = settings.identifierMode === "identifiers_only";
@@ -405,12 +427,13 @@ function MatchDepth({
     >
       {DEPTH_CHOICES.map((choice) => {
         const fuzzyChoice = choice === "fuzzy_raw" || choice === "fuzzy_cleaned";
-        const disabled = choice === "ai" || (fuzzyChoice && byIdentifiers);
+        const comparesNames = fuzzyChoice || choice === "ai";
+        const disabled = comparesNames && byIdentifiers;
         const hint =
-          choice === "ai"
-            ? "Comes with the AI matcher"
-            : fuzzyChoice && byIdentifiers
-              ? "Pairing by the identifiers alone compares no names."
+          comparesNames && byIdentifiers
+            ? "Pairing by the identifiers alone compares no names."
+            : choice === "ai"
+              ? "An AI chooses among the closest names for each row the rules left without a partner."
               : choice === "fuzzy_raw"
                 ? "Names as written, only trimmed."
                 : choice === "fuzzy_cleaned"
@@ -442,7 +465,80 @@ function MatchDepth({
           </Choice>
         );
       })}
+      {chosen === "ai" && fuzzy !== null && (
+        <AiStep
+          settings={settings}
+          onChange={onChange}
+          names={unmatchedNames(count)}
+          matcher={matcher}
+        />
+      )}
     </Question>
+  );
+}
+
+/**
+ * The AI step's own settings: which names the fuzzy step compares to find the
+ * close ones, how many it offers the AI, and whether the closest name may
+ * still match without asking when it is similar enough; then which matcher.
+ */
+function AiStep({
+  settings,
+  onChange,
+  names,
+  matcher,
+}: {
+  settings: NameMatch;
+  onChange: (settings: NameMatch) => void;
+  names: number | null;
+  matcher: MatcherProps;
+}) {
+  const fuzzy = settings.depth?.fuzzy ?? null;
+  if (fuzzy === null) {
+    return null;
+  }
+  return (
+    <div className="mt-2 flex flex-col gap-2 border-t border-hair pt-3">
+      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+        <Pick
+          label="Find close names among"
+          value={fuzzy.on}
+          options={[
+            { value: "cleaned", label: "Names cleaned as above" },
+            { value: "raw", label: "Names as written, trimmed" },
+          ]}
+          onChange={(on) => onChange(withFuzzyOn(settings, on))}
+        />
+        <Pick
+          label="Close names offered for each row"
+          value={String(fuzzy.candidates)}
+          options={Array.from({ length: 10 }, (_, at) => ({
+            value: String(at + 1),
+            label: String(at + 1),
+          }))}
+          onChange={(value) => onChange(withCandidates(settings, Number(value)))}
+        />
+      </div>
+      <Check
+        label="Match the closest name without asking the AI when it is very similar"
+        hint="Rows at or above the similarity match by fuzzy matching, and only the rest go to the AI."
+        checked={fuzzy.matchAt !== null}
+        onChange={(on) => onChange(withFuzzyFirst(settings, on))}
+      />
+      {fuzzy.matchAt !== null && (
+        <Similarity
+          value={fuzzy.matchAt}
+          onChange={(matchAt) => onChange(withMatchAt(settings, matchAt))}
+        />
+      )}
+      <MatcherChoice
+        names={names}
+        shape={{ candidates: fuzzy.candidates, identifiers: settings.identifiers.length }}
+        chosen={matcher.chosen}
+        {...(matcher.onChoose === undefined ? {} : { onChoose: matcher.onChoose })}
+        {...(matcher.unavailable === undefined ? {} : { unavailable: matcher.unavailable })}
+      />
+    </div>
   );
 }
 

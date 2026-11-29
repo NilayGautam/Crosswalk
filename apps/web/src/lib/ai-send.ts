@@ -1,4 +1,5 @@
 import type { AiStepChoice, AiStepColumns, Plan, RunChoices, SendAs } from "@crosswalk/contract";
+import type { AiMatchReport } from "@crosswalk/contract/folder";
 import {
   findModel,
   MODEL_PROVIDER_NAMES,
@@ -7,6 +8,7 @@ import {
   modelsByTier,
   type RunModel,
 } from "@crosswalk/contract/models";
+import { costWords } from "./matcher";
 
 /**
  * The plan with one AI step using this model. Its choices of what each
@@ -103,6 +105,10 @@ export interface SendRow {
   columnId: string;
   name: string;
   confidential: boolean;
+  /** The card it is read from, for a step that reads two, or null. */
+  card: string | null;
+  /** A confirming identifier an AI name match sends as evidence beside each name. */
+  evidence: boolean;
   /** What the person chose, or null while they have not. */
   choice: SendChoice | null;
   /** The answers it may take: a confidential column cannot be sent as values. */
@@ -149,6 +155,8 @@ export function sendSteps(
         columnId: column.columnId,
         name: column.name,
         confidential: column.confidential,
+        card: column.card ?? null,
+        evidence: column.evidence === true,
         choice,
         options: column.confidential ? CONFIDENTIAL : EVERY,
       };
@@ -212,4 +220,23 @@ export function withSendChoice(
       aiSteps: { ...plan.runChoices?.aiSteps, [step.stepId]: { ...before, columns } },
     },
   };
+}
+
+/**
+ * What the estimate counted for an AI name match, in one plain sentence: the
+ * distinct names it would ask about, and what that would cost with the
+ * model chosen when it was made. Null when the estimate has no count for it.
+ */
+export function askedLine(report: AiMatchReport | undefined): string | null {
+  if (report === undefined) {
+    return null;
+  }
+  const names = `${report.questions.toLocaleString("en-US")} distinct ${report.questions === 1 ? "name" : "names"}`;
+  if (report.model === null) {
+    return `This estimate found ${names} to ask the AI about. Choose a model to see the cost.`;
+  }
+  if (report.cost === null) {
+    return `This estimate found ${names} to ask the AI about. Its price per request is not confirmed yet, so the cost is not shown.`;
+  }
+  return `This estimate found ${names} to ask the AI about, ${costWords(report.cost)} with the model it was made with.`;
 }

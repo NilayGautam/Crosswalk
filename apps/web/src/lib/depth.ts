@@ -1,4 +1,5 @@
 import {
+  DEFAULT_AI_MATCH,
   DEFAULT_FUZZY,
   type Depth,
   matchDepth,
@@ -8,7 +9,7 @@ import {
 import type { MeasureCount } from "@crosswalk/contract/folder";
 import { formatCount } from "./format";
 
-/** How far a name match goes, as the settings ask it. The AI step comes with the AI matcher. */
+/** How far a name match goes, as the settings ask it. */
 export const DEPTH_CHOICES = ["rules", "fuzzy_raw", "fuzzy_cleaned", "ai"] as const;
 export type DepthChoice = (typeof DEPTH_CHOICES)[number];
 
@@ -32,28 +33,65 @@ export function depthChoice(settings: NameMatch): DepthChoice {
 }
 
 /**
- * The depth a choice makes, keeping the similarity and the number of
- * candidates already chosen when moving between raw and cleaned names.
- * The AI step is not offered yet, so choosing it changes nothing.
+ * The depth a choice makes, keeping the names compared and the number of
+ * candidates already chosen. An AI step starts with fuzzy matching on the
+ * names already chosen, or cleaned ones, only finding candidates: the AI
+ * decides every row the rules left, unless a similarity to match at is set
+ * after. Fuzzy matching with no AI step always stops at a similarity.
  */
 export function withDepthChoice(settings: NameMatch, choice: DepthChoice): Depth {
   const depth = matchDepth(settings);
   if (choice === "rules") {
     return RULES_ONLY;
   }
-  if (choice === "ai") {
-    return depth;
-  }
   const fuzzy = depth.fuzzy ?? DEFAULT_FUZZY;
+  if (choice === "ai") {
+    return {
+      fuzzy: { ...fuzzy, matchAt: depth.ai === null ? null : fuzzy.matchAt },
+      ai: depth.ai ?? DEFAULT_AI_MATCH,
+    };
+  }
   return {
     fuzzy: {
       ...fuzzy,
       on: choice === "fuzzy_raw" ? "raw" : "cleaned",
-      // With no AI step yet, fuzzy matching always stops at a similarity.
       matchAt: fuzzy.matchAt ?? DEFAULT_FUZZY.matchAt,
     },
     ai: null,
   };
+}
+
+/** The settings with the fuzzy step's names, raw or cleaned, kept with its AI step. */
+export function withFuzzyOn(settings: NameMatch, on: "raw" | "cleaned"): NameMatch {
+  const depth = matchDepth(settings);
+  if (depth.fuzzy === null) {
+    return settings;
+  }
+  return { ...settings, depth: { ...depth, fuzzy: { ...depth.fuzzy, on } } };
+}
+
+/** The settings with the number of close names the fuzzy step finds for each row, 1 to 10. */
+export function withCandidates(settings: NameMatch, candidates: number): NameMatch {
+  const depth = matchDepth(settings);
+  if (depth.fuzzy === null) {
+    return settings;
+  }
+  const count = Math.min(10, Math.max(1, Math.round(candidates)));
+  return { ...settings, depth: { ...depth, fuzzy: { ...depth.fuzzy, candidates: count } } };
+}
+
+/**
+ * With an AI step, whether the closest name also matches without asking the
+ * AI when it is similar enough: on, at the similarity chosen before or 0.9,
+ * or off, so the AI decides every row the rules left.
+ */
+export function withFuzzyFirst(settings: NameMatch, on: boolean): NameMatch {
+  const depth = matchDepth(settings);
+  if (depth.fuzzy === null) {
+    return settings;
+  }
+  const matchAt = on ? (depth.fuzzy.matchAt ?? DEFAULT_FUZZY.matchAt) : null;
+  return { ...settings, depth: { ...depth, fuzzy: { ...depth.fuzzy, matchAt } } };
 }
 
 /** A similarity typed by the person: a number from 0 to 1, or a plain sentence saying why not. */

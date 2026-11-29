@@ -213,5 +213,10 @@ describe("decisionLine", () => {
     ).toBe(
       "Decided: 1 with equal names, 2 equal after cleaning, 5 by the closest name, 2 with no match.",
     );
+    expect(
+      decisionLine({ exact: 1, cleaned: 0, identifier: 0, reviewed: 0, fuzzy: 2, ai: 7, none: 1 }),
+    ).toBe(
+      "Decided: 1 with equal names, 0 equal after cleaning, 2 by the closest name, 7 by the AI, 1 with no match.",
+    );
   });
 });

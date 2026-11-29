@@ -1,0 +1,237 @@
+import {
+  aiStepsOf,
+  DEFAULT_AI_MATCH,
+  DEFAULT_FUZZY,
+  DEFAULT_NAME_MATCH,
+  emptyPlan,
+  type Plan,
+  planProblems,
+} from "@crosswalk/contract";
+import type { AiMatchReport, MeasureCount } from "@crosswalk/contract/folder";
+import { findModel, MODEL_REGISTRY, type RunModel, registryFor } from "@crosswalk/contract/models";
+import { describe, expect, it } from "vitest";
+import { askedLine, sendSteps } from "./ai-send";
+import { chosenMatcher, costLine, matcherGroups, unmatchedNames, withMatcher } from "./matcher";
+
+const datasets = [
+  { id: "cases", name: "cases.csv", columns: ["party", "state"] },
+  { id: "firms", name: "firms.csv", columns: ["name", "state", "code"] },
+];
+
+/** Cases with firms brought over by a name match that ends with an AI step, the party marked or not. */
+function matching(marked = false): Plan {
+  const dataset = (id: string) => ({
+    id,
+    status: "confirmed" as const,
+    createdBy: "user" as const,
+    name: null,
+    origin: { kind: "dataset" as const, datasetId: id },
+    steps: [],
+  });
+  return {
+    ...emptyPlan(),
+    cards: [
+      {
+        ...dataset("cases"),
+        steps: [
+          {
+            id: "b1",
+            status: "confirmed",
+            createdBy: "user",
+            tool: "bring_over",
+            far: "firms",
+            columns: ["code"],
+            pairing: {
+              kind: "columns",
+              left: "party",
+              right: "name",
+              rule: {
+                kind: "name_match",
+                normalize: null,
+                confirmWith: null,
+                nameMatch: {
+                  ...DEFAULT_NAME_MATCH,
+                  identifiers: [{ left: "state", right: "state" }],
+                  depth: { fuzzy: { ...DEFAULT_FUZZY, matchAt: null }, ai: DEFAULT_AI_MATCH },
+                },
+                window: null,
+              },
+            },
+            multiple: "first",
+            number: 1,
+            color: 0,
+            restored: [],
+          },
+        ],
+      },
+      dataset("firms"),
+    ],
+    marks: marked
+      ? [{ id: "m1", status: "confirmed", createdBy: "user", cardId: "cases", columnId: "party" }]
+      : [],
+  };
+}
+
+const model = (provider: "anthropic" | "typesafe", id: string): RunModel => {
+  const found = findModel(provider, id);
+  if (found === undefined) {
+    throw new Error(id);
+  }
+  return found;
+};
+
+const count = (extra: Partial<MeasureCount>): MeasureCount => ({
+  nearRows: 100,
+  farRows: 50,
+  pairs: 60,
+  matchedRows: 60,
+  multipleRows: 0,
+  unmatchedRows: 40,
+  rowsWithAll: 100,
+  error: null,
+  ...extra,
+});
+
+describe("the names an AI name match is asked about", () => {
+  it("are the distinct near names with no partner, or the unpaired rows when names were not counted", () => {
+    expect(unmatchedNames(count({ nearKeys: 80, matchedKeys: 55 }))).toBe(25);
+    expect(unmatchedNames(count({}))).toBe(40);
+    expect(unmatchedNames(count({ error: "It could not be measured." }))).toBeNull();
+    expect(unmatchedNames(undefined)).toBeNull();
+  });
+});
+
+describe("the Which matcher? panel", () => {
+  const shape = { candidates: 5, identifiers: 1 };
+
+  it("offers System 1 matches and cheaper and more expensive models that explain each decision", () => {
+    const groups = matcherGroups(MODEL_REGISTRY, 1000, shape);
+    expect(groups.map((group) => group.title)).toEqual([
+      "System 1 matches",
+      "Cheaper models that explain each decision",
+      "More expensive models that explain each decision",
+    ]);
+    expect(groups.map((group) => group.options.map((option) => option.label))).toEqual([
+      ["TypeSafe System One, TypeSafe"],
+      ["Claude Haiku 5.5, Anthropic", "Claude Sonnet 5.5, Anthropic"],
+      ["Claude Opus 5.5, Anthropic"],
+    ]);
+    expect(
+      groups.flatMap((group) => group.options).every((option) => option.needsKey === null),
+    ).toBe(true);
+  });
+
+  it("gives each model its typical requests for this match and its estimated cost", () => {
+    const [system1, cheaper] = matcherGroups(MODEL_REGISTRY, 1000, shape);
+    expect(system1?.options[0]?.line).toBe(
+      "About 1,000 requests for this match. Its price per request is not confirmed yet.",
+    );
+    expect(cheaper?.options[0]?.line).toMatch(
+      /^About 1,000 requests for this match, about \$\d+\.\d\d\.$/,
+    );
+    expect(costLine(model("anthropic", "claude-haiku-5-5"), 3, shape)).toBe(
+      "About 3 requests for this match, less than $0.01.",
+    );
+    expect(costLine(model("anthropic", "claude-haiku-5-5"), 0, shape)).toBe(
+      "About 0 requests for this match, about $0.00.",
+    );
+    expect(costLine(model("anthropic", "claude-opus-5-5"), null, shape)).toBe(
+      "Its requests and cost are counted once the match is measured.",
+    );
+  });
+
+  it("shows a model without a key, saying which key it needs", () => {
+    const groups = matcherGroups(registryFor(["anthropic"]), 10, shape);
+    expect(groups[0]?.options[0]?.needsKey).toBe(
+      "Needs your TypeSafe key, which you can add on the AI keys page.",
+    );
+    expect(groups[1]?.options[0]?.needsKey).toBeNull();
+    // While the keys are read, nothing says a key is missing.
+    expect(matcherGroups(null, 10, shape)[0]?.options[0]?.needsKey).toBeNull();
+  });
+});
+
+describe("choosing the matcher", () => {
+  it("writes the run choices of that Bring over, which the estimate screen shows", () => {
+    const plan = withMatcher(matching(), datasets, ["b1"], model("typesafe", "jev-latest"));
+    expect(plan.runChoices?.aiSteps.b1).toEqual({
+      provider: "typesafe",
+      model: "jev-latest",
+      columns: [],
+    });
+    expect(chosenMatcher(plan, "b1")).toEqual({ provider: "typesafe", model: "jev-latest" });
+    expect(chosenMatcher(plan, "b2")).toBeNull();
+    const [step] = sendSteps(aiStepsOf(plan, datasets), plan.runChoices);
+    expect(step?.model).toBe("jev-latest");
+    expect(step?.rows.map((row) => [row.columnId, row.card, row.evidence])).toEqual([
+      ["near:party", "cases.csv", false],
+      ["far:name", "firms.csv", false],
+      ["near:state", "cases.csv", true],
+      ["far:state", "firms.csv", true],
+    ]);
+  });
+
+  it("keeps what each column sends, and changes only the model", () => {
+    const once = withMatcher(matching(), datasets, ["b1"], model("typesafe", "jev-latest"));
+    const sent = {
+      ...once,
+      runChoices: {
+        aiSteps: {
+          b1: {
+            provider: "typesafe" as const,
+            model: "jev-latest",
+            columns: [{ columnId: "near:party", send: "value" as const }],
+          },
+        },
+      },
+    };
+    const again = withMatcher(sent, datasets, ["b1"], model("anthropic", "claude-opus-5-5"));
+    expect(again.runChoices?.aiSteps.b1).toEqual({
+      provider: "anthropic",
+      model: "claude-opus-5-5",
+      columns: [{ columnId: "near:party", send: "value" }],
+    });
+  });
+
+  it("starts a confidential name as tokens, so the plan can be estimated", () => {
+    const marked = matching(true);
+    expect(planProblems(marked, datasets).join(" ")).toContain("which is confidential");
+    const chosen = withMatcher(marked, datasets, ["b1"], model("anthropic", "claude-haiku-5-5"));
+    expect(chosen.runChoices?.aiSteps.b1?.columns).toEqual([
+      { columnId: "near:party", send: "tokens" },
+    ]);
+    expect(planProblems(chosen, datasets).join(" ")).not.toContain("confidential");
+  });
+});
+
+describe("what the estimate counted for an AI name match", () => {
+  const report: AiMatchReport = {
+    stepId: "b1",
+    cardId: "cases",
+    provider: "anthropic",
+    model: "claude-haiku-5-5",
+    questions: 1240,
+    asked: 0,
+    cached: 0,
+    inputTokens: 0,
+    outputTokens: 0,
+    cost: 0.4321,
+    estimated: true,
+  };
+
+  it("says how many names it would ask about and what that costs", () => {
+    expect(askedLine(report)).toBe(
+      "This estimate found 1,240 distinct names to ask the AI about, about $0.43 with the model it was made with.",
+    );
+    expect(askedLine({ ...report, questions: 1, cost: 0.0001 })).toBe(
+      "This estimate found 1 distinct name to ask the AI about, less than $0.01 with the model it was made with.",
+    );
+    expect(askedLine({ ...report, provider: null, model: null, cost: null })).toBe(
+      "This estimate found 1,240 distinct names to ask the AI about. Choose a model to see the cost.",
+    );
+    expect(askedLine({ ...report, provider: "typesafe", model: "jev-latest", cost: null })).toBe(
+      "This estimate found 1,240 distinct names to ask the AI about. Its price per request is not confirmed yet, so the cost is not shown.",
+    );
+    expect(askedLine(undefined)).toBeNull();
+  });
+});

@@ -391,8 +391,7 @@ test.describe("shaping cards with the tools", () => {
     await panel.getByLabel("Name match").check();
     const question = panel.getByRole("group", { name: "How far should matching go?" });
     await expect(question.getByLabel("Rules only (exact and cleaned names)")).toBeChecked();
-    await expect(question.getByLabel(/^Then an AI step/)).toBeDisabled();
-    await expect(question).toContainText("Comes with the AI matcher");
+    await expect(question.getByLabel(/^Then an AI step/)).toBeEnabled();
     await question.getByLabel(/^Also fuzzy matching on cleaned names/).check();
     const similarity = question.getByLabel(/Match the closest name when it is at least/);
     await expect(similarity).toHaveValue("0.90");

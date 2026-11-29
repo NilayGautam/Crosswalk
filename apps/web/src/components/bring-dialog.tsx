@@ -9,11 +9,14 @@ import {
   type MatchRule,
   type NameMatch,
   type Normalize,
+  orientedPairing,
   type Pairing,
   type SeveralPartners,
 } from "@crosswalk/contract";
+import type { RunModel } from "@crosswalk/contract/models";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { plural, readWhole } from "@/lib/format";
+import { unmatchedNames, withMatcher } from "@/lib/matcher";
 import { useMeasure } from "@/lib/measure";
 import { addBringOver, type BringChoice, bringOverOntoFile } from "@/lib/plan-edit";
 import {
@@ -25,6 +28,7 @@ import {
   useWorkspace,
 } from "@/lib/workspace";
 import { MatchEvidence } from "./match-evidence";
+import { MatcherChoice } from "./matcher";
 import { NameMatchSettings } from "./name-match";
 import { Check, Choice, Counts, Input, MeasuredNote, Pick, Question, ToolPanel } from "./panel";
 import { Chip } from "./plan-ui";
@@ -127,6 +131,8 @@ export function BringDialog({
   });
   const [several, setSeveral] = useState<SeveralPartners | null>(null);
   const [allRows, setAllRows] = useState<"new_card" | "in_place" | null>(null);
+  // The AI step's matcher, kept for the Bring over this dialog makes.
+  const [matcher, setMatcher] = useState<RunModel | null>(null);
   const warning = useRef<HTMLParagraphElement>(null);
   // Growing in place warns at the foot of its choice, so the warning is brought fully into view.
   useEffect(() => {
@@ -192,6 +198,14 @@ export function BringDialog({
           : { kind: "link", linkId }
         : pairingFor(rule(way));
   const measured = useMeasure(sessionId, plan, near, far, pairing === null ? null : [pairing]);
+  // A name match that ends with an AI step, its own or its link's, chooses its matcher here.
+  const paired = pairing === null ? null : orientedPairing(plan, pairing, near, far);
+  const aiMatch = paired?.rule.kind === "name_match" ? paired.rule.nameMatch : null;
+  const matchesByAi = aiMatch?.depth?.ai != null && aiMatch.depth.fuzzy !== null;
+  const matcherProps = {
+    chosen: matcher === null ? null : { provider: matcher.provider, model: matcher.id },
+    onChoose: setMatcher,
+  };
   const ready =
     pairing !== null &&
     several !== null &&
@@ -214,7 +228,11 @@ export function BringDialog({
       fileId === null
         ? addBringOver(plan, choice, nearName, farName)
         : bringOverOntoFile(plan, planDatasets, fileId, choice, nearName, farName);
-    change(() => made.plan);
+    const chosen =
+      matcher === null || !matchesByAi
+        ? made.plan
+        : withMatcher(made.plan, planDatasets, [made.stepId ?? made.cardId], matcher);
+    change(() => chosen);
     const ui = useCanvasUi.getState();
     ui.openPanel(null);
     ui.announce(
@@ -335,6 +353,18 @@ export function BringDialog({
                       </span>
                     </label>
                   ))}
+                  {matchesByAi && aiMatch !== null && aiMatch.depth?.fuzzy != null && (
+                    <MatcherChoice
+                      names={unmatchedNames(
+                        measured.status === "done" ? measured.counts[0] : undefined,
+                      )}
+                      shape={{
+                        candidates: aiMatch.depth.fuzzy.candidates,
+                        identifiers: aiMatch.identifiers.length,
+                      }}
+                      {...matcherProps}
+                    />
+                  )}
                 </div>
               ) : (
                 <div className="flex flex-col gap-3">
@@ -399,6 +429,7 @@ export function BringDialog({
                       near={near}
                       far={far}
                       pairing={pairingFor}
+                      matcher={matcherProps}
                     />
                   )}
                 </div>

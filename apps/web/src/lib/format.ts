@@ -54,6 +54,8 @@ export function decisionLine(bySource: {
   identifier: number;
   reviewed: number;
   fuzzy: number;
+  /** Matches and no matches the AI step decided; a result from before it has none. */
+  ai?: number;
   none: number;
 }): string {
   const parts = [
@@ -64,6 +66,7 @@ export function decisionLine(bySource: {
       : []),
     ...(bySource.reviewed > 0 ? [`${formatCount(bySource.reviewed)} by a reviewed pair`] : []),
     ...(bySource.fuzzy > 0 ? [`${formatCount(bySource.fuzzy)} by the closest name`] : []),
+    ...((bySource.ai ?? 0) > 0 ? [`${formatCount(bySource.ai ?? 0)} by the AI`] : []),
     `${formatCount(bySource.none)} with no match`,
   ];
   return `Decided: ${parts.join(", ")}.`;
