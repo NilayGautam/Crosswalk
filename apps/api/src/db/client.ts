@@ -4,6 +4,9 @@ import { fileURLToPath } from "node:url";
 import { PGlite } from "@electric-sql/pglite";
 import { drizzle } from "drizzle-orm/pglite";
 import { migrate } from "drizzle-orm/pglite/migrator";
+import { drizzle as drizzlePostgres } from "drizzle-orm/node-postgres";
+import { migrate as migratePostgres } from "drizzle-orm/node-postgres/migrator";
+import pg from "pg";
 import * as schema from "./schema";
 
 const MIGRATIONS_FOLDER = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "drizzle");
@@ -34,4 +37,15 @@ export async function openDatabase(dataDir?: string, from?: PGlite): Promise<Dat
   const db = drizzle(client, { schema });
   await migrate(db, { migrationsFolder: MIGRATIONS_FOLDER });
   return { db, close: () => client.close() };
+}
+
+/**
+ * Connects to a Postgres server, as the hosted site does, and brings it up to
+ * the latest migration. The tables and queries are the same as the embedded one's.
+ */
+export async function openPostgres(url: string): Promise<DatabaseHandle> {
+  const pool = new pg.Pool({ connectionString: url, max: 5 });
+  const db = drizzlePostgres(pool, { schema });
+  await migratePostgres(db, { migrationsFolder: MIGRATIONS_FOLDER });
+  return { db: db as unknown as Database, close: () => pool.end() };
 }

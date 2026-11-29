@@ -3,7 +3,7 @@ import { anthropicClient } from "./ai/anthropic";
 import { KeySealer, KeyStore } from "./ai/keys";
 import { createApp } from "./app";
 import { createAuth } from "./auth";
-import { openDatabase } from "./db/client";
+import { openDatabase, openPostgres } from "./db/client";
 import type { Config } from "./env";
 import { SessionHub } from "./live";
 
@@ -14,7 +14,8 @@ export interface RunningServer {
 
 /** Opens the database, builds the app, and listens. Used by the entry point and the tests. */
 export async function startServer(config: Config, dataDir?: string): Promise<RunningServer> {
-  const database = await openDatabase(dataDir);
+  const database =
+    config.databaseUrl !== null ? await openPostgres(config.databaseUrl) : await openDatabase(dataDir);
   const auth = createAuth(database.db, config);
   const hub = new SessionHub();
   const app = createApp({
@@ -30,7 +31,7 @@ export async function startServer(config: Config, dataDir?: string): Promise<Run
     webDist: config.webDist,
   });
   const server: ServerType = await new Promise((resolve) => {
-    const listening = serve({ fetch: app.fetch, port: config.port, hostname: "127.0.0.1" }, () =>
+    const listening = serve({ fetch: app.fetch, port: config.port, hostname: config.host }, () =>
       resolve(listening),
     );
   });

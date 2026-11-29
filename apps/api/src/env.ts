@@ -7,6 +7,13 @@ const API_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 
 export interface Config {
   port: number;
+  /** The address to listen on: only this computer by default, every interface in a container. */
+  host: string;
+  /**
+   * A Postgres server to keep accounts in, when hosted. Without it the
+   * embedded database in the data folder is used.
+   */
+  databaseUrl: string | null;
   /** Where the embedded database and the generated secret are kept. */
   dataDir: string;
   /** The address people open in a browser. Sign-in links and device codes point here. */
@@ -48,15 +55,30 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const defaultWebDist = join(API_ROOT, "..", "web", "out");
   const webDist =
     env.CROSSWALK_WEB_DIST === "none" ? null : resolve(env.CROSSWALK_WEB_DIST ?? defaultWebDist);
+  const databaseUrl = env.DATABASE_URL?.trim() || null;
+  const secretFrom = (variable: string, file: string): string => {
+    const given = env[variable]?.trim();
+    if (given) {
+      return given;
+    }
+    if (databaseUrl !== null) {
+      // A hosted server's disk does not last, so a secret made on it would be
+      // lost on restart, signing everyone out and unsealing no AI key again.
+      throw new Error(`${variable} must be set when DATABASE_URL is set.`);
+    }
+    return loadOrCreateSecret(dataDir, file);
+  };
   const clientId = env.GOOGLE_CLIENT_ID?.trim();
   const clientSecret = env.GOOGLE_CLIENT_SECRET?.trim();
   return {
     port,
+    host: env.CROSSWALK_HOST?.trim() || "127.0.0.1",
+    databaseUrl,
     dataDir,
     publicUrl,
     trustedOrigins: [...new Set([publicUrl, serverUrl])],
-    secret: loadOrCreateSecret(dataDir),
-    aiKeySecret: loadOrCreateSecret(dataDir, "ai-key-secret"),
+    secret: secretFrom("CROSSWALK_AUTH_SECRET", "auth-secret"),
+    aiKeySecret: secretFrom("CROSSWALK_AI_KEY_SECRET", "ai-key-secret"),
     google: clientId && clientSecret ? { clientId, clientSecret } : null,
     anthropicBaseUrl: env.CROSSWALK_ANTHROPIC_BASE_URL?.trim() || null,
     webDist: webDist !== null && existsSync(webDist) ? webDist : null,

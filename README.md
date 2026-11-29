@@ -23,6 +23,9 @@ pnpm start
 `pnpm start` builds the web app and serves it, with the API, at <http://localhost:8787>.
 The database is created on first run in `apps/api/.data/`.
 
+Crosswalk is also live at <https://crosswalk.nilaygautam.com>, which the command line tool uses by default.
+To point the tool at the server you run yourself, set `CROSSWALK_SERVER=http://localhost:8787`.
+
 Then install the command line tool, once:
 
 ```sh
@@ -258,7 +261,7 @@ All settings are environment variables, and none are required.
 | `CROSSWALK_PUBLIC_URL`         | The server's own address | The address people open in a browser.                                                                           |
 | `GOOGLE_CLIENT_ID`             | Not set                  | Turns on Google sign-in, with the secret below.                                                                 |
 | `GOOGLE_CLIENT_SECRET`         | Not set                  | The Google OAuth client secret.                                                                                 |
-| `CROSSWALK_SERVER`             | `http://localhost:8787`  | The server the command line tool talks to. `--server` overrides it.                                             |
+| `CROSSWALK_SERVER`             | `https://crosswalk.nilaygautam.com` | The server the command line tool talks to. `--server` overrides it. Set it to `http://localhost:8787` to use a server you run yourself. |
 | `CROSSWALK_ANTHROPIC_BASE_URL` | Not set                  | For tests only: the address the server calls the Anthropic API at. The end-to-end tests point it at a stand-in. |
 
 For Google sign-in, create an OAuth client in Google Cloud with the redirect address `<public URL>/api/auth/callback/google`.

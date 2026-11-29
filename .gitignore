@@ -20,3 +20,6 @@ next-env.d.ts
 apps/web/AGENTS.md
 # Local agent worktrees and settings.
 .claude/
+
+infra/terraform/.terraform/
+*.tfvars
