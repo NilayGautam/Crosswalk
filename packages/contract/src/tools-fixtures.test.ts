@@ -38,9 +38,18 @@ describe("the shared cases for every tool", () => {
     });
   }
 
+  // The cells themselves are read only when the plan is run, so the Plan cannot say these.
+  const RUN_ONLY = new Set(["split stops on cells it cannot align"]);
+
   for (const item of fixtures.cases.filter((found) => found.error !== undefined)) {
-    it(`${item.name}: is a plan the schema takes`, () => {
-      expect(planSchema.safeParse(item.plan).success).toBe(true);
+    it(`${item.name}: is a plan the schema takes, and the contract reports the error`, () => {
+      const parsed = planSchema.safeParse(item.plan);
+      expect(parsed.success).toBe(true);
+      if (RUN_ONLY.has(item.name) || !parsed.success) {
+        return;
+      }
+      const datasets = item.datasets.map(({ id, name, columns }) => ({ id, name, columns }));
+      expect(planProblems(parsed.data, datasets).join(" ")).toContain(item.error);
     });
   }
 });
