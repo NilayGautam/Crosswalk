@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <title>Crosswalk</title>
+  <rect width="32" height="32" fill="#1b1b1b"/>
+  <path d="M11.5 11 C 17 11, 15 21, 20.5 21" fill="none" stroke="#ffffff" stroke-width="2.25" stroke-linecap="square"/>
+  <rect x="5" y="8" width="6.5" height="6.5" fill="#ffffff"/>
+  <rect x="20.5" y="17.5" width="6.5" height="6.5" fill="#ffffff"/>
+</svg>

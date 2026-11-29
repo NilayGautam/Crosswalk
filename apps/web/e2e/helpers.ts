@@ -23,7 +23,7 @@ export async function signUp(page: Page, email = newEmail()): Promise<string> {
   await page.getByLabel("Password").fill(PASSWORD);
   await page.getByRole("button", { name: "Create account" }).click();
   await expect(
-    page.getByRole("heading", { name: "Your account", exact: true, level: 1 }),
+    page.getByRole("heading", { name: "Your canvases", exact: true, level: 1 }),
   ).toBeVisible();
   return email;
 }

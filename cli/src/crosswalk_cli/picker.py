@@ -71,6 +71,11 @@ _PLAIN = {
     b"Y": "yes",
     b"n": "no",
     b"N": "no",
+    # Used while connected: open the page again, or stop.
+    b"o": "open",
+    b"O": "open",
+    b"q": "quit",
+    b"Q": "quit",
 }
 
 

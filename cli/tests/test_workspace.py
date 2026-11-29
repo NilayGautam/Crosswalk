@@ -342,7 +342,9 @@ def test_a_command_that_dies_lets_go_of_its_canvas(tmp_path: Path):
         "CanvasFolder.open(Path(sys.argv[1])); "
         "os._exit(0)"
     )
-    subprocess.run([sys.executable, "-c", holds, str(made.path)], check=True)
+    # The other process looks for the package where this one found it, installed or not.
+    env = {**os.environ, "PYTHONPATH": os.pathsep.join(sys.path)}
+    subprocess.run([sys.executable, "-c", holds, str(made.path)], check=True, env=env)
     assert not in_use(made.path)
     CanvasFolder.open(made.path).release()
 

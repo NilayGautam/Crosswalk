@@ -266,15 +266,17 @@ When the connection drops the dot becomes a hollow Mute ring and the word change
 **Display Font:** Libre Franklin (with ui-sans-serif, system-ui, sans-serif)
 **Body Font:** Libre Franklin (with ui-sans-serif, system-ui, sans-serif)
 **Label/Mono Font:** Courier Prime (with ui-monospace, Courier New, monospace)
+**Brand Font:** Overpass ExtraBold 800 (with Libre Franklin), for the wordmark and the home page's headlines only.
 
 **Character:** A plain grotesque for the interface beside a typewriter face for quoted material.
 The pairing reads as a typeset report with typed inserts, which is what a codebook is.
+Overpass, drawn from the US highway sign face, is the name on the street sign: it sets the word Crosswalk and the home page's headlines, and never interface text.
 
 ### Hierarchy
 
 - **Headline** (700, 1.75rem, 1.333, tracking -0.025em): the one page title on list and form pages.
 - **Title** (700, 1.375rem, 1.4): the heading of a bordered panel, such as the log in form and the link steps.
-- **Subtitle** (700, 1.0625rem, 1.556): section headings above a double rule, the wordmark, and canvas names in a list.
+- **Subtitle** (700, 1.0625rem, 1.556): section headings above a double rule and canvas names in a list.
 - **Body** (400, 0.9375rem, 1.5): running text, capped at 62ch.
 - **Label** (600, 0.8125rem): buttons and field labels, and at weight 400 or 500 for hints, metadata, and navigation links.
 - **Caption** (400, 0.75rem): the row and column counts under a card name, footnotes on the canvas, and the italic type label at the end of a column row.
@@ -286,7 +288,7 @@ The pairing reads as a typeset report with typed inserts, which is what a codebo
 ### Named Rules
 
 **The Verbatim Rule.** Courier Prime means "copied exactly from the user's files or terminal": dataset names, column names, commands, the device code, and device host names.
-Everything else is Libre Franklin, including the wordmark and canvas names.
+Everything else is Libre Franklin, including canvas names, except the wordmark and the home page's headlines, which are Overpass.
 
 **The Untouched Name Rule.** Column and dataset names are never uppercased, title-cased, or otherwise altered.
 A name too long for its row is truncated with an ellipsis and shown whole in its entry.
@@ -395,10 +397,16 @@ A message that says what went wrong and what to do.
 Rubric border, Rubric Wash ground, Rubric Deep text in Label size at weight 500, 12px by 10px padding.
 A confirmation for a destructive action uses the same box with Ink text and a Danger button beside a Secondary one that keeps things as they are.
 
+### Logo
+
+The mark is a square Ink tile holding two Leaf connection squares joined by a Leaf link curve: the canvas's own sign for two columns that name the same thing.
+It has no colour beyond Ink and Leaf, so it never borrows the match palette, and it is the favicon (`src/app/icon.svg`).
+Beside it the wordmark is set in Overpass ExtraBold with -0.01em tracking, 8px from the mark.
+
 ### Navigation
 
 The top bar is a Leaf strip at least 56px high, closed by a 2px Ink rule.
-It holds the wordmark in Subtitle type with tight tracking, then a Mute slash and the canvas name in bold Body type, then the live status, then the account links in Label size at weight 500.
+It holds the logo (the 24px mark and the Overpass wordmark at 1.1875rem), then a Mute slash and the canvas name in bold Body type, then the live status, then the account links in Label size at weight 500.
 It wraps onto a second line on narrow windows.
 
 ### Dataset card

@@ -11,8 +11,8 @@ export default function NotFound() {
         <h1 className="mt-4 text-2xl font-bold tracking-tight">There is no page here</h1>
         <p className="mt-2 text-mute">The address may be mistyped, or the page may have moved.</p>
         <p className="mt-6">
-          <Link href="/" className="link font-medium">
-            Go to your account
+          <Link href="/canvases/" className="link font-medium">
+            Go to your canvases
           </Link>
         </p>
       </main>

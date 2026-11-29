@@ -1,0 +1,63 @@
+name: Release
+
+# Publishes the crosswalk command as a GitHub release when a version tag such
+# as v0.2.0 is pushed. The release holds the two wheels the installer fetches
+# (the command and the runtime it runs plans with) and the installer itself.
+# The site serves the same installer at crosswalk.nilaygautam.com/install.sh, and
+# it always installs the latest release.
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - name: Check the tag matches both packages' versions
+        run: |
+          tag="${GITHUB_REF_NAME#v}"
+          for package in cli runtime; do
+            version=$(sed -n 's/^version = "\(.*\)"$/\1/p' "$package/pyproject.toml")
+            if [ "$version" != "$tag" ]; then
+              echo "$package/pyproject.toml says $version, but the tag is $GITHUB_REF_NAME." >&2
+              exit 1
+            fi
+          done
+      - name: Build the wheels
+        run: |
+          (cd runtime && uv build --wheel --out-dir ../dist)
+          (cd cli && uv build --wheel --out-dir ../dist)
+      - name: Check the built command installs and runs
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          uv tool install --python 3.13 \
+            "crosswalk-cli @ file://$PWD/dist/crosswalk_cli-$version-py3-none-any.whl" \
+            --with "crosswalk-runtime @ file://$PWD/dist/crosswalk_runtime-$version-py3-none-any.whl"
+          crosswalk --version
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cat > notes.md <<'NOTES'
+          ## Install
+
+          On macOS or Linux, paste this into a terminal:
+
+          ```sh
+          curl -LsSf https://crosswalk.nilaygautam.com/install.sh | sh
+          ```
+
+          Windows is not supported yet.
+
+          Then open a terminal in a folder of data files and run `crosswalk`.
+          Run the same line again to update.
+          NOTES
+          gh release create "$GITHUB_REF_NAME" dist/*.whl \
+            apps/web/public/install.sh \
+            --title "crosswalk $GITHUB_REF_NAME" --notes-file notes.md --generate-notes

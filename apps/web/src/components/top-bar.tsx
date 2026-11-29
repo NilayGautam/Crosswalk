@@ -5,9 +5,13 @@ import { useRouter } from "next/navigation";
 import { type ReactNode, useState } from "react";
 import type { Account } from "@/lib/api";
 import { useSession } from "@/lib/session";
+import { Logo } from "./logo";
+import { buttonClass } from "./ui";
 
 interface TopBarProps {
   account: Account | null;
+  /** Offer Log in and Create an account when nobody is signed in, as the home page does. */
+  guest?: boolean;
   /** What sits after the wordmark: the canvas the visitor is on. */
   place?: ReactNode;
   /** Status shown before the account links, such as the canvas's live state. */
@@ -17,7 +21,7 @@ interface TopBarProps {
 const NAV_LINK =
   "text-sm font-medium underline-offset-4 hover:underline aria-[current=page]:underline";
 
-export function TopBar({ account, place, status }: TopBarProps) {
+export function TopBar({ account, guest = false, place, status }: TopBarProps) {
   const { signOut } = useSession();
   const router = useRouter();
   const [leaving, setLeaving] = useState(false);
@@ -35,8 +39,8 @@ export function TopBar({ account, place, status }: TopBarProps) {
   return (
     <header className="border-b-2 border-ink bg-leaf">
       <div className="flex min-h-14 flex-wrap items-center gap-x-5 gap-y-1 px-4 py-2 sm:px-6">
-        <Link href="/" className="text-lg font-bold tracking-tight">
-          Crosswalk
+        <Link href="/" aria-label="Crosswalk, home" className="flex items-center">
+          <Logo />
         </Link>
         {place !== undefined && (
           <div className="flex min-w-32 flex-1 items-center gap-2 text-base text-mute">{place}</div>
@@ -45,6 +49,9 @@ export function TopBar({ account, place, status }: TopBarProps) {
         {status}
         {account !== null && (
           <nav aria-label="Account" className="flex items-center gap-x-5">
+            <Link href="/canvases/" className={NAV_LINK}>
+              Canvases
+            </Link>
             <Link href="/devices/" className={NAV_LINK}>
               Your computers
             </Link>
@@ -62,6 +69,16 @@ export function TopBar({ account, place, status }: TopBarProps) {
             >
               Log out
             </button>
+          </nav>
+        )}
+        {account === null && guest && (
+          <nav aria-label="Account" className="flex items-center gap-x-5">
+            <Link href="/login/" className={NAV_LINK}>
+              Log in
+            </Link>
+            <Link href="/signup/" className={buttonClass("primary")}>
+              Create an account
+            </Link>
           </nav>
         )}
       </div>

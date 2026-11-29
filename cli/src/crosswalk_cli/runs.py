@@ -52,7 +52,18 @@ from crosswalk_runtime import (
 from crosswalk_cli.limits import shorten
 
 Report = Callable[[dict[str, Any]], None]
-Say = Callable[[str], None]
+
+
+class Say(Protocol):
+    """Says something in the terminal: news, something done, or a problem."""
+
+    def __call__(self, text: str, *, kind: str = "info") -> None: ...
+
+
+def _print(text: str, *, kind: str = "info") -> None:
+    del kind
+    print(text)
+
 
 STOPPED = "Stopped in the terminal."
 # How often the figures of the work going on are reported between its steps.
@@ -200,7 +211,7 @@ class Job:
             self._report(body)
         except Exception as error:
             done = "finished" if last else "moved on"
-            self.say(f"Crosswalk could not be told the {self.what} {done}: {error}")
+            self.say(f"Crosswalk could not be told the {self.what} {done}: {error}", kind="problem")
             if last:
                 # Sent again once the command is connected again.
                 self._keep(body)
@@ -258,7 +269,7 @@ class Job:
                 resume=self.command.get("resume"),
             )
             for written in result["files"]:
-                self.say(f"Wrote {written['path']}")
+                self.say(f"Wrote {written['path']}", kind="done")
             return _body(run_id, "succeeded", "", result=result)
         except Stopped as stopped:
             where = (
@@ -272,7 +283,7 @@ class Job:
             return _body(run_id, "failed", "", error=" ".join(error.problems) or str(error))
         except Exception:
             # The details may quote a cell, so they stay in this terminal.
-            self.say(traceback.format_exc())
+            self.say(traceback.format_exc(), kind="problem")
             return _body(
                 run_id,
                 "failed",
@@ -289,7 +300,7 @@ class PlanWorker:
         self,
         folder: Path,
         work: Callable[[], Path | None],
-        say: Say = print,
+        say: Say = _print,
         watch: Watch | None = None,
     ) -> None:
         self.folder = folder
@@ -342,7 +353,9 @@ class PlanWorker:
                         )
                     )
                 except Exception as error:
-                    self.say(f"Crosswalk could not be told the folder is busy: {error}")
+                    self.say(
+                        f"Crosswalk could not be told the folder is busy: {error}", kind="problem"
+                    )
                 return False
             self._job = Job(
                 command, self.folder, work, report, self.say, self.watch, keep=self._keep
@@ -383,7 +396,7 @@ Answer = Callable[[dict[str, Any]], None]
 class MeasureWorker:
     """Measures how two cards' rows pair, each on a thread of its own, and answers with counts."""
 
-    def __init__(self, folder: Path, work: Callable[[], Path | None], say: Say = print) -> None:
+    def __init__(self, folder: Path, work: Callable[[], Path | None], say: Say = _print) -> None:
         self.folder = folder
         self.work = work
         self.say = say
@@ -405,7 +418,7 @@ class MeasureWorker:
         try:
             answer(body)
         except Exception as error:
-            self.say(f"Crosswalk could not be told the counts: {error}")
+            self.say(f"Crosswalk could not be told the counts: {error}", kind="problem")
 
     def _counts(self, command: dict[str, Any]) -> dict[str, Any]:
         """The counts for each option, or why there are none (measureAnswerSchema in folder.ts)."""
@@ -421,7 +434,7 @@ class MeasureWorker:
             return {"ok": False, "error": shorten(message, MOST_MEASURE_ERROR)}
         except Exception:
             # The details may quote a cell, so they stay in this terminal.
-            self.say(traceback.format_exc())
+            self.say(traceback.format_exc(), kind="problem")
             return {
                 "ok": False,
                 "error": "The rows could not be counted because of a problem reading the files. "

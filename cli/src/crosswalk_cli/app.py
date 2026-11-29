@@ -23,14 +23,9 @@ from pathlib import Path
 from typing import Annotated, Any
 
 import typer
-from crosswalk_runtime import Progress as RunProgress
-from crosswalk_runtime import Snapshot, incomplete_run
-from rich.console import Console, Group
-from rich.live import Live
+from crosswalk_runtime import incomplete_run
+from rich.console import Console
 from rich.progress import BarColumn, MofNCompleteColumn, Progress, TextColumn
-from rich.progress_bar import ProgressBar
-from rich.table import Table
-from rich.text import Text
 
 from crosswalk_cli import __version__, limits, picker, store
 from crosswalk_cli.api import (
@@ -43,7 +38,8 @@ from crosswalk_cli.api import (
     parse_command,
 )
 from crosswalk_cli.datasets import LIMITS, DatasetCard, NotRead, Unsure, find_files, scan
-from crosswalk_cli.runs import MeasureWorker, PlainWatch, PlanWorker, Watch
+from crosswalk_cli.runs import MeasureWorker, PlanWorker
+from crosswalk_cli.screen import Screen, Welcome, count, make
 from crosswalk_cli.workspace import (
     CanvasFolder,
     Damaged,
@@ -67,8 +63,6 @@ errors = Console(stderr=True, highlight=False, markup=False, emoji=False)
 # How long to wait before trying the server again, doubling up to the last.
 RETRY_SECONDS = (1, 2, 4, 8, 16, 30)
 MAX_FOLDER_NAME_LENGTH = 255
-# The widest the bar of steps done is drawn, in cells.
-BAR_WIDTH = 20
 
 
 def main() -> None:
@@ -169,36 +163,51 @@ def _crosswalk(
     except (KeyboardInterrupt, EOFError):
         errors.print("Stopped. Nothing was sent.")
         raise typer.Exit(130) from None
+    # The keys are read only while a person is there to press them; the page opens again on Enter.
+    screen = make(console, opener=lambda url: webbrowser.open(url), keys=picker.interactive())
     connection = Connection(
-        store.server_url(server), folder, workspace, opened, scanned, browser=browser
+        store.server_url(server), folder, workspace, opened, scanned, browser=browser, screen=screen
     )
     if show:
         # Printed plainly, so it can be piped to a file and read in full.
         print(json.dumps(connection.body(), indent=2, ensure_ascii=False))
         return
-    if opened is not None:
-        _say("Opening the canvas ", (str(opened.canvas["name"]), "bold"), ".")
-    else:
-        _say("Starting a new canvas." if workspace.names() else "Starting the first canvas here.")
-    _print_summary(scanned.fitted, scanned.unticked)
-    incomplete = None if opened is None else incomplete_run(opened.path)
-    if opened is not None and incomplete is not None:
-        _say(
-            f"The run in {_shown_path(folder, opened.path / 'runs' / incomplete)} did not finish. "
-            "The canvas offers to resume it."
-        )
+    name = None if opened is None else str(opened.canvas["name"])
+    welcome = Welcome(
+        folder=folder.name or str(folder),
+        canvas=name,
+        first=not workspace.names(),
+        fitted=scanned.fitted,
+        unticked=scanned.unticked,
+        version=__version__,
+    )
+    screen.update(canvas=name)
+    stopped = False
     try:
-        connection.run()
+        # The screen is put back before anything below it is printed.
+        with screen.shown(welcome):
+            incomplete = None if opened is None else incomplete_run(opened.path)
+            if opened is not None and incomplete is not None:
+                screen.say(
+                    f"The run in {_shown_path(folder, opened.path / 'runs' / incomplete)} "
+                    "did not finish. The canvas offers to resume it."
+                )
+            try:
+                connection.run()
+            except KeyboardInterrupt:
+                connection.interrupted()
+                stopped = True
+            except ApiError:
+                connection.interrupted()
+                raise
     except KeyboardInterrupt:
-        connection.interrupted()
-        errors.print("Stopped. The canvas is no longer connected.")
-        raise typer.Exit(130) from None
-    except ApiError:
-        connection.interrupted()
-        raise
+        stopped = True
     finally:
         if connection.canvas is not None:
             connection.canvas.release()
+    if stopped:
+        errors.print("Stopped. The canvas is no longer connected.")
+        raise typer.Exit(130)
 
 
 def _shown_path(folder: Path, path: Path) -> str:
@@ -235,15 +244,11 @@ def _client(server: str, token: str | None = None) -> Client:
     return Client(server, token)
 
 
-def _say(*parts: str | tuple[str, str]) -> None:
-    # Lines are never broken, so an address stays whole and can be copied.
-    console.print(Text.assemble(*parts), soft_wrap=True)
-
-
 class Backoff:
     """The wait before the next try, which grows until a try works."""
 
-    def __init__(self) -> None:
+    def __init__(self, screen: Screen) -> None:
+        self.screen = screen
         self._tries = 0
 
     def reset(self) -> None:
@@ -252,75 +257,8 @@ class Backoff:
     def wait(self) -> None:
         seconds = RETRY_SECONDS[min(self._tries, len(RETRY_SECONDS) - 1)]
         self._tries += 1
-        _say(f"Trying again in {_count(seconds, 'second')}.")
+        self.screen.say(f"Trying again in {count(seconds, 'second')}.")
         time.sleep(seconds)
-
-
-class LiveWatch:
-    """One line that redraws itself while an estimate or run works, in a terminal that can."""
-
-    def __init__(self) -> None:
-        self._live: Live | None = None
-
-    def begin(self, what: str, progress: RunProgress) -> None:
-        heading = "Estimating" if what == "estimate" else "Running"
-
-        class Drawn:
-            def __rich__(self) -> Group:
-                return Group(*_progress_lines(heading, progress.snapshot(), console.size.width))
-
-        self._live = Live(Drawn(), console=console, refresh_per_second=4, transient=True)
-        self._live.start()
-
-    def step(self, snapshot: Snapshot) -> None:
-        del snapshot
-
-    def end(self) -> None:
-        if self._live is not None:
-            self._live.stop()
-            self._live = None
-
-
-def _clock(seconds: float) -> str:
-    whole = round(seconds)
-    hours, rest = divmod(whole, 3600)
-    minutes, seconds_left = divmod(rest, 60)
-    return f"{hours}:{minutes:02}:{seconds_left:02}" if hours else f"{minutes}:{seconds_left:02}"
-
-
-def _size(count: int) -> str:
-    """A size on disk, counting 1,000 to a unit as the canvas does."""
-    if count < 1000:
-        return f"{count:,} bytes"
-    value, unit = count / 1000, "KB"
-    for larger in ("MB", "GB", "TB"):
-        if value < 1000:
-            break
-        value, unit = value / 1000, larger
-    return f"{value:.1f} {unit}"
-
-
-def _progress_lines(heading: str, snapshot: Snapshot, width: int) -> list[Text | Table]:
-    """The step, a bar of the steps done, and the figures, each cut to the width so none wraps."""
-    done, total = snapshot.steps_done, snapshot.steps_total
-    figures = [f"step {min(done + 1, total)} of {total}"] if total else []
-    if snapshot.rows is not None:
-        figures.append(f"{snapshot.rows:,} rows")
-    figures.append(f"{_clock(snapshot.seconds)} so far")
-    if snapshot.seconds_left is not None:
-        figures.append(f"about {_clock(snapshot.seconds_left)} left")
-    if snapshot.output_bytes is not None:
-        figures.append(f"{_size(snapshot.output_bytes)} written")
-    if snapshot.cached_steps:
-        figures.append(f"{_count(snapshot.cached_steps, 'step')} from the cache")
-    step = Text.assemble((f"{heading}: ", "bold"), snapshot.step or "starting", no_wrap=True)
-    step.truncate(width, overflow="ellipsis")
-    bar_width = min(BAR_WIDTH, max(width // 4, 1))
-    numbers = Text(", ".join(figures), style="dim", no_wrap=True)
-    numbers.truncate(max(width - bar_width - 2, 1), overflow="ellipsis")
-    row = Table.grid(padding=(0, 2))
-    row.add_row(ProgressBar(total=max(total, 1), completed=done, width=bar_width), numbers)
-    return [step, row]
 
 
 class Connection:
@@ -335,6 +273,7 @@ class Connection:
         scanned: Scanned,
         *,
         browser: bool,
+        screen: Screen,
     ) -> None:
         self.server = server
         self.folder = folder
@@ -342,17 +281,19 @@ class Connection:
         # The canvas this command holds open, once there is one.
         self.canvas = canvas
         self.scanned = scanned
-        # A display that redraws itself needs a terminal that can move the cursor back.
-        redraws = console.is_terminal and not console.is_dumb_terminal
-        watch: Watch = LiveWatch() if redraws else PlainWatch(_say)
+        self.screen = screen
+        say = screen.say
         self.worker = PlanWorker(
-            folder, lambda: None if self.canvas is None else self.canvas.path, say=_say, watch=watch
+            folder,
+            lambda: None if self.canvas is None else self.canvas.path,
+            say=say,
+            watch=screen.watch(),
         )
         self.measures = MeasureWorker(
-            folder, lambda: None if self.canvas is None else self.canvas.path, say=_say
+            folder, lambda: None if self.canvas is None else self.canvas.path, say=say
         )
         self.browser = browser
-        self.backoff = Backoff()
+        self.backoff = Backoff(screen)
         # The client and session the command holds now, which every report goes to,
         # including those of a run that started before the command reconnected.
         self.client: Client | None = None
@@ -400,7 +341,10 @@ class Connection:
         doing = self.worker.doing
         if doing is None:
             return
-        _say(f"Stopping the {doing} before its next step. Press Ctrl+C again to stop at once.")
+        self.screen.say(
+            f"Stopping the {doing} before its next step. Press Ctrl+C again to stop at once.",
+            kind="problem",
+        )
         self.worker.stop()
         try:
             while self.worker.busy:
@@ -424,14 +368,17 @@ class Connection:
             except NotSignedIn:
                 store.delete_token(self.server)
             except SessionGone as error:
-                _say(
+                self.screen.update(state="reconnecting")
+                self.screen.say(
                     str(error)
                     if isinstance(error, OutOfStep)
-                    else "The server no longer holds this canvas, so it is sent again."
+                    else "The server no longer holds this canvas, so it is sent again.",
+                    kind="problem",
                 )
                 self.backoff.wait()
             except Disconnected as error:
-                _say(str(error))
+                self.screen.update(state="reconnecting")
+                self.screen.say(str(error), kind="problem")
                 self.backoff.wait()
 
     def _upgrade(self, session: Session) -> None:
@@ -447,7 +394,7 @@ class Connection:
                 "This canvas was saved by an earlier crosswalk, and it could not be saved in "
                 f"its new form, so it was not opened. It is kept as it was. {error}"
             ) from None
-        _say(
+        self.screen.say(
             "This canvas was saved by an earlier crosswalk, so it was converted to the new form. "
             "The old file is kept beside it as canvas.v1.json until you save a change."
         )
@@ -466,27 +413,33 @@ class Connection:
         """Link this computer through the browser, and return its token."""
         client = _client(self.server)
         code = client.request_device_code()
-        _say("This computer is not linked to Crosswalk yet.")
-        _say(
+        spaced = _spaced(code.user_code)
+        self.screen.update(state="linking", code=spaced, url=code.verification_uri_complete)
+        self.screen.say("This computer is not linked to Crosswalk yet.")
+        self.screen.say(
             "Confirm the code ",
-            (_spaced(code.user_code), "bold"),
+            (spaced, "bold"),
             f" in the browser to link it: {code.verification_uri_complete}",
         )
         self._open(code.verification_uri_complete)
-        _say("Waiting for you to confirm it.")
+        self.screen.say("Waiting for you to confirm it.")
         token = client.wait_for_token(code)
         store.save_token(self.server, token)
         account = _client(self.server, token).me()
-        _say("Linked to ", (account["email"], "bold"), ".")
+        self.screen.update(state="starting", code=None, url=None)
+        self.screen.say("Linked to ", (account["email"], "bold"), ".", kind="done")
         return token
 
     def _announce(self, session: Session, first: bool) -> None:
+        self.screen.update(url=session.url)
         if not session.needs_approval:
-            _say(f"The canvas is open in the browser: {session.url}")
+            self.screen.say(f"The canvas is open in the browser: {session.url}")
         elif self.canvas is None:
-            _say(f"Name the canvas and send the datasets in the browser: {session.url}")
+            self.screen.say(f"Name the canvas and send the datasets in the browser: {session.url}")
         else:
-            _say(f"Some files changed. Send them onto the canvas in the browser: {session.url}")
+            self.screen.say(
+                f"Some files changed. Send them onto the canvas in the browser: {session.url}"
+            )
         # A tab is open already when the command opens its session again.
         if first:
             self._open(session.url)
@@ -499,10 +452,12 @@ class Connection:
                 for event in client.commands(session.id):
                     if event.name == "ready":
                         self.backoff.reset()
-                        _say(
+                        self.screen.update(state="connected")
+                        self.screen.say(
                             "Connected again."
                             if connected_before
-                            else "Connected. Keep this running, and press Ctrl+C to stop."
+                            else "Connected. Keep this running, and press Ctrl+C to stop.",
+                            kind="done",
                         )
                         connected_before = True
                         # A run that finished while the server could not be told is told now.
@@ -511,7 +466,8 @@ class Connection:
                         return
                 raise Disconnected("The connection to Crosswalk ended.")
             except Disconnected as error:
-                _say(str(error))
+                self.screen.update(state="reconnecting")
+                self.screen.say(str(error), kind="problem")
                 self.backoff.wait()
 
     def _obey(self, client: Client, session: Session, data: str) -> bool:
@@ -519,7 +475,10 @@ class Connection:
         try:
             command = parse_command(data)
         except ValueError:
-            _say("Crosswalk sent a command this version cannot read. Update crosswalk.")
+            self.screen.say(
+                "Crosswalk sent a command this version cannot read. Update crosswalk.",
+                kind="problem",
+            )
             return False
         kind = command["type"]
         if kind == "change":
@@ -528,7 +487,10 @@ class Connection:
                 client.answer(session.id, command["changeId"], answer)
             except ApiError as error:
                 if not answer["ok"]:
-                    _say(f"Crosswalk could not be told the change was not saved: {error}")
+                    self.screen.say(
+                        f"Crosswalk could not be told the change was not saved: {error}",
+                        kind="problem",
+                    )
                     return False
                 # The server would hold the canvas as it was, so it is sent the canvas as saved.
                 raise OutOfStep(
@@ -541,16 +503,22 @@ class Connection:
                 lambda body: client.answer_measure(session.id, command["measureId"], body),
             )
         elif kind in ("estimate", "run"):
-            _say(f"The canvas asked for {'an estimate' if kind == 'estimate' else 'a run'}.")
+            self.screen.say(
+                f"The canvas asked for {'an estimate' if kind == 'estimate' else 'a run'}."
+            )
             self.worker.submit(command, self.report)
         elif kind == "stop":
             if self.worker.busy:
-                _say("Finishing the run that is going first.")
+                self.screen.say("Finishing the run that is going first.")
                 self.worker.join()
-            _say(f"Stopped. {command['reason']}")
+            self.screen.update(state="stopped")
+            self.screen.say(f"Stopped. {command['reason']}")
             return True
         else:
-            _say("Crosswalk asked for something this version does not know. Update crosswalk.")
+            self.screen.say(
+                "Crosswalk asked for something this version does not know. Update crosswalk.",
+                kind="problem",
+            )
         return False
 
     def _save(self, change: dict[str, Any]) -> dict[str, Any]:
@@ -562,7 +530,7 @@ class Connection:
         answer = self.canvas.apply(change)
         if answer["ok"] and change.get("kind") == "datasets":
             self.sent = True
-            _say("Saved the datasets on the canvas.")
+            self.screen.say("Saved the datasets on the canvas.", kind="done")
         return answer
 
     def _create(self, canvas: object) -> dict[str, Any]:
@@ -580,10 +548,13 @@ class Connection:
             }
         self.canvas = made
         self.sent = True
-        _say(
+        name = str(made.canvas["name"])
+        self.screen.update(canvas=name)
+        self.screen.say(
             "Saved the canvas ",
-            (str(made.canvas["name"]), "bold"),
+            (name, "bold"),
             f" in {_shown_path(self.folder, made.path)}.",
+            kind="done",
         )
         return {
             "ok": True,
@@ -696,31 +667,6 @@ def _ask_header(item: Unsure) -> bool:
     # Closed after the answer, so the terminal is put back before anything else is drawn.
     with closing(picker.terminal_keys()) as keys:
         return picker.ask_header(item.label, item.suspects, keys, console)
-
-
-def _print_summary(fitted: limits.Fitted, unticked: int) -> None:
-    if fitted.cards:
-        table = Table(box=None, pad_edge=False, header_style="bold")
-        table.add_column("Dataset", overflow="fold")
-        table.add_column("Rows", justify="right")
-        table.add_column("Columns", justify="right")
-        for card in fitted.cards:
-            table.add_row(Text(card.label), f"{card.row_count:,}", f"{len(card.columns):,}")
-        console.print(table)
-    elif unticked == 0:
-        _say("No datasets were found in this folder.")
-        _say("Crosswalk reads CSV, TSV, XLSX, XLS, Parquet, and Stata .dta files.")
-    if unticked:
-        _say(f"{_count(unticked, 'dataset')} left unticked, so not sent.")
-    for item in fitted.not_read:
-        note = item.detail if item.local is None else f"{item.detail} {item.local}"
-        _say("Not read: ", (item.path, "bold"), f". {note}")
-    if fitted.dropped:
-        _say(f"{fitted.dropped:,} more not read, too many to list in the browser.")
-
-
-def _count(number: int, noun: str) -> str:
-    return f"{number} {noun}" if number == 1 else f"{number} {noun}s"
 
 
 def _spaced(code: str) -> str:
