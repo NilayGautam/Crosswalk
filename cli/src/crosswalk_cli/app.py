@@ -200,6 +200,8 @@ def _crosswalk(
             except ApiError:
                 connection.interrupted()
                 raise
+    except KeyboardInterrupt:
+        stopped = True
     finally:
         if connection.canvas is not None:
             connection.canvas.release()

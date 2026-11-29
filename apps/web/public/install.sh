@@ -9,6 +9,7 @@
 set -eu
 
 REPO="https://github.com/NilayGautam/Crosswalk"
+ORIGINAL_PATH="$PATH"
 
 say() {
   printf '%s\n' "$*"
@@ -46,7 +47,7 @@ uv tool install --force --python 3.13 \
   --with "crosswalk-runtime @ $base/crosswalk_runtime-$version-py3-none-any.whl"
 
 say
-if command -v crosswalk >/dev/null 2>&1; then
+if (PATH="$ORIGINAL_PATH"; command -v crosswalk >/dev/null 2>&1); then
   say "Done. Open a terminal in a folder of data files and run: crosswalk"
 else
   uv tool update-shell >/dev/null 2>&1 || true

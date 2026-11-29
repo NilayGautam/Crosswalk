@@ -297,3 +297,25 @@ def test_q_stops_the_command_as_ctrl_c_does():
         shown.press("quit")
         # The signal is handled at the next instruction; this only waits for it.
         threading.Event().wait(1)
+
+
+def test_q_pressed_while_the_screen_closes_still_puts_the_terminal_back():
+    keys = FakeKeys(["quit"])
+    pressing = threading.Event()
+
+    def interrupt_while_closing() -> None:
+        pressing.set()
+        # The main thread is now waiting to close the screen when the signal lands.
+        threading.Event().wait(0.3)
+        screen.interrupt_main()
+
+    shown = LiveScreen(
+        recording(terminal=True), opener=print, keys=keys, interrupt=interrupt_while_closing
+    )
+    shown.update(url=CANVAS_URL)
+    with pytest.raises(KeyboardInterrupt), shown.shown(welcome()):
+        assert pressing.wait(5)
+    assert keys.closed.wait(5)
+    assert keys.restored >= 1
+    last = printed(shown.console)
+    assert "○ Stopped" in last[last.rindex("╭") :]

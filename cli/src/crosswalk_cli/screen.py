@@ -18,7 +18,6 @@ Colours follow the terminal's settings, and none are used when NO_COLOR is set.
 
 from __future__ import annotations
 
-import _thread
 import os
 import select
 import signal
@@ -308,19 +307,21 @@ class LiveScreen(Screen):
                 self.press(key)
 
     def _close(self) -> None:
-        with self._closing:
-            self._closed = True
-        self._stop.set()
         try:
-            if self._reader is not None:
-                self._reader.join(KEY_READER_JOIN_SECONDS)
+            with self._closing:
+                self._closed = True
         finally:
-            if self.keys is not None:
-                self.keys.restore()
-            self.update(state="stopped")
-            if self._live is not None:
-                self._live.stop()
-                self._live = None
+            self._stop.set()
+            try:
+                if self._reader is not None:
+                    self._reader.join(KEY_READER_JOIN_SECONDS)
+            finally:
+                if self.keys is not None:
+                    self.keys.restore()
+                self.update(state="stopped")
+                if self._live is not None:
+                    self._live.stop()
+                    self._live = None
 
     def status_box(self, width: int) -> RenderableType:
         """The status box and the keys under it, at this width."""
@@ -419,12 +420,9 @@ def _welcome_box(welcome: Welcome) -> Panel:
 
 def interrupt_main() -> None:
     """Stop the command as Ctrl+C does, waking the main thread from a wait on the network."""
-    if hasattr(signal, "pthread_kill"):
-        main = threading.main_thread().ident
-        assert main is not None
-        signal.pthread_kill(main, signal.SIGINT)
-    else:
-        _thread.interrupt_main()
+    main = threading.main_thread().ident
+    assert main is not None
+    signal.pthread_kill(main, signal.SIGINT)
 
 
 class TerminalKeys:
@@ -438,9 +436,6 @@ class TerminalKeys:
         self._saved: list | None = None
 
     def read(self, stop: threading.Event) -> Generator[str]:
-        if os.name == "nt":
-            yield from _windows_keys(stop)
-            return
         import termios
         import tty
 
@@ -467,20 +462,6 @@ class TerminalKeys:
             import termios
 
             termios.tcsetattr(sys.stdin.fileno(), termios.TCSADRAIN, saved)
-
-
-def _windows_keys(stop: threading.Event) -> Generator[str]:
-    import msvcrt  # type: ignore[import-not-found]
-
-    while not stop.wait(0 if msvcrt.kbhit() else KEY_POLL_SECONDS):  # type: ignore[attr-defined]
-        if not msvcrt.kbhit():  # type: ignore[attr-defined]
-            continue
-        character = msvcrt.getwch()  # type: ignore[attr-defined]
-        if character in ("\x00", "\xe0"):
-            # The second half of an arrow or function key, which has no use here.
-            msvcrt.getwch()  # type: ignore[attr-defined]
-            continue
-        yield from picker.decode_keys(character.encode("utf-8", "ignore"))
 
 
 def make(console: Console, *, opener: Callable[[str], object], keys: bool) -> Screen:
