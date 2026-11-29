@@ -2577,7 +2577,8 @@ def plan_matching_by_ai() -> dict:
                         {"columnId": "far:name", "send": "value"},
                     ],
                 }
-            }
+            },
+            "audits": {"b1": {"kind": "none", "judge": None, "seed": 1}},
         },
     }
 

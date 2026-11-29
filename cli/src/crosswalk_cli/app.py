@@ -24,7 +24,14 @@ from pathlib import Path
 from typing import Annotated, Any
 
 import typer
-from crosswalk_runtime import incomplete_run
+from crosswalk_runtime import (
+    PlanError,
+    accuracy_line,
+    incomplete_run,
+    score_sheet,
+    waiting_sheets,
+)
+from crosswalk_runtime.audit import GROUP_LABELS
 from rich.console import Console
 from rich.progress import BarColumn, MofNCompleteColumn, Progress, TextColumn
 
@@ -90,8 +97,9 @@ def _version(value: bool) -> None:
         raise typer.Exit
 
 
-@app.command()
+@app.callback(invoke_without_command=True)
 def crosswalk(
+    context: typer.Context,
     server: Annotated[
         str | None,
         typer.Option(
@@ -131,6 +139,8 @@ def crosswalk(
     ] = False,
 ) -> None:
     """Choose a canvas, send the files you choose to it, and stay connected."""
+    if context.invoked_subcommand is not None:
+        return
     folder = Path.cwd()
     workspace = Workspace(folder)
     workspace.check()
@@ -221,8 +231,56 @@ def _crosswalk(
         raise typer.Exit(130)
 
 
+@app.command("audit")
+def audit(
+    sheet: Annotated[
+        Path | None,
+        typer.Argument(
+            help="The verdict sheet to score. Without it, the one sheet still waiting is scored.",
+        ),
+    ] = None,
+) -> None:
+    """Score a verdict sheet you filled in by hand, and save the accuracy in its run's record."""
+    folder = Path.cwd()
+    if sheet is None:
+        waiting = waiting_sheets(folder)
+        if not waiting:
+            errors.print(
+                "No verdict sheet in this folder's canvases is waiting to be scored. Give the "
+                "sheet's path, as in crosswalk audit crosswalk/<canvas>/runs/<run>/audits/<sheet>."
+            )
+            raise typer.Exit(1)
+        if len(waiting) > 1:
+            errors.print("Several verdict sheets are waiting to be scored. Give the one to score:")
+            for found in waiting:
+                errors.print(f"  {_shown_path(folder, found)}")
+            raise typer.Exit(1)
+        sheet = waiting[0]
+    try:
+        scored = score_sheet(sheet)
+    except PlanError as error:
+        errors.print(" ".join(error.problems) or str(error), soft_wrap=True)
+        raise typer.Exit(1) from None
+    console.print(f"{scored.label}: {accuracy_line(scored.entry)}", soft_wrap=True)
+    for group in scored.entry["groups"]:
+        console.print(f"  {_group_line(group)}", soft_wrap=True)
+    console.print(f"Saved in {_shown_path(folder, scored.run_folder / 'run.json')}.")
+
+
+def _group_line(group: dict[str, Any]) -> str:
+    """One group of an audit in plain words: its verdicts and its accuracy."""
+    name = GROUP_LABELS.get(str(group["group"]), str(group["group"]))
+    verdicts = f"{group['correct']} correct, {group['wrong']} wrong, {group['unsure']} unsure"
+    accuracy = group.get("accuracy")
+    shown = "" if accuracy is None else f", accuracy {round(float(accuracy) * 100)}%"
+    return f"{name}: {group['sampled']} of {group['size']} rows sampled, {verdicts}{shown}."
+
+
 def _shown_path(folder: Path, path: Path) -> str:
-    return path.relative_to(folder).as_posix()
+    try:
+        return path.resolve().relative_to(folder.resolve()).as_posix()
+    except ValueError:
+        return str(path)
 
 
 def _choose_canvas(workspace: Workspace, *, new: bool, ask: bool) -> CanvasFolder | None:
@@ -299,6 +357,7 @@ class Connection:
             lambda: None if self.canvas is None else self.canvas.path,
             say=say,
             watch=screen.watch(),
+            opener=open_file if browser else None,
         )
         self.measures = MeasureWorker(
             folder, lambda: None if self.canvas is None else self.canvas.path, say=say

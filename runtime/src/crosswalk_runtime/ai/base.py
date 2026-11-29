@@ -72,9 +72,11 @@ class Prompt:
     choices: Mapping[str, str]
     prompt_version: str
     template_version: str
+    # Asks for a one-line reason, even from a model that explains its decisions in full.
+    brief: bool = False
 
     def parts(self) -> dict[str, Any]:
-        return {
+        parts = {
             "question": self.question,
             "task": self.task,
             "instructions": self.instructions,
@@ -82,6 +84,10 @@ class Prompt:
             "prompt_version": self.prompt_version,
             "template_version": self.template_version,
         }
+        # Only a brief prompt says so, so the cache keys of every other prompt stay as they were.
+        if self.brief:
+            parts["brief"] = True
+        return parts
 
 
 @dataclass(frozen=True)

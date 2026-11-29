@@ -100,6 +100,8 @@ def test_the_file_is_read_as_the_decisions_say(tmp_path: Path) -> None:
         "AI answer",
         "Confidence",
         "Model",
+        "Audit verdict",
+        "Audit reason",
     ]
     for row in found:
         number = int(row["Row on the card"])
@@ -197,7 +199,7 @@ def test_a_run_whose_decisions_are_gone_has_no_examples(tmp_path: Path) -> None:
         ("2026-01-01-000000", "b1", "both", 20, "no longer in the canvas's runs folder"),
         ("../elsewhere", "b1", "both", 20, "not the name of a run's folder"),
         (None, "b9", "both", 20, "kept no decisions for that name match"),
-        (None, "b1", "all", 20, "matches, rows with no match, or both"),
+        (None, "b1", "all", 20, "matches, rows with no match, both, or audited rows"),
         (None, "b1", "both", 0, "between 1 and 500"),
         (None, "b1", "both", 501, "between 1 and 500"),
     ],

@@ -296,6 +296,7 @@ def ai_plan(
     marks: list[dict[str, Any]] | None = None,
     note: str = "",
     by_link: bool = False,
+    audit: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     settings = {**name_match(identifiers=[("state", "state")]), "depth": depth()}
     match_rule = rule("name_match", names=settings)
@@ -324,7 +325,8 @@ def ai_plan(
                 "model": None if model is None else model[1],
                 "columns": [{"columnId": column, "send": how} for column, how in chosen.items()],
             }
-        }
+        },
+        "audits": {"b1": audit or {"kind": "none", "judge": None, "seed": 1}},
     }
     return made
 

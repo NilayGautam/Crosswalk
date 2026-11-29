@@ -304,10 +304,16 @@ def folder_of(tmp_path: Path) -> Path:
 def fuzzy_plan(fuzzy: dict[str, Any] | None) -> dict:
     settings = {**name_match(), **({} if fuzzy is None else {"depth": fuzzy})}
     pairing = columns_pairing("firm", "name", rule("name_match", names=settings))
-    return plan(
+    made = plan(
         output("people-file", "people", ["id", "b1:0"], file_name="people"),
         cards=[card("people", bring("b1", "firms", ["code"], pairing))],
     )
+    # A run of a match with fuzzy decisions needs its audit chosen; these are not audited.
+    made["runChoices"] = {
+        "aiSteps": {},
+        "audits": {"b1": {"kind": "none", "judge": None, "seed": 1}},
+    }
+    return made
 
 
 def test_a_run_counts_fuzzy_matches_and_keeps_their_candidates(tmp_path: Path) -> None:

@@ -20,6 +20,7 @@ import polars as pl
 
 from crosswalk_runtime.ai.decide import ClientFactory, make_client
 from crosswalk_runtime.ai.keys import AiKeys
+from crosswalk_runtime.audit import AUDITS, audit_problems, run_audits
 from crosswalk_runtime.cache import Cache
 from crosswalk_runtime.compile import VERSION, check_plan, script_text
 from crosswalk_runtime.engine import (
@@ -320,6 +321,10 @@ def run(
     """
     started = time.perf_counter()
     prepared = check_plan(plan, datasets)
+    # An estimate needs no audit, but a run of a name match with fuzzy or AI decisions does.
+    problems = audit_problems(prepared.plan)
+    if problems:
+        raise PlanError(*problems)
     root = folder.resolve()
     canvas = work.resolve()
     if not canvas.is_relative_to(root):
@@ -339,6 +344,7 @@ def run(
                 if path.name not in (RUN_CACHE, RUNNING) and not path.is_dir():
                     path.unlink()
             shutil.rmtree(run_folder / DECISIONS, ignore_errors=True)
+            shutil.rmtree(run_folder / AUDITS, ignore_errors=True)
             kept = run_folder / RUN_CACHE if cache else None
         ai = AiRun(AiKeys() if ai_keys is None else ai_keys, root, canvas, ai_clients)
         return _carry_out_run(
@@ -407,6 +413,16 @@ def _carry_out_run(
             log.write(f"Wrote {output.name}: {frame.height} rows.")
             paths[str(file["id"])] = output.relative_to(root).as_posix()
         record["decisions"] = _write_decisions(outcome, run_folder, log)
+        # The audits read the decisions just written, and never change an output.
+        audits, shown = run_audits(
+            prepared.plan,
+            outcome,
+            record["decisions"],  # type: ignore[arg-type]
+            run_folder,
+            ai,
+            log,
+        )
+        record["audits"] = audits
         if progress is not None:
             progress.finish()
         if stata:
@@ -419,6 +435,7 @@ def _carry_out_run(
             run_folder.relative_to(root).as_posix(),
             paths,
         )
+        done["audits"] = shown
         record["state"] = "succeeded"
         record["result"] = done
         record["files"] = [

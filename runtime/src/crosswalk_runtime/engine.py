@@ -19,7 +19,7 @@ import polars as pl
 from crosswalk_runtime.confidential import confidential_at
 from crosswalk_runtime.errors import PlanError
 from crosswalk_runtime.formula import canonical, column_key
-from crosswalk_runtime.outbound import AiStep, CardRows, run_choices
+from crosswalk_runtime.outbound import AiStep, CardRows, StepChoice, run_choices
 from crosswalk_runtime.plan import (
     CLASSIFY_OFF,
     Card,
@@ -70,6 +70,17 @@ class Decided:
     report: dict[str, object]
 
 
+@dataclass(frozen=True)
+class MatchInput:
+    """What an AI name match reads, how the gate names it, and its choices, for its judge."""
+
+    step: AiStep
+    columns: MatchColumns
+    choice: StepChoice | None
+    note: str | None
+    candidates: int
+
+
 @dataclass
 class Outcome:
     """What working out the plan gave: each output file's table, and the counts on the way."""
@@ -79,6 +90,8 @@ class Outcome:
     decisions: list[Decided] = field(default_factory=list)
     # aiMatchReportSchema in folder.ts, one for each AI name match.
     ai_matches: list[dict[str, object]] = field(default_factory=list)
+    # What each AI name match read and sent, by its Bring over, for the judge of its audit.
+    matches: dict[str, MatchInput] = field(default_factory=dict)
     rows_after: list[dict[str, object]] = field(default_factory=list)
     timings: dict[str, float] = field(default_factory=dict)
 
@@ -797,9 +810,7 @@ class Engine:
                 "asked": self.ai is not None,
             }
 
-        def ask_for(report: dict[str, Any]):
-            if ai is None or self.made_up:
-                return None
+        def read_columns() -> MatchColumns:
             near_ids = list(
                 dict.fromkeys(
                     near.resolve(str(column)) or str(column)
@@ -819,14 +830,20 @@ class Engine:
                 )
             )
             far_node = (far_id, len(self.plan.cards[far_id].steps))
-            columns = MatchColumns(
+            return MatchColumns(
                 near=CardRows(near, self.confidential(*near_node)),
                 near_columns=tuple(near_ids),
                 far=CardRows(far.state, self.confidential(*far_node)),
                 far_columns=tuple(far_ids),
                 identifiers=len(rule["nameMatch"]["identifiers"]),
             )
-            candidates = int(rule["nameMatch"]["depth"]["fuzzy"]["candidates"])
+
+        columns = None if ai is None or self.made_up else read_columns()
+        candidates = 0 if ai is None else int(rule["nameMatch"]["depth"]["fuzzy"]["candidates"])
+
+        def ask_for(report: dict[str, Any]):
+            if columns is None:
+                return None
             if self.ai is None:
                 return counting(step, card_id, columns, choice, candidates, report)
             prompt = match_prompt(candidates, note)
@@ -862,6 +879,8 @@ class Engine:
         )
         decided = decisions_from_frame(done.frame)
         self.decision_keys[made_by] = done.key
+        if columns is not None:
+            self.outcome.matches[made_by] = MatchInput(step, columns, choice, note, candidates)
         if "ai" in done.details:
             asked = done.details["ai"]
             self.outcome.ai_matches.append(asked)
@@ -1157,6 +1176,8 @@ def result(
         "bringOvers": outcome.bring_overs,
         "decisions": [decided.report for decided in outcome.decisions],
         "aiMatches": outcome.ai_matches,
+        # A run audits its name matches once it has written their decisions; an estimate has none.
+        "audits": [],
         "rowsAfter": outcome.rows_after,
         "seconds": round(seconds, 3),
         "folder": folder,

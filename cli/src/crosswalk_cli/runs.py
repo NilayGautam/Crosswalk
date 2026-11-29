@@ -30,6 +30,10 @@ default app for it, unless the command was started with --no-browser. The
 answer is the file's name and how many rows of each kind it holds, never a
 value.
 
+Once a run has written its files, each name match's audit is said in the
+terminal: its accuracy, or the verdict sheet to fill in by hand, which is
+opened as examples are; `crosswalk audit` then scores the filled sheet.
+
 A run whose plan has AI steps is handed the user's keys for the providers
 those steps use, on the run command. They are taken off the command before
 anything keeps it, so the command a Job reports, carries, or resends never
@@ -62,6 +66,7 @@ from crosswalk_runtime import (
     Progress,
     Snapshot,
     Stopped,
+    accuracy_line,
     draw_examples,
     estimate,
     measure,
@@ -69,6 +74,7 @@ from crosswalk_runtime import (
     synthetic_check,
 )
 from crosswalk_runtime.ai import AiKeys, providers_needed
+from crosswalk_runtime.examples import bring_label
 
 from crosswalk_cli.limits import shorten
 from crosswalk_cli.workspace import Damaged, read_canvas
@@ -241,8 +247,10 @@ class Job:
         say: Say,
         watch: Watch,
         keep: Callable[[dict[str, Any]], None] = lambda _body: None,
+        opener: Callable[[Path], bool] | None = None,
     ) -> None:
         self._keys, self._keys_damaged = take_keys(command)
+        self.opener = opener
         self.command = command
         self.folder = folder
         self.work = work
@@ -327,6 +335,24 @@ class Job:
             if snapshot.steps_total > 0 and not self._done.is_set():
                 self.send(_body(self.run_id, self.started, snapshot.step, progress=snapshot))
 
+    def _audited(self, result: dict[str, Any]) -> None:
+        """Says how each audit went, and opens each verdict sheet to fill in by hand."""
+        for audit in result.get("audits") or []:
+            label = bring_label(self.command["plan"], str(audit["stepId"]))
+            if audit["state"] == "judged":
+                self.say(f"{label}: {accuracy_line(audit)}", kind="done")
+            elif audit["state"] == "failed":
+                self.say(f"{label}: the audit stopped. {audit['error']}", kind="problem")
+            elif audit["state"] == "waiting" and audit.get("sheet") and result.get("folder"):
+                sheet = self.folder / str(result["folder"]) / "audits" / str(audit["sheet"])
+                where = _shown(sheet, self.folder)
+                opened = self.opener is not None and self.opener(sheet)
+                self.say(
+                    f"{label}: {'opened' if opened else 'wrote'} the verdict sheet {where}. "
+                    "Write correct, wrong, or unsure in each row's Verdict, save it as CSV, then "
+                    "run crosswalk audit in this folder to score it."
+                )
+
     def _final(self) -> dict[str, Any]:
         """Carry out the command, and give its last report."""
         run_id, plan = self.run_id, self.command["plan"]
@@ -358,6 +384,7 @@ class Job:
             )
             for written in result["files"]:
                 self.say(f"Wrote {written['path']}", kind="done")
+            self._audited(result)
             return _body(run_id, "succeeded", "", result=result)
         except Stopped as stopped:
             where = (
@@ -390,11 +417,14 @@ class PlanWorker:
         work: Callable[[], Path | None],
         say: Say = _print,
         watch: Watch | None = None,
+        opener: Callable[[Path], bool] | None = None,
     ) -> None:
         self.folder = folder
         self.work = work
         self.say = say
         self.watch = PlainWatch(say) if watch is None else watch
+        # Opens a verdict sheet to fill in by hand, or None when nothing is to be opened.
+        self.opener = opener
         self._lock = threading.Lock()
         self._thread: threading.Thread | None = None
         self._job: Job | None = None
@@ -448,7 +478,14 @@ class PlanWorker:
                     )
                 return False
             self._job = Job(
-                command, self.folder, work, report, self.say, self.watch, keep=self._keep
+                command,
+                self.folder,
+                work,
+                report,
+                self.say,
+                self.watch,
+                keep=self._keep,
+                opener=self.opener,
             )
             self._thread = threading.Thread(
                 target=self._job.carry_out, name="crosswalk-run", daemon=True

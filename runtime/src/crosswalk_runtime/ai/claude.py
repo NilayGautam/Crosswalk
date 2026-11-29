@@ -10,6 +10,7 @@ so every provider is tried again in the same way, by `with_retries`.
 from __future__ import annotations
 
 import json
+import os
 import time
 from typing import Any
 
@@ -42,6 +43,23 @@ WORKSPACE_HEADER = "anthropic-workspace-id"
 # Room for the model's thinking and its answer; a reply never needs more.
 MAX_TOKENS = 16000
 TIMEOUT_SECONDS = 120.0
+# A stand-in for the Messages API on this machine, for tests that run the real command.
+URL_FOR_TESTS = "CROSSWALK_ANTHROPIC_URL"
+_LOCAL_HOSTS = frozenset({"127.0.0.1", "localhost"})
+
+
+def base_url() -> str | None:
+    """Where Claude is asked: Anthropic's own address (None), or a stand-in on this machine.
+
+    The stand-in is read from CROSSWALK_ANTHROPIC_URL and taken only when it
+    is on this machine, so a key is never sent anywhere else by mistake.
+    """
+    wanted = os.environ.get(URL_FOR_TESTS)
+    if not wanted:
+        return None
+    if httpx2.URL(wanted).host not in _LOCAL_HOSTS:
+        raise AiError(f"{URL_FOR_TESTS} must be an address on this machine.")
+    return wanted
 
 
 def answer_schema(prompt: Prompt) -> dict[str, Any]:
@@ -61,7 +79,7 @@ def system_text(prompt: Prompt, explains: bool) -> str:
     choices = "\n".join(f"- {name}: {meaning}" for name, meaning in prompt.choices.items())
     reason = (
         "a full description of how you decided, naming the evidence for and against"
-        if explains
+        if explains and not prompt.brief
         else "one short sentence saying why"
     )
     return (
@@ -102,8 +120,10 @@ class AnthropicClient:
         self._explains = found.explains
         self._sleep = sleep
         workspace = key.workspace_id
+        stand_in = base_url()
         self._client = anthropic.Anthropic(
             api_key=key.reveal(),
+            **({} if stand_in is None else {"base_url": stand_in}),
             max_retries=0,
             timeout=timeout,
             default_headers=None if workspace is None else {WORKSPACE_HEADER: workspace},

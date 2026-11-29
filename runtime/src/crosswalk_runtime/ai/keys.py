@@ -159,15 +159,30 @@ def ai_step_ids(plan: Mapping[str, Any]) -> frozenset[str]:
     return frozenset(found)
 
 
-def providers_needed(plan: Mapping[str, Any]) -> frozenset[str]:
-    """The providers the plan's AI steps use, as the server works them out.
+# The audits an AI model judges (JUDGED_AUDITS in plan.ts).
+_JUDGED = frozenset({"deep", "wide", "custom"})
 
-    A choice for a step the plan no longer has is left out.
+
+def providers_needed(plan: Mapping[str, Any]) -> frozenset[str]:
+    """The providers the plan's AI steps and the judges of their audits use, as the server does.
+
+    A choice for a step the plan no longer has is left out, and so is a
+    judge of a name match with no AI step, which cannot run.
     """
     steps = ai_step_ids(plan)
-    choices = (plan.get("runChoices") or {}).get("aiSteps") or {}
+    run_choices = plan.get("runChoices") or {}
+    choices = run_choices.get("aiSteps") or {}
+    audits = run_choices.get("audits") or {}
     return frozenset(
         str(choice["provider"])
         for step_id, choice in choices.items()
         if step_id in steps and isinstance(choice, dict) and choice.get("provider") is not None
+    ) | frozenset(
+        str(audit["judge"]["provider"])
+        for step_id, audit in audits.items()
+        if step_id in steps
+        and isinstance(audit, dict)
+        and audit.get("kind") in _JUDGED
+        and isinstance(audit.get("judge"), dict)
+        and audit["judge"].get("provider") is not None
     )
