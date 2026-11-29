@@ -271,33 +271,18 @@ function LinkForm({ link }: { link: Link }) {
                 rule.window && setRule({ ...rule, window: { ...rule.window, rightDate } })
               }
             />
-            <Input
+            <DaysInput
               label="Days before"
-              type="number"
-              min={0}
-              value={String(rule.window.daysBefore)}
-              onChange={(text) =>
-                rule.window &&
-                setRule({
-                  ...rule,
-                  window: {
-                    ...rule.window,
-                    daysBefore: daysFrom(text, rule.window.daysBefore),
-                  },
-                })
+              days={rule.window.daysBefore}
+              onChange={(daysBefore) =>
+                rule.window && setRule({ ...rule, window: { ...rule.window, daysBefore } })
               }
             />
-            <Input
+            <DaysInput
               label="Days after"
-              type="number"
-              min={0}
-              value={String(rule.window.daysAfter)}
-              onChange={(text) =>
-                rule.window &&
-                setRule({
-                  ...rule,
-                  window: { ...rule.window, daysAfter: daysFrom(text, rule.window.daysAfter) },
-                })
+              days={rule.window.daysAfter}
+              onChange={(daysAfter) =>
+                rule.window && setRule({ ...rule, window: { ...rule.window, daysAfter } })
               }
             />
           </div>
@@ -341,5 +326,42 @@ function LinkForm({ link }: { link: Link }) {
         />
       </div>
     </ToolPanel>
+  );
+}
+
+/**
+ * A count of days the user can clear while typing: the field shows what is typed,
+ * and only a number is saved, so a cleared field neither saves 0 nor snaps back.
+ */
+function DaysInput({
+  label,
+  days,
+  onChange,
+}: {
+  label: string;
+  days: number;
+  onChange: (days: number) => void;
+}) {
+  const [text, setText] = useState(String(days));
+  const [shown, setShown] = useState(days);
+  if (days !== shown) {
+    setShown(days);
+    setText(String(days));
+  }
+  return (
+    <Input
+      label={label}
+      type="number"
+      min={0}
+      value={text}
+      onChange={(next) => {
+        setText(next);
+        const value = daysFrom(next, days);
+        if (value !== days) {
+          setShown(value);
+          onChange(value);
+        }
+      }}
+    />
   );
 }
