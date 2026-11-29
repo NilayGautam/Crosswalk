@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  aiStepsOf,
   bringOvers,
   type Plan,
   type PlanDataset,
@@ -9,6 +10,7 @@ import {
 } from "@crosswalk/contract";
 import type { RunProgress, RunRecord, RunResult } from "@crosswalk/contract/folder";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { everyStepAgreed, sendSteps } from "@/lib/ai-send";
 import { runFolderName } from "@/lib/examples";
 import {
   decisionLine,
@@ -19,7 +21,8 @@ import {
   plural,
 } from "@/lib/format";
 import { type RunFlow, staleReason } from "@/lib/run-flow";
-import { usePlan, useWorkspace } from "@/lib/workspace";
+import { usePlan, usePlanChange, useWorkspace } from "@/lib/workspace";
+import { AiSendList } from "./ai-send";
 import { ExamplesDialog } from "./examples-dialog";
 import { Chip, SmallButton } from "./plan-ui";
 import { Button, Leader, Problem, Skeleton } from "./ui";
@@ -35,6 +38,18 @@ function useStale(flow: RunFlow, run: RunRecord, reason: string | null): string 
     reason,
     datasets,
   });
+}
+
+/**
+ * The AI steps of the plan on the canvas, with the columns each would send,
+ * and whether the person agreed to every one. A plan with no AI step, which
+ * every plan is until the AI steps arrive, has none to agree to.
+ */
+function useAiSteps() {
+  const plan = usePlan((state) => state.plan);
+  const { planDatasets } = useWorkspace();
+  const steps = useMemo(() => aiStepsOf(plan, planDatasets), [plan, planDatasets]);
+  return { plan, steps, agreed: everyStepAgreed(sendSteps(steps, plan.runChoices)) };
 }
 
 const HEADINGS: Record<RunRecord["state"], (run: RunRecord) => string> = {
@@ -61,6 +76,8 @@ export function RunView({
 }) {
   const { planDatasets } = useWorkspace();
   const stale = useStale(flow, run, reason);
+  const ai = useAiSteps();
+  const change = usePlanChange();
   const heading = useRef<HTMLHeadingElement>(null);
   const title = HEADINGS[run.state](run);
 
@@ -113,10 +130,14 @@ export function RunView({
             </p>
           )}
           <Figures result={run.result} plan={run.plan} datasets={planDatasets} />
-          <p className="mt-5 text-sm">
-            This run has no AI steps, so no data leaves your computer. The files are written in your
-            folder by the crosswalk command, together in one run folder.
-          </p>
+          {ai.steps.length > 0 ? (
+            <AiSendList steps={ai.steps} plan={ai.plan} onChange={change} />
+          ) : (
+            <p className="mt-5 text-sm">
+              This run has no AI steps, so no data leaves your computer. The files are written in
+              your folder by the crosswalk command, together in one run folder.
+            </p>
+          )}
         </>
       )}
       {run.state === "succeeded" && run.result !== null && (
@@ -349,6 +370,7 @@ export function RunActions({
   reason: string | null;
 }) {
   const stale = useStale(flow, run, reason);
+  const { agreed } = useAiSteps();
   const going = run.state === "estimating" || run.state === "running";
   const fresh = run.state === "estimated" && stale === null;
   const back = run.state === "estimated" ? "Cancel" : "Back to the files";
@@ -367,6 +389,8 @@ export function RunActions({
             className="px-6"
             busy={flow.starting === "run"}
             busyLabel="Starting"
+            disabled={!agreed}
+            aria-describedby={agreed ? undefined : "run-agree-reason"}
             onClick={flow.write}
           >
             Write the files
@@ -390,6 +414,11 @@ export function RunActions({
         )}
         <Button onClick={flow.close}>{back}</Button>
       </div>
+      {fresh && !agreed && (
+        <p id="run-agree-reason" className="text-xs text-mute">
+          Choose what each AI step sends before writing the files.
+        </p>
+      )}
       {blocked && (
         <p id="run-again-reason" className="text-xs text-mute">
           {reason}
