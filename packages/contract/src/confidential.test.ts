@@ -243,10 +243,22 @@ describe("the columns each AI step would send", () => {
       label: "Bring over 3 from firms.csv onto cases.csv (AI match)",
       comparesNames: true,
       columns: [
-        { columnId: "near:party", name: "party", confidential: false },
-        { columnId: "far:name", name: "name", confidential: false },
-        { columnId: "near:state", name: "state", confidential: false, evidence: true },
-        { columnId: "far:state", name: "state", confidential: false, evidence: true },
+        { columnId: "near:party", name: "party", confidential: false, card: "cases.csv" },
+        { columnId: "far:name", name: "name", confidential: false, card: "firms.csv" },
+        {
+          columnId: "near:state",
+          name: "state",
+          confidential: false,
+          evidence: true,
+          card: "cases.csv",
+        },
+        {
+          columnId: "far:state",
+          name: "state",
+          confidential: false,
+          evidence: true,
+          card: "firms.csv",
+        },
       ],
       match: { candidates: DEFAULT_FUZZY.candidates, identifiers: 1 },
     };

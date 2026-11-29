@@ -475,8 +475,10 @@ def test_an_estimate_counts_the_questions_and_prices_them_without_asking(tmp_pat
     # A run after the estimate does not reuse the estimate's unasked decisions.
     ran = Clients()
     anthropic = AiKeys({"anthropic": ProviderKey("sk-ant-made-up")})
-    run(haiku, DATASETS, folder, work, NOW, ai_keys=anthropic, ai_clients=ran)
+    done = run(haiku, DATASETS, folder, work, NOW, ai_keys=anthropic, ai_clients=ran)
     assert len(ran.payloads) == 2
+    # Nor the estimate's Bring over, so the AI's matches reach the file.
+    assert written(folder, done) == ["id,code", "p1,F1", "p2,F1", "p3,F1", "p4,F3", "p5,"]
 
 
 PROFILE = {"type": "text", "nullRate": 0, "shape": "text, 4 to 12 characters"}

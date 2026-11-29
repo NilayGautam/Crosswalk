@@ -422,6 +422,8 @@ class Engine:
         # The ids of each point's confidential columns, worked out beside it and never cached.
         self.secret: dict[Node, frozenset[str]] = {}
         self.outcome = Outcome()
+        # Each name match's decisions' step key, by the Bring over that made them.
+        self.decision_keys: dict[str, str | None] = {}
         self.sizes = {
             dataset_id: max(work.size(prepared.datasets[dataset_id]), 1)
             for dataset_id in prepared.needed
@@ -544,6 +546,9 @@ class Engine:
                 label,
                 (from_card.id, from_card.step_index(origin["from"]["afterStep"]) or 0),
             )
+            if decided is not None:
+                # The partners are the decisions', which an AI step may have made.
+                inputs.append(self.decision_keys[card.id])
         if kind == "stack":
             part["sources"] = [source.name for source, _ in sources]
 
@@ -856,6 +861,7 @@ class Engine:
             watched=False,
         )
         decided = decisions_from_frame(done.frame)
+        self.decision_keys[made_by] = done.key
         if "ai" in done.details:
             asked = done.details["ai"]
             self.outcome.ai_matches.append(asked)
@@ -908,6 +914,9 @@ class Engine:
                 label,
                 (card.id, count - 1),
             )
+            if decided is not None:
+                # The partners are the decisions', which an AI step may have made.
+                inputs.append(self.decision_keys[str(step["id"])])
         if tool == "formula":
             part["step"]["expression"] = canonical(self.plan.formula(str(step["expression"])))
         if tool == "keep":

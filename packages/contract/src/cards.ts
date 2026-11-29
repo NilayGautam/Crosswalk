@@ -1114,6 +1114,8 @@ export interface AiStepColumn {
    * other step's columns.
    */
   evidence?: true;
+  /** For an AI name match, which reads two cards, the name of the card it is read from. */
+  card?: string;
 }
 
 /** An AI step of the plan, with exactly the columns it would send. */
@@ -1164,7 +1166,13 @@ export function aiStepsOf(plan: Plan, datasets: readonly PlanDataset[]): AiStepC
     }
     const far = reader.final(bring.far);
     const columns: AiStepColumn[] = [];
-    const add = (state: CardState, side: string, columnId: string, evidence: boolean) => {
+    const add = (
+      state: CardState,
+      side: string,
+      columnId: string,
+      evidence: boolean,
+      card: string,
+    ) => {
       const column = resolveColumn(state, columnId);
       const id = `${side}${column?.id ?? columnId}`;
       if (column === undefined || columns.some((item) => item.columnId === id)) {
@@ -1175,13 +1183,15 @@ export function aiStepsOf(plan: Plan, datasets: readonly PlanDataset[]): AiStepC
         name: column.name,
         confidential: column.confidential,
         ...(evidence ? { evidence: true as const } : {}),
+        card,
       });
     };
-    add(near, NEAR_SIDE, pairing.left, false);
-    add(far, FAR_SIDE, pairing.right, false);
+    const farName = reader.name(bring.far);
+    add(near, NEAR_SIDE, pairing.left, false, nearName);
+    add(far, FAR_SIDE, pairing.right, false, farName);
     for (const pair of settings.identifiers) {
-      add(near, NEAR_SIDE, pair.left, true);
-      add(far, FAR_SIDE, pair.right, true);
+      add(near, NEAR_SIDE, pair.left, true, nearName);
+      add(far, FAR_SIDE, pair.right, true, farName);
     }
     const number =
       bring.pairing.kind === "link"
@@ -1190,7 +1200,7 @@ export function aiStepsOf(plan: Plan, datasets: readonly PlanDataset[]): AiStepC
     found.push({
       stepId,
       cardId,
-      label: `Bring over ${number} from ${reader.name(bring.far)} onto ${nearName} (AI match)`,
+      label: `Bring over ${number} from ${farName} onto ${nearName} (AI match)`,
       comparesNames: true,
       columns,
       match: {
