@@ -18,7 +18,8 @@ The contract, as `call_jev` in lex_machina_entity_groups/pipeline.py uses it:
   to stall for the whole timeout.
 
 System One gives a choice and its probabilities but no reason, so an answer
-from it has none.
+from it has none. It only chooses, so it cannot answer a prompt that asks
+for text, as Extract's does.
 """
 
 from __future__ import annotations
@@ -153,6 +154,11 @@ class TypeSafeClient:
         self._http.close()
 
     def decide(self, prompt: Prompt, payload: Outbound) -> Answer:
+        if prompt.writes:
+            raise AiError(
+                "System One only chooses among the answers a step offers, so it cannot write the "
+                "value Extract asks for. Choose a model that writes its answer."
+            )
         approved = checked(payload, self.provider, self.model)
         body = json.dumps(request_body(prompt, approved, self.model), ensure_ascii=False)
         return with_retries(lambda: self._once(prompt, body), provider=PROVIDER, sleep=self._sleep)

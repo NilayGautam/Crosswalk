@@ -12,6 +12,9 @@ whether two are the same. Anything else is refused.
   values, whatever the choices say. It can be sent as tokens.
 - A column the choices leave out is not sent, so a step that reads it
   cannot run.
+- A step that reads the text of its columns, as Extract does, cannot take
+  a column as tokens, which hide the text, and so cannot read a
+  confidential column at all.
 - A step with no choices, or no model chosen, cannot run.
 
 Every refusal is a PlanError that names the step and the column, never a
@@ -115,6 +118,8 @@ class AiStep:
     label: str
     # A step that compares names, as an AI matcher does.
     compares_names: bool = False
+    # A step that reads the text of its columns, as Extract does, which a token would hide.
+    reads_text: bool = False
 
 
 @dataclass(frozen=True)
@@ -187,7 +192,7 @@ def _choice_of(step: AiStep, choices: Mapping[str, StepChoice]) -> StepChoice:
 
 
 def _approved(
-    label: str,
+    step: AiStep,
     choice: StepChoice,
     card: CardRows,
     requested: Sequence[str],
@@ -200,6 +205,7 @@ def _approved(
     two cards, as the AI matcher does. What may not be sent is added to
     `problems`, in sentences that name the step and the column.
     """
+    label = step.label
     state = card.state
     found: list[tuple[str, str, str]] = []
     for column_id in requested:
@@ -215,6 +221,17 @@ def _approved(
             )
         elif send not in SENDS:
             problems.append(f"{label} has a choice for {name} that is not one it knows.")
+        elif step.reads_text and resolved in card.confidential:
+            problems.append(
+                f"{label} reads the text of {name}, which is confidential, so it cannot be sent, "
+                f"and a token would hide the text it needs. Take {name} out of the step, or take "
+                "its confidential mark off."
+            )
+        elif step.reads_text and send == SEND_TOKENS:
+            problems.append(
+                f"{label} reads the text of {name}, which a token would hide. Send its values, or "
+                "do not send it."
+            )
         elif send == SEND_VALUE and resolved in card.confidential:
             problems.append(
                 f"{label} would send the values of {name}, which is confidential. Send it as "
@@ -270,7 +287,7 @@ def gate(
     problems: list[str] = []
     if choice.provider is None or choice.model is None:
         problems.append(f"{label} has no model chosen. Choose one on the estimate screen.")
-    found = _approved(label, choice, card, requested, "", problems)
+    found = _approved(step, choice, card, requested, "", problems)
     if problems:
         raise Refused(*dict.fromkeys(problems))
     picked = range(card.state.height) if rows is None else rows
@@ -328,8 +345,8 @@ def gate_match(
     problems: list[str] = []
     if choice.provider is None or choice.model is None:
         problems.append(f"{label} has no model chosen. Choose one on the estimate screen.")
-    near_found = _approved(label, choice, near, near_columns, NEAR_SIDE, problems)
-    far_found = _approved(label, choice, far, far_columns, FAR_SIDE, problems)
+    near_found = _approved(step, choice, near, near_columns, NEAR_SIDE, problems)
+    far_found = _approved(step, choice, far, far_columns, FAR_SIDE, problems)
     if problems:
         raise Refused(*dict.fromkeys(problems))
     _rows_on(label, near, [near_row])

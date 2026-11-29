@@ -21,21 +21,19 @@ prices them from the model registry.
 
 from __future__ import annotations
 
-import threading
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from crosswalk_runtime.ai.base import AiClient, Answer, Prompt, Unreadable, payload_text
+from crosswalk_runtime.ai.base import Answer, Prompt, payload_text
 from crosswalk_runtime.ai.cache import AnswerCache
-from crosswalk_runtime.ai.decide import ClientFactory, decide_all, make_client
+from crosswalk_runtime.ai.decide import ClientFactory, Counted, decide_all, make_client
 from crosswalk_runtime.ai.keys import AiKeys
 from crosswalk_runtime.ai.registry import estimate_match, registry
 from crosswalk_runtime.outbound import (
     AiStep,
     CardRows,
-    Outbound,
     StepChoice,
     TokenKey,
     gate_match,
@@ -121,41 +119,7 @@ class AiRun:
         return self._token_key
 
 
-class _Counted:
-    """A client that counts the questions it was really asked, and the tokens they took.
-
-    An answer that is not one of the prompt's choices in a form that reads is
-    given back as an answer with no choice, which the matcher reads as no
-    candidate, rather than failing the run.
-    """
-
-    def __init__(self, client: AiClient) -> None:
-        self.provider = client.provider
-        self.model = client.model
-        self._client = client
-        self._lock = threading.Lock()
-        self.asked = 0
-        self.input_tokens = 0
-        self.output_tokens = 0
-
-    def decide(self, prompt: Prompt, payload: Outbound) -> Answer:
-        try:
-            answer = self._client.decide(prompt, payload)
-        except Unreadable:
-            answer = Answer(choice="", confidence=None, reason=None, model=self.model)
-        with self._lock:
-            self.asked += 1
-            self.input_tokens += answer.input_tokens
-            self.output_tokens += answer.output_tokens
-        return answer
-
-    def close(self) -> None:
-        close = getattr(self._client, "close", None)
-        if close is not None:
-            close()
-
-
-def _who(provider: str, model: str) -> str:
+def who_chose(provider: str, model: str) -> str:
     """Who chose, as a reason names them when the model gave none."""
     if provider == "typesafe":
         return SYSTEM_ONE
@@ -263,7 +227,7 @@ def asking(
         for at, text in enumerate(texts):
             first.setdefault(text, at)
         report.update(_report(step, card_id, choice, len(first)), estimated=False)
-        counted = _Counted(ai.clients(choice.provider, choice.model, ai.keys))
+        counted = Counted(ai.clients(choice.provider, choice.model, ai.keys))
         cache = AnswerCache(ai.work, choice.provider, choice.model)
         try:
             answers = list(
@@ -282,7 +246,7 @@ def asking(
             if found is None
             else found.cost(counted.input_tokens, counted.output_tokens, counted.asked),
         )
-        who = _who(choice.provider, choice.model)
+        who = who_chose(choice.provider, choice.model)
         return [_pick(by_text[text], who) for text in texts]
 
     return ask

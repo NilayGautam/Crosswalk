@@ -358,7 +358,11 @@ def listed_decisions(record: Mapping[str, Any], step_id: str) -> Mapping[str, An
 
 
 def bring_label(plan: object, step_id: str) -> str:
-    """The step's name as the canvas shows it, such as "Bring over 2", from the run's plan."""
+    """The step's name as the canvas shows it, such as "Bring over 2", from the run's plan.
+
+    A Classify or Extract step is named by its tool and its column, such as
+    'The Classify step "kind"'.
+    """
     cards = plan.get("cards") if isinstance(plan, Mapping) else None
     for card in cards if isinstance(cards, list) else []:
         if not isinstance(card, Mapping):
@@ -369,7 +373,13 @@ def bring_label(plan: object, step_id: str) -> str:
         for step in steps:
             if isinstance(step, Mapping) and isinstance(step.get("number"), int):
                 return f"Bring over {step['number']}"
+            if isinstance(step, Mapping) and step.get("tool") in _ROW_TOOLS:
+                return f'The {_ROW_TOOLS[str(step["tool"])]} step "{step.get("name")}"'
     return "The name match"
+
+
+# How a Classify or Extract step is named, by its tool.
+_ROW_TOOLS = {"classify": "Classify", "extract": "Extract"}
 
 
 def _has_id(step: object, step_id: str) -> bool:

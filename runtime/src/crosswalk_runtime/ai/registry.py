@@ -22,6 +22,8 @@ class RunModel:
     name: str
     tier: str
     explains: bool
+    # Whether it can write an answer of its own, as Extract needs, not only choose one.
+    writes_text: bool
     # "tokens" or "request".
     price_per: str
     input_per_million: float | None
@@ -53,6 +55,17 @@ class MatchPrompt:
 
 
 @dataclass(frozen=True)
+class RowPrompt:
+    """What one Classify or Extract question holds, in tokens (RowPromptFigures in models.ts)."""
+
+    base_tokens: int
+    tokens_per_category: int
+    tokens_per_value: int
+    output_explains: int
+    output_short: int
+
+
+@dataclass(frozen=True)
 class MatchEstimate:
     requests: int
     input_tokens: int
@@ -66,6 +79,7 @@ class Registry:
     version: int
     models: tuple[RunModel, ...]
     match_prompt: MatchPrompt
+    row_prompt: RowPrompt
 
     def find(self, provider: str, model_id: str) -> RunModel | None:
         return next(
@@ -82,6 +96,7 @@ def _model(raw: dict) -> RunModel:
         name=raw["name"],
         tier=raw["tier"],
         explains=bool(raw["explains"]),
+        writes_text=bool(raw["writesText"]),
         price_per=price["per"],
         input_per_million=price.get("inputPerMillion"),
         output_per_million=price.get("outputPerMillion"),
@@ -94,6 +109,7 @@ def _model(raw: dict) -> RunModel:
 def registry() -> Registry:
     raw = json.loads(_FILE.read_text(encoding="utf-8"))
     figures = raw["matchPrompt"]
+    rows = raw["rowPrompt"]
     return Registry(
         version=int(raw["version"]),
         models=tuple(_model(m) for m in raw["models"]),
@@ -103,6 +119,13 @@ def registry() -> Registry:
             tokens_per_value=int(figures["tokensPerValue"]),
             output_explains=int(figures["outputTokens"]["explains"]),
             output_short=int(figures["outputTokens"]["short"]),
+        ),
+        row_prompt=RowPrompt(
+            base_tokens=int(rows["baseTokens"]),
+            tokens_per_category=int(rows["tokensPerCategory"]),
+            tokens_per_value=int(rows["tokensPerValue"]),
+            output_explains=int(rows["outputTokens"]["explains"]),
+            output_short=int(rows["outputTokens"]["short"]),
         ),
     )
 
@@ -127,3 +150,24 @@ def estimate_match(
     output_tokens = requests * per_output
     cost = model.cost(input_tokens, output_tokens, requests)
     return MatchEstimate(requests, input_tokens, output_tokens, cost)
+
+
+def estimate_rows(model: RunModel, questions: int, columns: int, categories: int) -> MatchEstimate:
+    """The tokens and cost of asking `model` this many Classify or Extract questions.
+
+    The same arithmetic as `estimateRows` in models.ts: one request a
+    distinct row, each holding the prompt, its categories, and its columns.
+    """
+    figures = registry().row_prompt
+    requests = max(0, questions)
+    per_input = (
+        figures.base_tokens
+        + categories * figures.tokens_per_category
+        + columns * figures.tokens_per_value
+    )
+    per_output = figures.output_explains if model.explains else figures.output_short
+    input_tokens = requests * per_input
+    output_tokens = requests * per_output
+    return MatchEstimate(
+        requests, input_tokens, output_tokens, model.cost(input_tokens, output_tokens, requests)
+    )

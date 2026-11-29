@@ -63,10 +63,14 @@ def base_url() -> str | None:
 
 
 def answer_schema(prompt: Prompt) -> dict[str, Any]:
+    # A prompt the AI answers in its own words takes any text, empty for none.
+    choice: dict[str, Any] = (
+        {"type": "string"} if prompt.writes else {"type": "string", "enum": list(prompt.choices)}
+    )
     return {
         "type": "object",
         "properties": {
-            "choice": {"type": "string", "enum": list(prompt.choices)},
+            "choice": choice,
             "confidence": {"type": "number"},
             "reason": {"type": "string"},
         },
@@ -76,14 +80,18 @@ def answer_schema(prompt: Prompt) -> dict[str, Any]:
 
 
 def system_text(prompt: Prompt, explains: bool) -> str:
-    choices = "\n".join(f"- {name}: {meaning}" for name, meaning in prompt.choices.items())
     reason = (
         "a full description of how you decided, naming the evidence for and against"
         if explains and not prompt.brief
         else "one short sentence saying why"
     )
+    if prompt.writes:
+        offered = "Write the answer as the choice, or leave the choice empty when there is none."
+    else:
+        choices = "\n".join(f"- {name}: {meaning}" for name, meaning in prompt.choices.items())
+        offered = f"Choose exactly one of these:\n{choices}"
     return (
-        f"{prompt.task}\n\n{prompt.instructions}\n\nChoose exactly one of these:\n{choices}\n\n"
+        f"{prompt.task}\n\n{prompt.instructions}\n\n{offered}\n\n"
         "Answer with the choice, your confidence in it as a number from 0 to 1, and as the "
         f"reason, {reason}. Values that start with tok_ are tokens that stand for a value you "
         "are not shown: two equal tokens stand for equal values, and nothing more can be read "
@@ -177,7 +185,7 @@ class AnthropicClient:
             choice = str(parsed["choice"])
         except (ValueError, KeyError, TypeError):
             raise Unreadable("Anthropic answered in a form the step cannot read.") from None
-        if choice not in prompt.choices:
+        if not prompt.writes and choice not in prompt.choices:
             raise Unreadable("Anthropic answered with a choice the step did not offer.")
         reason = parsed.get("reason")
         return Answer(

@@ -2300,7 +2300,7 @@ def files_under(root: Path) -> str:
 
 
 def plan_classifying(provider: str = "typesafe") -> dict:
-    """A plan whose Classify step uses this provider. The runtime refuses Classify still."""
+    """A plan whose Classify step uses this provider, audited by hand."""
     by = {"status": "confirmed", "createdBy": "user"}
     plan = plan_keeping()
     plan["cards"] = [
@@ -2316,7 +2316,12 @@ def plan_classifying(provider: str = "typesafe") -> dict:
                     "tool": "classify",
                     "name": "kind",
                     "categories": ["bank", "other"],
+                    "allowUnsure": False,
+                    "allowOther": False,
                     "columns": ["case_id"],
+                    "note": "",
+                    "keepDecisions": "run_folder",
+                    "promptVersion": "1",
                 }
             ],
         }
@@ -2329,7 +2334,8 @@ def plan_classifying(provider: str = "typesafe") -> dict:
                 "model": model,
                 "columns": [{"columnId": "case_id", "send": "value"}],
             }
-        }
+        },
+        "audits": {"c1": {"kind": "by_hand", "judge": None, "seed": 1}},
     }
     return plan
 

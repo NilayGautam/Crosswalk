@@ -241,7 +241,8 @@ def _json(value: object) -> str:
 
 
 def _write_decisions(outcome: Outcome, run_folder: Path, log: RunLog) -> list[dict[str, object]]:
-    """Each name match's decisions as `decisions/<stepId>.parquet` in the run's folder.
+    """Each name match's decisions, and each Classify or Extract step's answers, as
+    `decisions/<stepId>.parquet` in the run's folder.
 
     Gives what run.json lists of them: the step, the file relative to the
     run's folder, and its rows. A step id that is not a plain file name is
@@ -252,12 +253,13 @@ def _write_decisions(outcome: Outcome, run_folder: Path, log: RunLog) -> list[di
     for number, decided in enumerate(outcome.decisions, start=1):
         stem = decided.step_id
         if _SAFE_NAME.fullmatch(stem) is None or stem.lower() in taken:
-            stem = f"bring-over-{number}"
+            stem = f"bring-over-{number}" if decided.kind == "match" else f"ai-step-{number}"
         taken.add(stem.lower())
         path = run_folder / DECISIONS / f"{stem}.parquet"
         path.parent.mkdir(exist_ok=True)
         decided.frame.write_parquet(path)
-        log.write(f"Wrote {DECISIONS}/{path.name}: {decided.frame.height} match decisions.")
+        what = "match decisions" if decided.kind == "match" else "AI answers"
+        log.write(f"Wrote {DECISIONS}/{path.name}: {decided.frame.height} {what}.")
         listed.append(
             {
                 "stepId": decided.step_id,

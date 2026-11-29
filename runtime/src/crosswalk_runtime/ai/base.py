@@ -32,6 +32,9 @@ ATTEMPTS = 8
 MOST_WAIT = 30.0
 # HTTP statuses worth trying again: timeouts, conflicts, rate limits, the provider's own failures.
 RETRY_STATUSES = frozenset({408, 409, 429, 500, 502, 503, 504, 529})
+# How a prompt is answered: one of its choices, or text the AI writes.
+CHOICE = "choice"
+TEXT = "text"
 
 
 class AiError(PlanError):
@@ -61,9 +64,10 @@ def key_refused(provider: str) -> KeyRefused:
 class Prompt:
     """The fixed parts of one template's question, the same for every row it asks about.
 
-    `choices` maps each answer the AI may give to what it means. The
-    versions are part of every cache key, so a new prompt or template is
-    asked again rather than answered from the cache.
+    `choices` maps each answer the AI may give to what it means. A prompt
+    whose `answer` is "text" offers no choices: the AI writes its answer, as
+    Extract asks it to. The versions are part of every cache key, so a new
+    prompt or template is asked again rather than answered from the cache.
     """
 
     question: str
@@ -74,6 +78,13 @@ class Prompt:
     template_version: str
     # Asks for a one-line reason, even from a model that explains its decisions in full.
     brief: bool = False
+    # "choice" for one of `choices`, or "text" for an answer the AI writes.
+    answer: str = CHOICE
+
+    @property
+    def writes(self) -> bool:
+        """Whether the AI writes its own answer rather than choosing one offered."""
+        return self.answer == TEXT
 
     def parts(self) -> dict[str, Any]:
         parts = {
@@ -87,6 +98,8 @@ class Prompt:
         # Only a brief prompt says so, so the cache keys of every other prompt stay as they were.
         if self.brief:
             parts["brief"] = True
+        if self.writes:
+            parts["answer"] = TEXT
         return parts
 
 

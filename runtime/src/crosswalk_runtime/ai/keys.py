@@ -142,7 +142,7 @@ def _matches_by_ai(plan: Mapping[str, Any], settings: Mapping[str, Any]) -> bool
 
 
 def ai_step_ids(plan: Mapping[str, Any]) -> frozenset[str]:
-    """The ids of the plan's AI steps: Classify, and Bring overs whose name match ends with AI.
+    """The ids of the plan's AI steps: Classify, Extract, and Bring overs whose match ends with AI.
 
     A Bring over made as a derived card is named by the card's id, as its
     run choices are.
@@ -154,7 +154,9 @@ def ai_step_ids(plan: Mapping[str, Any]) -> frozenset[str]:
             found.add(str(card.get("id")))
         for step in card.get("steps") or []:
             tool = step.get("tool")
-            if tool == "classify" or (tool == "bring_over" and _matches_by_ai(plan, step)):
+            if tool in ("classify", "extract") or (
+                tool == "bring_over" and _matches_by_ai(plan, step)
+            ):
                 found.add(str(step.get("id")))
     return frozenset(found)
 

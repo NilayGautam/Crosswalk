@@ -23,6 +23,12 @@ a sample of them and has it judged:
   Wilson interval, and over all groups weighted by their sizes. Unsure
   verdicts are left out and counted on their own.
 
+A Classify or Extract step is audited the same way, over two groups: the
+rows the AI answered (`ai`) and the rows it was asked about and left blank
+(`unmatched`), sampled over distinct inputs. A row with nothing to read was
+not asked, so it is not audited. Its judge sees the row's columns as the
+step was agreed to send them, and the step's answer beside them.
+
 The auditor never changes the output it audited. Its sample and verdicts
 stay in the run's `audits/` folder; run.json and the run's result hold
 counts, row numbers, and the seed, never a value.
@@ -39,9 +45,9 @@ from typing import Any
 
 import polars as pl
 
-from crosswalk_runtime.ai.base import Answer, Prompt, Unreadable
+from crosswalk_runtime.ai.base import Prompt
 from crosswalk_runtime.ai.cache import AnswerCache
-from crosswalk_runtime.ai.decide import decide_all
+from crosswalk_runtime.ai.decide import Counted, decide_all
 from crosswalk_runtime.ai.registry import registry
 from crosswalk_runtime.errors import PlanError
 from crosswalk_runtime.examples import (
@@ -55,9 +61,11 @@ from crosswalk_runtime.examples import (
     readable,
     write_record,
 )
-from crosswalk_runtime.outbound import AiStep, StepChoice, gate_match
+from crosswalk_runtime.outbound import AiStep, StepChoice, gate, gate_match
 from crosswalk_runtime.plan import Plan
 from crosswalk_runtime.table import RunLog
+from crosswalk_runtime.templates.ai_rows import NOTE_INTRO as STEP_NOTE
+from crosswalk_runtime.templates.ai_rows import choices_of, made_columns
 
 # The audits (AUDIT_KINDS in plan.ts), and those an AI model judges.
 KINDS = ("deep", "wide", "custom", "by_hand", "none")
@@ -148,6 +156,68 @@ def judge_prompt(matched: bool, note: str | None = None) -> Prompt:
         choices=JUDGE_MATCH_CHOICES if matched else JUDGE_NO_MATCH_CHOICES,
         prompt_version=JUDGE_PROMPT_VERSION,
         template_version=JUDGE_TEMPLATE_VERSION,
+        brief=True,
+    )
+
+
+# The judge's prompts for Classify and Extract. A new prompt is a new version, asked again.
+ROW_JUDGE_PROMPT_VERSION = "1"
+ROW_JUDGE_TEMPLATE_VERSION = "1"
+_ROW_VERDICT = (
+    "Answer unsure when the row does not show enough to tell, and give a one-line reason."
+)
+ROW_JUDGE_CHOICES = {
+    CORRECT: "The step's answer is right for this row.",
+    WRONG: "The step's answer is wrong for this row.",
+    UNSURE: "The row does not show enough to tell.",
+}
+
+
+def row_judge_prompt(step: Mapping[str, Any], answered: bool) -> Prompt:
+    """The judge's prompt for a row a Classify or Extract step answered, or left blank."""
+    name = str(step["name"])
+    reads = "The row holds the columns the step read, each under its name on the card"
+    if step["tool"] == "classify":
+        listed = ", ".join(f'"{category}"' for category in choices_of(step))
+        task = "Judge whether a Classify step put this row in the right category."
+        if answered:
+            body = (
+                f'{reads}, and the category the step put it in, in the column "{name}". The step '
+                f"could choose among these categories: {listed}. Answer correct when that "
+                "category fits the row best, and wrong when another fits it better."
+            )
+        else:
+            body = (
+                f'{reads}, and the column "{name}", which the step left blank because its answer '
+                f"was not one of its categories: {listed}. Answer correct when none of them fits "
+                "the row, and wrong when one does."
+            )
+    else:
+        field = str(step["field"]).strip()
+        task = "Judge whether an Extract step found the right value in this row."
+        if answered:
+            body = (
+                f"{reads}, and the value the step found for this field, in the column "
+                f'"{name}": {field}. Answer correct when the row gives that value for the field, '
+                "and wrong when it gives another, or none."
+            )
+        else:
+            body = (
+                f'{reads}, and the column "{name}", which the step left blank: it found no value '
+                f"in the row for this field: {field}. Answer correct when the row does not hold "
+                "the field, and wrong when it does."
+            )
+    instructions = f"{body} {_ROW_VERDICT}"
+    written = str(step.get("note") or "").strip()
+    if written:
+        instructions = f"{instructions}\n\n{STEP_NOTE} {written}"
+    return Prompt(
+        question=JUDGE_QUESTION,
+        task=task,
+        instructions=instructions,
+        choices=ROW_JUDGE_CHOICES,
+        prompt_version=ROW_JUDGE_PROMPT_VERSION,
+        template_version=ROW_JUDGE_TEMPLATE_VERSION,
         brief=True,
     )
 
@@ -259,6 +329,16 @@ def name_matches(plan: Plan) -> dict[str, str]:
     return found
 
 
+def row_steps(plan: Plan) -> dict[str, str]:
+    """Each Classify and Extract step, by its id, with its tool."""
+    return {
+        str(step["id"]): str(step["tool"])
+        for card in plan.cards.values()
+        for step in card.steps
+        if step.get("tool") in ("classify", "extract")
+    }
+
+
 def audit_problems(plan: Plan) -> list[str]:
     """What stops a run for its audits, in plain words, as `auditProblems` in audit.ts.
 
@@ -269,7 +349,8 @@ def audit_problems(plan: Plan) -> list[str]:
     choices = audit_choices(plan.raw)
     matchers = (plan.raw.get("runChoices") or {}).get("aiSteps") or {}
     problems: list[str] = []
-    for step_id, reach in name_matches(plan).items():
+    reaches = {**name_matches(plan), **dict.fromkeys(row_steps(plan), "row")}
+    for step_id, reach in reaches.items():
         label = bring_label(plan.raw, step_id)
         choice = choices.get(step_id)
         if choice is None:
@@ -279,7 +360,7 @@ def audit_problems(plan: Plan) -> list[str]:
                     "no audit."
                 )
             continue
-        if choice.judged and reach != "ai":
+        if choice.judged and reach not in ("ai", "row"):
             problems.append(
                 f"{label} has no AI step, so no AI judge has columns it was agreed to send. "
                 "Audit it by hand, or choose no audit."
@@ -301,8 +382,9 @@ def audit_problems(plan: Plan) -> list[str]:
             choice.judge_provider,
             choice.judge_model,
         ):
+            made = "gave its answers" if reach == "row" else "made its matches"
             problems.append(
-                f"{label} would be judged by {model.name}, the model that made its matches. "
+                f"{label} would be judged by {model.name}, the model that {made}. "
                 "A model cannot check its own answers, so choose a different judge."
             )
     return problems
@@ -310,11 +392,13 @@ def audit_problems(plan: Plan) -> list[str]:
 
 def judge_providers(plan: Plan) -> frozenset[str]:
     """The providers the plan's judged audits use, for the keys a run is handed."""
-    reaches = name_matches(plan)
+    reaches = {**name_matches(plan), **dict.fromkeys(row_steps(plan), "row")}
     return frozenset(
         str(choice.judge_provider)
         for step_id, choice in audit_choices(plan.raw).items()
-        if choice.judged and reaches.get(step_id) == "ai" and choice.judge_provider is not None
+        if choice.judged
+        and reaches.get(step_id) in ("ai", "row")
+        and choice.judge_provider is not None
     )
 
 
@@ -342,23 +426,41 @@ def group_rows(frame: pl.DataFrame) -> dict[str, list[int]]:
     return found
 
 
+# Inside a Classify or Extract step's decisions: rows with nothing to read.
+NOTHING = "nothing"
+
+
+def row_groups(frame: pl.DataFrame) -> dict[str, list[int]]:
+    """A Classify or Extract step's rows in each group, and those with nothing to read."""
+    found: dict[str, list[int]] = {AI: [], UNMATCHED: [], NOTHING: []}
+    for at, decision in enumerate(frame.get_column("decision").to_list()):
+        found[
+            AI if decision == "answered" else UNMATCHED if decision == "blank" else NOTHING
+        ].append(at)
+    return found
+
+
 def draw_sample(
-    frame: pl.DataFrame, groups: Mapping[str, Sequence[int]], wanted: Mapping[str, int], seed: int
+    frame: pl.DataFrame,
+    groups: Mapping[str, Sequence[int]],
+    wanted: Mapping[str, int],
+    seed: int,
+    keys: Sequence[str] = ("nearKey", "partnerKey"),
 ) -> dict[str, list[int]]:
-    """A seeded sample of each group's rows, without replacement, over distinct pairs of names.
+    """A seeded sample of each group's rows, without replacement, over distinct keys.
 
     The first row of each distinct pair of near and partner keys stands for
-    it, and the groups are drawn in GROUPS order from one `random.Random`, so
-    the same seed and decisions always give the same rows.
+    it, or of each distinct input for a Classify or Extract step, and the
+    groups are drawn in GROUPS order from one `random.Random`, so the same
+    seed and decisions always give the same rows.
     """
-    near_keys = frame.get_column("nearKey").to_list()
-    partner_keys = frame.get_column("partnerKey").to_list()
+    columns = [frame.get_column(key).to_list() for key in keys]
     draw = random.Random(seed)
     sample: dict[str, list[int]] = {}
     for group in GROUPS:
-        first: dict[tuple[str | None, str | None], int] = {}
+        first: dict[tuple[str | None, ...], int] = {}
         for at in groups.get(group, ()):
-            first.setdefault((near_keys[at], partner_keys[at]), at)
+            first.setdefault(tuple(column[at] for column in columns), at)
         pool = list(first.values())
         take = min(max(0, wanted.get(group, 0)), len(pool))
         sample[group] = sorted(draw.sample(pool, take))
@@ -489,17 +591,42 @@ GROUP = "Group"
 ROW_ON_CARD = "Row on the card"
 
 
+# A Classify or Extract step's decisions as the person reads them in a sheet.
+ROW_COLUMNS: tuple[tuple[str, str], ...] = (
+    ("Answer", "value"),
+    ("Read", "inputs"),
+    ("Reason", "reason"),
+    ("AI answer", "answer"),
+    ("Confidence", "confidence"),
+    ("Model", "model"),
+    (ROW_ON_CARD, "row"),
+)
+ROW_GROUP_LABELS = {
+    "classify": {AI: "Rows the AI put in a category", UNMATCHED: "Rows left blank"},
+    "extract": {AI: "Rows the AI found a value for", UNMATCHED: "Rows left blank"},
+}
+
+
+def readable_rows(frame: pl.DataFrame) -> pl.DataFrame:
+    """A Classify or Extract step's decisions under the headers of ROW_COLUMNS."""
+    table = frame.with_columns(pl.col("row") + 1)
+    return table.select([pl.col(field).alias(header) for header, field in ROW_COLUMNS])
+
+
 def _sheet(
     frame: pl.DataFrame,
     sample: Mapping[str, Sequence[int]],
     verdicts: Mapping[int, tuple[str, str]],
+    tool: str = "name_match",
 ) -> pl.DataFrame:
     """The sample as a sheet: one row each, by group, with its verdict and why, or blank."""
     rows = [(group, row) for group in GROUPS for row in sample.get(group, ())]
-    table = readable(frame[[row for _, row in rows]]) if rows else readable(frame.head(0))
+    shown = readable if tool == "name_match" else readable_rows
+    labels = ROW_GROUP_LABELS.get(tool, GROUP_LABELS)
+    table = shown(frame[[row for _, row in rows]]) if rows else shown(frame.head(0))
     return table.with_columns(
         pl.Series(AUDIT_ROW, list(range(1, len(rows) + 1)), dtype=pl.Int64),
-        pl.Series(GROUP, [GROUP_LABELS[group] for group, _ in rows], dtype=pl.String),
+        pl.Series(GROUP, [labels[group] for group, _ in rows], dtype=pl.String),
         pl.Series(VERDICT, [verdicts.get(row, ("", ""))[0] for _, row in rows], dtype=pl.String),
         pl.Series(
             VERDICT_REASON, [verdicts.get(row, ("", ""))[1] for _, row in rows], dtype=pl.String
@@ -511,34 +638,6 @@ def _write_sheet(path: Path, table: pl.DataFrame) -> None:
     path.parent.mkdir(exist_ok=True)
     # With a byte order mark, a spreadsheet opened by double-clicking reads accents as written.
     table.write_csv(path, include_bom=True)
-
-
-class _Counted:
-    """A judge that counts the questions it was really asked, and the tokens they took."""
-
-    def __init__(self, client: Any) -> None:
-        self.provider = client.provider
-        self.model = client.model
-        self._client = client
-        self.asked = 0
-        self.input_tokens = 0
-        self.output_tokens = 0
-
-    def decide(self, prompt: Prompt, payload: Any) -> Answer:
-        try:
-            answer = self._client.decide(prompt, payload)
-        except Unreadable:
-            # An answer that does not read is taken as unsure, never as a verdict.
-            answer = Answer(choice=UNSURE, confidence=None, reason=None, model=self.model)
-        self.asked += 1
-        self.input_tokens += answer.input_tokens
-        self.output_tokens += answer.output_tokens
-        return answer
-
-    def close(self) -> None:
-        close = getattr(self._client, "close", None)
-        if close is not None:
-            close()
 
 
 def _judge(
@@ -594,7 +693,8 @@ def _judge(
                 token_key,
             )
             asked[matched].append((row, payload))
-    counted = _Counted(ai.clients(choice.judge_provider, choice.judge_model, ai.keys))
+    # An answer that does not read is taken as unsure, never as a verdict.
+    counted = Counted(ai.clients(choice.judge_provider, choice.judge_model, ai.keys), UNSURE)
     cache = AnswerCache(ai.work, choice.judge_provider, choice.judge_model)
     verdicts: dict[int, tuple[str, str]] = {}
     total = 0
@@ -620,6 +720,64 @@ def _judge(
     return verdicts, {"asked": counted.asked, "cached": total - counted.asked, "cost": cost}
 
 
+def _judge_rows(
+    found: Any,
+    choice: AuditChoice,
+    sample: Mapping[str, Sequence[int]],
+    ai: Any,
+) -> tuple[dict[int, tuple[str, str]], dict[str, Any]]:
+    """Each sampled row's verdict and reason from the judge, for a Classify or Extract step.
+
+    The judge sees the row's columns as the step was agreed to send them,
+    through the same gate for the judge's own provider and model, and the
+    step's answer beside them, read from the card just after the step. An
+    answer made from a confidential column is confidential, so the gate
+    refuses to send it and the audit stops with its plain sentence.
+    """
+    assert choice.judge_provider is not None and choice.judge_model is not None
+    label = found.step.label
+    if found.choice is None or found.after is None:
+        raise PlanError(f"{label} has no choices of what it may send.")
+    if (found.choice.provider, found.choice.model) == (choice.judge_provider, choice.judge_model):
+        raise PlanError(
+            f"{label} would be judged by the model that gave its answers. Choose a different judge."
+        )
+    answer = f"{found.raw['id']}:{made_columns(found.raw)[0][0]}"
+    step = AiStep(found.step.step_id, f"{label} (audit)")
+    columns = {**found.choice.columns, answer: "value"}
+    choices = {step.step_id: StepChoice(choice.judge_provider, choice.judge_model, columns)}
+    requested = [*found.read.columns, answer]
+    token_key = ai.token_key()
+    asked: dict[bool, list[tuple[int, Any]]] = {True: [], False: []}
+    for group in GROUPS:
+        for row in sample.get(group, ()):
+            payload = gate(step, requested, found.after, [row], choices, token_key)
+            asked[group == AI].append((row, payload))
+    counted = Counted(ai.clients(choice.judge_provider, choice.judge_model, ai.keys), UNSURE)
+    cache = AnswerCache(ai.work, choice.judge_provider, choice.judge_model)
+    verdicts: dict[int, tuple[str, str]] = {}
+    total = 0
+    try:
+        for answered, items in asked.items():
+            if not items:
+                continue
+            prompt = row_judge_prompt(found.raw, answered)
+            answers = decide_all(counted, prompt, [payload for _, payload in items], cache)
+            for (row, _), given in zip(items, answers, strict=True):
+                total += 1
+                verdict = given.choice if given.choice in VERDICTS else UNSURE
+                verdicts[row] = (verdict, " ".join((given.reason or "").split()))
+    finally:
+        counted.close()
+    model = registry().find(choice.judge_provider, choice.judge_model)
+    cost = (
+        None
+        if model is None
+        else model.cost(counted.input_tokens, counted.output_tokens, counted.asked)
+    )
+    return verdicts, {"asked": counted.asked, "cached": total - counted.asked, "cost": cost}
+
+
 def run_audits(
     plan: Plan,
     outcome: Any,
@@ -628,7 +786,7 @@ def run_audits(
     ai: Any,
     log: RunLog,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    """Every name match's audit, once the run has written its decisions.
+    """Every name match's and AI row step's audit, once the run has written their decisions.
 
     Gives what run.json keeps of each, with the sampled rows and the sheet,
     and what the run's result shows, counts only. A judge that fails, or a
@@ -644,24 +802,34 @@ def run_audits(
         choice = choices.get(decided.step_id)
         if choice is None:
             continue
-        reach = reaches.get(decided.step_id, "rules")
+        rows = decided.kind == "row"
+        tool = str(decided.report.get("tool")) if rows else "name_match"
         frame = decided.frame
-        groups = group_rows(frame)
-        audited = groups_for(choice.kind, reach)
+        if rows:
+            groups = row_groups(frame)
+            audited = () if choice.kind == "none" else (AI, UNMATCHED)
+            keys: tuple[str, ...] = ("inputKey",)
+            not_audited = {"reviewed": 0, "noCloseName": 0, "nothingToRead": len(groups[NOTHING])}
+        else:
+            groups = group_rows(frame)
+            audited = groups_for(choice.kind, reaches.get(decided.step_id, "rules"))
+            keys = ("nearKey", "partnerKey")
+            not_audited = {
+                "reviewed": len(groups[REVIEWED]),
+                "noCloseName": len(groups[NO_CLOSE_NAME]),
+            }
         wanted = {group: choice.wanted() for group in audited}
-        sample = draw_sample(frame, groups, wanted, choice.seed)
+        sample = draw_sample(frame, groups, wanted, choice.seed, keys)
         label = bring_label(plan.raw, decided.step_id)
         entry: dict[str, Any] = {
             "stepId": decided.step_id,
             "cardId": decided.card_id,
+            "step": tool,
             "kind": choice.kind,
             "seed": choice.seed,
             "judge": choice.judge() if choice.judged else None,
             "state": "none" if choice.kind == "none" else "waiting",
-            "notAudited": {
-                "reviewed": len(groups[REVIEWED]),
-                "noCloseName": len(groups[NO_CLOSE_NAME]),
-            },
+            "notAudited": not_audited,
             "asked": 0,
             "cached": 0,
             "cost": 0.0 if choice.judged else None,
@@ -673,18 +841,22 @@ def run_audits(
         path = run_folder / AUDITS / f"{stem}-{choice.kind}-{choice.seed}.csv"
         if choice.kind == "by_hand":
             path = free_path(path)
-            _write_sheet(path, _sheet(frame, sample, {}))
+            _write_sheet(path, _sheet(frame, sample, {}, tool))
             entry["sheet"] = path.name
             log.write(
                 f"{label}: wrote a verdict sheet of {sum(len(rows) for rows in sample.values())} "
                 f"sampled rows, {AUDITS}/{path.name}, to fill in by hand."
             )
         elif choice.judged:
-            match = outcome.matches.get(decided.step_id)
+            match = (outcome.rows if rows else outcome.matches).get(decided.step_id)
             try:
                 if match is None:
                     raise PlanError(f"{label} has no AI step whose columns its judge may send.")
-                verdicts, spent = _judge(match, choice, frame, sample, ai)
+                verdicts, spent = (
+                    _judge_rows(match, choice, sample, ai)
+                    if rows
+                    else _judge(match, choice, frame, sample, ai)
+                )
             except PlanError as error:
                 entry = {
                     **entry,
@@ -694,7 +866,7 @@ def run_audits(
                 log.write(f"{label}: the audit stopped: {entry['error']}")
             else:
                 path = free_path(path)
-                _write_sheet(path, _sheet(frame, sample, verdicts))
+                _write_sheet(path, _sheet(frame, sample, verdicts, tool))
                 plain = {row: verdict for row, (verdict, _) in verdicts.items()}
                 entry = scored(
                     {**entry, **spent, "state": "judged", "sheet": path.name},

@@ -151,6 +151,7 @@ EXPECTED_RESULT = {
     ],
     "decisions": [],
     "aiMatches": [],
+    "aiSteps": [],
     "audits": [],
     "rowsAfter": [
         {"stepId": "k1", "cardId": "cases", "rows": 4},

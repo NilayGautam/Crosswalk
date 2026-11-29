@@ -398,6 +398,26 @@ def test_anthropic_is_asked_through_the_messages_api_with_an_answer_schema() -> 
     )
 
 
+def test_anthropic_writes_its_own_answer_for_a_prompt_that_asks_for_text() -> None:
+    written = Prompt(
+        question="value",
+        task="Find one field in the row: the city.",
+        instructions="Write it as text.",
+        choices={},
+        prompt_version="1",
+        template_version="1",
+        answer="text",
+    )
+    recorder = Recorder(lambda: decided("Springfield"))
+    answer = claude(recorder).decide(written, outbound("anthropic", "claude-haiku-5-5"))
+    body = json.loads(recorder.requests[0].content)
+    assert body["output_config"]["format"]["schema"]["properties"]["choice"] == {"type": "string"}
+    assert "leave the choice empty when there is none" in body["system"]
+    assert "Choose exactly one" not in body["system"]
+    assert answer.choice == "Springfield"
+    assert written.parts()["answer"] == "text" and "answer" not in PROMPT.parts()
+
+
 def test_the_expensive_model_is_asked_for_a_full_description() -> None:
     recorder = Recorder(decided)
     claude(recorder, "claude-opus-5-5").decide(PROMPT, outbound("anthropic", "claude-opus-5-5"))

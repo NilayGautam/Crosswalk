@@ -28,6 +28,7 @@ STEP_LABELS = {
     "formula": "Formula",
     "bring_over": "Bring over",
     "classify": "Classify",
+    "extract": "Extract",
     "keep": "Keep",
     "dedupe": "Dedupe",
     "sample": "Sample",
@@ -42,7 +43,12 @@ ORIGIN_LABELS = {
 # The AI matcher's prompt version: AI_MATCH_PROMPT_VERSION in plan.ts and PROMPT_VERSION
 # in ai_match.py.
 AI_MATCH_PROMPT_VERSION = "1"
-CLASSIFY_OFF = "Classify comes with AI steps in v3, so this plan cannot run yet."
+# The prompt versions of Classify and Extract: CLASSIFY_PROMPT_VERSION and
+# EXTRACT_PROMPT_VERSION in plan.ts, asked by templates/ai_rows.py.
+CLASSIFY_PROMPT_VERSION = "1"
+EXTRACT_PROMPT_VERSION = "1"
+# The steps that ask an AI about each row of their card (AI_ROW_TOOLS in plan.ts).
+AI_ROW_TOOLS = ("classify", "extract")
 
 
 @dataclass(frozen=True)
@@ -173,8 +179,8 @@ def load_plan(
 ) -> Plan:
     """The plan read against its datasets, with every check that needs no file.
 
-    A proposed part, a proposed file name, a Classify step, or a formula that
-    does not parse is refused. With `proposed`, as for measuring, proposed
+    A proposed part, a proposed file name, or a formula that does not parse
+    is refused. With `proposed`, as for measuring, proposed
     parts are read as if accepted, and only the parts are read: nothing is
     refused that would only stop a run.
     """
@@ -218,8 +224,6 @@ def _load(raw: Raw, datasets: Mapping[str, Dataset], *, proposed: bool) -> Plan:
             for file in raw["outputs"]
             if file.get("proposedFile") is not None
         )
-        if any(step["tool"] == "classify" for card in raw["cards"] for step in card["steps"]):
-            problems.append(CLASSIFY_OFF)
         if problems:
             raise PlanError(*dict.fromkeys(problems))
 

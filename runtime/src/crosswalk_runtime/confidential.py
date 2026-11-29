@@ -2,7 +2,8 @@
 
 A column is confidential when its dataset was sent as confidential, when it
 or its card carries a confidential mark, or when it was made from a
-confidential column: by a Clean or a Formula on the same card, as a column a
+confidential column: by a Clean, a Formula, a Classify, or an Extract on the
+same card, as a column a
 Bring over brings from a confidential far column, or on a card derived from
 one, where Split, Spread over years, and Stack carry it, and a Count summary
 of it is confidential too. This is the rule `PlanReader` in cards.ts follows
@@ -19,8 +20,9 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping
 
 from crosswalk_runtime.formula import Col, Src, find_column, walk
-from crosswalk_runtime.plan import Card, Dataset, Plan, Raw, starts_of
+from crosswalk_runtime.plan import AI_ROW_TOOLS, Card, Dataset, Plan, Raw, starts_of
 from crosswalk_runtime.table import State
+from crosswalk_runtime.templates.ai_rows import made_columns
 
 type Node = tuple[str, int]
 type Lookup = Callable[[Node], tuple[State, frozenset[str]]]
@@ -182,10 +184,15 @@ def _step(
                 # A reference the card does not have stops the step itself; here it keeps it back.
                 if isinstance(found, str) or before.ids[found] in before_secret:
                     secret.add(made)
+    elif tool in AI_ROW_TOOLS:
+        columns = {f"{made}:{suffix}" for suffix, _name, _kind in made_columns(step)}
+        explained |= columns
+        if any(_resolved(before, column) in before_secret for column in step["columns"]):
+            secret |= columns
     elif tool == "bring_over":
-        brought, made_columns = _brought(plan, step, made, lookup)
+        brought, brought_columns = _brought(plan, step, made, lookup)
         secret |= brought
-        explained |= made_columns
+        explained |= brought_columns
         far = str(step["far"])
         if far in plan.cards:
             read.append(lookup((far, len(plan.cards[far].steps)))[1])

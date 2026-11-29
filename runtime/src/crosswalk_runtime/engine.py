@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import time
 from collections.abc import Callable, Iterator, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 import polars as pl
@@ -21,7 +21,7 @@ from crosswalk_runtime.errors import PlanError
 from crosswalk_runtime.formula import canonical, column_key
 from crosswalk_runtime.outbound import AiStep, CardRows, StepChoice, run_choices
 from crosswalk_runtime.plan import (
-    CLASSIFY_OFF,
+    AI_ROW_TOOLS,
     Card,
     Dataset,
     Plan,
@@ -32,6 +32,7 @@ from crosswalk_runtime.plan import (
 from crosswalk_runtime.table import RunLog, State, free_name, text_frame
 from crosswalk_runtime.templates import reshape, rows
 from crosswalk_runtime.templates.ai_match import AiRun, MatchColumns, asking, counting, match_prompt
+from crosswalk_runtime.templates.ai_rows import RowColumns, add_columns, decide_rows, step_problems
 from crosswalk_runtime.templates.bring import (
     bring,
     find_decisions,
@@ -61,13 +62,16 @@ ROW_STEPS = ("keep", "dedupe", "sample")
 
 @dataclass(frozen=True)
 class Decided:
-    """A name match's decisions for one Bring over: the table, and its counts by source."""
+    """A name match's decisions for one Bring over, or a Classify or Extract step's answers."""
 
     step_id: str
     card_id: str
     frame: pl.DataFrame
-    # decisionReportSchema in folder.ts: counts only, so it may be reported.
+    # decisionReportSchema in folder.ts for a name match, aiStepReportSchema for Classify or
+    # Extract: counts only, so it may be reported.
     report: dict[str, object]
+    # "match" for a name match's decisions, "row" for a Classify or Extract step's.
+    kind: str = "match"
 
 
 @dataclass(frozen=True)
@@ -81,6 +85,18 @@ class MatchInput:
     candidates: int
 
 
+@dataclass(frozen=True)
+class RowInput:
+    """What a Classify or Extract step read and sent, and its card after it, for its judge."""
+
+    step: AiStep
+    raw: Raw
+    read: RowColumns
+    choice: StepChoice | None
+    # The card just after the step, with its confidential columns, once it is worked out.
+    after: CardRows | None = None
+
+
 @dataclass
 class Outcome:
     """What working out the plan gave: each output file's table, and the counts on the way."""
@@ -92,6 +108,10 @@ class Outcome:
     ai_matches: list[dict[str, object]] = field(default_factory=list)
     # What each AI name match read and sent, by its Bring over, for the judge of its audit.
     matches: dict[str, MatchInput] = field(default_factory=dict)
+    # aiStepReportSchema in folder.ts, one for each Classify or Extract step.
+    ai_steps: list[dict[str, object]] = field(default_factory=list)
+    # What each Classify or Extract step read and sent, by its id, for the judge of its audit.
+    rows: dict[str, RowInput] = field(default_factory=dict)
     rows_after: list[dict[str, object]] = field(default_factory=list)
     timings: dict[str, float] = field(default_factory=dict)
 
@@ -437,6 +457,8 @@ class Engine:
         self.outcome = Outcome()
         # Each name match's decisions' step key, by the Bring over that made them.
         self.decision_keys: dict[str, str | None] = {}
+        # The card point just after each Classify or Extract step, by the step's id.
+        self.row_points: dict[Node, str] = {}
         self.sizes = {
             dataset_id: max(work.size(prepared.datasets[dataset_id]), 1)
             for dataset_id in prepared.needed
@@ -480,6 +502,12 @@ class Engine:
                         self.points[each].state,
                         self._known,
                     )
+                    step_id = self.row_points.get(each)
+                    if step_id is not None and step_id in self.outcome.rows:
+                        self.outcome.rows[step_id] = replace(
+                            self.outcome.rows[step_id],
+                            after=CardRows(self.points[each].state, self.secret[each]),
+                        )
                 if each == node:
                     break
         return self.points[node]
@@ -910,8 +938,8 @@ class Engine:
         part: dict[str, Any] = {"cardId": card.id, "cardName": card.name, "step": dict(step)}
         far_point: _Point | None = None
         other_point: _Point | None = None
-        if tool == "classify":
-            raise PlanError(f"{label}: {CLASSIFY_OFF}")
+        if tool in AI_ROW_TOOLS:
+            return self._row_step(card, count, before, step, label)
         decided: list[Decision] | None = None
         if tool == "bring_over":
             far_point = self.final(str(step["far"]))
@@ -1027,6 +1055,93 @@ class Engine:
             self.outcome.rows_after.append(done.details["rowsAfter"])
             self.log.write(f"{label} kept {point.state.height} rows.")
         return point
+
+    def _row_step(self, card: Card, count: int, before: _Point, step: Raw, label: str) -> _Point:
+        """A Classify or Extract step: each row's answer, cached as its decisions, then the column.
+
+        The answers are worked out first, under a key of their own, so a step
+        reused from the cache still has them for the run's folder and its audit.
+        """
+        state = before.state
+        missing = (
+            f"{label} uses a column that an earlier step removed, or that the card no longer has."
+        )
+        found = [self._need(state, item, missing) for item in step["columns"]]
+        columns = tuple(dict.fromkeys(found))
+        problems = step_problems(step, label, state.live_names)
+        if len(columns) < len(found):
+            problems.insert(0, f"{label} reads the same column twice.")
+        if problems:
+            raise PlanError(*problems)
+        step_id = str(step["id"])
+        tool = str(step["tool"])
+        ai_step = AiStep(step_id, label, reads_text=tool == "extract")
+        choices = run_choices(self.plan)
+        choice = choices.get(step_id)
+        read = RowColumns(self.card_rows(card.id, count - 1), columns)
+        # The answers depend on the model, on what is sent and how, and on whether they were asked
+        # at all; the column's name and where the decisions are kept change none of them.
+        part: dict[str, Any] = {
+            "cardId": card.id,
+            "stepId": step_id,
+            "step": {
+                key: value
+                for key, value in step.items()
+                if key not in ("status", "createdBy", "name", "keepDecisions")
+            },
+            "columns": list(columns),
+            "names": [state.names[column] for column in columns],
+            "ai": {
+                "provider": None if choice is None else choice.provider,
+                "model": None if choice is None else choice.model,
+                "columns": None if choice is None else sorted(choice.columns.items()),
+                "asked": self.ai is not None,
+            },
+        }
+
+        def ask() -> Result:
+            frame, report = decide_rows(step, ai_step, card.id, read, choices, self.ai)
+            return frame, {"ai": report}
+
+        asked = self.work.step(
+            self.log,
+            f"{label}, its answers",
+            1,
+            "row_decisions",
+            part,
+            [before.key],
+            ask,
+            watched=False,
+        )
+        decisions = asked.frame
+        report = asked.details["ai"]
+
+        def compute() -> Result:
+            made = add_columns(state, step, decisions)
+            return made.frame, made.details()
+
+        done = self.work.step(
+            self.log,
+            label,
+            self.weight((card.id, count)),
+            tool,
+            {"cardId": card.id, "cardName": card.name, "step": dict(step)},
+            [before.key, asked.key],
+            compute,
+        )
+        self.outcome.ai_steps.append(report)
+        self.outcome.decisions.append(Decided(step_id, card.id, decisions, report, kind="row"))
+        self.outcome.rows[step_id] = RowInput(ai_step, step, read, choice)
+        self.row_points[(card.id, count)] = step_id
+        model = report["model"] or "no model chosen yet"
+        self.log.write(
+            f"{label}: the AI step would ask {model} about {report['questions']} rows."
+            if report["estimated"]
+            else f"{label}: asked {model} about {report['questions']} rows, "
+            f"{report['cached']} answered from the AI cache; {report['answered']} answered, "
+            f"{report['blank'] + report['nothing']} left blank."
+        )
+        return self._done(done)
 
     def _clean(self, state: State, step: Raw, label: str, missing: str) -> State:
         target = self._need(state, step["column"], missing)
@@ -1174,8 +1289,9 @@ def result(
             for file, frame in outcome.files
         ],
         "bringOvers": outcome.bring_overs,
-        "decisions": [decided.report for decided in outcome.decisions],
+        "decisions": [decided.report for decided in outcome.decisions if decided.kind == "match"],
         "aiMatches": outcome.ai_matches,
+        "aiSteps": outcome.ai_steps,
         # A run audits its name matches once it has written their decisions; an estimate has none.
         "audits": [],
         "rowsAfter": outcome.rows_after,
