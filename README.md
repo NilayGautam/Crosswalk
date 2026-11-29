@@ -252,17 +252,21 @@ After changing the database schema in `apps/api/src/db/schema.ts`, run `pnpm --f
 
 ## Settings
 
-All settings are environment variables, and none are required.
+All settings are environment variables, and none are required, except the two secrets when `DATABASE_URL` is set.
 
-| Variable                       | Default                  | Purpose                                                                                                         |
-| ------------------------------ | ------------------------ | --------------------------------------------------------------------------------------------------------------- |
-| `CROSSWALK_PORT`               | `8787`                   | Port of the server.                                                                                             |
-| `CROSSWALK_DATA_DIR`           | `apps/api/.data`         | Where the database, the signing secret, and the secret that seals AI keys are kept.                             |
-| `CROSSWALK_PUBLIC_URL`         | The server's own address | The address people open in a browser.                                                                           |
-| `GOOGLE_CLIENT_ID`             | Not set                  | Turns on Google sign-in, with the secret below.                                                                 |
-| `GOOGLE_CLIENT_SECRET`         | Not set                  | The Google OAuth client secret.                                                                                 |
+| Variable                       | Default                             | Purpose                                                                                                                                 |
+| ------------------------------ | ----------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| `CROSSWALK_PORT`               | `8787`                              | Port of the server.                                                                                                                     |
+| `CROSSWALK_HOST`               | `127.0.0.1`                         | The address the server listens on. The container sets `0.0.0.0`.                                                                        |
+| `CROSSWALK_DATA_DIR`           | `apps/api/.data`                    | Where the database, the signing secret, and the secret that seals AI keys are kept.                                                     |
+| `CROSSWALK_PUBLIC_URL`         | The server's own address            | The address people open in a browser.                                                                                                   |
+| `DATABASE_URL`                 | Not set                             | A Postgres server to keep accounts in, as the hosted site does. Without it, the embedded database in the data folder is used.           |
+| `CROSSWALK_AUTH_SECRET`        | Made in the data folder             | The signing secret. Required when `DATABASE_URL` is set.                                                                                |
+| `CROSSWALK_AI_KEY_SECRET`      | Made in the data folder             | The secret that seals AI keys. Required when `DATABASE_URL` is set.                                                                     |
+| `GOOGLE_CLIENT_ID`             | Not set                             | Turns on Google sign-in, with the secret below.                                                                                         |
+| `GOOGLE_CLIENT_SECRET`         | Not set                             | The Google OAuth client secret.                                                                                                         |
 | `CROSSWALK_SERVER`             | `https://crosswalk.nilaygautam.com` | The server the command line tool talks to. `--server` overrides it. Set it to `http://localhost:8787` to use a server you run yourself. |
-| `CROSSWALK_ANTHROPIC_BASE_URL` | Not set                  | For tests only: the address the server calls the Anthropic API at. The end-to-end tests point it at a stand-in. |
+| `CROSSWALK_ANTHROPIC_BASE_URL` | Not set                             | For tests only: the address the server calls the Anthropic API at. The end-to-end tests point it at a stand-in.                         |
 
 For Google sign-in, create an OAuth client in Google Cloud with the redirect address `<public URL>/api/auth/callback/google`.
 

@@ -15,7 +15,9 @@ export interface RunningServer {
 /** Opens the database, builds the app, and listens. Used by the entry point and the tests. */
 export async function startServer(config: Config, dataDir?: string): Promise<RunningServer> {
   const database =
-    config.databaseUrl !== null ? await openPostgres(config.databaseUrl) : await openDatabase(dataDir);
+    config.databaseUrl !== null
+      ? await openPostgres(config.databaseUrl)
+      : await openDatabase(dataDir);
   const auth = createAuth(database.db, config);
   const hub = new SessionHub();
   const app = createApp({
