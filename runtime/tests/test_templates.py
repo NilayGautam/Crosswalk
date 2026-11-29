@@ -13,7 +13,7 @@ import pytest
 
 from conftest import NO_OPS, frame, name_match, rule, window
 from crosswalk_runtime import PlanError
-from crosswalk_runtime.table import RunLog, State
+from crosswalk_runtime.table import State
 from crosswalk_runtime.templates import reshape, rows
 from crosswalk_runtime.templates.bring import bring, find_partners
 from crosswalk_runtime.templates.clean import clean_cell, only_renames
@@ -311,8 +311,8 @@ def test_spread_gives_one_row_per_year_and_runs_open_rows_to_the_year_set() -> N
             ["d", "2022-01-01", "2021-01-01"],
         ],
     )
-    log = RunLog()
-    made = reshape.spread(card, "start", "end", "YYYY-MM-DD", 2025, "years", log, "years")
+    notes: list[str] = []
+    made = reshape.spread(card, "start", "end", "YYYY-MM-DD", 2025, "years", notes, "years")
     assert made.live_names == ["id", "start", "end", "year", "still open"]
     assert [(row[0], row[3], row[4]) for row in made.frame.rows()] == [
         ("a", "2019", "false"),
@@ -321,13 +321,13 @@ def test_spread_gives_one_row_per_year_and_runs_open_rows_to_the_year_set() -> N
         ("b", "2024", "true"),
         ("b", "2025", "true"),
     ]
-    assert "2 rows" in log.lines[0]
+    assert "2 rows" in notes[0]
 
 
 def test_stack_pairs_columns_by_name_and_names_the_source_card() -> None:
     one = state(["id", "x"], [["1", "a"]])
     two = state(["x", "y"], [["b", "c"]])
-    made = reshape.stack([("one.csv", one), ("two.csv", two)], "s", RunLog(), "both")
+    made = reshape.stack([("one.csv", one), ("two.csv", two)], "s", [], "both")
     assert made.live_names == ["id", "x", "y", "source card"]
     assert made.frame.rows() == [("1", "a", None, "one.csv"), (None, "b", "c", "two.csv")]
 

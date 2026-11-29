@@ -7,7 +7,7 @@ from decimal import Decimal
 from typing import Any
 
 from crosswalk_runtime.errors import PlanError
-from crosswalk_runtime.table import RunLog, State, free_name, text_frame
+from crosswalk_runtime.table import State, free_name, text_frame
 from crosswalk_runtime.values import number_text, read_date, read_number
 
 
@@ -112,10 +112,14 @@ def spread(
     pattern: str,
     open_end_year: int,
     card_id: str,
-    log: RunLog,
+    notes: list[str],
     card_name: str,
 ) -> State:
-    """One row per calendar year from the start date's year to the end date's, both included."""
+    """One row per calendar year from the start date's year to the end date's, both included.
+
+    What it left out is added to `notes`, which the engine keeps with the step's
+    result so a cached step reports it too.
+    """
     taken = state.live_names
     year_name = free_name(taken, "year")
     open_name = free_name([*taken, year_name], "still open")
@@ -141,7 +145,7 @@ def spread(
             out[year_id].append(str(year))
             out[open_id].append("true" if still_open else "false")
     if skipped:
-        log.write(
+        notes.append(
             f"{card_name} gave no rows for {skipped} rows whose start date was blank or did not "
             "read, or whose end came before their start."
         )
@@ -158,7 +162,9 @@ def _stack_key(state: State, column: str) -> tuple[bool, str]:
     return (True, state.names[column]) if pair is None else (False, pair)
 
 
-def stack(states: Sequence[tuple[str, State]], card_id: str, log: RunLog, card_name: str) -> State:
+def stack(
+    states: Sequence[tuple[str, State]], card_id: str, notes: list[str], card_name: str
+) -> State:
     """The rows of each card one after another, and the source card.
 
     Columns pair by the name each would have if no column had been restored,
@@ -196,7 +202,7 @@ def stack(states: Sequence[tuple[str, State]], card_id: str, log: RunLog, card_n
             name for key, name in zip(keys, names, strict=True) if key not in by_key and not key[0]
         ]
         if missing:
-            log.write(
+            notes.append(
                 f"{card_name}: {source} has no column {', '.join(missing)}, so it is blank there."
             )
         for key, item in zip(keys, ids, strict=True):

@@ -398,6 +398,7 @@ class Engine:
 
         def compute() -> Result:
             details: dict[str, Any] = {}
+            notes: list[str] = []
             first = sources[0][1].state.carried() if sources else None
             if kind == "split":
                 assert first is not None
@@ -462,14 +463,14 @@ class Engine:
                     str(origin["pattern"]),
                     int(origin["openEndYear"]),
                     card.id,
-                    self.log,
+                    notes,
                     card.name,
                 )
             elif kind == "stack":
                 made = reshape.stack(
                     [(source.name, point.state.carried()) for source, point in sources],
                     card.id,
-                    self.log,
+                    notes,
                     card.name,
                 )
             else:
@@ -484,12 +485,17 @@ class Engine:
                     str(origin["from"]["cardId"]),
                     label,
                 )
+            if notes:
+                details["notes"] = notes
             return made.frame, {**made.details(), **details}
 
         done = self.work.step(
             self.log, f"Making {card.name}", self.weight(node), kind, part, inputs, compute
         )
         point = self._done(done)
+        # What the step left out is in its details, so a step reused from the cache reports it too.
+        for note in done.details.get("notes", []):
+            self.log.write(note)
         if "report" in done.details:
             self.outcome.bring_overs.append(done.details["report"])
         self.log.write(f"Made {card.name}: {point.state.height} rows.")

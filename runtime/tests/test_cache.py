@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 
-from conftest import output, write_csv
+from conftest import dataset, derived, output, plan, start, write_csv
 from crosswalk_runtime import PlanError, Progress, Snapshot, Stopped, estimate, incomplete_run, run
 from crosswalk_runtime import api as api_module
 from crosswalk_runtime import cache as cache_module
@@ -553,3 +553,50 @@ def test_a_file_saved_while_it_is_read_is_refused_not_cached(tmp_path: Path, mon
     )
     # Only cases.csv was read and kept before; the firms read under its old SHA-256 never was.
     assert watched.last.cached_steps == 1
+
+
+def test_a_reused_step_reports_what_it_left_out_as_a_fresh_one_does(tmp_path: Path) -> None:
+    folder = tmp_path / "notes"
+    folder.mkdir()
+    write_csv(
+        folder,
+        "terms.csv",
+        ["id", "start", "end"],
+        [["a", "2019-01-01", "2020-01-01"], ["b", None, "2020-01-01"], ["c", "x", "2021-01-01"]],
+    )
+    write_csv(folder, "one.csv", ["id", "x"], [["1", "p"]])
+    write_csv(folder, "two.csv", ["id"], [["2"]])
+    sets = [dataset("terms"), dataset("one"), dataset("two")]
+    notes_plan = plan(
+        output("years-file", "years", ["id"]),
+        output("both-file", "both", ["both:name:id"]),
+        cards=[
+            derived(
+                "years",
+                {
+                    "kind": "spread",
+                    "from": start("terms"),
+                    "start": "start",
+                    "end": "end",
+                    "pattern": "YYYY-MM-DD",
+                    "openEndYear": 2025,
+                },
+            ),
+            derived("both", {"kind": "stack", "from": [start("one"), start("two")]}),
+        ],
+    )
+    work = folder / "crosswalk" / "panel"
+
+    def notes(log: str) -> list[str]:
+        lines = log.splitlines()
+        return [line for line in lines if "gave no rows" in line or "has no column" in line]
+
+    cold = run(notes_plan, sets, folder, work, NOW, cache=False)
+    cold_log = (folder / str(cold["files"][0]["path"])).parent.joinpath("log.txt")
+    assert len(notes(cold_log.read_text("utf-8"))) == 2
+    estimate(notes_plan, sets, folder, work)
+    warm = run(notes_plan, sets, folder, work, NOW + dt.timedelta(seconds=5))
+    warm_path = (folder / str(warm["files"][0]["path"])).parent / "log.txt"
+    warm_log = warm_path.read_text("utf-8")
+    assert "reused from the cache" in warm_log
+    assert notes(warm_log) == notes(cold_log.read_text("utf-8"))
