@@ -33,8 +33,9 @@ value.
 A run whose plan has AI steps is handed the user's keys for the providers
 those steps use, on the run command. They are taken off the command before
 anything keeps it, so the command a Job reports, carries, or resends never
-holds them, and they are held in memory for that run only, never written to
-run.json, log.txt, the cache, or a traceback, and let go when the run ends.
+holds them, and they are held in memory for that run only and passed to the
+runtime's run as `AiKeys`, never written to run.json, log.txt, the cache, or
+a traceback, and let go when the run ends.
 A run that needs a key it was not handed fails and asks for it again.
 
 Every report goes to the server, so nothing in one may quote a cell value:
@@ -352,6 +353,8 @@ class Job:
                 datetime.now(),
                 progress=self.progress,
                 resume=self.command.get("resume"),
+                # For this run only: the runtime never shows, writes, or keeps them.
+                ai_keys=self._keys,
             )
             for written in result["files"]:
                 self.say(f"Wrote {written['path']}", kind="done")

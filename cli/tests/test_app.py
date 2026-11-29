@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import functools
 import json
 import re
 import threading
@@ -12,6 +13,7 @@ from pathlib import Path
 
 import httpx
 import pytest
+from crosswalk_runtime.ai import Answer
 from typer.testing import CliRunner
 
 from crosswalk_cli import app as cli
@@ -2006,7 +2008,7 @@ def test_a_result_over_the_servers_limits_is_reported_cut_to_them(
     fake_runtime(monkeypatch, [])
     name = "f" * 300
 
-    def huge_run(plan, datasets, data_folder, work, started, progress, resume):
+    def huge_run(plan, datasets, data_folder, work, started, progress, resume, **_named):
         return {
             "files": [
                 {
@@ -2351,7 +2353,7 @@ def test_a_run_handed_keys_never_writes_reports_or_prints_them(
     assert no_key_in(written_files)
 
 
-def test_what_a_run_is_handed_reaches_the_runtime_without_its_keys(
+def test_what_a_run_is_handed_reaches_the_runtime_with_its_keys_hidden(
     folder: Path, monkeypatch, opened: list[str]
 ):
     link()
@@ -2368,8 +2370,9 @@ def test_what_a_run_is_handed_reaches_the_runtime_without_its_keys(
     assert result.exit_code == 0, result.output
     final = server.reports[-1][1]
     assert final["state"] == "failed"
-    # The traceback was printed, and it holds no key.
+    # The traceback was printed, and it holds no key, though the runtime was handed them.
     assert "RuntimeError: failed with" in result.output
+    assert "ai_keys': AiKeys(anthropic, typesafe)" in result.output
     assert no_key_in(result.output)
     assert no_key_in(json.dumps(server.reports))
 
@@ -2420,6 +2423,8 @@ def test_a_job_keeps_its_command_without_keys_and_lets_them_go_when_it_ends(
     reports: list[dict] = []
 
     def fake_run(plan, datasets, data_folder, work, now, **named):
+        # The runtime is handed the job's own keys, for this run only.
+        assert named["ai_keys"] is job._keys
         seen.append(job._keys)
         assert job._keys.get("typesafe").reveal() == TYPESAFE_KEY
         return {"files": [], "bringOvers": [], "rowsAfter": [], "seconds": 0.0, "folder": None}
@@ -2477,3 +2482,147 @@ def test_a_run_refused_as_busy_lets_its_keys_go(folder: Path):
     assert not worker.submit(command, reports.append)
     assert "aiKeys" not in command
     assert no_key_in(json.dumps(reports))
+
+
+MATCHED_PEOPLE_CSV = "id,firm\np1,Orbital Holdings\np2,Orbital Holdingss\np3,Nothing Alike\n"
+MATCHED_FIRMS_CSV = "name,code\nORBITAL HOLDINGS,F1\nORBITAL HOLDING,F2\n"
+
+
+def profiled_file(dataset_id: str, columns: list[str]) -> dict:
+    return {
+        "datasetId": dataset_id,
+        "key": f"{dataset_id}.csv",
+        "path": f"{dataset_id}.csv",
+        "sheet": None,
+        "format": "csv",
+        "name": f"{dataset_id}.csv",
+        "columns": [
+            {
+                "name": name,
+                "type": "text",
+                "nullRate": 0,
+                "distinctCount": 3,
+                "uniqueRate": 1,
+                "shape": "text, 4 to 20 characters",
+            }
+            for name in columns
+        ],
+    }
+
+
+def plan_matching_by_ai() -> dict:
+    """People with each firm's code, paired by a name match whose AI step uses System One."""
+    by = {"status": "confirmed", "createdBy": "user"}
+    name_match = {
+        "expectExact": False,
+        "clean": {"case": True, "punctuation": True, "legalSuffixes": True, "spaces": True},
+        "identifiers": [],
+        "identifierMode": "name_no_conflict",
+        "depth": {
+            "fuzzy": {"on": "cleaned", "candidates": 3, "matchAt": None},
+            "ai": {"promptVersion": "1"},
+        },
+    }
+    rule = {
+        "kind": "name_match",
+        "normalize": None,
+        "confirmWith": None,
+        "nameMatch": name_match,
+        "window": None,
+    }
+    bring = {
+        **by,
+        "id": "b1",
+        "tool": "bring_over",
+        "far": "firms",
+        "columns": ["code"],
+        "pairing": {"kind": "columns", "left": "firm", "right": "name", "rule": rule},
+        "multiple": "first",
+        "number": 1,
+        "color": 0,
+        "restored": [],
+    }
+    column = {**by, "id": "o1", "columnId": "b1:0", "name": None}
+    return {
+        "version": 2,
+        "cards": [
+            {
+                **by,
+                "id": "people",
+                "name": None,
+                "origin": {"kind": "dataset", "datasetId": "people"},
+                "steps": [bring],
+            },
+        ],
+        "links": [],
+        "outputs": [
+            {
+                **by,
+                "id": "f1",
+                "fileName": "people_out",
+                "format": "csv",
+                "cardId": "people",
+                "columns": [column],
+                "order": [],
+            }
+        ],
+        "marks": [],
+        "runChoices": {
+            "aiSteps": {
+                "b1": {
+                    "provider": "typesafe",
+                    "model": "jev-latest",
+                    "columns": [
+                        {"columnId": "near:firm", "send": "value"},
+                        {"columnId": "far:name", "send": "value"},
+                    ],
+                }
+            }
+        },
+    }
+
+
+def test_a_run_hands_its_keys_to_the_ai_matcher_and_nowhere_else(
+    folder: Path, monkeypatch, opened: list[str]
+):
+    link()
+    (folder / "people.csv").write_text(MATCHED_PEOPLE_CSV, encoding="utf-8")
+    (folder / "firms.csv").write_text(MATCHED_FIRMS_CSV, encoding="utf-8")
+    saved_canvas(folder)
+    handed: list[str] = []
+
+    class Matcher:
+        provider = "typesafe"
+        model = "jev-latest"
+
+        def decide(self, prompt, payload):
+            return Answer(choice="1", confidence=0.9, reason=None, model=self.model)
+
+    def clients(provider, model, keys):
+        handed.append(keys.get(provider).reveal())
+        return Matcher()
+
+    monkeypatch.setattr(runs, "run", functools.partial(runs.run, ai_clients=clients))
+    body = {
+        "type": "run",
+        "runId": "run-ai",
+        "plan": plan_matching_by_ai(),
+        "datasets": [
+            profiled_file("people", ["id", "firm"]),
+            profiled_file("firms", ["name", "code"]),
+        ],
+        "resume": None,
+        "aiKeys": {"typesafe": HANDED["typesafe"]},
+    }
+    server = Server([stream(READY, ("command", json.dumps(body)), STOP)])
+    result = run(monkeypatch, server)
+    assert result.exit_code == 0, result.output
+    final = server.reports[-1][1]
+    assert final["state"] == "succeeded", server.reports
+    assert handed == [TYPESAFE_KEY]
+    assert final["result"]["decisions"][0]["bySource"]["ai"] == 1
+    assert final["result"]["aiMatches"][0]["asked"] == 1
+    written = (folder / final["result"]["files"][0]["path"]).read_text(encoding="utf-8")
+    assert written.splitlines() == ["code", "F1", "F1", ""]
+    assert no_key_in(json.dumps(server.reports)) and no_key_in(result.output)
+    assert no_key_in(files_under(folder / "crosswalk"))
