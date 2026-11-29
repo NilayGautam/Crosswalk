@@ -84,9 +84,24 @@ There are three parts.
 ### Accounts
 
 - Email and password works with no outside service.
+- Email is sent through Azure Communication Services, from `crosswalk@mail.nilaygautam.com`, when `CROSSWALK_EMAIL_CONNECTION` and `CROSSWALK_EMAIL_FROM` are set.
+  A hosted server refuses to start without them.
+  Without them, on a laptop, each email is printed to the server's console instead, so its link can still be opened.
+- Email verification is on only where email really leaves the server.
+  Then a new email account cannot log in until its address is confirmed: sign up sends a link, and opening it confirms the address and signs the person in, on the page they were going to, such as the device page the command opened.
+  Logging in before that is refused with a plain message and an offer to send the link again.
+  `GET /api/config` says whether verification is on, so the web app shows the right words.
+  On a laptop a new account is signed in right away, as before.
+- Accounts made before verification existed were marked confirmed by a migration, since none of them was ever asked to confirm.
+- A confirmation link works for one day.
+- A forgotten password is reset by email: "Forgot your password?" on the log in page asks for the address and answers the same whether or not it has an account.
+  The emailed link opens `/reset-password/` to choose a new password, works once and for one hour, signs out every browser and linked computer, and ends on the log in page.
+  A reset also confirms an address that was not confirmed yet, since the link reached it.
+  Without email, `pnpm reset-password` sets a new password from the terminal.
+- Signing up again with an address that has an account answers the same as a new sign up, and emails the owner that they already have an account.
 - Google sign-in is switched on by setting a Google OAuth client ID and secret.
   Without them the Google button is not shown.
-- An account signed up by email and the same email signing in through Google are one account.
+- An account signed up by email and the same email signing in through Google are one account, once the email account's address is confirmed.
 - An account exists only for signing in, linked computers, the user's AI keys, and later bought credits and their usage.
 - It holds no projects, canvases, datasets, profiles, Plans, chat history, or run records, and there is no project list page.
 - Signing in on the website with no command running shows the account, with its AI keys and linked computers, and says to open a terminal in a data folder and run `crosswalk`.

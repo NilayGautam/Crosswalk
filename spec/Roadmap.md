@@ -297,7 +297,8 @@ Design and checks:
 - [x] Choose a host that scales to zero and a hosted Postgres.
       Built early, so a version is live: one container on Azure Container Apps, sharing Stepwise's environment and Postgres server, at `crosswalk.nilaygautam.com`.
 - [x] Deploy on merge to `main`.
-- [ ] Email verification and password reset.
+- [x] Email verification and password reset.
+      Email goes through Azure Communication Services from `mail.nilaygautam.com`; on a laptop each email is printed to the console and no confirmation is needed.
 - [ ] Shared projects.
       Replaced by Local-first: the server stores no projects, so how a canvas is shared is still to be decided.
 - [ ] Saved definitions: save a confirmed link, Formula step, or Keep rule with a name and description, on the user's machine, and reuse it in another canvas by choosing which column plays each role.
@@ -346,8 +347,8 @@ Each one is written into the spec as if decided, and should be confirmed or chan
 5. **The old commands are removed.**
    `login`, `link`, and `status` go away in Phase 4, since one command does everything.
 6. **Linking Google to an email account.**
-   An account made with email and password is not verified yet, because no email is sent.
-   Before public sign-up, email accounts must be verified, or someone could sign up with another person's address and wait for them to arrive through Google.
+   Settled in Phase 11: the hosted site confirms an email account's address before it can log in, and Google is linked only to an account whose address is confirmed.
+   So someone who signs up with another person's address cannot wait for them to arrive through Google.
 7. **PGlite on the laptop.**
    It allows one server process at a time, which is fine until deployment.
 8. **Python is the only script language until Phase 12.**

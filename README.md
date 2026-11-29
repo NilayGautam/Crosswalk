@@ -262,7 +262,7 @@ The web app forwards `/api` to the API, so the browser sees one origin.
 | `pnpm typecheck`              | Type checks every TypeScript package.                                             |
 | `pnpm test`                   | Unit tests: Vitest and pytest.                                                    |
 | `pnpm e2e`                    | Builds the app and runs the real server, browser, and command line tool together. |
-| `pnpm reset-password <email>` | Sets a new password. Stop the server first.                                       |
+| `pnpm reset-password <email>` | Sets a new password without email. Stop the server first.                         |
 
 After changing the command line tool, run `pnpm install-cli` again to update the installed `crosswalk` command.
 To release the command, set the same version in `cli/pyproject.toml`, `cli/src/crosswalk_cli/__init__.py`, and `runtime/pyproject.toml` (the command requires that exact runtime), merge it, and push a tag such as `v0.2.0`.
@@ -271,7 +271,7 @@ After changing the database schema in `apps/api/src/db/schema.ts`, run `pnpm --f
 
 ## Settings
 
-All settings are environment variables, and none are required, except the two secrets when `DATABASE_URL` is set.
+All settings are environment variables, and none are required, except the two secrets and the email settings when `DATABASE_URL` is set.
 
 | Variable                       | Default                             | Purpose                                                                                                                                 |
 | ------------------------------ | ----------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
@@ -282,9 +282,12 @@ All settings are environment variables, and none are required, except the two se
 | `DATABASE_URL`                 | Not set                             | A Postgres server to keep accounts in, as the hosted site does. Without it, the embedded database in the data folder is used.           |
 | `CROSSWALK_AUTH_SECRET`        | Made in the data folder             | The signing secret. Required when `DATABASE_URL` is set.                                                                                |
 | `CROSSWALK_AI_KEY_SECRET`      | Made in the data folder             | The secret that seals AI keys. Required when `DATABASE_URL` is set.                                                                     |
+| `CROSSWALK_EMAIL_CONNECTION`   | Not set                             | Sends email through Azure Communication Services and turns on email verification. Without it, email is printed to the console.          |
+| `CROSSWALK_EMAIL_FROM`         | Not set                             | The address email comes from. Required with `CROSSWALK_EMAIL_CONNECTION`.                                                               |
 | `GOOGLE_CLIENT_ID`             | Not set                             | Turns on Google sign-in, with the secret below.                                                                                         |
 | `GOOGLE_CLIENT_SECRET`         | Not set                             | The Google OAuth client secret.                                                                                                         |
 | `CROSSWALK_SERVER`             | `https://crosswalk.nilaygautam.com` | The server the command line tool talks to. `--server` overrides it. Set it to `http://localhost:8787` to use a server you run yourself. |
+| `CROSSWALK_MAIL_OUTBOX`        | Not set                             | For tests only: a file each printed email is also added to. The end-to-end tests read the links from it.                                |
 | `CROSSWALK_ANTHROPIC_BASE_URL` | Not set                             | For tests only: the address the server calls the Anthropic API at. The end-to-end tests point it at a stand-in.                         |
 
 For Google sign-in, create an OAuth client in Google Cloud with the redirect address `<public URL>/api/auth/callback/google`.
