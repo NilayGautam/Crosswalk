@@ -629,6 +629,15 @@ export class PlanEditor {
           "That part is not a proposal of yours. Only the researcher can remove it; tell them how.",
         );
       }
+      const children: { status: string; createdBy: string }[] = [
+        ...(plan.cards.find((card) => card.id === partId)?.steps ?? []),
+        ...(plan.outputs.find((file) => file.id === partId)?.columns ?? []),
+      ];
+      if (children.some((child) => child.status !== "proposed" || child.createdBy !== "ai")) {
+        throw new EditRefused(
+          "That part holds something the researcher confirmed or made. Only the researcher can remove it; tell them how.",
+        );
+      }
       return this.commit(() => {
         list.splice(index, 1);
       }, "Withdrawn.");

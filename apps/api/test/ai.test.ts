@@ -520,6 +520,44 @@ describe("PlanEditor", () => {
     expect(edit.plan.cards.map((card) => card.id)).toEqual(["both"]);
   });
 
+  it("does not withdraw a proposed card or file that holds a part the researcher confirmed", () => {
+    const edit = editor((plan) => {
+      plan.cards.push({
+        id: "mine",
+        status: "proposed",
+        createdBy: "ai",
+        name: "mine",
+        origin: { kind: "stack", from: [{ cardId: "cases", afterStep: null }] },
+        steps: [
+          {
+            id: "s1",
+            status: "confirmed",
+            createdBy: "ai",
+            tool: "sample",
+            size: { kind: "rows", rows: 5 },
+            seed: 1,
+          } as never,
+        ],
+      });
+      plan.outputs.push({
+        id: "pf",
+        status: "proposed",
+        createdBy: "ai",
+        fileName: "out",
+        format: "csv",
+        cardId: "cases",
+        columns: [
+          { id: "pc", status: "confirmed", createdBy: "user", columnId: "case_id", name: null },
+        ],
+        order: [],
+      });
+    });
+    expect(() => edit.withdraw("mine")).toThrow(/Only the researcher/);
+    expect(() => edit.withdraw("pf")).toThrow(/Only the researcher/);
+    expect(edit.plan.cards.map((card) => card.id)).toEqual(["mine"]);
+    expect(edit.plan.outputs.map((file) => file.id)).toEqual(["pf"]);
+  });
+
   it("withdraws its own proposals", () => {
     const edit = editor();
     edit.addStep("cases", { tool: "sample", size: { kind: "rows", rows: 10 }, seed: 7 });
