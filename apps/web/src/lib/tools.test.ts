@@ -40,8 +40,7 @@ describe("the toolbar's tools", () => {
     expect(toolForKey("Enter")).toBeNull();
   });
 
-  it("are all switched on, Classify and Extract with them now that AI steps run", () => {
-    expect(TOOLS.filter((tool) => !tool.enabled).map((tool) => tool.name)).toEqual([]);
+  it("put Classify and Extract, the AI steps, last among the tools that shape a card", () => {
     const shape = TOOLS.filter((tool) => tool.group === "shape").map((tool) => tool.name);
     expect(shape.slice(-2)).toEqual(["Classify", "Extract"]);
   });

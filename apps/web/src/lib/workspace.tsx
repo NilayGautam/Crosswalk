@@ -68,8 +68,7 @@ export const useCanvasUi = create<CanvasUi>((set) => ({
   currentFileId: null,
   announcement: "",
   setTool: (tool) => {
-    const enabled = TOOLS.find((item) => item.id === tool)?.enabled ?? false;
-    if (!enabled) {
+    if (!TOOLS.some((item) => item.id === tool)) {
       return;
     }
     set((state) => ({
