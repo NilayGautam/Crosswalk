@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { KEY_MAX_LENGTH, WORKSPACE_ID_MAX_LENGTH } from "./ai";
 import { type CanvasFile, canvasChangeSchema, storedCanvasSchema } from "./canvas";
 import {
   CANVAS_NAME_MAX,
@@ -391,6 +392,27 @@ export const examplesAnswerSchema = z.discriminatedUnion("ok", [
 ]);
 export type ExamplesAnswer = z.infer<typeof examplesAnswerSchema>;
 
+/**
+ * The AI keys a run is handed for the providers its AI steps use, and no
+ * others. They ride on the run command only: the server unseals them as it
+ * sends the command, keeps no copy, and never sends them again, and the
+ * command holds them in memory for that run alone. Nothing that is saved,
+ * logged, or reported ever holds them.
+ */
+export const runKeysSchema = z
+  .object({
+    anthropic: z
+      .object({
+        apiKey: z.string().min(1).max(KEY_MAX_LENGTH),
+        /** The workspace a key that belongs to the whole organization is used in, or null. */
+        workspaceId: z.string().min(1).max(WORKSPACE_ID_MAX_LENGTH).nullable(),
+      })
+      .optional(),
+    typesafe: z.object({ apiKey: z.string().min(1).max(KEY_MAX_LENGTH) }).optional(),
+  })
+  .strict();
+export type RunKeys = z.infer<typeof runKeysSchema>;
+
 /** Commands the server sends to the running command. */
 export const commandSchema = z.discriminatedUnion("type", [
   /** Save a change to the canvas, then answer it by its id. */
@@ -413,6 +435,8 @@ export const commandSchema = z.discriminatedUnion("type", [
     plan: planSchema,
     datasets: z.array(z.custom<RunDataset>()),
     resume: runFolderSchema.nullable(),
+    /** Left out when the plan has no AI step. Never on any other command. */
+    aiKeys: runKeysSchema.optional(),
   }),
   /**
    * Measure how rows of two cards pair, for each option, on the real files.

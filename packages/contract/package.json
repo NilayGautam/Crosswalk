@@ -7,7 +7,8 @@
     ".": "./src/index.ts",
     "./folder": "./src/folder.ts",
     "./ai": "./src/ai.ts",
-    "./canvas": "./src/canvas.ts"
+    "./canvas": "./src/canvas.ts",
+    "./models": "./src/models.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
