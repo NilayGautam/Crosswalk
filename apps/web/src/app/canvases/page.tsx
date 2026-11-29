@@ -104,7 +104,8 @@ export default function CanvasesPage() {
           terminal, in the folder with your data.
         </p>
       )}
-      <LinkSteps />
+      {/* A linked computer means crosswalk was installed, so the install step folds away. */}
+      <LinkSteps installed={devices.state !== "read" || devices.value.length > 0} />
       <section aria-labelledby="account-holds" className="mt-12 grid gap-8 sm:grid-cols-2">
         <h2 id="account-holds" className="sr-only">
           What the account holds

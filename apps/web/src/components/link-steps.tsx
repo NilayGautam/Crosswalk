@@ -81,12 +81,14 @@ export function Command({ text, label }: { text: string; label: string }) {
 
 export const INSTALL_COMMAND = "curl -LsSf https://crosswalk.nilaygautam.com/install.sh | sh";
 
+const INSTALL_STEP = {
+  title: "Install the command line tool, once",
+  body: "Open a terminal and run this. It works on macOS and Linux.",
+  command: INSTALL_COMMAND,
+};
+
 const STEPS = [
-  {
-    title: "Install the command line tool, once",
-    body: "Open a terminal and run this. It works on macOS and Linux.",
-    command: INSTALL_COMMAND,
-  },
+  INSTALL_STEP,
   {
     title: "Run it in your data folder",
     body: "Open a terminal in the folder that holds your data files and run this. It links the computer through this site if it needs to, lets you pick up a canvas saved there or start a new one, and opens it here.",
@@ -94,8 +96,13 @@ const STEPS = [
   },
 ];
 
-/** How to start: install the command once, then run it in a data folder. */
-export function LinkSteps() {
+/**
+ * How to start: install the command once, then run it in a data folder.
+ * Someone who has linked a computer installed it already, so for them the
+ * install step folds away under "Install crosswalk on another computer".
+ */
+export function LinkSteps({ installed = false }: { installed?: boolean }) {
+  const steps = installed ? STEPS.filter((step) => step !== INSTALL_STEP) : STEPS;
   return (
     <section
       aria-labelledby="link-steps-title"
@@ -105,7 +112,7 @@ export function LinkSteps() {
         Open a canvas
       </h2>
       <ol className="flex flex-col gap-5 px-6 py-5">
-        {STEPS.map((step, index) => (
+        {steps.map((step, index) => (
           <li key={step.command} className="grid grid-cols-[1.75rem_1fr] items-baseline">
             <span className="font-bold" aria-hidden="true">
               {index + 1}.
@@ -118,6 +125,15 @@ export function LinkSteps() {
           </li>
         ))}
       </ol>
+      {installed && (
+        <details className="group border-t border-hair px-6 py-3">
+          <summary className="cursor-pointer text-sm font-medium underline-offset-4 marker:text-mute hover:underline">
+            Install crosswalk on another computer
+          </summary>
+          <p className="mt-2 text-sm text-mute">{INSTALL_STEP.body} Run it again to update.</p>
+          <Command text={INSTALL_STEP.command} label="to install crosswalk" />
+        </details>
+      )}
       <p className="border-t border-hair px-6 py-4 text-sm text-mute">
         Only file names, column names, and a profile of each column are sent, and only while the
         command runs. Each canvas is saved in its data folder, in a folder called crosswalk.
