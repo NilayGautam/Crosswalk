@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { HomeDemo } from "@/components/home-demo";
 import { Command, INSTALL_COMMAND } from "@/components/link-steps";
+import { Logo } from "@/components/logo";
 import { TopBar } from "@/components/top-bar";
 import { buttonClass, Leader } from "@/components/ui";
 import { useSession } from "@/lib/session";
@@ -44,7 +45,7 @@ export default function HomePage() {
           <div>
             <h1
               id="home-title"
-              className="text-[2.5rem] leading-[1.08] font-bold tracking-[-0.03em] text-balance sm:text-[3.25rem]"
+              className="font-brand text-[2.5rem] leading-[1.04] font-extrabold tracking-[-0.02em] text-balance sm:text-[3.25rem]"
             >
               Describe the dataset you need. Crosswalk builds it.
             </h1>
@@ -81,7 +82,10 @@ export default function HomePage() {
         <section id="start" aria-labelledby="start-title" className="border-t-2 border-ink bg-leaf">
           <div className="mx-auto grid w-full max-w-6xl gap-x-14 gap-y-10 px-4 py-16 sm:px-6 lg:grid-cols-[minmax(0,26rem)_minmax(0,1fr)]">
             <div>
-              <h2 id="start-title" className="text-2xl font-bold tracking-tight">
+              <h2
+                id="start-title"
+                className="font-brand text-2xl font-extrabold tracking-[-0.01em]"
+              >
                 Three steps to start
               </h2>
               <p className="mt-3 max-w-[44ch] text-mute">
@@ -115,7 +119,10 @@ export default function HomePage() {
         <section aria-labelledby="leaves-title" className="border-t border-ink">
           <div className="mx-auto grid w-full max-w-6xl gap-x-14 gap-y-8 px-4 py-16 sm:px-6 lg:grid-cols-[minmax(0,26rem)_minmax(0,1fr)]">
             <div>
-              <h2 id="leaves-title" className="text-2xl font-bold tracking-tight">
+              <h2
+                id="leaves-title"
+                className="font-brand text-2xl font-extrabold tracking-[-0.01em]"
+              >
                 What leaves your computer
               </h2>
               <p className="mt-3 max-w-[44ch] text-mute">
@@ -142,7 +149,9 @@ export default function HomePage() {
       </main>
       <footer className="border-t-2 border-ink">
         <div className="mx-auto flex w-full max-w-6xl flex-wrap items-baseline gap-x-6 gap-y-2 px-4 py-6 text-sm text-mute sm:px-6">
-          <span className="font-bold text-ink">Crosswalk</span>
+          <span className="text-ink">
+            <Logo size={20} />
+          </span>
           <span>Early testing, for research groups.</span>
           <span className="flex-1" />
           <a href={`${GITHUB}/releases/latest`} className="link">

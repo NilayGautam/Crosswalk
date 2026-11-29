@@ -19,6 +19,7 @@
 
   --font-sans: var(--font-franklin), ui-sans-serif, system-ui, sans-serif;
   --font-mono: var(--font-courier), ui-monospace, "Courier New", monospace;
+  --font-brand: var(--font-overpass), var(--font-franklin), ui-sans-serif, sans-serif;
 
   --text-xs: 0.75rem;
   --text-sm: 0.8125rem;

@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { type ReactNode, useState } from "react";
 import type { Account } from "@/lib/api";
 import { useSession } from "@/lib/session";
+import { Logo } from "./logo";
 import { buttonClass } from "./ui";
 
 interface TopBarProps {
@@ -38,8 +39,8 @@ export function TopBar({ account, guest = false, place, status }: TopBarProps) {
   return (
     <header className="border-b-2 border-ink bg-leaf">
       <div className="flex min-h-14 flex-wrap items-center gap-x-5 gap-y-1 px-4 py-2 sm:px-6">
-        <Link href="/" className="text-lg font-bold tracking-tight">
-          Crosswalk
+        <Link href="/" aria-label="Crosswalk, home" className="flex items-center">
+          <Logo />
         </Link>
         {place !== undefined && (
           <div className="flex min-w-32 flex-1 items-center gap-2 text-base text-mute">{place}</div>

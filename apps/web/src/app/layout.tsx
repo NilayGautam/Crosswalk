@@ -1,5 +1,5 @@
 import type { Metadata, Viewport } from "next";
-import { Courier_Prime, Libre_Franklin } from "next/font/google";
+import { Courier_Prime, Libre_Franklin, Overpass } from "next/font/google";
 import type { ReactNode } from "react";
 import { SessionProvider } from "@/lib/session";
 import "./globals.css";
@@ -7,6 +7,14 @@ import "./globals.css";
 const franklin = Libre_Franklin({
   subsets: ["latin"],
   variable: "--font-franklin",
+  display: "swap",
+});
+
+// The road-sign face, for the wordmark and the home page's headlines only.
+const overpass = Overpass({
+  subsets: ["latin"],
+  weight: ["800"],
+  variable: "--font-overpass",
   display: "swap",
 });
 
@@ -30,7 +38,7 @@ export const viewport: Viewport = {
 
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (
-    <html lang="en" className={`${franklin.variable} ${courier.variable}`}>
+    <html lang="en" className={`${franklin.variable} ${courier.variable} ${overpass.variable}`}>
       <body>
         <SessionProvider>{children}</SessionProvider>
       </body>
