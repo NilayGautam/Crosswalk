@@ -30,6 +30,13 @@ default app for it, unless the command was started with --no-browser. The
 answer is the file's name and how many rows of each kind it holds, never a
 value.
 
+A run whose plan has AI steps is handed the user's keys for the providers
+those steps use, on the run command. They are taken off the command before
+anything keeps it, so the command a Job reports, carries, or resends never
+holds them, and they are held in memory for that run only, never written to
+run.json, log.txt, the cache, or a traceback, and let go when the run ends.
+A run that needs a key it was not handed fails and asks for it again.
+
 Every report goes to the server, so nothing in one may quote a cell value:
 the runtime's `PlanError` messages are written for that, and progress is
 counts and times only. Any other failure is described by what was being
@@ -60,6 +67,7 @@ from crosswalk_runtime import (
     run,
     synthetic_check,
 )
+from crosswalk_runtime.ai import AiKeys, providers_needed
 
 from crosswalk_cli.limits import shorten
 from crosswalk_cli.workspace import Damaged, read_canvas
@@ -193,8 +201,35 @@ def _fitted(result: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+PROVIDER_NAMES = {"anthropic": "Anthropic", "typesafe": "TypeSafe"}
+
+
+def take_keys(command: dict[str, Any]) -> tuple[AiKeys, str | None]:
+    """The AI keys taken off a command, and why they could not be read, if they could not."""
+    try:
+        return AiKeys.take(command), None
+    except ValueError as error:
+        return AiKeys(), f"{error} Press Run again."
+
+
+def missing_keys(plan: dict[str, Any], keys: AiKeys) -> str | None:
+    """Why the run cannot start for want of a key it was not handed, or None."""
+    missing = sorted(providers_needed(plan) - keys.providers)
+    if not missing:
+        return None
+    names = " and ".join(PROVIDER_NAMES.get(provider, provider) for provider in missing)
+    return (
+        f"This run's AI steps use {names}, and Crosswalk did not hand this computer the key. "
+        "Check it on the AI keys page, then press Run again."
+    )
+
+
 class Job:
-    """One estimate or run, from the command that asked for it to its last report."""
+    """One estimate or run, from the command that asked for it to its last report.
+
+    The AI keys of a run are taken off its command here, before the command
+    is kept, and held until the run ends.
+    """
 
     def __init__(
         self,
@@ -206,6 +241,7 @@ class Job:
         watch: Watch,
         keep: Callable[[dict[str, Any]], None] = lambda _body: None,
     ) -> None:
+        self._keys, self._keys_damaged = take_keys(command)
         self.command = command
         self.folder = folder
         self.work = work
@@ -274,6 +310,8 @@ class Job:
         try:
             final = self._final()
         finally:
+            # The run has ended, so its keys go with it.
+            self._keys.forget()
             self._done.set()
             self.watch.end()
         self.send(final, last=True)
@@ -292,6 +330,10 @@ class Job:
         """Carry out the command, and give its last report."""
         run_id, plan = self.run_id, self.command["plan"]
         datasets = with_saved_marks(self.command["datasets"], self.work)
+        if not self.estimating:
+            unkeyed = self._keys_damaged or missing_keys(plan, self._keys)
+            if unkeyed is not None:
+                return _body(run_id, "failed", "", error=unkeyed)
         try:
             self.send(_body(run_id, self.started, "Checking the plan on made-up rows"))
             # The made-up rows are shaped by each dataset's profiled columns.
@@ -380,6 +422,8 @@ class PlanWorker:
         work = self.work()
         with self._lock:
             if work is None or self.busy:
+                # A run refused here lets its keys go at once.
+                take_keys(command)[0].forget()
                 error = (
                     "Send the datasets onto the canvas first."
                     if work is None

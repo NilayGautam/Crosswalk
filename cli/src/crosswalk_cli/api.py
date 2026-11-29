@@ -258,6 +258,10 @@ def parse_command(data: str) -> dict:
     for field, kind in _COMMAND_FIELDS.get(command["type"], {}).items():
         if field not in command or not isinstance(command[field], kind):
             raise ValueError(f"A {command['type']} command has no {field}.")
+    # The AI keys a run is handed ride on the run command alone, and are taken
+    # off it before it is kept (runs.Job). Any other command loses them here.
+    if command["type"] != "run":
+        command.pop("aiKeys", None)
     return command
 
 

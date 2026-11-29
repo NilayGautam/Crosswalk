@@ -2268,3 +2268,212 @@ def test_examples_before_the_canvas_is_made_are_answered_plainly(
     assert server.measured == [
         ("s1", "e1", {"ok": False, "error": "Send the datasets onto the canvas first."})
     ]
+
+
+# The AI keys a run is handed. Every key here is made up.
+
+ANTHROPIC_KEY = "sk-ant-made-up-cli-key-5c1e8a2f9d7b3e4a"
+TYPESAFE_KEY = "ts-made-up-cli-key-7a3d9e1c5b8f2a6d"
+HANDED = {
+    "anthropic": {"apiKey": ANTHROPIC_KEY, "workspaceId": None},
+    "typesafe": {"apiKey": TYPESAFE_KEY},
+}
+
+
+def keyed_run(run_id: str, plan: dict | None = None, keys: dict | None = HANDED) -> dict:
+    body = json.loads(run_command(run_id, plan)[1])
+    return body if keys is None else {**body, "aiKeys": keys}
+
+
+def no_key_in(text: str) -> bool:
+    return ANTHROPIC_KEY not in text and TYPESAFE_KEY not in text
+
+
+def files_under(root: Path) -> str:
+    return "\n".join(
+        path.read_bytes().decode("utf-8", errors="replace")
+        for path in sorted(root.rglob("*"))
+        if path.is_file()
+    )
+
+
+def plan_classifying(provider: str = "typesafe") -> dict:
+    """A plan whose Classify step uses this provider. The runtime refuses Classify still."""
+    by = {"status": "confirmed", "createdBy": "user"}
+    plan = plan_keeping()
+    plan["cards"] = [
+        {
+            **by,
+            "id": "d1",
+            "name": None,
+            "origin": {"kind": "dataset", "datasetId": "d1"},
+            "steps": [
+                {
+                    **by,
+                    "id": "c1",
+                    "tool": "classify",
+                    "name": "kind",
+                    "categories": ["bank", "other"],
+                    "columns": ["case_id"],
+                }
+            ],
+        }
+    ]
+    model = "jev-latest" if provider == "typesafe" else "claude-haiku-5-5"
+    plan["runChoices"] = {
+        "aiSteps": {
+            "c1": {
+                "provider": provider,
+                "model": model,
+                "columns": [{"columnId": "case_id", "send": "value"}],
+            }
+        }
+    }
+    return plan
+
+
+def test_a_run_handed_keys_never_writes_reports_or_prints_them(
+    folder: Path, monkeypatch, opened: list[str]
+):
+    link()
+    (folder / "cases.csv").write_text(CASES_CSV, encoding="utf-8")
+    saved_canvas(folder)
+    server = Server([stream(READY, ("command", json.dumps(keyed_run("run-k1"))), STOP)])
+    result = run(monkeypatch, server)
+    assert result.exit_code == 0, result.output
+    final = server.reports[-1][1]
+    assert final["state"] == "succeeded", server.reports
+    assert no_key_in(json.dumps(server.reports))
+    assert no_key_in(result.output)
+    # run.json, log.txt, the script, the output, the cache, and canvas.json alike.
+    written_files = files_under(folder / "crosswalk")
+    assert "run.json" in {path.name for path in (folder / "crosswalk").rglob("*")}
+    assert no_key_in(written_files)
+
+
+def test_what_a_run_is_handed_reaches_the_runtime_without_its_keys(
+    folder: Path, monkeypatch, opened: list[str]
+):
+    link()
+    (folder / "cases.csv").write_text(CASES_CSV, encoding="utf-8")
+    saved_canvas(folder)
+
+    def failing(*arguments, **named):
+        # Everything the runtime was given, in an error whose traceback the terminal prints.
+        raise RuntimeError(f"failed with {arguments!r} {named!r}")
+
+    monkeypatch.setattr(runs, "run", failing)
+    server = Server([stream(READY, ("command", json.dumps(keyed_run("run-k2"))), STOP)])
+    result = run(monkeypatch, server)
+    assert result.exit_code == 0, result.output
+    final = server.reports[-1][1]
+    assert final["state"] == "failed"
+    # The traceback was printed, and it holds no key.
+    assert "RuntimeError: failed with" in result.output
+    assert no_key_in(result.output)
+    assert no_key_in(json.dumps(server.reports))
+
+
+@pytest.mark.parametrize("handed", [None, {"anthropic": HANDED["anthropic"]}])
+def test_a_run_whose_ai_steps_need_a_key_it_was_not_handed_asks_for_it_again(
+    folder: Path, monkeypatch, opened: list[str], handed: dict | None
+):
+    link()
+    (folder / "cases.csv").write_text(CASES_CSV, encoding="utf-8")
+    saved_canvas(folder)
+    command = keyed_run("run-k3", plan_classifying(), handed)
+    server = Server([stream(READY, ("command", json.dumps(command)), STOP)])
+    result = run(monkeypatch, server)
+    assert result.exit_code == 0, result.output
+    final = server.reports[-1][1]
+    assert final["state"] == "failed"
+    assert final["error"] == (
+        "This run's AI steps use TypeSafe, and Crosswalk did not hand this computer the key. "
+        "Check it on the AI keys page, then press Run again."
+    )
+    assert no_key_in(json.dumps(server.reports))
+
+
+def test_damaged_keys_on_a_run_are_refused_without_quoting_them(
+    folder: Path, monkeypatch, opened: list[str]
+):
+    link()
+    (folder / "cases.csv").write_text(CASES_CSV, encoding="utf-8")
+    saved_canvas(folder)
+    damaged = {"typesafe": TYPESAFE_KEY}
+    command = keyed_run("run-k5", plan_classifying(), damaged)
+    server = Server([stream(READY, ("command", json.dumps(command)), STOP)])
+    result = run(monkeypatch, server)
+    assert result.exit_code == 0, result.output
+    final = server.reports[-1][1]
+    assert final["state"] == "failed"
+    assert "not in the expected form" in final["error"]
+    assert no_key_in(json.dumps(server.reports)) and no_key_in(result.output)
+
+
+def test_a_job_keeps_its_command_without_keys_and_lets_them_go_when_it_ends(
+    folder: Path, monkeypatch
+):
+    saved = saved_canvas(folder)
+    monkeypatch.setattr(runs, "synthetic_check", lambda plan, cards: [])
+    seen: list[runs.AiKeys] = []
+    reports: list[dict] = []
+
+    def fake_run(plan, datasets, data_folder, work, now, **named):
+        seen.append(job._keys)
+        assert job._keys.get("typesafe").reveal() == TYPESAFE_KEY
+        return {"files": [], "bringOvers": [], "rowsAfter": [], "seconds": 0.0, "folder": None}
+
+    monkeypatch.setattr(runs, "run", fake_run)
+    command = keyed_run("run-k6")
+    job = runs.Job(
+        command, folder, saved, reports.append, lambda *_a, **_k: None, runs.PlainWatch(print)
+    )
+    # Taken off before anything keeps the command.
+    assert "aiKeys" not in command and "aiKeys" not in job.command
+    assert no_key_in(json.dumps(job.carried()))
+    assert no_key_in(repr(job._keys))
+    job.carry_out()
+    assert reports[-1]["state"] == "succeeded", reports
+    assert seen and not job._keys
+    assert job._keys.get("typesafe") is None
+    assert no_key_in(json.dumps(job.carried())) and no_key_in(json.dumps(reports))
+
+
+def test_a_run_sent_again_without_keys_never_uses_the_keys_of_the_run_before(
+    folder: Path, monkeypatch
+):
+    saved = saved_canvas(folder)
+    monkeypatch.setattr(runs, "synthetic_check", lambda plan, cards: [])
+    monkeypatch.setattr(
+        runs,
+        "run",
+        lambda *a, **k: {
+            "files": [],
+            "bringOvers": [],
+            "rowsAfter": [],
+            "seconds": 0.0,
+            "folder": None,
+        },
+    )
+    reports: list[dict] = []
+    worker = runs.PlanWorker(folder, lambda: saved, say=lambda *_a, **_k: None)
+    assert worker.submit(keyed_run("run-k7", plan_classifying()), reports.append)
+    worker.join()
+    assert reports[-1]["state"] == "succeeded", reports
+    # The same run, sent again as a resume would be, comes without keys, and asks for them.
+    assert worker.submit(keyed_run("run-k8", plan_classifying(), None), reports.append)
+    worker.join()
+    assert reports[-1]["runId"] == "run-k8"
+    assert reports[-1]["state"] == "failed"
+    assert "did not hand this computer the key" in reports[-1]["error"]
+    assert no_key_in(json.dumps(worker.carried()))
+
+
+def test_a_run_refused_as_busy_lets_its_keys_go(folder: Path):
+    command = keyed_run("run-k9")
+    worker = runs.PlanWorker(folder, lambda: None, say=lambda *_a, **_k: None)
+    reports: list[dict] = []
+    assert not worker.submit(command, reports.append)
+    assert "aiKeys" not in command
+    assert no_key_in(json.dumps(reports))

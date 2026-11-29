@@ -276,3 +276,11 @@ def test_server_url_precedence(monkeypatch):
     monkeypatch.setenv("CROSSWALK_SERVER", "http://env.test/")
     assert store.server_url() == "http://env.test"
     assert store.server_url("http://flag.test/") == "http://flag.test"
+
+
+def test_ai_keys_are_read_only_on_a_run_command():
+    keys = {"typesafe": {"apiKey": "ts-made-up-key-0000000000"}}
+    estimate = {"type": "estimate", "runId": "r1", "plan": {}, "datasets": [], "aiKeys": keys}
+    assert "aiKeys" not in parse_command(json.dumps(estimate))
+    run = {**estimate, "type": "run", "resume": None}
+    assert parse_command(json.dumps(run))["aiKeys"] == keys
