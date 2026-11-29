@@ -104,7 +104,8 @@ v2 has no AI steps: Classify is in the toolbar but switched off, marked as comin
       Replaced in part by Local-first: runs move from `crosswalk_out/` to `crosswalk/<canvas-name>/runs/`.
 - [x] Run status and the result shown in the output area: rows, columns, and the match rate of each match.
       Replaced in part by Canvas tools: the output pane shows them for every file, with each Bring over's pairing rate.
-- [ ] A clear message when no template fits, and a recorded template request.
+- [x] A clear message when no template fits, and a recorded template request.
+      The chat says plainly that Crosswalk cannot do that part yet, calls `request_template` with it in the person's words, and the reply shows it under "Crosswalk cannot do this yet".
 - [ ] **Replace-me check:** an identifier join and a filtered subset that I built by hand come out identical through Crosswalk.
 
 ### Phase 7: Keys and chat
@@ -143,8 +144,8 @@ The account keeps only sign-in, linked computers, and AI keys.
 - [x] When the command disconnects, the canvas says so and is read-only; the server keeps the session for 5 minutes, then drops it.
 - [x] After that window or a server restart, an open tab says the command has gone and how to start it again, and the canvas comes back when the command reconnects.
 - [x] A lock file in the canvas folder, so a second command for the same canvas is refused with a plain message, while two commands on different canvases of one folder work at once.
-- [ ] Template requests are recorded in the canvas folder, and nothing about them goes to the server.
-      canvas.json has a `templateRequests` list ready for them, but nothing records one until the Phase 6 item for a message when no template fits is built.
+- [x] Template requests are recorded in the canvas folder, and nothing about them is kept on the server.
+      They are saved in canvas.json's `templateRequests` with the chat turn that made them.
 - [x] A test that nothing about a canvas reaches the server's database or logs.
 - [x] The end-to-end test starts a canvas, names it, stops the command, and resumes it.
 - [ ] **Replace-me check:** I stop `crosswalk` halfway through a canvas, run it again in the same folder the next day, and pick up exactly where I left off.

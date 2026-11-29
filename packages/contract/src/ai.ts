@@ -106,6 +106,10 @@ export const CHAT_SAVED_MAX = 10_000;
  * One message of a canvas's conversation, as the command saves it in
  * canvas.json and the chat panel shows it.
  */
+/** The longest template request kept, and how many one chat turn can record. */
+export const TEMPLATE_REQUEST_MAX = 4000;
+export const TEMPLATE_REQUESTS_PER_TURN = 5;
+
 export const chatEntrySchema = z.object({
   role: z.enum(["user", "assistant"]),
   text: z.string().max(CHAT_REPLY_MAX),
@@ -115,6 +119,14 @@ export const chatEntrySchema = z.object({
   stopped: z.boolean().optional(),
   /** How many proposed parts a reply that stopped had added by then. They stay dashed on the canvas. */
   proposed: z.number().int().min(0).max(100_000).optional(),
+  /**
+   * Parts of the message no template can do yet, in the person's words. The
+   * reply says so, and each is kept in the canvas's template requests.
+   */
+  requested: z
+    .array(z.string().min(1).max(TEMPLATE_REQUEST_MAX))
+    .max(TEMPLATE_REQUESTS_PER_TURN)
+    .optional(),
 });
 export type ChatEntry = z.infer<typeof chatEntrySchema>;
 
@@ -186,4 +198,6 @@ export interface ChatDone {
   reply: string;
   /** True when the model declined to help with the request. */
   refused: boolean;
+  /** Parts of the request no template can do yet, recorded as template requests. */
+  requested: string[];
 }

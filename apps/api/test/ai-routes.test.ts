@@ -470,6 +470,46 @@ describe("the chat", () => {
     return steps.flatMap((step) => (step.tool === "formula" ? [step.name] : []));
   }
 
+  it("records what no tool can do as a template request, in the reply and the canvas folder", async () => {
+    const ask = (id: string, request: string) => ({
+      type: "tool_use",
+      id,
+      name: "request_template",
+      input: { request },
+    });
+    const fake = scripted([
+      () =>
+        sse(
+          [
+            ask("toolu_1", "Run a regression of damages on firm size"),
+            ask("toolu_2", "Run a regression of damages on firm size"),
+          ],
+          "tool_use",
+        ),
+      () => sse([{ type: "text", text: "Crosswalk cannot run regressions yet." }], "end_turn"),
+    ]);
+    server = await startTestServer({ anthropicFetch: fake.fetch });
+    const { browser, projectId, command } = await project();
+    const seen = await events(await chat(browser, projectId, {}));
+    const done = seen.at(-1)?.data as ChatDone;
+    expect(done.requested).toEqual(["Run a regression of damages on firm size"]);
+    expect(done.changed).toBe(false);
+
+    await command.until(() => command.changes.some((change) => change.kind === "chat"));
+    const saved = command.changes.find((change) => change.kind === "chat");
+    expect(saved).toMatchObject({
+      entries: [
+        { role: "user" },
+        {
+          role: "assistant",
+          text: "Crosswalk cannot run regressions yet.",
+          requested: ["Run a regression of damages on firm size"],
+        },
+      ],
+      templateRequests: [{ request: "Run a regression of damages on firm size" }],
+    });
+  });
+
   it("checks the AI's formulas by the canvas's rules, against the card's own columns", async () => {
     const fake = scripted([
       (call) =>

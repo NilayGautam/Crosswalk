@@ -228,7 +228,9 @@ export function ChatPanel({
         setEntries([
           ...before,
           { role: "user", text: message },
-          { role: "assistant", text: finished.reply, refused: finished.refused },
+          finished.requested.length > 0 && !finished.refused
+            ? { role: "assistant", text: finished.reply, requested: finished.requested }
+            : { role: "assistant", text: finished.reply, refused: finished.refused },
         ]);
         setSaid(
           finished.refused
@@ -428,6 +430,19 @@ function Message({ entry }: { entry: ChatEntry }) {
         </p>
       ) : (
         entry.text.trim() !== "" && <p className="whitespace-pre-wrap break-words">{entry.text}</p>
+      )}
+      {(entry.requested ?? []).length > 0 && (
+        <div className="mt-2 border border-hair bg-paper px-3 py-2 text-xs">
+          <p className="font-semibold">Crosswalk cannot do this yet</p>
+          <ul className="mt-1 list-disc pl-4 text-mute">
+            {(entry.requested ?? []).map((request) => (
+              <li key={request}>{request}</li>
+            ))}
+          </ul>
+          <p className="mt-1 text-mute">
+            Saved as a request in this canvas's folder.
+          </p>
+        </div>
       )}
       {entry.stopped === true && (entry.proposed ?? 0) > 0 && (
         <p className="mt-1 text-xs text-mute">

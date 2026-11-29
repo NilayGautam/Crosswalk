@@ -11,7 +11,12 @@ import {
   SEVERAL_PARTNERS,
   SUMMARY_KINDS,
 } from "@crosswalk/contract";
-import type { ChatDone, ChatTurn } from "@crosswalk/contract/ai";
+import {
+  type ChatDone,
+  type ChatTurn,
+  TEMPLATE_REQUEST_MAX,
+  TEMPLATE_REQUESTS_PER_TURN,
+} from "@crosswalk/contract/ai";
 import { z } from "zod";
 import { type ChatDataset, EditRefused, type FormulaChecker, PlanEditor } from "./plan-editor";
 
@@ -68,7 +73,7 @@ How to work:
 - A part is ambiguous when two or more cards or columns could each supply it and the choice changes the file, or when it can be read in more than one way that changes the file: which card a file's rows come from, which rows to keep, how rows pair, or what to do with rows that find no partner or several.
 - For an ambiguous part, propose nothing, not even the likelier candidate. Ask one short question that names each candidate exactly, and wait for the answer.
 - Still propose every part of the request that is not ambiguous, and say in the reply which part waits for the answer.
-- If Crosswalk cannot do something yet, say so plainly and propose the nearest thing it can do.
+- If no tool can do a part of the request (a regression, reading facts out of free text, a chart, anything the tools above do not cover), say plainly that Crosswalk cannot do that yet, and call request_template with that part in the researcher's words. Never bend a tool into a rough stand-in for it. Still propose the parts the tools can do.
 - Reply in a few plain sentences. Say what you proposed and anything the researcher must decide. Do not repeat the plan back in full.`;
 
 const columnId = z.string().describe("A column's id, copied exactly from the canvas JSON.");
@@ -146,7 +151,7 @@ const derivedRequest = z.discriminatedUnion("tool", [
   z.object({ tool: z.literal("stack"), from: z.array(cardId).min(2).max(20) }),
 ]);
 
-function tools(editor: PlanEditor, onPlan: (plan: Plan) => void) {
+function tools(editor: PlanEditor, onPlan: (plan: Plan) => void, requested: string[]) {
   /** Runs an edit, reports the new plan, and turns a refusal into the tool result. */
   const apply = async (edit: () => string): Promise<string> => {
     try {
@@ -245,6 +250,30 @@ function tools(editor: PlanEditor, onPlan: (plan: Plan) => void) {
       eager_input_streaming: true,
     }),
     betaZodTool({
+      name: "request_template",
+      description:
+        "Record a part of the request that no tool can do yet, so the people who build Crosswalk see it. It changes nothing on the canvas.",
+      inputSchema: z.object({
+        request: z
+          .string()
+          .min(1)
+          .max(TEMPLATE_REQUEST_MAX)
+          .describe("The part Crosswalk cannot do, in the researcher's words."),
+      }),
+      run: async ({ request }) => {
+        const text = request.trim();
+        if (text === "" || requested.includes(text)) {
+          return "Recorded already.";
+        }
+        if (requested.length >= TEMPLATE_REQUESTS_PER_TURN) {
+          return "Not done: this reply has recorded as many requests as it can.";
+        }
+        requested.push(text);
+        return "Recorded.";
+      },
+      eager_input_streaming: true,
+    }),
+    betaZodTool({
       name: "withdraw",
       description:
         "Remove a part you proposed earlier that the researcher has not accepted yet, by its id.",
@@ -260,6 +289,7 @@ class TruncatedToolInput extends Error {}
 /** One turn of the planning chat. The plan comes back changed only through proposed parts. */
 export async function runChat(request: ChatRequest): Promise<ChatResult> {
   const editor = new PlanEditor(request.plan, request.datasets, request.checkFormula);
+  const requested: string[] = [];
   const messages: Anthropic.Beta.BetaMessageParam[] = request.history.map((turn) => ({
     role: turn.role,
     content: turn.text,
@@ -282,7 +312,7 @@ export async function runChat(request: ChatRequest): Promise<ChatResult> {
       betas: ["server-side-fallback-2026-07-01"],
       // On a refusal the API retries the same request on a model chosen for the refusal's category.
       fallbacks: "default",
-      tools: tools(editor, request.onPlan),
+      tools: tools(editor, request.onPlan, requested),
       messages,
       stream: true,
     },
@@ -333,5 +363,5 @@ export async function runChat(request: ChatRequest): Promise<ChatResult> {
     }
   }
 
-  return { plan: editor.plan, changed: editor.changed, reply, refused };
+  return { plan: editor.plan, changed: editor.changed, reply, refused, requested };
 }

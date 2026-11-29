@@ -841,6 +841,15 @@
             "type": "integer",
             "minimum": 0,
             "maximum": 100000
+          },
+          "requested": {
+            "maxItems": 5,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 4000
+            }
           }
         },
         "required": [

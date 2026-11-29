@@ -1,5 +1,10 @@
 import { z } from "zod";
-import { CHAT_SAVED_MAX, chatEntrySchema } from "./ai";
+import {
+  CHAT_SAVED_MAX,
+  chatEntrySchema,
+  TEMPLATE_REQUEST_MAX,
+  TEMPLATE_REQUESTS_PER_TURN,
+} from "./ai";
 import {
   CANVAS_NAME_MAX,
   canvasDatasetSchema,
@@ -35,7 +40,7 @@ export const CANVAS_SCHEMA_VERSION = 2;
 /** A part of the work the chat could not do with any template, kept with the canvas. */
 export const templateRequestSchema = z.object({
   /** What the person asked for, in their words. */
-  request: z.string().min(1).max(4000),
+  request: z.string().min(1).max(TEMPLATE_REQUEST_MAX),
   createdAt: z.string().min(1).max(40),
 });
 export type TemplateRequest = z.infer<typeof templateRequestSchema>;
@@ -147,8 +152,15 @@ export const canvasChangeSchema = z.discriminatedUnion("kind", [
   }),
   /** A new Plan, made on `revision`. The command refuses it when its Plan has moved on. */
   z.object({ kind: z.literal("plan"), plan: planSchema, revision: z.number().int().min(0) }),
-  /** A finished chat turn: the message and the reply, appended to the conversation. */
-  z.object({ kind: z.literal("chat"), entries: z.array(chatEntrySchema).min(1).max(2) }),
+  /**
+   * A finished chat turn: the message and the reply, appended to the conversation,
+   * and what the reply found no template for, appended to the template requests.
+   */
+  z.object({
+    kind: z.literal("chat"),
+    entries: z.array(chatEntrySchema).min(1).max(2),
+    templateRequests: z.array(templateRequestSchema).max(TEMPLATE_REQUESTS_PER_TURN).optional(),
+  }),
 ]);
 export type CanvasChange = z.infer<typeof canvasChangeSchema>;
 

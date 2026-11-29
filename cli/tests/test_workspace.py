@@ -205,6 +205,31 @@ def test_canvas_json_is_replaced_whole_and_nothing_is_left_beside_it(tmp_path: P
     folder.release()
 
 
+def test_a_chat_turn_keeps_what_no_template_could_do_with_the_canvas(tmp_path: Path):
+    folder = Workspace(tmp_path).create(canvas())
+    request = {
+        "request": "Run a regression of damages on firm size",
+        "createdAt": "2026-11-29T18:00:00Z",
+    }
+    reply = {
+        "role": "assistant",
+        "text": "Crosswalk cannot run regressions yet.",
+        "requested": [request["request"]],
+    }
+    answer = folder.apply(
+        {
+            "kind": "chat",
+            "entries": [{"role": "user", "text": "regress damages on size"}, reply],
+            "templateRequests": [request],
+        }
+    )
+    assert answer["ok"] is True
+    saved = read_canvas(folder.path)
+    assert saved["templateRequests"] == [request]
+    assert saved["chat"][-1] == reply
+    folder.release()
+
+
 def test_changes_are_saved_and_a_plan_on_an_older_revision_is_refused(tmp_path: Path):
     folder = Workspace(tmp_path).create(canvas("Firm panel", card("firms.csv")))
     plan = plan_with_file("one firm")
