@@ -344,9 +344,7 @@
             "createdBy": "user",
             "id": "e2",
             "tool": "dedupe",
-            "columns": [
-              "everyone:name:person_id"
-            ]
+            "columns": ["everyone:name:person_id"]
           },
           {
             "status": "confirmed",
@@ -373,9 +371,7 @@
             "afterStep": "e3"
           },
           "column": "everyone:name:employers",
-          "alongWith": [
-            "everyone:name:roles"
-          ],
+          "alongWith": ["everyone:name:roles"],
           "separator": "\n"
         },
         "steps": [
@@ -385,9 +381,7 @@
             "id": "j1",
             "tool": "bring_over",
             "far": "companies",
-            "columns": [
-              "cusip"
-            ],
+            "columns": ["cusip"],
             "pairing": {
               "kind": "columns",
               "left": "everyone:name:employers",
@@ -429,17 +423,11 @@
             "id": "j3",
             "tool": "classify",
             "name": "role kind",
-            "columns": [
-              "everyone:name:roles"
-            ],
+            "columns": ["everyone:name:roles"],
             "note": "Count a founder as a manager.",
             "keepDecisions": "run_folder",
             "promptVersion": "1",
-            "categories": [
-              "manager",
-              "engineer",
-              "sales"
-            ],
+            "categories": ["manager", "engineer", "sales"],
             "allowUnsure": true,
             "allowOther": true
           },
@@ -449,10 +437,7 @@
             "id": "j4",
             "tool": "extract",
             "name": "start year",
-            "columns": [
-              "everyone:name:roles",
-              "everyone:name:joined"
-            ],
+            "columns": ["everyone:name:roles", "everyone:name:joined"],
             "note": "",
             "keepDecisions": "output",
             "promptVersion": "1",
@@ -490,9 +475,7 @@
             "cardId": "tenure",
             "afterStep": null
           },
-          "groupBy": [
-            "tenure:year"
-          ],
+          "groupBy": ["tenure:year"],
           "summaries": [
             {
               "id": "jobs",
