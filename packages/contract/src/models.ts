@@ -10,7 +10,7 @@ import type { AiProvider } from "./ai";
  *
  * Bump MODEL_REGISTRY_VERSION whenever a model, a price, or a figure changes.
  */
-export const MODEL_REGISTRY_VERSION = 1;
+export const MODEL_REGISTRY_VERSION = 2;
 
 /** Providers the registry has models for. Their keys are the ones a run hands to the command. */
 export const MODEL_PROVIDERS = ["anthropic", "typesafe"] as const satisfies readonly AiProvider[];
@@ -60,9 +60,27 @@ export interface RunModel {
   requestsPer1000Rows: number;
 }
 
+/**
+ * What one question of the AI matcher holds, in tokens, for an estimate
+ * made before anything is sent. The fixed prompt is about `baseTokens`, and
+ * each candidate it may choose adds a line of `tokensPerCandidate`; every
+ * name or identifier sent, the near row's and each candidate's, adds about
+ * `tokensPerValue`. The answer is about `outputTokens.explains` from a model
+ * that describes its decision in full and `outputTokens.short` from one that
+ * gives a sentence. They come from the size of the runtime's prompt, at four
+ * characters a token, and a runtime test checks they still fit it.
+ */
+export interface MatchPromptFigures {
+  baseTokens: number;
+  tokensPerCandidate: number;
+  tokensPerValue: number;
+  outputTokens: { explains: number; short: number };
+}
+
 export interface ModelRegistry {
   version: number;
   models: RunModel[];
+  matchPrompt: MatchPromptFigures;
 }
 
 /*
@@ -87,8 +105,16 @@ const PRICES = {
 /** One request per distinct name the rules left without a partner. */
 const ONE_PER_NAME = 1000;
 
+export const MATCH_PROMPT: MatchPromptFigures = {
+  baseTokens: 400,
+  tokensPerCandidate: 15,
+  tokensPerValue: 12,
+  outputTokens: { explains: 300, short: 60 },
+};
+
 export const MODEL_REGISTRY: ModelRegistry = {
   version: MODEL_REGISTRY_VERSION,
+  matchPrompt: MATCH_PROMPT,
   models: [
     {
       provider: "typesafe",
@@ -138,6 +164,7 @@ export function registryFor(
   return {
     version: registry.version,
     models: registry.models.filter((model) => keyed.has(model.provider)),
+    matchPrompt: registry.matchPrompt,
   };
 }
 
@@ -159,4 +186,56 @@ export function modelsByTier(
     label: TIER_LABELS[tier],
     models: registry.models.filter((model) => model.tier === tier),
   })).filter((group) => group.models.length > 0);
+}
+
+/** The shape of an AI name match, as its estimate needs it. */
+export interface MatchShape {
+  /** The close names each question offers, the fuzzy step's candidates. */
+  candidates: number;
+  /** The confirming identifiers sent beside each name. */
+  identifiers: number;
+}
+
+/** What an AI name match would ask one model, before anything is sent. */
+export interface MatchEstimate {
+  requests: number;
+  inputTokens: number;
+  outputTokens: number;
+  /** In US dollars, or null when the model's price is not confirmed. */
+  cost: number | null;
+}
+
+/**
+ * The requests, tokens, and cost of an AI name match with this model, for
+ * `names` distinct names the rules left without a partner.
+ *
+ * requests = ceil(names x requestsPer1000Rows / 1000)
+ * input tokens a request = baseTokens + candidates x tokensPerCandidate
+ *   + (1 + candidates) x (1 + identifiers) x tokensPerValue
+ * output tokens a request = outputTokens.explains or .short
+ * cost = requests x perRequest, for a model priced per request, or
+ *   (input x inputPerMillion + output x outputPerMillion) / 1,000,000
+ */
+export function estimateMatch(
+  model: RunModel,
+  names: number,
+  shape: MatchShape,
+  figures: MatchPromptFigures = MATCH_PROMPT,
+): MatchEstimate {
+  const requests = Math.ceil((Math.max(0, names) * model.requestsPer1000Rows) / 1000);
+  const perInput =
+    figures.baseTokens +
+    shape.candidates * figures.tokensPerCandidate +
+    (1 + shape.candidates) * (1 + shape.identifiers) * figures.tokensPerValue;
+  const perOutput = model.explains ? figures.outputTokens.explains : figures.outputTokens.short;
+  const inputTokens = requests * perInput;
+  const outputTokens = requests * perOutput;
+  const price = model.price;
+  const cost =
+    price.per === "request"
+      ? price.perRequest === null
+        ? null
+        : requests * price.perRequest
+      : (inputTokens * price.inputPerMillion + outputTokens * price.outputPerMillion) / 1_000_000;
+  return { requests, inputTokens, outputTokens, cost };
 }

@@ -2,7 +2,15 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { AI_PROVIDERS } from "./ai";
 import { type AiStepColumns, aiStepProblems, aiStepsOf, PlanReader, planProblems } from "./cards";
-import { emptyPlan, type Plan, planSchema, RUN_PROVIDERS } from "./plan";
+import {
+  DEFAULT_AI_MATCH,
+  DEFAULT_FUZZY,
+  DEFAULT_NAME_MATCH,
+  emptyPlan,
+  type Plan,
+  planSchema,
+  RUN_PROVIDERS,
+} from "./plan";
 
 interface ConfidentialCase {
   name: string;
@@ -145,6 +153,139 @@ describe("the columns each AI step would send", () => {
         },
       }),
     ).toEqual([]);
+  });
+
+  const matchDatasets = [
+    { id: "cases", name: "cases.csv", columns: ["party", "state"] },
+    { id: "firms", name: "firms.csv", columns: ["name", "state", "code"] },
+  ];
+
+  /** Cases with a Bring over from firms paired by a name match that ends with an AI step. */
+  function matching(
+    choices?: Plan["runChoices"],
+    options: { link?: boolean; marked?: boolean; ai?: boolean } = {},
+  ): Plan {
+    const { link = false, marked = false, ai = true } = options;
+    const rule = {
+      kind: "name_match" as const,
+      normalize: null,
+      confirmWith: null,
+      nameMatch: {
+        ...DEFAULT_NAME_MATCH,
+        identifiers: [{ left: "state", right: "state" }],
+        depth: { fuzzy: { ...DEFAULT_FUZZY, matchAt: null }, ai: ai ? DEFAULT_AI_MATCH : null },
+      },
+      window: null,
+    };
+    const dataset = (id: string) => ({
+      id,
+      status: "confirmed" as const,
+      createdBy: "user" as const,
+      name: null,
+      origin: { kind: "dataset" as const, datasetId: id },
+      steps: [],
+    });
+    return {
+      ...emptyPlan(),
+      cards: [
+        {
+          ...dataset("cases"),
+          steps: [
+            {
+              id: "b1",
+              status: "confirmed",
+              createdBy: "user",
+              tool: "bring_over",
+              far: "firms",
+              columns: ["code"],
+              pairing: link
+                ? { kind: "link", linkId: "l1" }
+                : { kind: "columns", left: "party", right: "name", rule },
+              multiple: "first",
+              number: 3,
+              color: 2,
+              restored: [],
+            },
+          ],
+        },
+        dataset("firms"),
+      ],
+      links: link
+        ? [
+            {
+              id: "l1",
+              status: "confirmed",
+              createdBy: "user",
+              number: 4,
+              color: 3,
+              // Drawn from the far card, so the name match is turned about for the Bring over.
+              left: { cardId: "firms", columnId: "name" },
+              right: { cardId: "cases", columnId: "party" },
+              rule: {
+                ...rule,
+                nameMatch: { ...rule.nameMatch, identifiers: [{ left: "state", right: "state" }] },
+              },
+              note: "",
+            },
+          ]
+        : [],
+      marks: marked
+        ? [{ id: "m1", status: "confirmed", createdBy: "user", cardId: "cases", columnId: "party" }]
+        : [],
+      ...(choices === undefined ? {} : { runChoices: choices }),
+    };
+  }
+
+  it("lists an AI name match with its names and its identifiers as evidence, from both cards", () => {
+    const expected = {
+      stepId: "b1",
+      cardId: "cases",
+      label: "Bring over 3 from firms.csv onto cases.csv (AI match)",
+      comparesNames: true,
+      columns: [
+        { columnId: "near:party", name: "party", confidential: false },
+        { columnId: "far:name", name: "name", confidential: false },
+        { columnId: "near:state", name: "state", confidential: false, evidence: true },
+        { columnId: "far:state", name: "state", confidential: false, evidence: true },
+      ],
+      match: { candidates: DEFAULT_FUZZY.candidates, identifiers: 1 },
+    };
+    expect(aiStepsOf(matching(), matchDatasets)).toEqual([expected]);
+    expect(aiStepsOf(matching(undefined, { link: true }), matchDatasets)).toEqual([
+      { ...expected, label: "Bring over 4 from firms.csv onto cases.csv (AI match)" },
+    ]);
+    expect(aiStepsOf(matching(undefined, { ai: false }), matchDatasets)).toEqual([]);
+  });
+
+  it("lets an AI name match run, unlike Classify, once its confidential names go as tokens", () => {
+    expect(planProblems(planSchema.parse(matching()), matchDatasets)).toEqual([
+      "Make an output file: nothing would be written.",
+    ]);
+    const marked = matching(undefined, { marked: true });
+    expect(planProblems(marked, matchDatasets)).toContain(
+      "Bring over 3 from firms.csv onto cases.csv (AI match) compares names in party, which is confidential, so their values cannot be sent. Choose to send it as tokens, which the AI can only compare for being equal, or match it by the rules alone.",
+    );
+    const tokens = matching(
+      {
+        aiSteps: {
+          b1: {
+            provider: "typesafe",
+            model: "jev-latest",
+            columns: [{ columnId: "near:party", send: "tokens" }],
+          },
+        },
+      },
+      { marked: true },
+    );
+    expect(planProblems(tokens, matchDatasets).join(" ")).not.toContain("confidential");
+  });
+
+  it("does not ask for tokens for a confidential identifier, which is evidence, not a name", () => {
+    const step: AiStepColumns = {
+      ...comparing,
+      columns: [{ columnId: "near:state", name: "state", confidential: true, evidence: true }],
+    };
+    expect(aiStepProblems([step], undefined)).toEqual([]);
   });
 
   it("offers the providers the AI keys page takes keys for", () => {

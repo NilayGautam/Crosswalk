@@ -19,7 +19,7 @@ import { drizzle } from "drizzle-orm/pglite";
 import { migrate } from "drizzle-orm/pglite/migrator";
 import { anthropicClient } from "../src/ai/anthropic";
 import { KeySealer, KeyStore } from "../src/ai/keys";
-import { type AppDeps, createApp } from "../src/app";
+import { createApp } from "../src/app";
 import { createAuth } from "../src/auth";
 import { type Database, openDatabase } from "../src/db/client";
 import * as schema from "../src/db/schema";
@@ -89,8 +89,6 @@ export async function startTestServer(
   options: {
     anthropicFetch?: AnthropicFetch;
     hub?: Partial<HubOptions>;
-    /** Checks a plan before a run in place of planProblems. */
-    checkPlan?: AppDeps["checkPlan"];
     /** Whether a new account must confirm its email, as on the hosted site. Off, as on a laptop, by default. */
     emailVerification?: boolean;
   } = {},
@@ -114,7 +112,6 @@ export async function startTestServer(
     auth,
     hub,
     keys,
-    ...(options.checkPlan === undefined ? {} : { checkPlan: options.checkPlan }),
     anthropic: (credentials) => {
       anthropicKeys.push(credentials.apiKey);
       return anthropicClient(credentials, {

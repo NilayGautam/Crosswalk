@@ -1,4 +1,9 @@
-import { type Plan, planProblems } from "@crosswalk/contract";
+import {
+  DEFAULT_AI_MATCH,
+  DEFAULT_FUZZY,
+  DEFAULT_NAME_MATCH,
+  type Plan,
+} from "@crosswalk/contract";
 import type { Command, RunRecord } from "@crosswalk/contract/folder";
 import { MODEL_REGISTRY, type ModelRegistry } from "@crosswalk/contract/models";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -14,14 +19,8 @@ import {
 
 let server: TestServer;
 
-/** Classify is still switched off, so the plan check lets it through here to reach the keys. */
-const SWITCHED_OFF = /Classify comes with AI steps in v3/;
-
 beforeEach(async () => {
-  server = await startTestServer({
-    checkPlan: (plan, datasets) =>
-      planProblems(plan, datasets).filter((problem) => !SWITCHED_OFF.test(problem)),
-  });
+  server = await startTestServer();
 });
 
 afterEach(async () => {
@@ -36,67 +35,99 @@ async function userIdOf(browser: Browser): Promise<string> {
   return ((await response.json()) as { id: string }).id;
 }
 
+interface Ids {
+  cases: string;
+  firms: string;
+}
+
+/** A Bring over of firms onto cases, paired by a name match that ends with an AI step. */
+function aiMatch(ids: Ids, stepId: string, number: number) {
+  return {
+    id: stepId,
+    status: "confirmed" as const,
+    createdBy: "user" as const,
+    tool: "bring_over" as const,
+    far: ids.firms,
+    columns: ["gvkey"],
+    pairing: {
+      kind: "columns" as const,
+      left: "name",
+      right: "name",
+      rule: {
+        kind: "name_match" as const,
+        normalize: null,
+        confirmWith: null,
+        nameMatch: {
+          ...DEFAULT_NAME_MATCH,
+          depth: { fuzzy: { ...DEFAULT_FUZZY, matchAt: null }, ai: DEFAULT_AI_MATCH },
+        },
+        window: null,
+      },
+    },
+    multiple: "first" as const,
+    number,
+    color: number - 1,
+    restored: [],
+  };
+}
+
 /**
- * A plan writing one file, with a Classify step on the cases card that uses
- * this provider and model, as the estimate screen would have set it. No plan
- * can carry out an AI step yet, but the server hands its keys over already.
+ * A plan writing one file, with an AI name match on the cases card that uses
+ * this provider and model, as the estimate screen would have set it.
  */
-function classifying(
-  datasetId: string,
+function matching(
+  ids: Ids,
   provider: "anthropic" | "typesafe" | "openai",
   model: string,
-  stepId = "c1",
+  stepId = "b1",
 ): Plan {
-  const plan = planWithFile("cases_out", { id: datasetId, column: "case_id" });
+  const plan = planWithFile("cases_out", { id: ids.cases, column: "case_id" });
+  const dataset = (id: string) => ({
+    id,
+    status: "confirmed" as const,
+    createdBy: "user" as const,
+    name: null,
+    origin: { kind: "dataset" as const, datasetId: id },
+    steps: [],
+  });
   return {
     ...plan,
-    cards: [
-      {
-        id: datasetId,
-        status: "confirmed",
-        createdBy: "user",
-        name: null,
-        origin: { kind: "dataset", datasetId },
-        steps: [
-          {
-            id: stepId,
-            status: "confirmed",
-            createdBy: "user",
-            tool: "classify",
-            name: "kind",
-            categories: ["bank", "other"],
-            columns: ["case_id"],
-          },
-        ],
-      },
-    ],
+    cards: [{ ...dataset(ids.cases), steps: [aiMatch(ids, stepId, 1)] }, dataset(ids.firms)],
     runChoices: {
       aiSteps: {
-        [stepId]: { provider, model, columns: [{ columnId: "case_id", send: "value" }] },
+        [stepId]: {
+          provider,
+          model,
+          columns: [
+            { columnId: "near:name", send: "value" },
+            { columnId: "far:name", send: "value" },
+          ],
+        },
       },
     },
   };
 }
 
-/** Two Classify steps, one on Anthropic and one on TypeSafe. */
-function bothProviders(datasetId: string): Plan {
-  const plan = classifying(datasetId, "anthropic", "claude-haiku-5-5");
-  const firstCard = plan.cards[0];
-  const firstStep = firstCard?.steps[0];
-  if (firstCard === undefined || firstStep?.tool !== "classify") {
-    throw new Error("Expected a card with a Classify step.");
+/** Two AI name matches, one on Anthropic and one on TypeSafe. */
+function bothProviders(ids: Ids): Plan {
+  const plan = matching(ids, "anthropic", "claude-haiku-5-5");
+  const [cases, firms] = plan.cards;
+  if (cases === undefined || firms === undefined) {
+    throw new Error("Expected the two cards.");
   }
-  const second: typeof firstStep = { ...firstStep, id: "c2", name: "kind_2" };
   return {
     ...plan,
-    cards: [{ ...firstCard, steps: [firstStep, second] }],
+    cards: [{ ...cases, steps: [...cases.steps, aiMatch(ids, "b2", 2)] }, firms],
     runChoices: {
       aiSteps: {
         ...plan.runChoices?.aiSteps,
-        c2: {
+        b2: {
           provider: "typesafe",
           model: "jev-latest",
-          columns: [{ columnId: "case_id", send: "tokens" }],
+          columns: [
+            { columnId: "near:name", send: "tokens" },
+            { columnId: "far:name", send: "tokens" },
+          ],
         },
       },
     },
@@ -104,10 +135,13 @@ function bothProviders(datasetId: string): Plan {
 }
 
 async function connected() {
-  const opened = await openCanvas(server, [card("cases.csv", ["case_id", "gvkey"])]);
-  const datasetId = opened.command.canvas?.datasets[0]?.id ?? "";
+  const opened = await openCanvas(server, [
+    card("cases.csv", ["case_id", "name"]),
+    card("firms.csv", ["name", "gvkey"]),
+  ]);
+  const ids: Ids = { cases: opened.ids["cases.csv"] ?? "", firms: opened.ids["firms.csv"] ?? "" };
   const userId = await userIdOf(opened.browser);
-  return { ...opened, datasetId, userId };
+  return { ...opened, ids, datasetId: ids.cases, userId };
 }
 
 function start(browser: Browser, sessionId: string, body: Record<string, unknown>) {
@@ -124,13 +158,13 @@ async function finish(command: FakeCommand, runId: string) {
 
 describe("handing a run the keys its AI steps use", () => {
   it("unseals only the providers the plan's AI steps use", async () => {
-    const { browser, sessionId, command, datasetId, userId } = await connected();
+    const { browser, sessionId, command, ids, userId } = await connected();
     await server.keys.put(userId, "anthropic", { apiKey: ANTHROPIC_KEY, workspaceId: null });
     await server.keys.put(userId, "typesafe", { apiKey: TYPESAFE_KEY, workspaceId: null });
 
     const response = await start(browser, sessionId, {
       kind: "run",
-      plan: classifying(datasetId, "typesafe", "jev-latest"),
+      plan: matching(ids, "typesafe", "jev-latest"),
     });
     expect(response.status).toBe(201);
     const sent = await command.nextCommand(0);
@@ -138,14 +172,14 @@ describe("handing a run the keys its AI steps use", () => {
   });
 
   it("unseals both providers when two steps use one each, with the Anthropic workspace", async () => {
-    const { browser, sessionId, command, datasetId, userId } = await connected();
+    const { browser, sessionId, command, ids, userId } = await connected();
     await server.keys.put(userId, "anthropic", {
       apiKey: ANTHROPIC_KEY,
       workspaceId: "wrkspc_abc123",
     });
     await server.keys.put(userId, "typesafe", { apiKey: TYPESAFE_KEY, workspaceId: null });
     expect(
-      (await start(browser, sessionId, { kind: "run", plan: bothProviders(datasetId) })).status,
+      (await start(browser, sessionId, { kind: "run", plan: bothProviders(ids) })).status,
     ).toBe(201);
     expect(keysOf(await command.nextCommand(0))).toEqual({
       anthropic: { apiKey: ANTHROPIC_KEY, workspaceId: "wrkspc_abc123" },
@@ -154,9 +188,9 @@ describe("handing a run the keys its AI steps use", () => {
   });
 
   it("hands no keys to an estimate or to a run with no AI step", async () => {
-    const { browser, sessionId, command, datasetId, userId } = await connected();
+    const { browser, sessionId, command, ids, datasetId, userId } = await connected();
     await server.keys.put(userId, "anthropic", { apiKey: ANTHROPIC_KEY, workspaceId: null });
-    const plan = classifying(datasetId, "anthropic", "claude-opus-5-5");
+    const plan = matching(ids, "anthropic", "claude-opus-5-5");
     expect((await start(browser, sessionId, { kind: "estimate", plan })).status).toBe(201);
     const estimate = await command.nextCommand(0);
     expect(JSON.stringify(estimate)).not.toContain(ANTHROPIC_KEY);
@@ -176,11 +210,11 @@ describe("handing a run the keys its AI steps use", () => {
   });
 
   it("refuses a run whose provider has no key, in a sentence that says which to add", async () => {
-    const { browser, sessionId, command, datasetId, userId } = await connected();
+    const { browser, sessionId, command, ids, userId } = await connected();
     await server.keys.put(userId, "anthropic", { apiKey: ANTHROPIC_KEY, workspaceId: null });
     const response = await start(browser, sessionId, {
       kind: "run",
-      plan: classifying(datasetId, "typesafe", "jev-latest"),
+      plan: matching(ids, "typesafe", "jev-latest"),
     });
     expect(response.status).toBe(409);
     const body = (await response.json()) as { error: string; code: string };
@@ -193,11 +227,11 @@ describe("handing a run the keys its AI steps use", () => {
   });
 
   it("refuses a model the registry does not offer, and a step with no model", async () => {
-    const { browser, sessionId, datasetId, userId } = await connected();
+    const { browser, sessionId, ids, userId } = await connected();
     await server.keys.put(userId, "anthropic", { apiKey: ANTHROPIC_KEY, workspaceId: null });
     const unknown = await start(browser, sessionId, {
       kind: "run",
-      plan: classifying(datasetId, "anthropic", "claude-made-up"),
+      plan: matching(ids, "anthropic", "claude-made-up"),
     });
     expect(unknown.status).toBe(409);
     expect(((await unknown.json()) as { error: string }).error).toMatch(
@@ -205,17 +239,17 @@ describe("handing a run the keys its AI steps use", () => {
     );
     const openai = await start(browser, sessionId, {
       kind: "run",
-      plan: classifying(datasetId, "openai", "claude-opus-5-5"),
+      plan: matching(ids, "openai", "claude-opus-5-5"),
     });
     expect(openai.status).toBe(409);
   });
 
   it("never keeps the keys on the session, in what the browser reads, or in a report", async () => {
-    const { browser, sessionId, command, datasetId, userId } = await connected();
+    const { browser, sessionId, command, ids, userId } = await connected();
     await server.keys.put(userId, "anthropic", { apiKey: ANTHROPIC_KEY, workspaceId: null });
     const response = await start(browser, sessionId, {
       kind: "run",
-      plan: classifying(datasetId, "anthropic", "claude-opus-5-5"),
+      plan: matching(ids, "anthropic", "claude-opus-5-5"),
     });
     const text = await response.text();
     expect(text).not.toContain(ANTHROPIC_KEY);
@@ -233,9 +267,9 @@ describe("handing a run the keys its AI steps use", () => {
   });
 
   it("unseals the key afresh for a run resumed after a reconnect, never reusing an old one", async () => {
-    const { browser, sessionId, command, datasetId, userId } = await connected();
+    const { browser, sessionId, command, ids, userId } = await connected();
     await server.keys.put(userId, "anthropic", { apiKey: ANTHROPIC_KEY, workspaceId: null });
-    const plan = classifying(datasetId, "anthropic", "claude-opus-5-5");
+    const plan = matching(ids, "anthropic", "claude-opus-5-5");
     const first = (await (await start(browser, sessionId, { kind: "run", plan })).json()) as {
       run: RunRecord;
     };
@@ -268,16 +302,38 @@ describe("handing a run the keys its AI steps use", () => {
 
 describe("a plan whose AI step is still switched off", () => {
   it("is refused before any key is unsealed or sent", async () => {
-    await server.close();
-    server = await startTestServer();
-    const { browser, sessionId, command, datasetId, userId } = await connected();
+    const { browser, sessionId, command, ids, userId } = await connected();
     await server.keys.put(userId, "anthropic", { apiKey: ANTHROPIC_KEY, workspaceId: null });
-    const response = await start(browser, sessionId, {
-      kind: "run",
-      plan: classifying(datasetId, "anthropic", "claude-opus-5-5"),
-    });
+    const plan = matching(ids, "anthropic", "claude-opus-5-5", "c1");
+    const [cases, firms] = plan.cards;
+    if (cases === undefined || firms === undefined) {
+      throw new Error("Expected the two cards.");
+    }
+    const classifying: Plan = {
+      ...plan,
+      cards: [
+        {
+          ...cases,
+          steps: [
+            {
+              id: "c1",
+              status: "confirmed",
+              createdBy: "user",
+              tool: "classify",
+              name: "kind",
+              categories: ["bank", "other"],
+              columns: ["case_id"],
+            },
+          ],
+        },
+        firms,
+      ],
+    };
+    const response = await start(browser, sessionId, { kind: "run", plan: classifying });
     expect(response.status).toBe(409);
-    expect(((await response.json()) as { error: string }).error).toMatch(SWITCHED_OFF);
+    expect(((await response.json()) as { error: string }).error).toMatch(
+      /Classify comes with AI steps in v3/,
+    );
     expect(command.commands).toEqual([]);
   });
 });
@@ -293,7 +349,11 @@ describe("the models the estimate screen offers", () => {
     const browser = new Browser(server);
     await browser.signUp("ada@example.com");
     const userId = await userIdOf(browser);
-    expect(await models(browser)).toEqual({ version: MODEL_REGISTRY.version, models: [] });
+    expect(await models(browser)).toEqual({
+      version: MODEL_REGISTRY.version,
+      models: [],
+      matchPrompt: MODEL_REGISTRY.matchPrompt,
+    });
 
     await server.keys.put(userId, "typesafe", { apiKey: TYPESAFE_KEY, workspaceId: null });
     const typesafe = await models(browser);

@@ -123,7 +123,7 @@ export type BringReport = z.infer<typeof bringReportSchema>;
 /**
  * How a name match's rows ended, counted by where each decision came from:
  * equal names, names equal after cleaning, an identifier alone, a reviewed
- * pair, a fuzzy step, or no match.
+ * pair, a fuzzy step, an AI step, or no match.
  * Counts only, never a value; the decisions themselves stay in the run's folder.
  */
 export const decisionReportSchema = z.object({
@@ -139,10 +139,41 @@ export const decisionReportSchema = z.object({
     reviewed: z.number().int().min(0).default(0),
     /** Matched by a fuzzy step, the closest name at its similarity. A result from before fuzzy steps has none. */
     fuzzy: z.number().int().min(0).default(0),
+    /**
+     * Decided by an AI step, a match or no match. A result from before the AI
+     * matcher has none.
+     */
+    ai: z.number().int().min(0).default(0),
     none: z.number().int().min(0),
   }),
 });
 export type DecisionReport = z.infer<typeof decisionReportSchema>;
+
+/**
+ * What a name match's AI step asked, or would ask, in counts and money only.
+ * An estimate asks nothing: it counts the questions a run would ask and
+ * prices them from the model registry, with `estimated` true.
+ */
+export const aiMatchReportSchema = z.object({
+  /** The Bring over's step, or its derived card when it made one. */
+  stepId: z.string(),
+  cardId: z.string(),
+  /** The provider and model chosen, or null while none is. */
+  provider: z.string().max(50).nullable(),
+  model: z.string().max(200).nullable(),
+  /** Distinct questions: rows that would send the same thing are asked once. */
+  questions: z.number().int().min(0),
+  /** Questions sent to the provider in this run. */
+  asked: z.number().int().min(0),
+  /** Questions answered from the AI cache, paid for before. */
+  cached: z.number().int().min(0),
+  inputTokens: z.number().int().min(0),
+  outputTokens: z.number().int().min(0),
+  /** In US dollars, or null when the price is not confirmed or no model is chosen. */
+  cost: z.number().min(0).nullable(),
+  estimated: z.boolean(),
+});
+export type AiMatchReport = z.infer<typeof aiMatchReportSchema>;
 
 /** The rows a card has after a step that removes rows: Keep, Dedupe, or Sample. */
 export const rowsAfterSchema = z.object({
@@ -171,6 +202,8 @@ export const runResultSchema = z.object({
   bringOvers: z.array(bringReportSchema).max(2000),
   /** Every name match's decisions in counts, in the order they were made; empty in a result made before them. */
   decisions: z.array(decisionReportSchema).max(2000).default([]),
+  /** Every AI name match, in the order it was made; empty in a result made before them. */
+  aiMatches: z.array(aiMatchReportSchema).max(2000).default([]),
   /** The rows left after each step that removes rows, in the order they were carried out. */
   rowsAfter: z.array(rowsAfterSchema).max(5000),
   seconds: z.number().min(0),

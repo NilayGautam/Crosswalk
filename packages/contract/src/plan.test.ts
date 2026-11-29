@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import { ruleProblems } from "./cards";
 import { runResultSchema } from "./folder";
 import {
+  AI_MATCH_PROMPT_VERSION,
+  DEFAULT_AI_MATCH,
   DEFAULT_FUZZY,
   DEFAULT_NAME_MATCH,
   defaultRule,
@@ -346,7 +348,7 @@ describe("how far a name match goes", () => {
     }
   });
 
-  it("refuses candidates or a similarity out of range, and an AI step for now", () => {
+  it("refuses candidates or a similarity out of range, and an AI step without its prompt", () => {
     for (const fuzzy of [
       { ...DEFAULT_FUZZY, candidates: 0 },
       { ...DEFAULT_FUZZY, candidates: 11 },
@@ -358,8 +360,38 @@ describe("how far a name match goes", () => {
       const refused = withNameMatch({ ...DEFAULT_NAME_MATCH, depth: { fuzzy, ai: null } });
       expect(planSchema.safeParse(refused).success).toBe(false);
     }
-    const withAi = withNameMatch({ ...DEFAULT_NAME_MATCH, depth: { fuzzy: null, ai: {} } });
+    const withAi = withNameMatch({
+      ...DEFAULT_NAME_MATCH,
+      depth: { fuzzy: DEFAULT_FUZZY, ai: {} },
+    });
     expect(planSchema.safeParse(withAi).success).toBe(false);
+  });
+
+  it("takes an AI step after fuzzy matching, with or without a similarity to match at", () => {
+    expect(DEFAULT_AI_MATCH).toEqual({ promptVersion: AI_MATCH_PROMPT_VERSION });
+    for (const matchAt of [null, 0.95]) {
+      const rule = ruleOf({
+        ...DEFAULT_NAME_MATCH,
+        depth: { fuzzy: { ...DEFAULT_FUZZY, matchAt }, ai: DEFAULT_AI_MATCH },
+      });
+      expect(rule.nameMatch?.depth?.ai).toEqual(DEFAULT_AI_MATCH);
+      expect(flipRule(rule).nameMatch?.depth).toEqual(rule.nameMatch?.depth);
+      expect(ruleProblems(rule, "Link 1")).toEqual([]);
+    }
+  });
+
+  it("says an AI step needs fuzzy matching, and a prompt this version knows", () => {
+    const alone = ruleOf({ ...DEFAULT_NAME_MATCH, depth: { fuzzy: null, ai: DEFAULT_AI_MATCH } });
+    expect(ruleProblems(alone, "Link 1")).toEqual([
+      "Link 1 has an AI step, which chooses among close names, so it needs fuzzy matching to find them.",
+    ]);
+    const newer = ruleOf({
+      ...DEFAULT_NAME_MATCH,
+      depth: { fuzzy: DEFAULT_FUZZY, ai: { promptVersion: "99" } },
+    });
+    expect(ruleProblems(newer, "Link 1")).toEqual([
+      "Link 1 asks the AI with a prompt this version of Crosswalk does not know. Choose the AI step again.",
+    ]);
   });
 
   it("says a fuzzy step needs its similarity without an AI step, and names to compare", () => {
@@ -399,7 +431,7 @@ describe("runResultSchema", () => {
     const decided = {
       stepId: "b1",
       cardId: "cases",
-      bySource: { exact: 2, cleaned: 5, identifier: 0, reviewed: 3, fuzzy: 4, none: 1 },
+      bySource: { exact: 2, cleaned: 5, identifier: 0, reviewed: 3, fuzzy: 4, ai: 6, none: 1 },
     };
     expect(runResultSchema.parse({ ...result, decisions: [decided] }).decisions).toEqual([decided]);
     const negative = { ...decided, bySource: { ...decided.bySource, none: -1 } };
@@ -425,5 +457,27 @@ describe("runResultSchema", () => {
     });
     expect(parsed.decisions[0]?.bySource.reviewed).toBe(0);
     expect(parsed.decisions[0]?.bySource.fuzzy).toBe(0);
+    expect(parsed.decisions[0]?.bySource.ai).toBe(0);
+    expect(parsed.aiMatches).toEqual([]);
+  });
+
+  it("takes what each AI name match asked, in counts and money only", () => {
+    const asked = {
+      stepId: "b1",
+      cardId: "cases",
+      provider: "typesafe",
+      model: "jev-latest",
+      questions: 12,
+      asked: 10,
+      cached: 2,
+      inputTokens: 5000,
+      outputTokens: 0,
+      cost: null,
+      estimated: false,
+    };
+    expect(runResultSchema.parse({ ...result, aiMatches: [asked] }).aiMatches).toEqual([asked]);
+    expect(
+      runResultSchema.safeParse({ ...result, aiMatches: [{ ...asked, cost: -1 }] }).success,
+    ).toBe(false);
   });
 });

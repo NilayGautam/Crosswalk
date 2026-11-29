@@ -33,12 +33,6 @@ export interface RunRouteDeps {
   db: Database;
   hub: SessionHub;
   keys: KeyStore;
-  /**
-   * How a plan is checked before it is estimated or run: the contract's
-   * planProblems. A test passes its own to let through an AI step that is
-   * still switched off, so the keys it would be handed can be checked.
-   */
-  checkPlan?: (plan: Plan, datasets: readonly PlanDataset[]) => string[];
 }
 
 /**
@@ -109,7 +103,6 @@ async function unsealFor(
  */
 export function runRoutes(deps: RunRouteDeps) {
   const { db, hub, keys } = deps;
-  const checkPlan = deps.checkPlan ?? planProblems;
   const routes = new Hono<AppEnv>();
 
   function found(c: Context<AppEnv>): LiveSession | Response {
@@ -148,7 +141,7 @@ export function runRoutes(deps: RunRouteDeps) {
     }));
     // The plan is checked as the canvas checks it, so a column the folder no longer
     // sends is refused here rather than failing in the folder.
-    const problems = checkPlan(plan, planDatasets);
+    const problems = planProblems(plan, planDatasets);
     if (problems.length > 0) {
       return c.json({ error: problems.join(" ") }, 409);
     }

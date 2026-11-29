@@ -879,7 +879,25 @@
                                                 ]
                                               },
                                               "ai": {
-                                                "type": "null"
+                                                "anyOf": [
+                                                  {
+                                                    "type": "object",
+                                                    "properties": {
+                                                      "promptVersion": {
+                                                        "type": "string",
+                                                        "minLength": 1,
+                                                        "maxLength": 20
+                                                      }
+                                                    },
+                                                    "required": [
+                                                      "promptVersion"
+                                                    ],
+                                                    "additionalProperties": false
+                                                  },
+                                                  {
+                                                    "type": "null"
+                                                  }
+                                                ]
                                               }
                                             },
                                             "required": [
@@ -1518,7 +1536,25 @@
                                                   ]
                                                 },
                                                 "ai": {
-                                                  "type": "null"
+                                                  "anyOf": [
+                                                    {
+                                                      "type": "object",
+                                                      "properties": {
+                                                        "promptVersion": {
+                                                          "type": "string",
+                                                          "minLength": 1,
+                                                          "maxLength": 20
+                                                        }
+                                                      },
+                                                      "required": [
+                                                        "promptVersion"
+                                                      ],
+                                                      "additionalProperties": false
+                                                    },
+                                                    {
+                                                      "type": "null"
+                                                    }
+                                                  ]
                                                 }
                                               },
                                               "required": [
@@ -2283,7 +2319,25 @@
                                 ]
                               },
                               "ai": {
-                                "type": "null"
+                                "anyOf": [
+                                  {
+                                    "type": "object",
+                                    "properties": {
+                                      "promptVersion": {
+                                        "type": "string",
+                                        "minLength": 1,
+                                        "maxLength": 20
+                                      }
+                                    },
+                                    "required": [
+                                      "promptVersion"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
                               }
                             },
                             "required": [

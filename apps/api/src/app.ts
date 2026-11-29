@@ -12,7 +12,7 @@ import { session as sessionTable } from "./db/schema";
 import { type AppEnv, CLI_USER_AGENT_PREFIX, logError } from "./http";
 import type { SessionHub } from "./live";
 import { type AnthropicFactory, aiRoutes } from "./routes/ai";
-import { type RunRouteDeps, runRoutes } from "./routes/runs";
+import { runRoutes } from "./routes/runs";
 import { sessionRoutes } from "./routes/sessions";
 
 const MAX_BODY_BYTES = 16 * 1024 * 1024;
@@ -24,8 +24,6 @@ export interface AppDeps {
   hub: SessionHub;
   /** The users' sealed AI keys. */
   keys: KeyStore;
-  /** How a plan is checked before a run; planProblems unless a test lets a switched-off step through. */
-  checkPlan?: RunRouteDeps["checkPlan"];
   /** Makes the client the chat and the key check call Anthropic with. */
   anthropic: AnthropicFactory;
   trustedOrigins: string[];
@@ -98,7 +96,6 @@ export function createApp(deps: AppDeps) {
       db,
       hub,
       keys: deps.keys,
-      ...(deps.checkPlan === undefined ? {} : { checkPlan: deps.checkPlan }),
     }),
   );
 

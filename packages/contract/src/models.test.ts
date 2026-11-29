@@ -2,7 +2,9 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { commandSchema, startRunBodySchema } from "./folder";
 import {
+  estimateMatch,
   findModel,
+  MATCH_PROMPT,
   MODEL_PROVIDERS,
   MODEL_REGISTRY,
   MODEL_TIERS,
@@ -72,6 +74,56 @@ describe("the model registry", () => {
     expect(modelsByTier(registryFor(["typesafe"])).map((group) => group.label)).toEqual([
       "System 1 models",
     ]);
+  });
+});
+
+describe("the estimate of an AI name match", () => {
+  const model = (id: string) => {
+    const found = findModel(id === "jev-latest" ? "typesafe" : "anthropic", id);
+    if (found === undefined) {
+      throw new Error(id);
+    }
+    return found;
+  };
+  const shape = { candidates: 5, identifiers: 1 };
+  const perInput =
+    MATCH_PROMPT.baseTokens +
+    5 * MATCH_PROMPT.tokensPerCandidate +
+    6 * 2 * MATCH_PROMPT.tokensPerValue;
+
+  it("asks once per distinct name, at the registry's requests per 1,000 rows", () => {
+    expect(estimateMatch(model("claude-haiku-5-5"), 1200, shape).requests).toBe(1200);
+    expect(
+      estimateMatch({ ...model("claude-haiku-5-5"), requestsPer1000Rows: 500 }, 3, shape),
+    ).toMatchObject({ requests: 2 });
+    expect(estimateMatch(model("claude-haiku-5-5"), 0, shape)).toEqual({
+      requests: 0,
+      inputTokens: 0,
+      outputTokens: 0,
+      cost: 0,
+    });
+  });
+
+  it("counts the prompt, each candidate, and each name or identifier sent", () => {
+    const haiku = estimateMatch(model("claude-haiku-5-5"), 1000, shape);
+    expect(haiku.inputTokens).toBe(1000 * perInput);
+    expect(haiku.outputTokens).toBe(1000 * MATCH_PROMPT.outputTokens.short);
+    expect(haiku.cost).toBeCloseTo((haiku.inputTokens * 0.1 + haiku.outputTokens * 0.5) / 1e6, 10);
+    const more = estimateMatch(model("claude-haiku-5-5"), 1000, { candidates: 10, identifiers: 2 });
+    expect(more.inputTokens).toBeGreaterThan(haiku.inputTokens);
+  });
+
+  it("gives a model that explains each decision its longer answers", () => {
+    const opus = estimateMatch(model("claude-opus-5-5"), 100, shape);
+    expect(opus.outputTokens).toBe(100 * MATCH_PROMPT.outputTokens.explains);
+    expect(opus.cost).toBeCloseTo((opus.inputTokens * 4 + opus.outputTokens * 20) / 1e6, 10);
+  });
+
+  it("prices System One per request, and not at all while its price is not confirmed", () => {
+    const systemOne = model("jev-latest");
+    expect(estimateMatch(systemOne, 100, shape).cost).toBeNull();
+    const priced = { ...systemOne, price: { per: "request" as const, perRequest: 0.002 } };
+    expect(estimateMatch(priced, 100, shape).cost).toBeCloseTo(0.2, 10);
   });
 });
 

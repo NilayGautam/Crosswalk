@@ -1,5 +1,6 @@
 import { checkFormula, columnsUsed, isDatePattern } from "./formula";
 import {
+  AI_MATCH_PROMPT_VERSION,
   type BringSettings,
   bringOvers,
   type Card,
@@ -961,6 +962,18 @@ export function ruleProblems(rule: MatchRule, label: string): string[] {
       );
     }
   }
+  if (depth?.ai != null && rule.nameMatch !== null) {
+    if (depth.fuzzy === null) {
+      problems.push(
+        `${label} has an AI step, which chooses among close names, so it needs fuzzy matching to find them.`,
+      );
+    }
+    if (depth.ai.promptVersion !== AI_MATCH_PROMPT_VERSION) {
+      problems.push(
+        `${label} asks the AI with a prompt this version of Crosswalk does not know. Choose the AI step again.`,
+      );
+    }
+  }
   if (rule.kind === "time_aware" && rule.window === null) {
     problems.push(`${label} needs the two dates and the window between them.`);
   }
@@ -1086,11 +1099,21 @@ export function planProblems(plan: Plan, datasets: readonly PlanDataset[]): stri
 
 /** A column an AI step reads, as the estimate screen lists it. */
 export interface AiStepColumn {
-  /** The column's id on the card the step reads it from, as the choices name it. */
+  /**
+   * The column's id as the choices name it: its id on the card the step
+   * reads it from, or, for an AI name match, which reads two cards, that id
+   * after `near:` or `far:` (NEAR_SIDE and FAR_SIDE).
+   */
   columnId: string;
   name: string;
   /** Its values never leave the machine, so it can only be sent as tokens or not at all. */
   confidential: boolean;
+  /**
+   * For an AI name match, a confirming identifier sent as evidence, whose
+   * names are not compared; left out for the names themselves and for any
+   * other step's columns.
+   */
+  evidence?: true;
 }
 
 /** An AI step of the plan, with exactly the columns it would send. */
@@ -1105,18 +1128,101 @@ export interface AiStepColumns {
    */
   comparesNames: boolean;
   columns: AiStepColumn[];
+  /**
+   * For an AI name match, what the estimate needs to know of it: how many
+   * close names each question offers and how many identifiers it sends.
+   */
+  match?: { candidates: number; identifiers: number };
 }
+
+/** How an AI name match's choices name a column of its near card, and of its far card. */
+export const NEAR_SIDE = "near:";
+export const FAR_SIDE = "far:";
 
 /**
  * Every AI step of the plan, in card and step order, with the columns each
- * reads as they stand just before it. Classify is the only one a plan can
- * hold yet; the AI matcher at the end of a name match comes later.
+ * reads as they stand just before it: a Classify step, which no plan can run
+ * yet, and the AI step at the end of a Bring over's name match. The name
+ * match sends its near name and the close far names, and the confirming
+ * identifiers of both cards as evidence.
  */
 export function aiStepsOf(plan: Plan, datasets: readonly PlanDataset[]): AiStepColumns[] {
   const reader = new PlanReader(plan, datasets);
   const found: AiStepColumns[] = [];
+  const matching = (
+    bring: BringSettings,
+    stepId: string,
+    cardId: string,
+    nearCardId: string,
+    near: CardState | null,
+    nearName: string,
+  ) => {
+    const pairing = orientedPairing(plan, bring.pairing, nearCardId, bring.far);
+    const settings = pairing?.rule.kind === "name_match" ? pairing.rule.nameMatch : null;
+    if (pairing === null || settings === null || settings.depth?.ai == null || near === null) {
+      return;
+    }
+    const far = reader.final(bring.far);
+    const columns: AiStepColumn[] = [];
+    const add = (state: CardState, side: string, columnId: string, evidence: boolean) => {
+      const column = resolveColumn(state, columnId);
+      const id = `${side}${column?.id ?? columnId}`;
+      if (column === undefined || columns.some((item) => item.columnId === id)) {
+        return;
+      }
+      columns.push({
+        columnId: id,
+        name: column.name,
+        confidential: column.confidential,
+        ...(evidence ? { evidence: true as const } : {}),
+      });
+    };
+    add(near, NEAR_SIDE, pairing.left, false);
+    add(far, FAR_SIDE, pairing.right, false);
+    for (const pair of settings.identifiers) {
+      add(near, NEAR_SIDE, pair.left, true);
+      add(far, FAR_SIDE, pair.right, true);
+    }
+    const number =
+      bring.pairing.kind === "link"
+        ? (plan.links.find((link) => link.id === pairing.linkId)?.number ?? bring.number)
+        : bring.number;
+    found.push({
+      stepId,
+      cardId,
+      label: `Bring over ${number} from ${reader.name(bring.far)} onto ${nearName} (AI match)`,
+      comparesNames: true,
+      columns,
+      match: {
+        candidates: settings.depth.fuzzy?.candidates ?? 0,
+        identifiers: settings.identifiers.length,
+      },
+    });
+  };
   for (const info of reader.cards) {
+    if (info.card.origin.kind === "bring_over") {
+      const origin = info.card.origin;
+      matching(
+        origin,
+        info.card.id,
+        info.card.id,
+        origin.from.cardId,
+        reader.after(origin.from),
+        reader.name(origin.from.cardId),
+      );
+    }
     info.card.steps.forEach((step, index) => {
+      if (step.tool === "bring_over") {
+        matching(
+          step,
+          step.id,
+          info.card.id,
+          info.card.id,
+          reader.at(info.card.id, index),
+          info.name,
+        );
+        return;
+      }
       if (step.tool !== "classify") {
         return;
       }
@@ -1163,7 +1269,7 @@ export function aiStepProblems(
         problems.push(
           `${step.label} would send the values of ${column.name}, which is confidential. Send it as tokens, or do not send it.`,
         );
-      } else if (step.comparesNames && send !== "tokens") {
+      } else if (step.comparesNames && column.evidence !== true && send !== "tokens") {
         problems.push(
           `${step.label} compares names in ${column.name}, which is confidential, so their values cannot be sent. Choose to send it as tokens, which the AI can only compare for being equal, or match it by the rules alone.`,
         );

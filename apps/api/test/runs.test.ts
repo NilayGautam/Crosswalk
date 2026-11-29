@@ -72,9 +72,10 @@ const written: RunResult = {
     {
       stepId: "b1",
       cardId: "cases",
-      bySource: { exact: 1, cleaned: 1, identifier: 0, reviewed: 0, fuzzy: 0, none: 1 },
+      bySource: { exact: 1, cleaned: 1, identifier: 0, reviewed: 0, fuzzy: 0, ai: 0, none: 1 },
     },
   ],
+  aiMatches: [],
   rowsAfter: [{ stepId: "k1", cardId: "cases", rows: 3 }],
   seconds: 0.4,
   folder: "crosswalk/cases/runs/2026-11-27-120000",

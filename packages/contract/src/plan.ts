@@ -135,8 +135,9 @@ export type ReviewedPairs = z.infer<typeof reviewedPairsSchema>;
  * A fuzzy step: the rows the rules left with no match get the far names
  * closest to theirs, `candidates` of them, compared on raw or cleaned names.
  * With `matchAt`, the closest name at least that similar, from 0 to 1, is a
- * match, unless another is just as close; null leaves the candidates for an
- * AI step, which then must be there.
+ * match, unless another is just as close, and the AI step, if there is one,
+ * asks only about the rest; null leaves every candidate for an AI step,
+ * which then must be there.
  */
 export const fuzzySchema = z.object({
   on: z.enum(FUZZY_ON),
@@ -146,14 +147,36 @@ export const fuzzySchema = z.object({
 export type Fuzzy = z.infer<typeof fuzzySchema>;
 
 /**
- * How far a name match goes after its rules: no further (`fuzzy` null), or a
- * fuzzy step. `ai` is kept for the AI matcher and is always null for now.
+ * The version of the AI matcher's fixed prompt, as the runtime asks it. A
+ * plan names the version it was made with, so a new prompt is never used
+ * on a plan that was estimated with the old one.
+ */
+export const AI_MATCH_PROMPT_VERSION = "1";
+
+/**
+ * An AI step at the end of a name match: the model chooses among the close
+ * names the fuzzy step found, for the rows still without a partner. The
+ * model, and what each column sends, are the Bring over's run choices
+ * (`runChoices.aiSteps`, by the Bring over's id), not part of the match.
+ */
+export const aiMatchSchema = z.object({
+  promptVersion: z.string().min(1).max(20),
+});
+export type AiMatch = z.infer<typeof aiMatchSchema>;
+
+/**
+ * How far a name match goes after its rules: no further (`fuzzy` null), a
+ * fuzzy step, or a fuzzy step and then an AI step (`ai`), which chooses
+ * among the fuzzy step's candidates and so needs one.
  */
 export const depthSchema = z.object({
   fuzzy: fuzzySchema.nullable(),
-  ai: z.null(),
+  ai: aiMatchSchema.nullable(),
 });
 export type Depth = z.infer<typeof depthSchema>;
+
+/** An AI step as it is first offered, with the prompt this version asks. */
+export const DEFAULT_AI_MATCH: AiMatch = { promptVersion: AI_MATCH_PROMPT_VERSION };
 
 /** A name match by its rules only, as a plan saved before depths means. */
 export const RULES_ONLY: Depth = { fuzzy: null, ai: null };

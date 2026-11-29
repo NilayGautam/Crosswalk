@@ -1,5 +1,14 @@
 {
-  "version": 1,
+  "version": 2,
+  "matchPrompt": {
+    "baseTokens": 400,
+    "tokensPerCandidate": 15,
+    "tokensPerValue": 12,
+    "outputTokens": {
+      "explains": 300,
+      "short": 60
+    }
+  },
   "models": [
     {
       "provider": "typesafe",
