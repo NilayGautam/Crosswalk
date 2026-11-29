@@ -10,7 +10,8 @@ import {
   type Pairing,
 } from "@crosswalk/contract";
 import { useMeasure } from "@/lib/measure";
-import { columnName, usePlan, useWorkspace } from "@/lib/workspace";
+import { moveReviewed, pairsCards, startReviewed } from "@/lib/reviewed";
+import { columnName, usePlan, useReader, useWorkspace } from "@/lib/workspace";
 import { Check, Choice, Counts, MeasuredNote, Pick, Question } from "./panel";
 import { SmallButton } from "./plan-ui";
 
@@ -62,6 +63,7 @@ export function NameMatchSettings({
 }) {
   const { sessionId } = useWorkspace();
   const plan = usePlan((state) => state.plan);
+  const reader = useReader();
   // Where the decisions are kept changes no count, so it is left out of what is measured.
   const { keepDecisions: _kept, ...measuredSettings } = settings;
   const ruleFor = (mode: IdentifierMode): MatchRule => ({
@@ -79,6 +81,11 @@ export function NameMatchSettings({
   const set = (change: Partial<NameMatch>) => onChange({ ...settings, ...change });
   const columnOptions = (columns: CardColumn[]) =>
     columns.map((column) => ({ value: column.id, label: columnName(column.name) }));
+  const cards = pairsCards(reader);
+  const reviewed = settings.reviewed ?? null;
+  const reviewedCard =
+    reviewed === null ? undefined : cards.find((card) => card.id === reviewed.cardId);
+  const started = startReviewed(cards, [near, far]);
 
   return (
     <div className="flex flex-col">
@@ -226,6 +233,79 @@ export function NameMatchSettings({
           ),
         )}
         <MeasuredNote />
+      </Question>
+
+      <Question
+        title="Pairs you have already checked"
+        hint="Optional. A card of name pairs you trust is applied first, before any rule: a pair marked same makes a match, and a pair marked never stops a match whatever the rules find."
+      >
+        <Check
+          label="Use a card of pairs I have checked"
+          hint={
+            started === null
+              ? "No card on the canvas has two columns for the two names."
+              : "Its names are cleaned the same way as the names above."
+          }
+          disabled={started === null && reviewed === null}
+          checked={reviewed !== null}
+          onChange={(checked) => set({ reviewed: checked ? started : null })}
+        />
+        {reviewed !== null && (
+          <div className="flex flex-col gap-2">
+            <Pick
+              label="The card"
+              value={reviewed.cardId}
+              options={[
+                ...(reviewedCard === undefined
+                  ? [{ value: reviewed.cardId, label: "A removed card" }]
+                  : []),
+                ...cards.map((card) => ({ value: card.id, label: card.name })),
+              ]}
+              onChange={(cardId) => {
+                const card = cards.find((item) => item.id === cardId);
+                if (card !== undefined) {
+                  set({ reviewed: moveReviewed(reviewed, card) });
+                }
+              }}
+            />
+            {reviewedCard !== undefined && (
+              <div className="grid grid-cols-2 gap-2">
+                <Pick
+                  label={`Names like ${left.name}`}
+                  mono
+                  value={reviewed.nearColumn}
+                  options={columnOptions(reviewedCard.columns)}
+                  onChange={(nearColumn) => set({ reviewed: { ...reviewed, nearColumn } })}
+                />
+                <Pick
+                  label={`Names like ${right.name}`}
+                  mono
+                  value={reviewed.farColumn}
+                  options={columnOptions(reviewedCard.columns)}
+                  onChange={(farColumn) => set({ reviewed: { ...reviewed, farColumn } })}
+                />
+                <div className="col-span-2">
+                  <Pick
+                    label="Verdict"
+                    mono
+                    value={reviewed.verdictColumn ?? ""}
+                    options={[
+                      { value: "", label: "None: every pair is the same" },
+                      ...columnOptions(reviewedCard.columns),
+                    ]}
+                    onChange={(value) =>
+                      set({ reviewed: { ...reviewed, verdictColumn: value === "" ? null : value } })
+                    }
+                  />
+                  <p className="mt-1 text-xs text-mute">
+                    A verdict reads same, yes, true, or 1, or never, no, false, or 0. A blank
+                    verdict means same.
+                  </p>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
       </Question>
 
       <Question

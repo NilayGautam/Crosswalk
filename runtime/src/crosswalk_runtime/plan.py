@@ -317,6 +317,14 @@ def _static_problems(plan: Plan, datasets: Mapping[str, Dataset]) -> list[str]:
             say(f"{label} joins a card to itself.")
         for problem in rule_problems(link["rule"], label):
             say(problem)
+        name_match = link["rule"].get("nameMatch")
+        reviewed = None if name_match is None else name_match.get("reviewed")
+        if (
+            link["rule"]["kind"] == "name_match"
+            and reviewed is not None
+            and str(reviewed["cardId"]) not in plan.cards
+        ):
+            say(f"{label} takes reviewed pairs from a card that is no longer on the canvas.")
     for card in plan.cards.values():
         if card.kind == "dataset" and str(card.origin["datasetId"]) not in datasets:
             say(f"The card {card.name} is made from a dataset that is no longer on the canvas.")

@@ -109,6 +109,24 @@ export type Normalize = z.infer<typeof normalizeSchema>;
 /** Two columns, one on each side of a match: left is a link's left card, or a Bring over's near card. */
 const pairOfColumns = z.object({ left: columnId, right: columnId });
 
+/**
+ * A card of pairs the user has already checked, applied before any rule:
+ * each row says a near name is the far name, or is never it. `nearColumn`
+ * holds names like the near card's, a link's left card or a Bring over's
+ * near card, and `farColumn` names like the far card's.
+ */
+export const reviewedPairsSchema = z.object({
+  cardId: id,
+  nearColumn: columnId,
+  farColumn: columnId,
+  /**
+   * "same", "yes", "true", or "1", or "never", "no", "false", or "0", read
+   * ignoring case. Null, or a blank cell, means "same".
+   */
+  verdictColumn: columnId.nullable(),
+});
+export type ReviewedPairs = z.infer<typeof reviewedPairsSchema>;
+
 /** The name match settings, rules only in v2. */
 export const nameMatchSchema = z.object({
   /** Names are compared as read, trimmed, with no further cleaning. */
@@ -125,6 +143,8 @@ export const nameMatchSchema = z.object({
   identifierMode: z.enum(IDENTIFIER_MODES),
   /** Where each row's match decision is kept. Left out, as in a plan saved before it, it is "run_folder". */
   keepDecisions: z.enum(KEEP_DECISIONS).optional(),
+  /** Pairs the user already trusts, applied first. Left out, as in a plan saved before it, there are none. */
+  reviewed: reviewedPairsSchema.nullable().optional(),
 });
 export type NameMatch = z.infer<typeof nameMatchSchema>;
 
@@ -564,7 +584,22 @@ export function flipRule(rule: MatchRule): MatchRule {
     nameMatch:
       rule.nameMatch === null
         ? null
-        : { ...rule.nameMatch, identifiers: rule.nameMatch.identifiers.map(flip) },
+        : {
+            ...rule.nameMatch,
+            identifiers: rule.nameMatch.identifiers.map(flip),
+            ...(rule.nameMatch.reviewed === undefined
+              ? {}
+              : {
+                  reviewed:
+                    rule.nameMatch.reviewed === null
+                      ? null
+                      : {
+                          ...rule.nameMatch.reviewed,
+                          nearColumn: rule.nameMatch.reviewed.farColumn,
+                          farColumn: rule.nameMatch.reviewed.nearColumn,
+                        },
+                }),
+          },
     window:
       rule.window === null
         ? null
@@ -591,6 +626,7 @@ export const DEFAULT_NAME_MATCH: NameMatch = {
   identifiers: [],
   identifierMode: "name_no_conflict",
   keepDecisions: "run_folder",
+  reviewed: null,
 };
 
 /** Where a name match keeps its decisions, "run_folder" when its plan does not say. */

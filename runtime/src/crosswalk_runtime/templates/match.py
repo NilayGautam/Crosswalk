@@ -73,17 +73,20 @@ def partners(
     left: str,
     right: str,
     near_rows: int,
+    reviewed: Sequence[ReviewedPair] = (),
 ) -> list[list[int]]:
     """Each near row's partners among the far rows, in far order.
 
     `near` and `far` give a column's cells by its id on each card; `left` is
     the near key and `right` the far key, and the rule's other columns are
     named the same way, left on the near card and right on the far. A name
-    match's partners are those of its decisions.
+    match's partners are those of its decisions, `reviewed` its reviewed pairs.
     """
     kind = rule["kind"]
     if kind == "name_match":
-        found = name_decisions(rule["nameMatch"], near, far, left, right, near_rows)
+        found = name_decisions(
+            rule["nameMatch"], near, far, left, right, near_rows, reviewed=reviewed
+        )
         return [list(decided.partnerRows) for decided in found]
     settings = rule.get("normalize")
 
@@ -130,12 +133,33 @@ def partners(
 
 
 # Where a name match decision came from. Later steps add their own, such as
-# "fuzzy", "reviewed", and "ai", so a source is any text, not one of these only.
+# "fuzzy" and "ai", so a source is any text, not one of these only.
 EXACT = "exact"
 CLEANED = "cleaned"
 IDENTIFIER = "identifier"
+REVIEWED = "reviewed"
 NONE = "none"
-SOURCES = (EXACT, CLEANED, IDENTIFIER, NONE)
+SOURCES = (EXACT, CLEANED, IDENTIFIER, REVIEWED, NONE)
+
+# A reviewed pair as its card holds it: the near name, the far name, and
+# whether they are the same (True) or never the same (False).
+type ReviewedPair = tuple[str | None, str | None, bool]
+
+SAME_VERDICTS = frozenset({"same", "yes", "true", "1"})
+NEVER_VERDICTS = frozenset({"never", "no", "false", "0"})
+
+
+def read_verdict(cell: str | None) -> bool | None:
+    """A reviewed pair's verdict: True for same, False for never, None for one it cannot read.
+
+    It is read trimmed and ignoring case, and a blank verdict means same.
+    """
+    text = "" if cell is None else cell.strip().lower()
+    if text == "" or text in SAME_VERDICTS:
+        return True
+    if text in NEVER_VERDICTS:
+        return False
+    return None
 
 
 @dataclass(frozen=True)
@@ -224,12 +248,17 @@ def name_decisions(
     right: str,
     near_rows: int,
     named: Callable[[str], str] | None = None,
+    *,
+    reviewed: Sequence[ReviewedPair] = (),
 ) -> list[Decision]:
     """Every near row of a name match as a match or no match, with its source and reason.
 
-    Names are cleaned as the settings say and compared, and identifiers
-    confirm or replace them by the identifier mode. `named` gives a near
-    column's name for the reasons, which never quote a cell.
+    Reviewed pairs come first, their names cleaned as the data's are: a
+    "same" pair pairs the row with every far row of that name, and no rule
+    is asked. Otherwise names are cleaned as the settings say and compared,
+    identifiers confirm or replace them by the identifier mode, and a
+    "never" pair takes its far name out of what they found. `named` gives a
+    near column's name for the reasons, which never quote a cell.
     """
     clean = settings["clean"]
     exact = bool(settings["expectExact"])
@@ -264,9 +293,17 @@ def name_decisions(
     by_names = mode != "identifiers_only"
     near_raw = list(near(left))
     far_raw = list(far(right))
-    near_names = names(near_raw) if by_names else []
-    far_names = names(far_raw) if by_names else []
-    by_name = _index(far_names)
+    # Reviewed pairs are by name, so names are cleaned for them even when identifiers alone pair.
+    near_names = names(near_raw) if by_names or reviewed else []
+    far_names = names(far_raw) if by_names or reviewed else []
+    by_name = _index(far_names) if by_names else {}
+    alike: dict[str, set[str]] = defaultdict(set)
+    apart: dict[str, set[str]] = defaultdict(set)
+    for near_name, far_name, verdict in reviewed:
+        near_key, far_key = names([near_name, far_name])
+        if near_key is not None and far_key is not None:
+            (alike if verdict else apart)[near_key].add(far_key)
+    by_reviewed = _index(far_names) if reviewed else {}
     by_identifier = [_index(far_cells) for _, far_cells in identifiers]
     cleanings = [
         word
@@ -307,6 +344,29 @@ def name_decisions(
 
     decisions: list[Decision] = []
     for row in range(near_rows):
+        reviewed_name = near_names[row] if reviewed else None
+        if reviewed_name is not None and reviewed_name in alike:
+            # A "never" pair wins over a "same" pair for the same two names.
+            trusted = alike[reviewed_name] - apart.get(reviewed_name, set())
+            rows = sorted(other for far_key in trusted for other in by_reviewed.get(far_key, ()))
+            if rows:
+                first = rows[0]
+                decisions.append(
+                    Decision(
+                        nearRow=row,
+                        decision="match",
+                        source=REVIEWED,
+                        partners=len(rows),
+                        firstPartnerRow=first,
+                        partnerRows=tuple(rows),
+                        nearValue=near_raw[row],
+                        nearKey=reviewed_name,
+                        partnerValue=far_raw[first],
+                        partnerKey=far_names[first],
+                        reason="a reviewed pair",
+                    )
+                )
+                continue
         name = near_names[row] if by_names else None
         named_rows = list(by_name.get(name, ())) if name is not None else []
         # Why the row found no partner, when it found none.
@@ -349,12 +409,19 @@ def name_decisions(
             rows = [other for other, agree in kept if agree == most]
             if named_rows and not rows:
                 missing = short_of(row, named_rows[0])
+        source = NONE
+        refused = apart.get(reviewed_name, set()) if reviewed_name is not None else set()
+        if rows and refused:
+            rows = [other for other in rows if far_names[other] not in refused]
+            if not rows:
+                source = REVIEWED
+                missing = "a reviewed pair says these are different"
         if not rows:
             decisions.append(
                 Decision(
                     nearRow=row,
                     decision="no_match",
-                    source=NONE,
+                    source=source,
                     partners=0,
                     firstPartnerRow=None,
                     partnerRows=(),

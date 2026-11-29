@@ -69,7 +69,11 @@ const written: RunResult = {
     },
   ],
   decisions: [
-    { stepId: "b1", cardId: "cases", bySource: { exact: 1, cleaned: 1, identifier: 0, none: 1 } },
+    {
+      stepId: "b1",
+      cardId: "cases",
+      bySource: { exact: 1, cleaned: 1, identifier: 0, reviewed: 0, none: 1 },
+    },
   ],
   rowsAfter: [{ stepId: "k1", cardId: "cases", rows: 3 }],
   seconds: 0.4,

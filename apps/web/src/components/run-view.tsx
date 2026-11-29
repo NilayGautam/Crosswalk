@@ -305,12 +305,8 @@ function Figures({
                       }
                       far={bring === undefined ? "a removed card" : reader.name(bring.far)}
                       near={reader.name(report.cardId)}
-                      matched={
-                        decided.bySource.exact +
-                        decided.bySource.cleaned +
-                        decided.bySource.identifier
-                      }
-                      unmatched={decided.bySource.none}
+                      matched={report.matchedRows}
+                      unmatched={report.unmatchedRows}
                       onClose={() => setExamplesOf(null)}
                     />
                   )}

@@ -124,6 +124,8 @@ export const decisionReportSchema = z.object({
     exact: z.number().int().min(0),
     cleaned: z.number().int().min(0),
     identifier: z.number().int().min(0),
+    /** Decided by a pair the user already checked. A result from before reviewed pairs has none. */
+    reviewed: z.number().int().min(0).default(0),
     none: z.number().int().min(0),
   }),
 });

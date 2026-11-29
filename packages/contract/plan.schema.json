@@ -582,6 +582,52 @@
                                           "run_folder",
                                           "output"
                                         ]
+                                      },
+                                      "reviewed": {
+                                        "anyOf": [
+                                          {
+                                            "type": "object",
+                                            "properties": {
+                                              "cardId": {
+                                                "type": "string",
+                                                "minLength": 1,
+                                                "maxLength": 64
+                                              },
+                                              "nearColumn": {
+                                                "type": "string",
+                                                "minLength": 1,
+                                                "maxLength": 600
+                                              },
+                                              "farColumn": {
+                                                "type": "string",
+                                                "minLength": 1,
+                                                "maxLength": 600
+                                              },
+                                              "verdictColumn": {
+                                                "anyOf": [
+                                                  {
+                                                    "type": "string",
+                                                    "minLength": 1,
+                                                    "maxLength": 600
+                                                  },
+                                                  {
+                                                    "type": "null"
+                                                  }
+                                                ]
+                                              }
+                                            },
+                                            "required": [
+                                              "cardId",
+                                              "nearColumn",
+                                              "farColumn",
+                                              "verdictColumn"
+                                            ],
+                                            "additionalProperties": false
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ]
                                       }
                                     },
                                     "required": [
@@ -1119,6 +1165,52 @@
                                           "enum": [
                                             "run_folder",
                                             "output"
+                                          ]
+                                        },
+                                        "reviewed": {
+                                          "anyOf": [
+                                            {
+                                              "type": "object",
+                                              "properties": {
+                                                "cardId": {
+                                                  "type": "string",
+                                                  "minLength": 1,
+                                                  "maxLength": 64
+                                                },
+                                                "nearColumn": {
+                                                  "type": "string",
+                                                  "minLength": 1,
+                                                  "maxLength": 600
+                                                },
+                                                "farColumn": {
+                                                  "type": "string",
+                                                  "minLength": 1,
+                                                  "maxLength": 600
+                                                },
+                                                "verdictColumn": {
+                                                  "anyOf": [
+                                                    {
+                                                      "type": "string",
+                                                      "minLength": 1,
+                                                      "maxLength": 600
+                                                    },
+                                                    {
+                                                      "type": "null"
+                                                    }
+                                                  ]
+                                                }
+                                              },
+                                              "required": [
+                                                "cardId",
+                                                "nearColumn",
+                                                "farColumn",
+                                                "verdictColumn"
+                                              ],
+                                              "additionalProperties": false
+                                            },
+                                            {
+                                              "type": "null"
+                                            }
                                           ]
                                         }
                                       },
@@ -1783,6 +1875,52 @@
                         "enum": [
                           "run_folder",
                           "output"
+                        ]
+                      },
+                      "reviewed": {
+                        "anyOf": [
+                          {
+                            "type": "object",
+                            "properties": {
+                              "cardId": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 64
+                              },
+                              "nearColumn": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 600
+                              },
+                              "farColumn": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 600
+                              },
+                              "verdictColumn": {
+                                "anyOf": [
+                                  {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 600
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              }
+                            },
+                            "required": [
+                              "cardId",
+                              "nearColumn",
+                              "farColumn",
+                              "verdictColumn"
+                            ],
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "null"
+                          }
                         ]
                       }
                     },

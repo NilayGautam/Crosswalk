@@ -35,6 +35,7 @@ from crosswalk_runtime.templates.bring import (
     find_partners,
     keeps_decisions,
     report,
+    reviewed_pairs,
 )
 from crosswalk_runtime.templates.clean import clean_cell, only_renames
 from crosswalk_runtime.templates.match import (
@@ -107,12 +108,27 @@ def _flip(rule: Raw) -> dict[str, Any]:
 
     name_match = rule.get("nameMatch")
     window = rule.get("window")
+    reviewed = None if name_match is None else name_match.get("reviewed")
     return {
         **rule,
         "confirmWith": turned(rule.get("confirmWith")),
         "nameMatch": None
         if name_match is None
-        else {**name_match, "identifiers": [turned(pair) for pair in name_match["identifiers"]]},
+        else {
+            **name_match,
+            "identifiers": [turned(pair) for pair in name_match["identifiers"]],
+            **(
+                {}
+                if reviewed is None
+                else {
+                    "reviewed": {
+                        **reviewed,
+                        "nearColumn": reviewed["farColumn"],
+                        "farColumn": reviewed["nearColumn"],
+                    }
+                }
+            ),
+        },
         "window": None
         if window is None
         else {
@@ -143,6 +159,49 @@ def oriented(
     if right["cardId"] == near and left["cardId"] == far:
         return str(right["columnId"]), str(left["columnId"]), _flip(link["rule"]), link
     return None
+
+
+def reviewed_card(plan: Plan, pairing: Raw) -> str | None:
+    """The card a pairing's name match takes reviewed pairs from, or None.
+
+    Which side a link is seen from swaps the pairs' columns, never their card.
+    """
+    if pairing["kind"] == "columns":
+        rule = pairing["rule"]
+    else:
+        link = plan.links.get(str(pairing["linkId"]))
+        if link is None:
+            return None
+        rule = link["rule"]
+    reviewed = reviewed_of(rule)
+    return None if reviewed is None else str(reviewed["cardId"])
+
+
+def reviewed_of(rule: Raw) -> Raw | None:
+    """A rule's reviewed pairs, for a name match that has them."""
+    name_match = rule.get("nameMatch")
+    if rule["kind"] != "name_match" or name_match is None:
+        return None
+    return name_match.get("reviewed")
+
+
+def resolve_reviewed(
+    plan: Plan, rule: Raw, state: State, label: str
+) -> tuple[str, str, str | None] | None:
+    """A rule's reviewed columns found on their card, or PlanError saying they are gone."""
+    reviewed = reviewed_of(rule)
+    if reviewed is None:
+        return None
+    columns = [reviewed["nearColumn"], reviewed["farColumn"], reviewed.get("verdictColumn")]
+    found = [None if column is None else state.resolve(str(column)) for column in columns]
+    if any(item is None for item, column in zip(found, columns, strict=True) if column is not None):
+        raise PlanError(
+            f"{label} takes reviewed pairs from a column that "
+            f"{plan.name(str(reviewed['cardId']))} no longer has."
+        )
+    near, far, verdict = found
+    assert near is not None and far is not None
+    return near, far, verdict
 
 
 def resolve_pairing(
@@ -229,6 +288,13 @@ def _walk(plan: Plan) -> tuple[list[Node], dict[Node, frozenset[str]]]:
             say(f"{label} brings columns from its own card.")
         else:
             yield final(far_id)
+        reviewed = reviewed_card(plan, settings["pairing"])
+        if reviewed is None:
+            return
+        if reviewed not in plan.cards:
+            say(f"{label} takes reviewed pairs from a card that is no longer on the canvas.")
+        else:
+            yield final(reviewed)
 
     def reads(node: Node) -> Iterator[Node]:
         """The points a card point reads, in the order they are worked out."""
@@ -326,8 +392,12 @@ class _Point:
 class Engine:
     """Works out cards and files for one estimate, run, or measure."""
 
-    def __init__(self, prepared: Prepared, read: Reader, log: RunLog, work: Work) -> None:
+    def __init__(
+        self, prepared: Prepared, read: Reader, log: RunLog, work: Work, *, made_up: bool = False
+    ) -> None:
         self.prepared = prepared
+        # Made-up cells are no one's answers, so a reviewed verdict among them is never refused.
+        self.made_up = made_up
         self.plan = prepared.plan
         self.read_file = read
         self.log = log
@@ -416,6 +486,9 @@ class Engine:
         if kind == "bring_over":
             far_point = self.final(str(origin["far"]))
             inputs.append(far_point.key)
+            reviewed_point = self._reviewed_point(origin)
+            if reviewed_point is not None:
+                inputs.append(reviewed_point.key)
             part["link"] = self._link_part(origin)
             part["farName"] = self.plan.name(str(origin["far"]))
             decided = self._decide(
@@ -423,6 +496,7 @@ class Engine:
                 sources[0][1].state.carried(),
                 sources[0][1].key,
                 far_point,
+                reviewed_point,
                 origin,
                 card.id,
                 str(origin["from"]["cardId"]),
@@ -609,12 +683,18 @@ class Engine:
         )
         return made, counted
 
+    def _reviewed_point(self, settings: Raw) -> _Point | None:
+        """The reviewed card of a Bring over's name match, as it stands after all its steps."""
+        card_id = reviewed_card(self.plan, settings["pairing"])
+        return None if card_id is None else self.final(card_id)
+
     def _decide(
         self,
         card_id: str,
         near: State,
         near_key: str | None,
         far: _Point,
+        reviewed: _Point | None,
         settings: Raw,
         made_by: str,
         near_id: str,
@@ -633,6 +713,9 @@ class Engine:
         left, right, rule, _link = resolve_pairing(
             self.plan, settings["pairing"], near_id, far_id, near, far.state, label
         )
+        reviewed_columns = (
+            None if reviewed is None else resolve_reviewed(self.plan, rule, reviewed.state, label)
+        )
         # Where the decisions are kept changes nothing in them, so it is not in their key.
         name_match = {
             key: value for key, value in rule["nameMatch"].items() if key != "keepDecisions"
@@ -647,15 +730,28 @@ class Engine:
         }
 
         def compute() -> Result:
-            return decisions_frame(find_decisions(near, far.state, left, right, rule)), {}
+            pairs = (
+                []
+                if reviewed is None or reviewed_columns is None
+                else reviewed_pairs(
+                    reviewed.state,
+                    *reviewed_columns,
+                    label,
+                    self.plan.name(str(rule["nameMatch"]["reviewed"]["cardId"])),
+                    made_up=self.made_up,
+                )
+            )
+            return decisions_frame(find_decisions(near, far.state, left, right, rule, pairs)), {}
 
+        # The reviewed card is an input, so a change to its pairs is worked out again.
+        after = [near_key, far.key] + ([] if reviewed is None else [reviewed.key])
         done = self.work.step(
             self.log,
             f"{label}, its match decisions",
             1,
             "decisions",
             part,
-            [near_key, far.key],
+            after,
             compute,
             watched=False,
         )
@@ -685,6 +781,9 @@ class Engine:
         if tool == "bring_over":
             far_point = self.final(str(step["far"]))
             inputs.append(far_point.key)
+            reviewed_point = self._reviewed_point(step)
+            if reviewed_point is not None:
+                inputs.append(reviewed_point.key)
             part["link"] = self._link_part(step)
             part["farName"] = self.plan.name(str(step["far"]))
             decided = self._decide(
@@ -692,6 +791,7 @@ class Engine:
                 before.state,
                 before.key,
                 far_point,
+                reviewed_point,
                 step,
                 str(step["id"]),
                 card.id,
@@ -894,10 +994,20 @@ class Engine:
         return done.frame
 
 
-def carry_out(prepared: Prepared, read: Reader, log: RunLog, work: Work | None = None) -> Outcome:
-    """Every card the output files need, and each file's table. Nothing is written but the cache."""
+def carry_out(
+    prepared: Prepared,
+    read: Reader,
+    log: RunLog,
+    work: Work | None = None,
+    *,
+    made_up: bool = False,
+) -> Outcome:
+    """Every card the output files need, and each file's table. Nothing is written but the cache.
+
+    `made_up` says the files are made-up tables, not the person's own.
+    """
     work = Work() if work is None else work
-    engine = Engine(prepared, read, log, work)
+    engine = Engine(prepared, read, log, work, made_up=made_up)
     clock = _Clock(engine.outcome.timings)
     engine.expect()
     for file in prepared.plan.outputs:

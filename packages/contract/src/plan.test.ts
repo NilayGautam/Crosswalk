@@ -258,6 +258,52 @@ describe("where a name match keeps its decisions", () => {
   });
 });
 
+describe("a name match's reviewed pairs", () => {
+  const withNameMatch = (nameMatch: unknown) => {
+    const plan = emptyPlan();
+    const drawn = link("l1", 1);
+    return {
+      ...plan,
+      links: [{ ...drawn, rule: { ...drawn.rule, kind: "name_match", nameMatch } }],
+    };
+  };
+  const reviewed = {
+    cardId: "checked",
+    nearColumn: "ours",
+    farColumn: "theirs",
+    verdictColumn: "verdict",
+  };
+
+  it("reads a plan saved before them as having none", () => {
+    const { reviewed: _none, ...before } = DEFAULT_NAME_MATCH;
+    const settings = planSchema.parse(withNameMatch(before)).links[0]?.rule.nameMatch;
+    expect(settings).not.toHaveProperty("reviewed");
+    expect(DEFAULT_NAME_MATCH.reviewed).toBeNull();
+  });
+
+  it("takes a card with or without a verdict column, and refuses one without its names", () => {
+    for (const pairs of [reviewed, { ...reviewed, verdictColumn: null }, null]) {
+      const parsed = planSchema.parse(withNameMatch({ ...DEFAULT_NAME_MATCH, reviewed: pairs }));
+      expect(parsed.links[0]?.rule.nameMatch?.reviewed).toEqual(pairs);
+    }
+    const { farColumn: _far, ...short } = reviewed;
+    expect(
+      planSchema.safeParse(withNameMatch({ ...DEFAULT_NAME_MATCH, reviewed: short })).success,
+    ).toBe(false);
+  });
+
+  it("swaps the near and far names when a link is turned about", () => {
+    const rule = planSchema.parse(withNameMatch({ ...DEFAULT_NAME_MATCH, reviewed })).links[0]
+      ?.rule;
+    expect(rule === undefined ? null : flipRule(rule).nameMatch?.reviewed).toEqual({
+      ...reviewed,
+      nearColumn: "theirs",
+      farColumn: "ours",
+    });
+    expect(rule === undefined ? null : flipRule(flipRule(rule))).toEqual(rule);
+  });
+});
+
 describe("runResultSchema", () => {
   const result = {
     files: [],
@@ -275,7 +321,7 @@ describe("runResultSchema", () => {
     const decided = {
       stepId: "b1",
       cardId: "cases",
-      bySource: { exact: 2, cleaned: 5, identifier: 0, none: 1 },
+      bySource: { exact: 2, cleaned: 5, identifier: 0, reviewed: 3, none: 1 },
     };
     expect(runResultSchema.parse({ ...result, decisions: [decided] }).decisions).toEqual([decided]);
     const negative = { ...decided, bySource: { ...decided.bySource, none: -1 } };
@@ -285,5 +331,20 @@ describe("runResultSchema", () => {
       runResultSchema.safeParse({ ...result, decisions: [{ ...decided, bySource: short }] })
         .success,
     ).toBe(false);
+  });
+
+  it("reads counts made before reviewed pairs as none decided by them", () => {
+    const { reviewed: _reviewed, ...before } = {
+      exact: 1,
+      cleaned: 0,
+      identifier: 0,
+      reviewed: 0,
+      none: 2,
+    };
+    const parsed = runResultSchema.parse({
+      ...result,
+      decisions: [{ stepId: "b1", cardId: "cases", bySource: before }],
+    });
+    expect(parsed.decisions[0]?.bySource.reviewed).toBe(0);
   });
 });

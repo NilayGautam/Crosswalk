@@ -2024,7 +2024,13 @@ def test_a_result_over_the_servers_limits_is_reported_cut_to_them(
                 {
                     "stepId": f"b{n}",
                     "cardId": "d1",
-                    "bySource": {"exact": 1, "cleaned": 0, "identifier": 0, "none": 0},
+                    "bySource": {
+                        "exact": 1,
+                        "cleaned": 0,
+                        "identifier": 0,
+                        "reviewed": 0,
+                        "none": 0,
+                    },
                 }
                 for n in range(2500)
             ],

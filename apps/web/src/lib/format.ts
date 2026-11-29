@@ -52,6 +52,7 @@ export function decisionLine(bySource: {
   exact: number;
   cleaned: number;
   identifier: number;
+  reviewed: number;
   none: number;
 }): string {
   const parts = [
@@ -60,6 +61,7 @@ export function decisionLine(bySource: {
     ...(bySource.identifier > 0
       ? [`${formatCount(bySource.identifier)} by an identifier alone`]
       : []),
+    ...(bySource.reviewed > 0 ? [`${formatCount(bySource.reviewed)} by a reviewed pair`] : []),
     `${formatCount(bySource.none)} with no match`,
   ];
   return `Decided: ${parts.join(", ")}.`;

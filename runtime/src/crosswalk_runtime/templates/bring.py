@@ -15,9 +15,16 @@ from typing import Any
 
 import polars as pl
 
+from crosswalk_runtime.errors import PlanError
 from crosswalk_runtime.formula import column_key
 from crosswalk_runtime.table import State, free_name, text_frame
-from crosswalk_runtime.templates.match import Decision, name_decisions, partners
+from crosswalk_runtime.templates.match import (
+    Decision,
+    ReviewedPair,
+    name_decisions,
+    partners,
+    read_verdict,
+)
 
 
 def report(made_by: str, card_id: str, found: Sequence[Sequence[int]]) -> dict[str, object]:
@@ -34,18 +41,28 @@ def report(made_by: str, card_id: str, found: Sequence[Sequence[int]]) -> dict[s
 
 
 def find_partners(
-    near: State, far: State, left: str, right: str, rule: Mapping[str, Any]
+    near: State,
+    far: State,
+    left: str,
+    right: str,
+    rule: Mapping[str, Any],
+    reviewed: Sequence[ReviewedPair] = (),
 ) -> list[list[int]]:
     """Each near row's partners in the far card, by ids already resolved on each card."""
 
     def cells(state: State):
         return lambda column: state.values(column)
 
-    return partners(rule, cells(near), cells(far), left, right, near.height)
+    return partners(rule, cells(near), cells(far), left, right, near.height, reviewed)
 
 
 def find_decisions(
-    near: State, far: State, left: str, right: str, rule: Mapping[str, Any]
+    near: State,
+    far: State,
+    left: str,
+    right: str,
+    rule: Mapping[str, Any],
+    reviewed: Sequence[ReviewedPair] = (),
 ) -> list[Decision]:
     """A name match's decision for each near row, by ids already resolved on each card."""
     return name_decisions(
@@ -56,7 +73,43 @@ def find_decisions(
         right,
         near.height,
         lambda column: near.names.get(column, column),
+        reviewed=reviewed,
     )
+
+
+def reviewed_pairs(
+    state: State,
+    near: str,
+    far: str,
+    verdict: str | None,
+    label: str,
+    card_name: str,
+    *,
+    made_up: bool = False,
+) -> list[ReviewedPair]:
+    """The pairs a reviewed card holds, its columns ids already resolved on it.
+
+    A verdict that is neither same nor never stops the work with a sentence
+    that names its row and column, never the cell. On made-up data, whose
+    cells are no one's answers, such a verdict counts as same.
+    """
+    near_cells = state.values(near)
+    far_cells = state.values(far)
+    verdicts: list[str | None] = [None] * state.height if verdict is None else state.values(verdict)
+    found: list[ReviewedPair] = []
+    for row, (near_name, far_name, cell) in enumerate(
+        zip(near_cells, far_cells, verdicts, strict=True)
+    ):
+        read = read_verdict(cell)
+        if read is None and not made_up:
+            assert verdict is not None
+            raise PlanError(
+                f"{label} reads a verdict in row {row + 1} of {state.names[verdict]} on "
+                f'{card_name} that is neither "same" nor "never"; '
+                "write same, yes, true, or 1, or never, no, false, or 0."
+            )
+        found.append((near_name, far_name, read is not False))
+    return found
 
 
 def keeps_decisions(rule: Mapping[str, Any]) -> bool:

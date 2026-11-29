@@ -2506,6 +2506,442 @@
       ]
     },
     {
+      "name": "name match applies reviewed pairs first, cleaned as its names are, never stopping a match",
+      "datasets": [
+        {
+          "id": "people",
+          "name": "people.csv",
+          "columns": ["id", "firm"],
+          "rows": [
+            ["p1", "Acme, Inc."],
+            ["p2", "Beta"],
+            ["p3", "Orbital Holdings"],
+            ["p4", "Delta"]
+          ]
+        },
+        {
+          "id": "firms",
+          "name": "firms.csv",
+          "columns": ["name", "code"],
+          "rows": [["ACME", "F1"], ["Beta", "F2"], ["Orbit Group", "F3"], ["Delta", "F4"]]
+        },
+        {
+          "id": "checked",
+          "name": "checked.csv",
+          "columns": ["ours", "theirs", "answer"],
+          "rows": [
+            ["acme inc", "ACME", "NEVER"],
+            ["Orbital Holdings", "orbit group", null],
+            ["Delta", "Delta", "yes"]
+          ]
+        }
+      ],
+      "plan": {
+        "version": 2,
+        "cards": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "people",
+            "name": null,
+            "origin": {
+              "kind": "dataset",
+              "datasetId": "people"
+            },
+            "steps": [
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "b1",
+                "tool": "bring_over",
+                "far": "firms",
+                "columns": ["code"],
+                "pairing": {
+                  "kind": "columns",
+                  "left": "firm",
+                  "right": "name",
+                  "rule": {
+                    "kind": "name_match",
+                    "normalize": null,
+                    "confirmWith": null,
+                    "nameMatch": {
+                      "expectExact": false,
+                      "clean": {
+                        "case": true,
+                        "punctuation": true,
+                        "legalSuffixes": true,
+                        "spaces": true
+                      },
+                      "identifiers": [],
+                      "identifierMode": "name_no_conflict",
+                      "keepDecisions": "output",
+                      "reviewed": {
+                        "cardId": "checked",
+                        "nearColumn": "ours",
+                        "farColumn": "theirs",
+                        "verdictColumn": "answer"
+                      }
+                    },
+                    "window": null
+                  }
+                },
+                "multiple": "first",
+                "number": 1,
+                "color": 0,
+                "restored": []
+              }
+            ]
+          },
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "checked",
+            "name": null,
+            "origin": {
+              "kind": "dataset",
+              "datasetId": "checked"
+            },
+            "steps": []
+          }
+        ],
+        "links": [],
+        "outputs": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "f",
+            "fileName": "f",
+            "format": "csv",
+            "cardId": "people",
+            "columns": [
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "f-0",
+                "columnId": "id",
+                "name": null
+              },
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "f-1",
+                "columnId": "b1:0",
+                "name": null
+              },
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "f-2",
+                "columnId": "b1:match_source",
+                "name": null
+              },
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "f-3",
+                "columnId": "b1:match_reason",
+                "name": null
+              }
+            ],
+            "order": []
+          }
+        ],
+        "marks": []
+      },
+      "outputs": [
+        {
+          "fileName": "f",
+          "columns": ["id", "code", "Bring over 1 match source", "Bring over 1 match reason"],
+          "rows": [
+            ["p1", null, "reviewed", "a reviewed pair says these are different"],
+            ["p2", "F2", "exact", "the names are equal"],
+            ["p3", "F3", "reviewed", "a reviewed pair"],
+            ["p4", "F4", "reviewed", "a reviewed pair"]
+          ]
+        }
+      ]
+    },
+    {
+      "name": "name match through a link drawn the other way reads its reviewed pairs the other way",
+      "datasets": [
+        {
+          "id": "people",
+          "name": "people.csv",
+          "columns": ["id", "firm"],
+          "rows": [
+            ["p1", "Acme, Inc."],
+            ["p2", "Beta"],
+            ["p3", "Orbital Holdings"],
+            ["p4", "Delta"]
+          ]
+        },
+        {
+          "id": "firms",
+          "name": "firms.csv",
+          "columns": ["name", "code"],
+          "rows": [["ACME", "F1"], ["Beta", "F2"], ["Orbit Group", "F3"], ["Delta", "F4"]]
+        },
+        {
+          "id": "checked",
+          "name": "checked.csv",
+          "columns": ["ours", "theirs", "answer"],
+          "rows": [["Orbital Holdings", "Orbit Group", null]]
+        }
+      ],
+      "plan": {
+        "version": 2,
+        "cards": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "people",
+            "name": null,
+            "origin": {
+              "kind": "dataset",
+              "datasetId": "people"
+            },
+            "steps": [
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "b1",
+                "tool": "bring_over",
+                "far": "firms",
+                "columns": ["code"],
+                "pairing": {
+                  "kind": "link",
+                  "linkId": "l1"
+                },
+                "multiple": "first",
+                "number": 1,
+                "color": 0,
+                "restored": []
+              }
+            ]
+          },
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "checked",
+            "name": null,
+            "origin": {
+              "kind": "dataset",
+              "datasetId": "checked"
+            },
+            "steps": []
+          }
+        ],
+        "links": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "l1",
+            "number": 2,
+            "color": 1,
+            "left": {
+              "cardId": "firms",
+              "columnId": "name"
+            },
+            "right": {
+              "cardId": "people",
+              "columnId": "firm"
+            },
+            "rule": {
+              "kind": "name_match",
+              "normalize": null,
+              "confirmWith": null,
+              "nameMatch": {
+                "expectExact": false,
+                "clean": {
+                  "case": true,
+                  "punctuation": true,
+                  "legalSuffixes": true,
+                  "spaces": true
+                },
+                "identifiers": [],
+                "identifierMode": "name_no_conflict",
+                "keepDecisions": "run_folder",
+                "reviewed": {
+                  "cardId": "checked",
+                  "nearColumn": "theirs",
+                  "farColumn": "ours",
+                  "verdictColumn": null
+                }
+              },
+              "window": null
+            },
+            "note": ""
+          }
+        ],
+        "outputs": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "f",
+            "fileName": "f",
+            "format": "csv",
+            "cardId": "people",
+            "columns": [
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "f-0",
+                "columnId": "id",
+                "name": null
+              },
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "f-1",
+                "columnId": "b1:0",
+                "name": null
+              }
+            ],
+            "order": []
+          }
+        ],
+        "marks": []
+      },
+      "outputs": [
+        {
+          "fileName": "f",
+          "columns": ["id", "code"],
+          "rows": [["p1", "F1"], ["p2", "F2"], ["p3", "F3"], ["p4", "F4"]]
+        }
+      ]
+    },
+    {
+      "name": "name match refuses reviewed pairs from a column the card no longer has",
+      "datasets": [
+        {
+          "id": "people",
+          "name": "people.csv",
+          "columns": ["id", "firm"],
+          "rows": [
+            ["p1", "Acme, Inc."],
+            ["p2", "Beta"],
+            ["p3", "Orbital Holdings"],
+            ["p4", "Delta"]
+          ]
+        },
+        {
+          "id": "firms",
+          "name": "firms.csv",
+          "columns": ["name", "code"],
+          "rows": [["ACME", "F1"], ["Beta", "F2"], ["Orbit Group", "F3"], ["Delta", "F4"]]
+        },
+        {
+          "id": "checked",
+          "name": "checked.csv",
+          "columns": ["ours", "theirs", "answer"],
+          "rows": [
+            ["acme inc", "ACME", "NEVER"],
+            ["Orbital Holdings", "orbit group", null],
+            ["Delta", "Delta", "yes"]
+          ]
+        }
+      ],
+      "plan": {
+        "version": 2,
+        "cards": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "people",
+            "name": null,
+            "origin": {
+              "kind": "dataset",
+              "datasetId": "people"
+            },
+            "steps": [
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "b1",
+                "tool": "bring_over",
+                "far": "firms",
+                "columns": ["code"],
+                "pairing": {
+                  "kind": "columns",
+                  "left": "firm",
+                  "right": "name",
+                  "rule": {
+                    "kind": "name_match",
+                    "normalize": null,
+                    "confirmWith": null,
+                    "nameMatch": {
+                      "expectExact": false,
+                      "clean": {
+                        "case": true,
+                        "punctuation": true,
+                        "legalSuffixes": true,
+                        "spaces": true
+                      },
+                      "identifiers": [],
+                      "identifierMode": "name_no_conflict",
+                      "keepDecisions": "output",
+                      "reviewed": {
+                        "cardId": "checked",
+                        "nearColumn": "ours",
+                        "farColumn": "theirs",
+                        "verdictColumn": "verdict"
+                      }
+                    },
+                    "window": null
+                  }
+                },
+                "multiple": "first",
+                "number": 1,
+                "color": 0,
+                "restored": []
+              }
+            ]
+          },
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "checked",
+            "name": null,
+            "origin": {
+              "kind": "dataset",
+              "datasetId": "checked"
+            },
+            "steps": []
+          }
+        ],
+        "links": [],
+        "outputs": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "f",
+            "fileName": "f",
+            "format": "csv",
+            "cardId": "people",
+            "columns": [
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "f-0",
+                "columnId": "id",
+                "name": null
+              },
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "f-1",
+                "columnId": "b1:0",
+                "name": null
+              }
+            ],
+            "order": []
+          }
+        ],
+        "marks": []
+      },
+      "error": "takes reviewed pairs from a column that checked.csv no longer has"
+    },
+    {
       "name": "time-aware pairs within the window around the near date, ends included",
       "datasets": [
         {

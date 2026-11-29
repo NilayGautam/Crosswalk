@@ -801,6 +801,34 @@ export class PlanReader {
     if (rule.window !== null && (!onNear(rule.window.leftDate) || !onFar(rule.window.rightDate))) {
       this.say(`${label} compares dates in a column that is no longer on its card.`);
     }
+    for (const problem of this.reviewedProblems(rule, label)) {
+      this.say(problem);
+    }
+  }
+
+  /**
+   * What is wrong with a name match's reviewed pairs: their card or one of
+   * its columns is gone. The card is read as it stands after all its steps.
+   */
+  reviewedProblems(rule: MatchRule, label: string): string[] {
+    const reviewed = rule.kind === "name_match" ? rule.nameMatch?.reviewed : null;
+    if (reviewed === null || reviewed === undefined) {
+      return [];
+    }
+    if (!this.byId.has(reviewed.cardId)) {
+      return [`${label} takes reviewed pairs from a card that is no longer on the canvas.`];
+    }
+    const state = this.final(reviewed.cardId);
+    const columns = [reviewed.nearColumn, reviewed.farColumn];
+    if (reviewed.verdictColumn !== null) {
+      columns.push(reviewed.verdictColumn);
+    }
+    if (columns.some((columnId) => resolveColumn(state, columnId) === undefined)) {
+      return [
+        `${label} takes reviewed pairs from a column that ${this.name(reviewed.cardId)} no longer has.`,
+      ];
+    }
+    return [];
   }
 
   /** Every problem of the plan, in plain words. */
@@ -982,6 +1010,9 @@ export function planProblems(plan: Plan, datasets: readonly PlanDataset[]): stri
       }
     }
     for (const problem of ruleProblems(link.rule, label)) {
+      say(problem);
+    }
+    for (const problem of reader.reviewedProblems(link.rule, label)) {
       say(problem);
     }
   });

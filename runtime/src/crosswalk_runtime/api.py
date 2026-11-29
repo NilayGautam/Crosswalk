@@ -27,14 +27,17 @@ from crosswalk_runtime.engine import (
     carry_out,
     prepare,
     resolve_pairing,
+    resolve_reviewed,
     result,
+    reviewed_card,
 )
 from crosswalk_runtime.errors import PlanError, Stopped
 from crosswalk_runtime.plan import Dataset, header_row, load_datasets, load_plan
 from crosswalk_runtime.progress import Progress
 from crosswalk_runtime.synthetic import synthetic_frame
 from crosswalk_runtime.table import RunLog
-from crosswalk_runtime.templates.bring import find_partners
+from crosswalk_runtime.templates.bring import find_partners, reviewed_pairs
+from crosswalk_runtime.templates.match import ReviewedPair
 from crosswalk_runtime.templates.read import file_hash, locate, read_dataset
 from crosswalk_runtime.templates.write import write_output
 from crosswalk_runtime.work import Work
@@ -495,7 +498,7 @@ def synthetic_check(plan: Mapping[str, Any], cards: Sequence[Mapping[str, Any]])
         return [f"A dataset card is not in the expected form ({error})."]
     try:
         prepared = prepare(load_plan(plan, datasets), datasets)
-        carry_out(prepared, lambda dataset: frames[dataset.id], RunLog())
+        carry_out(prepared, lambda dataset: frames[dataset.id], RunLog(), made_up=True)
     except PlanError as error:
         return error.problems
     except Exception as error:
@@ -549,9 +552,18 @@ def measure(
             raise PlanError("A card to measure is no longer on the canvas.")
     if near_id == far_id:
         raise PlanError("A card cannot be paired with itself.")
-    # Only the two cards are worked out, as if each were a file of the plan.
+    # Only the two cards, and the cards of any reviewed pairs, are worked out, as if each
+    # were a file of the plan.
+    reviewed_cards = [
+        card_id
+        for card_id in (reviewed_card(raw_plan, option) for option in request["options"])
+        if card_id is not None and raw_plan.card(card_id) is not None
+    ]
     measured_plan = dataclasses.replace(
-        raw_plan, outputs=tuple({"cardId": card_id} for card_id in (near_id, far_id))
+        raw_plan,
+        outputs=tuple(
+            {"cardId": card_id} for card_id in dict.fromkeys((near_id, far_id, *reviewed_cards))
+        ),
     )
     prepared = prepare(measured_plan, loaded)
     files = _Files(folder)
@@ -565,7 +577,19 @@ def measure(
             left, right, rule, _link = resolve_pairing(
                 raw_plan, option, near_id, far_id, near, far, "This option"
             )
-            found = find_partners(near, far, left, right, rule)
+            pairs: list[ReviewedPair] = []
+            reviewed_id = reviewed_card(raw_plan, option)
+            if reviewed_id is not None:
+                if raw_plan.card(reviewed_id) is None:
+                    raise PlanError(
+                        "This option takes reviewed pairs from a card that is no longer on "
+                        "the canvas."
+                    )
+                state = engine.final(reviewed_id).state
+                columns = resolve_reviewed(raw_plan, rule, state, "This option")
+                assert columns is not None
+                pairs = reviewed_pairs(state, *columns, "This option", raw_plan.name(reviewed_id))
+            found = find_partners(near, far, left, right, rule, pairs)
         except PlanError as error:
             counts.append(
                 {

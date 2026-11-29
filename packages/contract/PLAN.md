@@ -127,12 +127,21 @@ Two cells agree through a link by the link's kind:
   - The several-partners choice of the Bring over applies to the partners left after these rules.
   - Every near row ends as a decision: `match` when it has a partner and `no_match` when it has none, with the source and a short plain reason.
     The source is `exact` when the trimmed names of the row and its first partner are equal, `cleaned` when they are equal only after the chosen cleaning, `identifier` when the first partner was paired by an identifier alone (under `any_agrees` with names that differ, or under `identifiers_only`), and `none` for no match.
-    Later phases add sources of their own, such as `fuzzy`, `reviewed`, and `ai`, so a source is not limited to these four.
+    A reviewed pair gives the source `reviewed`, below.
+    Later phases add sources of their own, such as `fuzzy` and `ai`, so a source is not limited to these five.
     A reason names columns by their names on the near card, never a cell, such as "equal after case, punctuation, and legal suffixes", "the ticker disagrees", or "no name equal after cleaning".
   - `keepDecisions` says where the decisions are kept: `run_folder`, the default and what a plan without it means, keeps them only in the run's folder; `output` also brings two columns onto the near card through the Bring over, the match source and the match reason.
     They come after the brought columns, with ids `<Bring over id>:match_source` and `<Bring over id>:match_reason`, and are named `Bring over <number> match source` and `Bring over <number> match reason`, the number being the one the Bring over wears, with a number after it when the card has the name already.
     With `all`, each row of a pair carries its near row's decision; with `count`, they come after the count.
     The choice changes no partner and no decision.
+  - `reviewed`, optional, says which card holds pairs the user already checked, applied before any rule; null or left out, as in a plan saved before it, there are none.
+    `cardId` is any card on the canvas, read as it stands after all its steps; `nearColumn` holds names like the near card's (a link's left card), `farColumn` names like the far card's, and `verdictColumn`, or null, the verdict.
+    A verdict of `same`, `yes`, `true`, or `1` says the two names are the same entity, and `never`, `no`, `false`, or `0` says they never are, read trimmed and ignoring case; a blank verdict, or no verdict column, means same.
+    Any other verdict stops the work with a sentence that names its row and column, never the cell.
+    Both reviewed names are cleaned as the data's names are, by `expectExact` and `clean`, also under `identifiers_only`; a pair with a blank name is skipped.
+    A near row whose name has a `same` pair is a match with every far row whose name is one of its same names, with source `reviewed` and reason "a reviewed pair", and no rule is asked; a `never` pair for the same two names wins over a `same` pair.
+    Otherwise the rules decide, and then every partner whose name has a `never` pair with the near name is taken away; a row left with none is `no_match` with source `reviewed` and reason "a reviewed pair says these are different".
+    Turned about, a link's reviewed columns swap, as its identifiers do.
   - In a later phase, a name that finds no partner by these rules may be given to an AI that chooses only among close candidates, using the identifier columns too; that never changes the rules above for rows they pair.
 - **time_aware**: the keys agree, exactly or, when `normalize` is set, after that cleaning, and a date on the card the columns come from falls within a window around a date on the card that receives them, with both ends of the window and whether they are included given as settings.
   The window is from `daysBefore` days before the left date to `daysAfter` days after it, and `includeEnds` says whether a date on either end is inside.
@@ -269,6 +278,7 @@ The same Plan and the same input files give byte-identical files with or without
 - Every later step's inputs are the keys of the steps it starts from, and of the last step of every card it reads, such as a Bring over's far card or a Keep rule's other card, so a key covers everything upstream of it.
   A step's part is its tool and settings, with every formula in canonical form and every card it names by its id.
 - A name match's decisions are a step of their own, worked out before its Bring over, keyed by the pairing and its two cards, so a Bring over taken from the cache still has them for the run's folder.
+  A name match with reviewed pairs also reads its reviewed card, whose last step is an input of both the decisions and the Bring over, so a change to the pairs is worked out again.
   Where they are kept is not part of their key, since it changes no decision.
 - A card that several output files or steps read is worked out once and shared by them.
 - A step whose key is in the cache is not carried out again, so changing one output file's columns does not read or join the files again, and changing a file redoes only the steps that depend on it.

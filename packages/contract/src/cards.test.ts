@@ -12,6 +12,7 @@ import {
   type Card,
   type CardOrigin,
   type CleanOps,
+  DEFAULT_NAME_MATCH,
   defaultRule,
   emptyPlan,
   type Plan,
@@ -22,6 +23,7 @@ const datasets: PlanDataset[] = [
   { id: "cases", name: "cases.csv", columns: ["case_id", "gvkey", "filed", "closed"] },
   { id: "firms", name: "firms.csv", columns: ["gvkey", "name", "state"] },
   { id: "secret", name: "secret.csv", columns: ["gvkey", "salary"], confidential: true },
+  { id: "checked", name: "checked.csv", columns: ["ours", "theirs", "verdict"] },
 ];
 
 const by = { status: "confirmed", createdBy: "user" } as const;
@@ -356,6 +358,70 @@ describe("planProblems", () => {
     expect(planProblems(made, datasets)).toEqual([
       'The Stack card both pairs two columns of cases.csv as "gvkey", so it cannot tell which to stack.',
     ]);
+  });
+
+  describe("a name match's reviewed pairs", () => {
+    const reviewed = {
+      cardId: "checked",
+      nearColumn: "ours",
+      farColumn: "theirs",
+      verdictColumn: "verdict" as string | null,
+    };
+    const nameMatch = (pairs: typeof reviewed | null) => {
+      const rule = defaultRule("name_match");
+      return { ...rule, nameMatch: { ...DEFAULT_NAME_MATCH, reviewed: pairs } };
+    };
+    const byNames = (pairs: typeof reviewed | null, steps: Step[] = []) =>
+      plan([
+        datasetCard("cases", [
+          bring("b1", "firms", ["state"], {
+            pairing: { kind: "columns", left: "case_id", right: "name", rule: nameMatch(pairs) },
+          }),
+        ]),
+        datasetCard("checked", steps),
+      ]);
+
+    it("accepts a reviewed card whose columns are there, with or without a verdict", () => {
+      expect(planProblems(byNames(reviewed), datasets)).toEqual([]);
+      expect(planProblems(byNames({ ...reviewed, verdictColumn: null }), datasets)).toEqual([]);
+      expect(planProblems(byNames(null), datasets)).toEqual([]);
+    });
+
+    it("names a reviewed card that is gone, and a column it no longer has", () => {
+      expect(planProblems(byNames({ ...reviewed, cardId: "gone" }), datasets)).toEqual([
+        "Step 1 on cases.csv (Bring over) takes reviewed pairs from a card that is no longer on the canvas.",
+      ]);
+      const renamed = clean("s1", "verdict", { rename: "answer" });
+      expect(planProblems(byNames(reviewed, [renamed]), datasets)).toEqual([]);
+      expect(planProblems(byNames({ ...reviewed, verdictColumn: "nothing" }), datasets)).toEqual([
+        "Step 1 on cases.csv (Bring over) takes reviewed pairs from a column that checked.csv no longer has.",
+      ]);
+    });
+
+    it("names a reviewed card that would depend on the card it pairs", () => {
+      const made = byNames({ ...reviewed, cardId: "cases", nearColumn: "case_id" });
+      expect(planProblems(made, datasets)).toContain(
+        "cases.csv would depend on itself, so it cannot be worked out.",
+      );
+    });
+
+    it("checks a link's reviewed pairs too", () => {
+      const made = plan([datasetCard("checked", [])], (p) => {
+        p.links.push({
+          id: "l1",
+          ...by,
+          number: 1,
+          color: 0,
+          left: { cardId: "cases", columnId: "case_id" },
+          right: { cardId: "firms", columnId: "name" },
+          rule: nameMatch({ ...reviewed, farColumn: "nothing" }),
+          note: "",
+        });
+      });
+      expect(planProblems(made, datasets)).toEqual([
+        "Link 1 takes reviewed pairs from a column that checked.csv no longer has.",
+      ]);
+    });
   });
 
   it("accepts a plan whose every reference holds", () => {

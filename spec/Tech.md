@@ -187,6 +187,7 @@ Each tool on the toolbar writes one kind of Plan part, and each kind of step is 
   A column brought over through it wears its number and colour.
 - Choosing a **name match**, for a link or a Bring over, opens the name match settings: whether exact matches are expected, which cleanings to apply first (case, punctuation, legal suffixes, extra spaces), which other identifiers in both cards confirm a match, and how the name and identifiers combine.
   Each way of combining shows measured counts of pairs found, rows with several partners, and rows with none.
+  It can take a card of pairs the person has already checked, under "Pairs you have already checked": the card, its column of names like each side's, and an optional verdict column, with plain words saying these pairs are applied first and that a "never" pair stops a match.
   Last, it asks where each row's match decision is kept: in the run's folder only, the default, or also as two columns on the card, the match source and the match reason, which can then go into an output file like any column.
 - When a Bring over keeps every partner, its dialog asks whether to make a new card or grow the card in place, with measured counts and a small before-and-after picture for each, and a warning on growing in place that later steps and outputs will count one row per pair.
   Clicking a name match's line opens the same settings.
@@ -509,7 +510,7 @@ This is the same idea as the pointer tokens in `src/lex_machina_vault`, made gen
 5. The command does a dry run on the real data: it runs every deterministic step that any output file needs, counts the rows that still need AI, and reports the estimated time and cost for the run and for each audit option.
 6. The estimate screen shows that, the columns each AI step would send, and the audit choices, for every output file of the canvas.
    For each file it shows its rows and columns, and for each card the file is made from it shows each Bring over's paired and unpaired rows and pairing rate and the rows left after each step that removes rows, with the time the estimate took.
-   Under a name match's pairing rate, one line counts its rows by how each was decided: equal names, equal after cleaning, an identifier alone, and no match.
+   Under a name match's pairing rate, one line counts its rows by how each was decided: equal names, equal after cleaning, an identifier alone, a reviewed pair, and no match.
    These are counts only, so they may go to the server, which reads a result without them as having none.
    When no step of the Plan is an AI step, it says that no data leaves the computer.
    An estimate describes the Plan it was made from: once the Plan changes, the screen says so and only a new estimate can lead to a run.
@@ -572,7 +573,12 @@ A change to a template or a prompt bumps its version, which invalidates the matc
 A match template gives every row one of two answers, `match` or `no_match`.
 There is no uncertain answer, no threshold that withholds a match, and no approval step.
 Each decision records its source, its reason, and, for an AI decision, the model and the AI's confidence.
-The name match's rules give the sources `exact` (the trimmed names are equal), `cleaned` (equal after the chosen cleaning), `identifier` (paired by an identifier alone), and `none`; fuzzy, reviewed, and AI steps add their own later.
+The name match's rules give the sources `exact` (the trimmed names are equal), `cleaned` (equal after the chosen cleaning), `identifier` (paired by an identifier alone), and `none`; fuzzy and AI steps add their own later.
+Reviewed pairs, a card of name pairs the person already trusts, are applied before any rule and give the source `reviewed`, as the research pipeline this grew from applied its reviewed company relationships first.
+Each pair says a near name is the far name ("same", "yes", "true", or "1", or a blank verdict) or never is ("never", "no", "false", or "0"), read ignoring case, and its names are cleaned as the match cleans the data's.
+A "same" pair matches the row with every far row of that name, with the reason "a reviewed pair", and a "never" pair takes its partner out of what the rules find, leaving the row no_match with the reason "a reviewed pair says these are different" when none is left.
+A verdict it cannot read stops the run with a sentence naming its row and column, never the cell, though the check on made-up data counts it as same.
+The reviewed card is read as it stands after its steps and is an input of the match's cache keys, so a change to it is worked out again.
 A decision holds the near row, the partners' count and rows, the first partner's row, the near and partner names as read and as compared, and a short plain reason that names columns but never quotes a cell; confidence and model are null for a rule.
 Decisions are cached under a step key of their own, and a run writes them to `decisions/<stepId>.parquet` in its folder; an estimate writes none.
 Cell values in them never leave the machine: the server sees only the counts by source.
