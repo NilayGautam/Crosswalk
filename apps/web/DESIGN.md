@@ -276,7 +276,7 @@ Overpass, drawn from the US highway sign face, is the name on the street sign: i
 
 - **Headline** (700, 1.75rem, 1.333, tracking -0.025em): the one page title on list and form pages.
 - **Title** (700, 1.375rem, 1.4): the heading of a bordered panel, such as the log in form and the link steps.
-- **Subtitle** (700, 1.0625rem, 1.556): section headings above a double rule, the wordmark, and canvas names in a list.
+- **Subtitle** (700, 1.0625rem, 1.556): section headings above a double rule and canvas names in a list.
 - **Body** (400, 0.9375rem, 1.5): running text, capped at 62ch.
 - **Label** (600, 0.8125rem): buttons and field labels, and at weight 400 or 500 for hints, metadata, and navigation links.
 - **Caption** (400, 0.75rem): the row and column counts under a card name, footnotes on the canvas, and the italic type label at the end of a column row.
