@@ -24,7 +24,6 @@ import polars as pl
 import pytest
 
 import crosswalk_runtime.ai.cache as ai_cache
-from crosswalk_runtime import PlanError
 from crosswalk_runtime.ai import (
     AiError,
     AiKeys,
@@ -35,7 +34,6 @@ from crosswalk_runtime.ai import (
     Prompt,
     ProviderKey,
     TypeSafeClient,
-    ask_rows,
     decide_all,
     make_client,
     providers_needed,
@@ -632,85 +630,3 @@ def test_a_damaged_cache_file_is_read_as_empty(tmp_path: Path) -> None:
     cache.path.parent.mkdir(parents=True)
     cache.path.write_text("{not json", encoding="utf-8")
     assert len(AnswerCache(tmp_path, "typesafe", "jev-latest")) == 0
-
-
-# From an AI step's rows to its answers
-
-
-def test_rows_go_through_the_gate_to_the_client_and_the_cache_never_holds_a_key(
-    tmp_path: Path,
-) -> None:
-    replies = Recorder(*[typesafe_reply] * 3)
-    keys = AiKeys({"typesafe": ProviderKey(TYPESAFE_KEY)})
-
-    def factory(provider: str, model: str, handed: AiKeys) -> TypeSafeClient:
-        key = handed.get(provider)
-        assert key is not None
-        return TypeSafeClient(
-            key, model, transport=httpx.MockTransport(replies), sleep=no_sleep([])
-        )
-
-    rows = card("First Bank", SECRET, "Third Co")
-    step_choices = choices("typesafe", "jev-latest")
-    answers = ask_rows(
-        STEP,
-        ["firm"],
-        rows,
-        None,
-        step_choices,
-        TOKEN_KEY,
-        PROMPT,
-        keys,
-        tmp_path,
-        client_factory=factory,
-    )
-    assert [answer.choice for answer in answers] == ["bank"] * 3
-    sent = sorted(json.loads(r.content)["state"]["rows"][0]["firm"] for r in replies.requests)
-    assert sent == sorted(["First Bank", SECRET, "Third Co"])
-    for written in (tmp_path / "ai-cache").iterdir():
-        text = written.read_text(encoding="utf-8")
-        assert TYPESAFE_KEY not in text
-        assert ANTHROPIC_KEY not in text
-
-    # A second ask is answered from the cache, with no request at all.
-    again = ask_rows(
-        STEP,
-        ["firm"],
-        rows,
-        None,
-        step_choices,
-        TOKEN_KEY,
-        PROMPT,
-        keys,
-        tmp_path,
-        client_factory=factory,
-    )
-    assert again == answers
-    assert len(replies.requests) == 3
-
-
-def test_a_step_the_gate_refuses_sends_nothing(tmp_path: Path) -> None:
-    made: list[str] = []
-
-    def factory(provider: str, model: str, handed: AiKeys) -> FakeClient:
-        made.append(provider)
-        return FakeClient()
-
-    confidential = CardRows(card(SECRET).state, frozenset({"firm"}))
-    with pytest.raises(PlanError) as error:
-        ask_rows(
-            STEP,
-            ["firm"],
-            confidential,
-            None,
-            choices("typesafe", "jev-latest"),
-            TOKEN_KEY,
-            PROMPT,
-            AiKeys(),
-            tmp_path,
-            client_factory=factory,
-        )
-    assert "confidential" in str(error.value)
-    assert_hidden(told(error.value))
-    assert made == []
-    assert not (tmp_path / "ai-cache").exists()

@@ -7,19 +7,18 @@ in the research pipeline. A payload whose answer is in the cache is not
 asked again. A failure stops the work at that payload, after every earlier
 answer has been kept, and the cache is written whenever the work stops.
 
-`ask_rows` is the one way in from an AI step: the gate, then the client,
-then the answers, for a step that reads one card, as Classify will. The AI
-matcher reads two cards and asks through templates/ai_match.py, which uses
-`decide_all` the same way.
+The AI steps ask through it: Classify and Extract, which read one card, in
+templates/ai_rows.py, and the AI matcher, which reads two, in
+templates/ai_match.py. Each gates every row first, then asks `decide_all`
+about the distinct ones.
 """
 
 from __future__ import annotations
 
 import threading
 from collections import deque
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator
 from concurrent.futures import Future, ThreadPoolExecutor
-from pathlib import Path
 
 from crosswalk_runtime.ai.base import (
     PROVIDER_NAMES,
@@ -33,7 +32,7 @@ from crosswalk_runtime.ai.cache import AnswerCache
 from crosswalk_runtime.ai.claude import AnthropicClient
 from crosswalk_runtime.ai.keys import AiKeys
 from crosswalk_runtime.ai.typesafe import TypeSafeClient
-from crosswalk_runtime.outbound import AiStep, CardRows, Outbound, StepChoice, TokenKey, gate
+from crosswalk_runtime.outbound import Outbound
 
 WORKERS = 4
 
@@ -134,34 +133,3 @@ def make_client(provider: str, model: str, keys: AiKeys) -> AiClient:
     if provider == "typesafe":
         return TypeSafeClient(key, model)
     raise AiError("The step chose a provider Crosswalk does not call.")
-
-
-def ask_rows(
-    step: AiStep,
-    requested: Sequence[str],
-    card: CardRows,
-    rows: Sequence[int] | None,
-    choices: Mapping[str, StepChoice],
-    token_key: TokenKey,
-    prompt: Prompt,
-    keys: AiKeys,
-    work: Path,
-    *,
-    workers: int = WORKERS,
-    client_factory: ClientFactory = make_client,
-) -> list[Answer]:
-    """One answer per row, each row sent alone through the gate."""
-    choice = choices.get(step.step_id)
-    picked = range(card.state.height) if rows is None else rows
-    # The whole set is gated first, so nothing is sent unless every row may be.
-    gate(step, requested, card, picked, choices, token_key)
-    assert choice is not None and choice.provider is not None and choice.model is not None
-    client = client_factory(choice.provider, choice.model, keys)
-    cache = AnswerCache(work, choice.provider, choice.model)
-    payloads = (gate(step, requested, card, [row], choices, token_key) for row in picked)
-    try:
-        return list(decide_all(client, prompt, payloads, cache, workers=workers))
-    finally:
-        close = getattr(client, "close", None)
-        if close is not None:
-            close()

@@ -380,6 +380,9 @@ def test_a_run_asks_each_distinct_row_once_and_writes_the_new_column(tmp_path: P
         "nothing": 0,
     }
     # The decisions stay in the run's folder, and the result holds counts only.
+    # The answers kept in the AI cache never hold a key.
+    for kept in (folder / "crosswalk" / "panel" / "ai-cache").iterdir():
+        assert ANTHROPIC_KEY not in kept.read_text(encoding="utf-8")
     decided = pl.read_parquet(folder / str(done["folder"]) / "decisions" / "c1.parquet")
     assert decided.get_column("value").to_list()[:2] == ["company", "person"]
     assert SECRET not in json.dumps(done)

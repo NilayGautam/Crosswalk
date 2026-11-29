@@ -6,15 +6,14 @@
   outbound gate approved, trying again when the provider is busy.
 - `decide_all` asks many questions with bounded concurrency, in order, and
   `AnswerCache` keeps the answers in checkpoints in the canvas's folder.
-- `ask_rows` goes from a one-card AI step's rows to its answers, as Classify
-  will; the AI matcher, which reads two cards, asks through
-  templates/ai_match.py.
+- The AI steps ask through them: Classify and Extract in
+  templates/ai_rows.py, and the AI matcher in templates/ai_match.py.
 """
 
 from crosswalk_runtime.ai.base import AiClient, AiError, Answer, KeyRefused, Prompt
 from crosswalk_runtime.ai.cache import CACHE_SCHEMA_VERSION, AnswerCache
 from crosswalk_runtime.ai.claude import AnthropicClient
-from crosswalk_runtime.ai.decide import ask_rows, decide_all, make_client
+from crosswalk_runtime.ai.decide import decide_all, make_client
 from crosswalk_runtime.ai.keys import AiKeys, ProviderKey, providers_needed
 from crosswalk_runtime.ai.registry import registry
 from crosswalk_runtime.ai.typesafe import TypeSafeClient
@@ -31,7 +30,6 @@ __all__ = [
     "Prompt",
     "ProviderKey",
     "TypeSafeClient",
-    "ask_rows",
     "decide_all",
     "make_client",
     "providers_needed",
