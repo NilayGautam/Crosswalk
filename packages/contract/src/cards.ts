@@ -805,6 +805,29 @@ function stackColumns(
   ];
 }
 
+/**
+ * For each card a Stack would stack, the names of the stacked columns it has
+ * nothing for, so its rows are blank there. Columns pair as the Stack pairs
+ * them, which is not always by the name they show.
+ */
+export function stackGaps(states: CardState[]): string[][] {
+  const sources = states.map((state) =>
+    liveColumns(state).map((column) => ({ ...column, replacedBy: null, replaces: null })),
+  );
+  const stacked = stackColumns(sources);
+  return sources.map((columns) => {
+    const has = new Set(
+      columns.map((column) => {
+        const pair = pairName(column);
+        return `${pair === null}:${pair ?? column.name}`;
+      }),
+    );
+    return stacked
+      .filter((column) => !has.has(`${column.restored}:${column.key}`))
+      .map((column) => column.name);
+  });
+}
+
 function insertAfter(
   state: CardState,
   columnId: string,

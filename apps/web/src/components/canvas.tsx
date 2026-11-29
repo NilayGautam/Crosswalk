@@ -674,7 +674,14 @@ function CardsCanvas({
       applyChanges(changes);
       for (const change of changes.getByType("position")) {
         if (change.dragging !== true && change.position) {
-          save(change.id, change.position.x, change.position.y);
+          const { x, y } = change.position;
+          if (awaiting.current.has(change.id)) {
+            // Its card is not in a saved plan yet, so its place goes with that save.
+            awaiting.current.set(change.id, { x, y });
+            placed.current.set(change.id, { x, y });
+          } else {
+            save(change.id, x, y);
+          }
         }
       }
     },

@@ -7,6 +7,8 @@ import {
   formatUserCode,
   plural,
   profileLines,
+  readNumber,
+  readWhole,
   safeNextPath,
   timeAgo,
 } from "./format";
@@ -142,5 +144,23 @@ describe("errorMessage", () => {
       "Invalid email or password",
     );
     expect(errorMessage(null, 500)).toBe("Something went wrong (500).");
+  });
+});
+
+describe("reading a number field", () => {
+  it("does not take an empty or blank field for zero", () => {
+    expect(readNumber("")).toBeNull();
+    expect(readNumber("  ")).toBeNull();
+    expect(readWhole("")).toBeNull();
+    expect(readNumber("0")).toBe(0);
+    expect(readWhole("0")).toBe(0);
+  });
+
+  it("reads numbers, and whole numbers only as whole", () => {
+    expect(readNumber("12.5")).toBe(12.5);
+    expect(readWhole("12.5")).toBeNull();
+    expect(readWhole("-3")).toBe(-3);
+    expect(readNumber("abc")).toBeNull();
+    expect(readNumber("Infinity")).toBeNull();
   });
 });

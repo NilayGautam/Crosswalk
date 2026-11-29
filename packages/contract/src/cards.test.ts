@@ -6,6 +6,7 @@ import {
   planProblems,
   resolveColumn,
   rowMeaning,
+  stackGaps,
 } from "./cards";
 import {
   type Card,
@@ -548,5 +549,23 @@ describe("rowMeaning", () => {
     expect(rowMeaning(made, datasets, "firms")).toBe("One row per gvkey.");
     expect(rowMeaning(made, datasets, "count")).toBe("One row per gvkey and filed.");
     expect(rowMeaning(made, datasets, "years")).toBe("One row per gvkey per year.");
+  });
+});
+
+describe("stackGaps", () => {
+  it("pairs columns as a Stack does, so a cleaned-then-restored column is not taken for a plain one", () => {
+    const sets: PlanDataset[] = [
+      { id: "a", name: "a.csv", columns: ["zip", "x"] },
+      { id: "b", name: "b.csv", columns: ["zip", "y"] },
+    ];
+    const made = plan([
+      datasetCard("a", [clean("c1", "zip", { trim: true }, ["zip"])]),
+      datasetCard("b", []),
+    ]);
+    const reader = new PlanReader(made, sets);
+    const [a, b] = stackGaps([reader.final("a"), reader.final("b")]);
+    // The cleaned zip pairs by "zip" with b's zip; the restored one has no partner on b.
+    expect(a).toEqual(["y"]);
+    expect(b).toEqual(["x", "zip (restored)"]);
   });
 });

@@ -10,9 +10,10 @@ import {
   SUMMARY_KINDS,
   type Summary,
   type SummaryKind,
+  stackGaps,
 } from "@crosswalk/contract";
 import { useState } from "react";
-import { plural } from "@/lib/format";
+import { plural, readNumber, readWhole } from "@/lib/format";
 import { addDerivedCard, addStep, lastStep, newId } from "@/lib/plan-edit";
 import {
   columnName,
@@ -755,9 +756,8 @@ function SpreadPanel({ cardId, start }: { cardId: string; start: string }) {
   if (startColumn === undefined) {
     return null;
   }
-  const year = Number(open);
-  const ready =
-    end !== "" && pattern.trim() !== "" && Number.isInteger(year) && year >= 1 && year <= 9999;
+  const year = readWhole(open);
+  const ready = end !== "" && pattern.trim() !== "" && year !== null && year >= 1 && year <= 9999;
   return (
     <ToolPanel
       label={`Spread ${name} over years`}
@@ -775,6 +775,9 @@ function SpreadPanel({ cardId, start }: { cardId: string; start: string }) {
           disabled={!ready}
           why={end === "" ? "Choose the end date." : null}
           onDo={() => {
+            if (year === null) {
+              return;
+            }
             const plan = now();
             const made = addDerivedCard(
               plan,
@@ -891,15 +894,15 @@ function SamplePanel({ cardId }: { cardId: string }) {
   const [rows, setRows] = useState("100");
   const [share, setShare] = useState("10");
   const [seed, setSeed] = useState(() => String(Math.floor(Math.random() * 1_000_000)));
-  const count = Number(rows);
-  const percent = Number(share);
-  const seedNumber = Number(seed);
+  const count = readWhole(rows);
+  const percent = readNumber(share);
+  const seedNumber = readWhole(seed);
   const ready =
-    Number.isInteger(seedNumber) &&
+    seedNumber !== null &&
     seedNumber >= 0 &&
     (kind === "rows"
-      ? Number.isInteger(count) && count >= 0
-      : Number.isFinite(percent) && percent >= 0 && percent <= 100);
+      ? count !== null && count >= 0
+      : percent !== null && percent >= 0 && percent <= 100);
   return (
     <ToolPanel
       label={`Sample ${name}`}
@@ -911,14 +914,17 @@ function SamplePanel({ cardId }: { cardId: string }) {
           action="Draw the sample"
           disabled={!ready}
           onDo={() => {
+            if (seedNumber === null || (kind === "rows" ? count === null : percent === null)) {
+              return;
+            }
             change(
               (plan) =>
                 addStep(plan, cardId, {
                   tool: "sample",
                   size:
                     kind === "rows"
-                      ? { kind: "rows", rows: count }
-                      : { kind: "share", share: percent / 100 },
+                      ? { kind: "rows", rows: count ?? 0 }
+                      : { kind: "share", share: (percent ?? 0) / 100 },
                   seed: seedNumber,
                 }).plan,
             );
@@ -976,10 +982,9 @@ function StackPanel({ cards }: { cards: string[] }) {
   const now = () => store.getState().plan;
   const change = usePlanChange();
   const [name, setName] = useState("");
-  const names = cards.map((id) => liveColumns(reader.final(id)).map((column) => column.name));
-  const all = [...new Set(names.flat())];
+  const gaps = stackGaps(cards.map((id) => reader.final(id)));
   const missing = cards.flatMap((id, index) => {
-    const lack = all.filter((column) => !(names[index] ?? []).includes(column));
+    const lack = gaps[index] ?? [];
     return lack.length === 0 ? [] : [{ id, lack }];
   });
   const fallback = cards.map((id) => reader.name(id)).join(" and ");

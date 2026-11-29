@@ -391,6 +391,10 @@ test.describe("shaping cards with the tools", () => {
     await page.keyboard.press("r");
     await card(page, "Dataset cases.csv").locator("header button").first().click();
     await dialog(page).getByLabel("Seed").fill("7");
+    // A field cleared is not a zero: nothing is drawn until it holds a number.
+    await dialog(page).getByRole("spinbutton", { name: "Rows" }).fill("");
+    await expect(dialog(page).getByRole("button", { name: "Draw the sample" })).toBeDisabled();
+    await dialog(page).getByRole("spinbutton", { name: "Rows" }).fill("100");
     await dialog(page).getByRole("button", { name: "Draw the sample" }).click();
     await page.keyboard.press("s");
     await row(page, "Dataset more.csv", "case_id").click();
@@ -407,5 +411,60 @@ test.describe("shaping cards with the tools", () => {
     await page.keyboard.press("Escape");
     await page.screenshot({ path: join(SCREENS, "derived-cards-1440.png") });
     await expectNoAccessibilityViolations(page);
+  });
+
+  test("a new card dragged before its plan is saved stays where it was dropped", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await signUp(page);
+    await openCanvas(page, "Early", { "cases.csv": CASES, "more.csv": CASES });
+    // The plan that holds the new card is saved only when this is let go.
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await page.route("**/api/sessions/*/plan", async (route) => {
+      if (route.request().method() === "PUT") {
+        await gate;
+      }
+      await route.continue();
+    });
+    await page.keyboard.press("a");
+    await card(page, "Dataset cases.csv").locator("header button").first().click();
+    await card(page, "Dataset more.csv").locator("header button").first().click();
+    await dialog(page).getByRole("button", { name: "Make the card" }).click();
+    const made = card(page, "Card cases.csv and more.csv");
+    await expect(made).toBeVisible();
+    await page.keyboard.press("Escape");
+
+    const offset = async () => {
+      const [one, two] = await Promise.all([
+        made.boundingBox(),
+        card(page, "Dataset cases.csv").boundingBox(),
+      ]);
+      return (one?.y ?? 0) - (two?.y ?? 0);
+    };
+    const first = await made.boundingBox();
+    if (first === null) {
+      throw new Error("The new card has no position.");
+    }
+    const initial = await offset();
+    await page.mouse.move(first.x + 60, first.y + 20);
+    await page.mouse.down();
+    await page.mouse.move(first.x + 60, first.y + 140, { steps: 8 });
+    await page.mouse.move(first.x + 60, first.y + 260, { steps: 8 });
+    await page.mouse.up();
+    const dropped = await offset();
+    expect(dropped - initial).toBeGreaterThan(100);
+
+    const moved = page.waitForResponse(
+      (response) => response.request().method() === "PATCH" && response.ok(),
+    );
+    release();
+    await moved;
+    await page.reload();
+    await expect(card(page, "Card cases.csv and more.csv")).toBeVisible();
+    expect(Math.abs((await offset()) - dropped)).toBeLessThan(20);
   });
 });

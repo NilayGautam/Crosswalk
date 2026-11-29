@@ -13,7 +13,7 @@ import {
   type SeveralPartners,
 } from "@crosswalk/contract";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { plural } from "@/lib/format";
+import { plural, readWhole } from "@/lib/format";
 import { useMeasure } from "@/lib/measure";
 import { addBringOver, type BringChoice, bringOverOntoFile } from "@/lib/plan-edit";
 import {
@@ -143,13 +143,13 @@ export function BringDialog({
       case "name_match":
         return { kind, normalize: null, confirmWith: null, nameMatch, window: null };
       case "time_aware": {
-        const before = Number(dates.before);
-        const after = Number(dates.after);
+        const before = readWhole(dates.before);
+        const after = readWhole(dates.after);
         if (
           dates.left === "" ||
           dates.right === "" ||
-          !Number.isInteger(before) ||
-          !Number.isInteger(after) ||
+          before === null ||
+          after === null ||
           before < 0 ||
           after < 0
         ) {

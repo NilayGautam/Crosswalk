@@ -6,6 +6,21 @@ export function formatCount(value: number): string {
   return NUMBER.format(value);
 }
 
+/** The number a field holds, or null while it is empty or not a number: an empty field is not zero. */
+export function readNumber(text: string): number | null {
+  if (text.trim() === "") {
+    return null;
+  }
+  const value = Number(text);
+  return Number.isFinite(value) ? value : null;
+}
+
+/** The whole number a field holds, or null while it is empty or not a whole number. */
+export function readWhole(text: string): number | null {
+  const value = readNumber(text);
+  return value !== null && Number.isInteger(value) ? value : null;
+}
+
 export function plural(count: number, noun: string): string {
   return `${formatCount(count)} ${count === 1 ? noun : `${noun}s`}`;
 }
