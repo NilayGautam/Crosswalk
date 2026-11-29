@@ -439,9 +439,7 @@ function Message({ entry }: { entry: ChatEntry }) {
               <li key={request}>{request}</li>
             ))}
           </ul>
-          <p className="mt-1 text-mute">
-            Saved as a request in this canvas's folder.
-          </p>
+          <p className="mt-1 text-mute">Saved as a request in this canvas's folder.</p>
         </div>
       )}
       {entry.stopped === true && (entry.proposed ?? 0) > 0 && (

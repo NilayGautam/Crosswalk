@@ -663,6 +663,7 @@ describe("runChat", () => {
       "add_output_file",
       "add_output_column",
       "set_output_file",
+      "request_template",
       "withdraw",
     ]);
   });
