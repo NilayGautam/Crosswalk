@@ -11,6 +11,7 @@ import {
   resolveColumn,
 } from "@crosswalk/contract";
 import { useState } from "react";
+import { daysFrom } from "@/lib/format";
 import { useMeasure } from "@/lib/measure";
 import { acceptPart, rejectPart, removeLink, updateLink } from "@/lib/plan-edit";
 import {
@@ -281,7 +282,7 @@ function LinkForm({ link }: { link: Link }) {
                   ...rule,
                   window: {
                     ...rule.window,
-                    daysBefore: Math.max(0, Math.trunc(Number(text)) || 0),
+                    daysBefore: daysFrom(text, rule.window.daysBefore),
                   },
                 })
               }
@@ -295,7 +296,7 @@ function LinkForm({ link }: { link: Link }) {
                 rule.window &&
                 setRule({
                   ...rule,
-                  window: { ...rule.window, daysAfter: Math.max(0, Math.trunc(Number(text)) || 0) },
+                  window: { ...rule.window, daysAfter: daysFrom(text, rule.window.daysAfter) },
                 })
               }
             />

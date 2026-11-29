@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { errorMessage } from "./api";
 import {
+  daysFrom,
   formatBytes,
   formatDuration,
   formatShare,
@@ -162,5 +163,16 @@ describe("reading a number field", () => {
     expect(readWhole("-3")).toBe(-3);
     expect(readNumber("abc")).toBeNull();
     expect(readNumber("Infinity")).toBeNull();
+  });
+});
+
+describe("daysFrom", () => {
+  it("keeps the earlier number while the field is cleared, and never goes below zero", () => {
+    expect(daysFrom("", 30)).toBe(30);
+    expect(daysFrom(" ", 30)).toBe(30);
+    expect(daysFrom("7", 30)).toBe(7);
+    expect(daysFrom("0", 30)).toBe(0);
+    expect(daysFrom("-4", 30)).toBe(0);
+    expect(daysFrom("2.5", 30)).toBe(30);
   });
 });
