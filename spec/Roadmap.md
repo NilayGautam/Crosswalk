@@ -233,6 +233,20 @@ Design and checks:
 
 ### Phase 8: Name matching and accuracy
 
+Decided with the user on 2026-11-29:
+
+- Every row of a name match ends as a match or no match with its source, its reason, and, for an AI decision, its confidence.
+  The person chooses, per name match, whether these are kept in the run's folder or also written as columns of the output file.
+- Exact matches always count.
+  Every other row goes through the rest of the pipeline the person chose for that match.
+- The person chooses how deep the pipeline goes: fuzzy matching on raw names, fuzzy matching on cleaned names, or either of those followed by an AI step.
+  A fuzzy step can make matches only when the person chose to stop at fuzzy matching, at a similarity they set; otherwise fuzzy only finds candidates.
+- Choosing an AI step opens a second screen with three kinds of matcher: System 1 models (TypeSafe's System One), cheaper LLMs, and more expensive LLMs, which give a full description of each decision.
+  Each kind says how many requests a match of this size usually takes and estimates the cost before anything is sent.
+- The first providers are Anthropic and TypeSafe, for the matcher and the auditor.
+- See examples comes first, for rule matches, and asks how many matches, unmatched rows, or both to show, on the person's own machine.
+
+
 - [ ] Name match template: clean, match exactly, retrieve candidates, AI picks only from candidates.
       Moved in part to Canvas tools: v2's name match is rules only, cleaning names as its settings say and pairing the ones that come out equal, and the AI choosing among close candidates stays here.
 - [ ] Match evidence: the folder's command measures how many keys find a partner under each cleaning, and sends back counts only.
