@@ -543,7 +543,7 @@ test.describe("running the plan", () => {
       "",
     );
     expect(examples.split("\n")[0]).toBe(
-      "Decision,Source,Reason,Near name,Near key,Partner name,Partner key,Partners,Row on the card",
+      "Decision,Source,Reason,Score,Near name,Near key,Partner name,Partner key,Partners,Row on the card,Closest names,AI answer,Confidence,Model,Audit verdict,Audit reason",
     );
     expect(examples).toContain("Northwind Traders Inc.");
     // Drawing examples never changes an output.
