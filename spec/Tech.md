@@ -199,7 +199,7 @@ Each tool on the toolbar writes one kind of Plan part, and each kind of step is 
 - Choosing a **name match**, for a link or a Bring over, opens the name match settings: whether exact matches are expected, which cleanings to apply first (case, punctuation, legal suffixes, extra spaces), which other identifiers in both cards confirm a match, and how the name and identifiers combine.
   Each way of combining shows measured counts of pairs found, rows with several partners, and rows with none.
   It can take a card of pairs the person has already checked, under "Pairs you have already checked": the card, its column of names like each side's, and an optional verdict column, with plain words saying these pairs are applied first and that a "never" pair stops a match.
-  Then it asks "How far should matching go?": rules only (exact and cleaned names), the default, also fuzzy matching on raw names, also fuzzy matching on cleaned names, or then an AI step, shown switched off with "Comes with the AI matcher".
+  Then it asks "How far should matching go?": rules only (exact and cleaned names), the default, also fuzzy matching on raw names, also fuzzy matching on cleaned names, or then an AI step, whose settings are under the AI matcher below.
   Choosing fuzzy matching shows "Match the closest name when it is at least [0.90] similar" and the measured count of rows it would match at that similarity.
   Pairing by the identifiers alone compares no names, so it switches fuzzy matching off.
   Last, it asks where each row's match decision is kept: in the run's folder only, the default, or also as two columns on the card, the match source and the match reason, which can then go into an output file like any column.
