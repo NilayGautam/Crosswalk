@@ -465,6 +465,47 @@
         "unrequested": 0
       },
       "requested": ["draw a bar chart of the counts"]
+    },
+    {
+      "name": "lists the files above an unrelated question holding preferred",
+      "source": "Written for the bench: an unrelated question holding a choice word only inside a longer word",
+      "turns": [
+        [
+          {
+            "name": "add_derived_card",
+            "input": {
+              "name": "cases by firm",
+              "card": {
+                "tool": "count",
+                "from": "cases",
+                "groupBy": ["firm_id"],
+                "summaries": [
+                  {
+                    "kind": "rows",
+                    "column": null,
+                    "name": "cases"
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "name": "request_template",
+            "input": {
+              "request": "draw a bar chart of the counts"
+            }
+          }
+        ]
+      ],
+      "reply": "I proposed a new card, \"cases by firm.\" It has one row for each firm_id in cases.csv, with a case_count column.\n\nCrosswalk can't draw a bar chart yet. I saved that part of your request so it's kept with the canvas.\n\nI haven't added the firm names yet because I need you to choose a source. Two cards have a firm_name column, and their names differ:\n- **firms.csv**: names are just a word.\n- **firms_2019.csv**: names are a word followed by a year in brackets.\n\nIs cases_by_firm the preferred file name?",
+      "expect": {
+        "valid": true,
+        "tool": true,
+        "asked": false,
+        "rows": null,
+        "unrequested": 0
+      },
+      "requested": ["draw a bar chart of the counts"]
     }
   ]
 }

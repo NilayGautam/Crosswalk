@@ -31,6 +31,7 @@ const REQUIRED = [
   "count-unclear-table-and-chart / lists the files above an unrelated question",
   "count-unclear-table-and-chart / lists the files with a which beside an unrelated question",
   "count-unclear-table-and-chart / asks with the files in the question",
+  "count-unclear-table-and-chart / lists the files above an unrelated question holding preferred",
   "file-of-cases / from the cases",
   "file-of-cases / File made from the wrong card",
   "file-of-cases / from the cases, as an Excel file",
