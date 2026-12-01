@@ -43,7 +43,11 @@
         },
         "tool": "bring_over",
         "far": "firms",
-        "multiple": "all"
+        "multiple": "all",
+        "pairing": {
+          "left": "firm_id",
+          "right": "firm_id"
+        }
       }
     ],
     "ask": null,

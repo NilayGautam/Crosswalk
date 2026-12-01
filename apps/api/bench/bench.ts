@@ -1,5 +1,7 @@
 import type Anthropic from "@anthropic-ai/sdk";
-import { emptyPlan, type Plan, planParts } from "@crosswalk/contract";
+import { emptyPlan, type Plan, planParts, proposedCount } from "@crosswalk/contract";
+import { mergeChatPlan } from "../../web/src/lib/chat";
+import { acceptFile, acceptPart } from "../../web/src/lib/plan-edit";
 import { runChat } from "../src/ai/chat";
 import { formulaChecker } from "../src/routes/ai";
 import type { BenchCase, Score } from "./case";
@@ -61,41 +63,70 @@ export function watchRequests(fetch: typeof globalThis.fetch) {
   return { fetch: watched, seen };
 }
 
-/** One chat turn on the case's request, from an empty canvas, through the real chat code. */
+/**
+ * One chat turn on the case's request, from an empty canvas, through the
+ * real chat code, merged into the canvas as the browser merges a reply. A
+ * turn that does not finish, such as on a lost connection, is kept as
+ * failed, so a run cannot score better by dropping it.
+ */
 export async function chatTurn(
   benchCase: BenchCase,
   client: Anthropic,
   seen: Seen,
 ): Promise<Omit<Turn, "run">> {
   seen.results.clear();
-  const result = await runChat({
-    client,
-    plan: emptyPlan(),
-    datasets: benchCase.datasets,
-    history: [],
-    message: benchCase.request,
-    checkFormula: formulaChecker,
-    onText: () => {},
-    onPlan: () => {},
-  });
-  return {
-    plan: result.plan,
-    reply: result.reply,
-    refused: [...seen.results.values()].filter(wasRefused).length,
-  };
+  const base = emptyPlan();
+  const refused = () => [...seen.results.values()].filter(wasRefused).length;
+  try {
+    const result = await runChat({
+      client,
+      plan: base,
+      datasets: benchCase.datasets,
+      history: [],
+      message: benchCase.request,
+      checkFormula: formulaChecker,
+      onText: () => {},
+      onPlan: () => {},
+    });
+    const merged = mergeChatPlan(
+      base,
+      base,
+      result.plan,
+      new Set(benchCase.datasets.map((dataset) => dataset.id)),
+    );
+    return {
+      plan: merged,
+      reply: result.reply,
+      refused: refused(),
+      modelRefused: result.refused,
+      lost: proposedCount(result.plan) - proposedCount(merged),
+      failed: null,
+      requested: result.requested,
+    };
+  } catch (error) {
+    return {
+      plan: base,
+      reply: "",
+      refused: refused(),
+      modelRefused: false,
+      lost: 0,
+      failed: error instanceof Error ? error.message : String(error),
+      requested: [],
+    };
+  }
 }
 
-/** The plan as it stands once the researcher accepts every proposal, as Accept does on the canvas. */
+/** The plan as it stands once the researcher accepts every proposal, with the canvas's own Accept. */
 export function acceptAll(plan: Plan): Plan {
-  const accepted = structuredClone(plan);
-  for (const part of planParts(accepted)) {
-    part.status = "confirmed";
+  let accepted = plan;
+  for (const part of planParts(plan)) {
+    if (part.status === "proposed") {
+      accepted = acceptPart(accepted, part.id);
+    }
   }
-  for (const file of accepted.outputs) {
+  for (const file of plan.outputs) {
     if (file.proposedFile !== undefined) {
-      file.fileName = file.proposedFile.fileName;
-      file.format = file.proposedFile.format;
-      delete file.proposedFile;
+      accepted = acceptFile(accepted, file.id);
     }
   }
   return accepted;

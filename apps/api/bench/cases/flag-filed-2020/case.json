@@ -44,7 +44,10 @@
       {
         "part": "step",
         "card": "cases",
-        "tool": "formula"
+        "tool": "formula",
+        "expression": {
+          "matches": "\\[filed\\].*2020|2020.*\\[filed\\]"
+        }
       }
     ],
     "ask": null,

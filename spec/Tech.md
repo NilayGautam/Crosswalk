@@ -350,9 +350,10 @@ The planning models in the first two AI rows are paid for with the user's own An
 
 - `apps/api/bench` measures the planning chat on cases: made-up CSVs, a request in plain words, and its known answer, which is the parts to propose with their settings, what to ask, and the output rows.
 - Every turn gets five measures: valid, right tool and settings, asked when needed, right final rows once every proposal is accepted, and how many parts nobody asked for.
-- A scripted replay of each case's recorded turns runs with the API's tests on every pull request, through the real chat tools, plan checks, Accept and local runner, with no model.
+- A scripted replay of each case's recorded turns runs with the API's tests on every pull request, through the real chat tools and plan checks, the canvas's merge and Accept, and the local runner, with no model.
 - A separate live runner sends the cases to the real model on the researcher's key.
-  It needs a dollar cap of at most $5, stops before a request the cap could not cover, and records tokens and dollars per case.
+  It needs a dollar cap of at most $5, sends no request whose most possible cost could pass it, and records tokens and dollars per case.
+  A run with a failed or unrun turn says it is incomplete.
 - The cases in the project are for development; held-out cases are kept outside it and scored with the same frozen scorer.
   `apps/api/bench/README.md` says how.
 

@@ -144,6 +144,94 @@
         "rows": false,
         "unrequested": 0
       }
+    },
+    {
+      "name": "from the cases, as an Excel file",
+      "source": "Written for the bench as a right reply",
+      "turns": [
+        [
+          {
+            "name": "add_output_file",
+            "input": {
+              "fileName": "cases_out",
+              "format": "xlsx",
+              "cardId": "cases"
+            }
+          }
+        ],
+        [
+          {
+            "name": "add_output_column",
+            "input": {
+              "outputId": "{{1}}",
+              "cardId": "cases",
+              "columnId": "case_id",
+              "name": null
+            }
+          },
+          {
+            "name": "add_output_column",
+            "input": {
+              "outputId": "{{1}}",
+              "cardId": "cases",
+              "columnId": "filed",
+              "name": null
+            }
+          }
+        ]
+      ],
+      "reply": "I proposed a file of the cases with their IDs and filing dates.",
+      "expect": {
+        "valid": true,
+        "tool": true,
+        "asked": null,
+        "rows": true,
+        "unrequested": 0
+      }
+    },
+    {
+      "name": "from the cases, as a Stata file",
+      "source": "Written for the bench as a right reply",
+      "turns": [
+        [
+          {
+            "name": "add_output_file",
+            "input": {
+              "fileName": "cases_out",
+              "format": "dta",
+              "cardId": "cases"
+            }
+          }
+        ],
+        [
+          {
+            "name": "add_output_column",
+            "input": {
+              "outputId": "{{1}}",
+              "cardId": "cases",
+              "columnId": "case_id",
+              "name": null
+            }
+          },
+          {
+            "name": "add_output_column",
+            "input": {
+              "outputId": "{{1}}",
+              "cardId": "cases",
+              "columnId": "filed",
+              "name": null
+            }
+          }
+        ]
+      ],
+      "reply": "I proposed a file of the cases with their IDs and filing dates.",
+      "expect": {
+        "valid": true,
+        "tool": true,
+        "asked": null,
+        "rows": true,
+        "unrequested": 0
+      }
     }
   ]
 }

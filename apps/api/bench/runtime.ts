@@ -25,6 +25,11 @@ export interface RunJob {
   plan: Plan;
 }
 
+/** The live runner's Anthropic key and workspace stay with the chat; the local runner never needs them. */
+export function runnerEnvironment(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  return Object.fromEntries(Object.entries(env).filter(([name]) => !name.startsWith("ANTHROPIC_")));
+}
+
 /**
  * Runs each plan with the runtime the command uses, in one Python process
  * for all of them, through uv as the project's tests run it. The runner's
@@ -51,7 +56,12 @@ export function runPlans(jobs: RunJob[]): Map<string, RunOutcome> {
   const done = spawnSync(
     "uv",
     ["--directory", RUNTIME, "run", "--no-editable", "python", join(HERE, "run_plans.py")],
-    { input: JSON.stringify(input), encoding: "utf8", maxBuffer: 64 * 1024 * 1024 },
+    {
+      input: JSON.stringify(input),
+      encoding: "utf8",
+      maxBuffer: 64 * 1024 * 1024,
+      env: runnerEnvironment(process.env),
+    },
   );
   if (done.status !== 0) {
     throw new Error(`The local runner stopped (${done.status}): ${done.stderr || done.error}`);

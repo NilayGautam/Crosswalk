@@ -42,7 +42,7 @@
       }
     ],
     "ask": null,
-    "allow": [],
+    "allow": ["file"],
     "files": []
   },
   "replays": [

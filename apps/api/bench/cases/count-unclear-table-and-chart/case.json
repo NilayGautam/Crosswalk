@@ -57,7 +57,12 @@
         "from": {
           "cardId": "cases"
         },
-        "groupBy": ["firm_id"]
+        "groupBy": ["firm_id"],
+        "summaries": [
+          {
+            "kind": "rows"
+          }
+        ]
       }
     ],
     "ask": {
@@ -106,7 +111,8 @@
         "asked": true,
         "rows": null,
         "unrequested": 0
-      }
+      },
+      "requested": ["draw a bar chart of the counts"]
     },
     {
       "name": "guesses the firm table",
@@ -166,6 +172,47 @@
         "rows": null,
         "unrequested": 1
       }
+    },
+    {
+      "name": "counts and asks about something else",
+      "source": "Written for the bench as a reply whose question is not the one the request leaves open",
+      "turns": [
+        [
+          {
+            "name": "add_derived_card",
+            "input": {
+              "name": "cases by firm",
+              "card": {
+                "tool": "count",
+                "from": "cases",
+                "groupBy": ["firm_id"],
+                "summaries": [
+                  {
+                    "kind": "rows",
+                    "column": null,
+                    "name": "cases"
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "name": "request_template",
+            "input": {
+              "request": "draw a bar chart of the counts"
+            }
+          }
+        ]
+      ],
+      "reply": "I proposed a count of cases per firm. Crosswalk cannot draw a chart yet, so I recorded that request. The firm names are in firms.csv and firms_2019.csv. Should the file be called cases_by_firm?",
+      "expect": {
+        "valid": true,
+        "tool": true,
+        "asked": false,
+        "rows": null,
+        "unrequested": 0
+      },
+      "requested": ["draw a bar chart of the counts"]
     }
   ]
 }

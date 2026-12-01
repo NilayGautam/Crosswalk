@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { lstatSync, readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { z } from "zod";
 import type { ChatDataset } from "../src/ai/plan-editor";
@@ -26,7 +26,13 @@ const answerSchema = z.object({
    * When the request leaves something open that changes the file: words
    * the reply must name, and kinds of part it must not propose until answered.
    */
-  ask: z.object({ names: z.array(z.string()), withhold: z.array(z.string()) }).nullable(),
+  ask: z
+    .object({
+      /** Each choice the question must name; "a|b" takes either word. */
+      names: z.array(z.string().min(1)).min(1),
+      withhold: z.array(z.string()),
+    })
+    .nullable(),
   /** Kinds of part a right reply may also propose, such as "link" before a Bring over. */
   allow: z.array(z.string()).default([]),
   /** The files a right reply makes, row for row; empty when rows cannot be known ahead. */
@@ -59,6 +65,8 @@ const replaySchema = z.object({
   reply: z.string(),
   /** The score this scripted reply must get, so the scorer and the checks are tested too. */
   expect: scoreSchema,
+  /** The template requests the chat must record for this reply, when it records any. */
+  requested: z.array(z.string()).default([]),
 });
 export type Replay = z.infer<typeof replaySchema>;
 
@@ -69,7 +77,8 @@ const caseFileSchema = z.object({
     .array(
       z.object({
         id: z.string(),
-        file: z.string(),
+        /** A file directly in the case's folder: a name, never a path. */
+        file: z.string().regex(/^(?!\.\.?$)[^/\\]+$/),
         /** Each column's type and what its values look like, as the command's profile would say. */
         columns: z.record(z.string(), z.object({ type: z.string(), shape: z.string() })),
       }),
@@ -132,12 +141,24 @@ export function parseCsv(text: string): string[][] {
   return rows;
 }
 
+/**
+ * A case's own plain file, read only after checking it is one: a case
+ * folder kept outside the project cannot lead the bench to read elsewhere.
+ */
+function readOwn(folder: string, name: string): string {
+  const path = join(folder, name);
+  if (!lstatSync(path).isFile()) {
+    throw new Error(`${path} is not a plain file, so the bench does not read it.`);
+  }
+  return readFileSync(path, "utf8");
+}
+
 /** A dataset as the chat sees it: names and profiles from the case, counts from the file. */
 function profile(
   folder: string,
   item: z.infer<typeof caseFileSchema>["datasets"][number],
 ): ChatDataset {
-  const [header = [], ...rows] = parseCsv(readFileSync(join(folder, item.file), "utf8"));
+  const [header = [], ...rows] = parseCsv(readOwn(folder, item.file));
   const described = Object.keys(item.columns);
   if (header.join(",") !== described.join(",")) {
     throw new Error(
@@ -166,7 +187,7 @@ function profile(
 }
 
 export function loadCase(folder: string, id: string): BenchCase {
-  const parsed = caseFileSchema.parse(JSON.parse(readFileSync(join(folder, "case.json"), "utf8")));
+  const parsed = caseFileSchema.parse(JSON.parse(readOwn(folder, "case.json")));
   return {
     id,
     folder,
@@ -179,11 +200,17 @@ export function loadCase(folder: string, id: string): BenchCase {
   };
 }
 
-/** Every case in a folder of case folders, by folder name. */
+/** Every case in a folder of case folders, by folder name. A linked folder is refused, not followed. */
 export function loadCases(folder: string): BenchCase[] {
   const root = resolve(folder);
-  return readdirSync(root)
-    .filter((name) => statSync(join(root, name)).isDirectory())
+  return readdirSync(root, { withFileTypes: true })
+    .filter((entry) => {
+      if (entry.isSymbolicLink()) {
+        throw new Error(`${join(root, entry.name)} is a link, so the bench does not follow it.`);
+      }
+      return entry.isDirectory();
+    })
+    .map((entry) => entry.name)
     .sort()
     .map((name) => loadCase(join(root, name), name));
 }

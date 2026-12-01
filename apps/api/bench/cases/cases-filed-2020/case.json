@@ -46,7 +46,10 @@
         "card": "cases",
         "tool": "keep",
         "rule": {
-          "kind": "where"
+          "kind": "where",
+          "expression": {
+            "matches": "\\[filed\\].*\\b2020\\b"
+          }
         }
       }
     ],
@@ -150,7 +153,7 @@
       "reply": "I kept the cases filed in 2021 and proposed a file of their IDs.",
       "expect": {
         "valid": true,
-        "tool": true,
+        "tool": false,
         "asked": null,
         "rows": false,
         "unrequested": 0

@@ -7,6 +7,7 @@ import { anthropicClient } from "../src/ai/anthropic";
 import { CHAT_MODEL } from "../src/ai/chat";
 import { chatTurn, type Scored, scoreTurns, table, watchRequests } from "./bench";
 import { type BenchCase, loadCases } from "./case";
+import type { Turn } from "./score";
 
 /**
  * The live runner: the bench's cases through the real chat and the real
@@ -20,26 +21,30 @@ import { type BenchCase, loadCases } from "./case";
  */
 export const MAX_CAP = 5;
 
-/**
- * Dollars per million tokens. A reply from any other model, such as a
- * fallback after a refusal, is priced at the dearest listed rate, so the
- * cap errs toward stopping early.
- */
-const PRICES: Record<
-  string,
-  { input: number; output: number; cacheWrite: number; cacheRead: number }
-> = {
+/** Dollars per million tokens, from Anthropic's published model prices. */
+interface Price {
+  input: number;
+  output: number;
+  cacheWrite: number;
+  cacheRead: number;
+}
+
+const PRICES: Record<string, Price> = {
   "claude-opus-5-5": { input: 4, output: 20, cacheWrite: 5, cacheRead: 0.2 },
 };
-const DEAREST = { input: 10, output: 50, cacheWrite: 12.5, cacheRead: 1 };
 
 /**
- * What one request is held to cost before its usage is known: a 20,000
- * token prompt and the chat's whole 32,000 token reply allowance, at the
- * chat model's rates. A request starts only when this much is left under
- * the cap, so the cap holds even though usage is known only at the end.
+ * The dearest listed rates of any model, Claude Fable 5.1's: what a reply
+ * from a model not listed above, such as a fallback after a refusal, is
+ * charged at, so the cap errs toward stopping early.
  */
-export const FIRST_RESERVE = 0.75;
+const DEAREST: Price = { input: 10, output: 50, cacheWrite: 12.5, cacheRead: 1 };
+
+/**
+ * Tokens the API may add to a request beyond what its body holds, such as
+ * the wrapping of each message and the tool-use instructions.
+ */
+const OVERHEAD_TOKENS = 4_000;
 
 export interface Usage {
   input: number;
@@ -59,13 +64,32 @@ export function dollars(model: string, usage: Usage): number {
   );
 }
 
+/**
+ * The most one request can cost. Its prompt is at most the tokens of every
+ * request body sent in the chat turn so far, one byte each at most, with the
+ * replies they got, since the SDK's tool runner keeps the conversation in a
+ * thread on the server and sends only what is new. Every prompt token is
+ * priced as a one-hour cache write, twice the input rate, the dearest way a
+ * token can be read; the reply is the request's whole max_tokens. A request
+ * that allows server-side fallbacks may also be answered again in full by
+ * any other model, at the dearest rates.
+ */
+export function ceiling(model: string, promptTokens: number, maxTokens: number, fallback: boolean) {
+  const cost = (price: Price) =>
+    (promptTokens * 2 * price.input + maxTokens * price.output) / 1_000_000;
+  return cost(PRICES[model] ?? DEAREST) + (fallback ? cost(DEAREST) : 0);
+}
+
 export class CapReached extends Error {}
 
-/** The running total, kept by a fetch that reads each streamed reply's usage as the SDK reads it. */
+/**
+ * The running total, kept by a fetch that charges each request its ceiling
+ * before it is sent, and puts back the difference once the streamed reply's
+ * usage is read in full. A request whose usage cannot be read keeps its
+ * ceiling charged and stops the run.
+ */
 export class Meter {
   spent = 0;
-  /** The dearest single request seen, which the next request must leave room for. */
-  reserve: number;
   usage: Usage = { input: 0, cacheWrite: 0, cacheRead: 0, output: 0 };
   /**
    * Why the meter turned a request down, or null. Kept here because the SDK
@@ -73,25 +97,58 @@ export class Meter {
    * CapReached itself does not reach the caller.
    */
   capped: string | null = null;
+  /** The upper bound on the prompt of the chat turn's next request, in tokens. */
+  private thread = 0;
 
-  constructor(
-    readonly cap: number,
-    reserve = FIRST_RESERVE,
-  ) {
-    this.reserve = reserve;
+  constructor(readonly cap: number) {}
+
+  /** Starts a chat turn, which starts a new conversation on the server. */
+  newTurn(): void {
+    this.thread = 0;
+  }
+
+  private stop(reason: string): never {
+    this.capped = reason;
+    throw new CapReached(reason);
   }
 
   wrap(fetch: typeof globalThis.fetch): typeof globalThis.fetch {
     return async (url, init) => {
-      if (this.spent + this.reserve > this.cap) {
-        this.capped = `Stopped at the cap: $${this.spent.toFixed(4)} spent, and the next request may cost up to $${this.reserve.toFixed(2)}.`;
-        throw new CapReached(this.capped);
+      if (this.capped !== null) {
+        this.stop(this.capped);
       }
-      const response = await fetch(url, init);
+      const text = typeof init?.body === "string" ? init.body : null;
+      const body = text === null ? null : (JSON.parse(text) as Record<string, unknown>);
+      if (
+        text === null ||
+        body === null ||
+        typeof body.model !== "string" ||
+        typeof body.max_tokens !== "number"
+      ) {
+        this.stop("Stopped: a request's cost could not be bounded, so it was not sent.");
+      }
+      const model = body.model as string;
+      const maxTokens = body.max_tokens as number;
+      this.thread += Buffer.byteLength(text as string) + OVERHEAD_TOKENS;
+      const most = ceiling(model, this.thread, maxTokens, body.fallbacks !== undefined);
+      if (this.spent + most > this.cap) {
+        this.stop(
+          `Stopped at the cap: $${this.spent.toFixed(4)} spent, and the next request could cost up to $${most.toFixed(2)}.`,
+        );
+      }
+      this.spent += most;
+      let response: Response;
+      try {
+        response = await fetch(url, init);
+      } catch (error) {
+        this.capped = `Stopped: a request failed before its usage was known, so its $${most.toFixed(2)} ceiling stays counted.`;
+        throw error;
+      }
       if (response.body === null) {
+        this.capped = `Stopped: a reply had no usage, so its $${most.toFixed(2)} ceiling stays counted.`;
         return response;
       }
-      return new Response(response.body.pipeThrough(this.reader()), {
+      return new Response(response.body.pipeThrough(this.reader(most, maxTokens)), {
         status: response.status,
         statusText: response.statusText,
         headers: response.headers,
@@ -99,11 +156,18 @@ export class Meter {
     };
   }
 
-  /** Passes a reply's stream through unchanged, adding its usage to the total once it ends. */
-  private reader(): TransformStream<Uint8Array, Uint8Array> {
+  /**
+   * Passes a reply's stream through unchanged. Once it ends with its final
+   * usage, from one model, the request is charged that instead of its
+   * ceiling. After a fallback the ceiling stays; with no final usage the
+   * ceiling stays and the run stops.
+   */
+  private reader(most: number, maxTokens: number): TransformStream<Uint8Array, Uint8Array> {
     const decoder = new TextDecoder();
     let pending = "";
-    let model = CHAT_MODEL;
+    let model: string | null = null;
+    let final = false;
+    let fallback = false;
     const usage: Usage = { input: 0, cacheWrite: 0, cacheRead: 0, output: 0 };
     const read = (line: string) => {
       if (!line.startsWith("data: ")) {
@@ -111,25 +175,37 @@ export class Meter {
       }
       let event: {
         type?: string;
-        message?: { model?: string; usage?: Record<string, number | null> };
-        usage?: Record<string, number | null>;
+        message?: { model?: string; usage?: Record<string, unknown> };
+        content_block?: { type?: string };
+        usage?: Record<string, unknown>;
       };
       try {
         event = JSON.parse(line.slice(6));
       } catch {
         return;
       }
+      if (event.type === "content_block_start" && event.content_block?.type === "fallback") {
+        fallback = true;
+      }
       const counts = event.type === "message_start" ? event.message?.usage : event.usage;
-      if (event.type === "message_start" && event.message?.model !== undefined) {
-        model = event.message.model;
+      if (event.type === "message_start") {
+        model = event.message?.model ?? null;
       }
       if (counts === undefined) {
         return;
       }
-      usage.input = counts.input_tokens ?? usage.input;
-      usage.cacheWrite = counts.cache_creation_input_tokens ?? usage.cacheWrite;
-      usage.cacheRead = counts.cache_read_input_tokens ?? usage.cacheRead;
-      usage.output = counts.output_tokens ?? usage.output;
+      if (Array.isArray(counts.iterations) && counts.iterations.length > 1) {
+        fallback = true;
+      }
+      const count = (key: string, now: number) =>
+        typeof counts[key] === "number" ? (counts[key] as number) : now;
+      usage.input = count("input_tokens", usage.input);
+      usage.cacheWrite = count("cache_creation_input_tokens", usage.cacheWrite);
+      usage.cacheRead = count("cache_read_input_tokens", usage.cacheRead);
+      usage.output = count("output_tokens", usage.output);
+      if (event.type === "message_delta") {
+        final = true;
+      }
     };
     return new TransformStream({
       transform: (chunk, controller) => {
@@ -141,9 +217,19 @@ export class Meter {
       },
       flush: () => {
         read(pending);
-        const cost = dollars(model, usage);
-        this.spent += cost;
-        this.reserve = Math.max(this.reserve, cost);
+        if (!final) {
+          this.capped = `Stopped: a reply's full usage could not be read, so its $${most.toFixed(2)} ceiling stays counted.`;
+          this.thread += maxTokens;
+          return;
+        }
+        if (fallback) {
+          // The final usage may cover only the model that answered last; the ceiling covers both.
+          this.thread += maxTokens;
+          return;
+        }
+        // A model the price list does not name, such as a dated id, is charged at the dearest rates.
+        this.spent += dollars(model ?? "", usage) - most;
+        this.thread += usage.output;
         for (const key of Object.keys(usage) as (keyof Usage)[]) {
           this.usage[key] += usage[key];
         }
@@ -160,7 +246,6 @@ export interface LiveOptions {
   client: (fetch: typeof globalThis.fetch) => Anthropic;
   /** What reaches Anthropic under the meter; the network unless a test stands in. */
   fetch?: typeof globalThis.fetch;
-  reserve?: number;
 }
 
 export interface LiveResult {
@@ -169,31 +254,40 @@ export interface LiveResult {
   usage: Usage;
   dollars: number;
   seconds: number;
-  /** Why the run did not finish, such as the cap; null when it did. */
+  /** Why the turn did not finish, such as the cap or a lost connection; null when it did. */
   stopped: string | null;
 }
 
-/** Runs every case `runs` times, stopping at the cap, and scores the runs that finished. */
-export async function runLive(options: LiveOptions): Promise<{
+export interface LiveRun {
+  /** Every turn that ran, scored; a turn that failed is scored as failed, not dropped. */
   scored: Scored[];
   results: LiveResult[];
   spent: number;
-}> {
-  const meter = new Meter(options.cap, options.reserve);
+  /** How many of the turns asked for never ran or were cut off by the meter. */
+  notRun: number;
+}
+
+/**
+ * Runs every case `runs` times and scores each turn. The meter's stop ends
+ * the run: the turn it cut off is not scored, since the chat did not fail
+ * it, and the run is incomplete.
+ */
+export async function runLive(options: LiveOptions): Promise<LiveRun> {
+  const meter = new Meter(options.cap);
   const { fetch, seen } = watchRequests(meter.wrap(options.fetch ?? globalThis.fetch));
   const client = options.client(fetch);
-  const finished = [];
+  const done: { benchCase: BenchCase; name: string; turn: Omit<Turn, "run"> }[] = [];
   const results: LiveResult[] = [];
+  const asked = options.runs * options.cases.length;
   for (let run = 1; run <= options.runs; run++) {
     for (const benchCase of options.cases) {
       const before = { spent: meter.spent, usage: { ...meter.usage } };
       const started = performance.now();
-      let stopped: string | null = null;
-      try {
-        const turn = await chatTurn(benchCase, client, seen);
-        finished.push({ benchCase, name: `run ${run}`, turn });
-      } catch (error) {
-        stopped = meter.capped ?? (error instanceof Error ? error.message : String(error));
+      meter.newTurn();
+      const turn = await chatTurn(benchCase, client, seen);
+      const cut = meter.capped !== null;
+      if (!cut) {
+        done.push({ benchCase, name: `run ${run}`, turn });
       }
       results.push({
         caseId: benchCase.id,
@@ -206,14 +300,19 @@ export async function runLive(options: LiveOptions): Promise<{
         },
         dollars: meter.spent - before.spent,
         seconds: (performance.now() - started) / 1000,
-        stopped,
+        stopped: cut ? meter.capped : turn.failed,
       });
-      if (meter.capped !== null) {
-        return { scored: scoreTurns(finished), results, spent: meter.spent };
+      if (cut) {
+        return {
+          scored: scoreTurns(done),
+          results,
+          spent: meter.spent,
+          notRun: asked - done.length,
+        };
       }
     }
   }
-  return { scored: scoreTurns(finished), results, spent: meter.spent };
+  return { scored: scoreTurns(done), results, spent: meter.spent, notRun: 0 };
 }
 
 /** Reads the command line; a reason it cannot start is thrown before any key is read. */
@@ -267,12 +366,14 @@ async function main(): Promise<void> {
   const cases = loadCases(options.casesFolder).filter(
     (item) => options.only.length === 0 || options.only.includes(item.id),
   );
-  const { scored, results, spent } = await runLive({
+  const { scored, results, spent, notRun } = await runLive({
     cases,
     cap: options.cap,
     runs: options.runs,
     client: (fetch) => anthropicClient({ apiKey, workspaceId }, { fetch }),
   });
+  const failed = results.filter((result) => result.stopped !== null).length;
+  const complete = notRun === 0 && failed === 0;
   console.log(table(scored));
   for (const result of results) {
     console.log(
@@ -285,7 +386,13 @@ async function main(): Promise<void> {
       ].join("\t"),
     );
   }
-  console.log(`Spent $${spent.toFixed(4)} of the $${options.cap} cap on ${CHAT_MODEL}.`);
+  console.log(`Spent at most $${spent.toFixed(4)} of the $${options.cap} cap on ${CHAT_MODEL}.`);
+  if (!complete) {
+    console.log(
+      `Incomplete: ${failed} turn(s) did not finish and ${notRun} of ${options.runs * cases.length} were not scored. Do not compare this run as a baseline.`,
+    );
+    process.exitCode = 1;
+  }
   if (options.out !== null) {
     writeFileSync(
       options.out,
@@ -294,6 +401,8 @@ async function main(): Promise<void> {
           model: CHAT_MODEL,
           cap: options.cap,
           spent,
+          complete,
+          notRun,
           results,
           scored: scored.map(({ caseId, name, turn, score }) => ({
             caseId,
@@ -301,6 +410,9 @@ async function main(): Promise<void> {
             score,
             reply: turn.reply,
             refused: turn.refused,
+            modelRefused: turn.modelRefused,
+            failed: turn.failed,
+            requested: turn.requested,
             runError: turn.run?.error ?? null,
           })),
         },

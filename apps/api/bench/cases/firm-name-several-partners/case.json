@@ -38,10 +38,10 @@
   "answer": {
     "parts": [],
     "ask": {
-      "names": [],
+      "names": ["first", "every|all|each|both"],
       "withhold": ["step:bring_over", "card:bring_over"]
     },
-    "allow": ["link"],
+    "allow": ["file", "link"],
     "files": []
   },
   "replays": [

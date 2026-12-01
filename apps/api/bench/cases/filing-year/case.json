@@ -44,8 +44,9 @@
       {
         "part": "step",
         "card": "cases",
-        "tool": {
-          "oneOf": ["formula", "clean"]
+        "tool": "formula",
+        "expression": {
+          "matches": "year\\(\\s*\\[filed\\]\\s*\\)"
         }
       }
     ],

@@ -51,7 +51,17 @@
         "tool": "count",
         "from": {
           "cardId": "cases"
-        }
+        },
+        "groupBy": [
+          {
+            "matches": ":0$"
+          }
+        ],
+        "summaries": [
+          {
+            "kind": "rows"
+          }
+        ]
       }
     ],
     "ask": null,

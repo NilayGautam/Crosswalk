@@ -8,15 +8,60 @@ import { replayClient } from "./replay";
 const CASES = join(dirname(fileURLToPath(import.meta.url)), "cases");
 
 /**
+ * The replays the bench must keep: the chat's earlier scripted tests, the
+ * wrong proposals the plan for the bench found, and a right answer beside
+ * them. Listed here, apart from the case files, so deleting one fails.
+ */
+const REQUIRED = [
+  "case-firm-pairs / every partner, growing the card",
+  "case-firm-pairs / Every partner without saying how",
+  "cases-filed-2020 / keeps 2020",
+  "cases-filed-2020 / keeps the wrong year",
+  "count-per-firm / Count per firm",
+  "count-per-firm / Dedupe for a count",
+  "count-unclear-table-and-chart / counts, asks which table, records the chart",
+  "count-unclear-table-and-chart / guesses the firm table",
+  "count-unclear-table-and-chart / counts and asks about something else",
+  "file-of-cases / from the cases",
+  "file-of-cases / File made from the wrong card",
+  "file-of-cases / from the cases, as an Excel file",
+  "file-of-cases / from the cases, as a Stata file",
+  "filing-year / a formula",
+  "filing-year / Formula naming a missing column",
+  "firm-name-by-id / link by firm ID",
+  "firm-name-by-id / link to the legacy ID",
+  "firm-name-by-id / link the case ID to the firm ID",
+  "firm-name-by-id / link the filing date to the firm ID",
+  "firm-name-by-id / link on a column that does not exist",
+  "firm-name-by-id / fuzzy name match nobody asked for",
+  "firm-name-by-id / Bring over from the same card",
+  "firm-name-several-partners / asks what to do with several partners",
+  "firm-name-several-partners / keeps the first partner silently",
+  "flag-filed-2020 / a formula",
+  "flag-filed-2020 / Classify where a formula fits",
+  "flags-2020-and-2021 / a formula for each year",
+  "flags-2020-and-2021 / one column for both years",
+  "sample-ten-percent / a tenth of the rows",
+  "sample-ten-percent / Sample of every row",
+  "two-files-padded-ids / pads the IDs and makes both files",
+];
+
+/**
  * The bench's scripted replay, on every change: each development case's
- * scripted replies go through the real chat tools, plan checks, Accept and
- * local runner, with no model, and must score as each reply records. A
- * change to the checks, the runner or the scorer that moves a score fails
- * here. The plan behind it is the chat test bench (spec/Tech.md).
+ * scripted replies go through the real chat tools and plan checks, the
+ * canvas's merge and Accept, and the local runner, with no model, and must
+ * score as each reply records. A change to the checks, the merge, the
+ * runner or the scorer that moves a score fails here. The plan behind it is
+ * the chat test bench (spec/Tech.md).
  */
 describe("the chat bench's scripted replay", () => {
   it("scores every scripted reply of every development case as it records", async () => {
     const cases = loadCases(CASES);
+    expect(
+      cases.flatMap((benchCase) =>
+        benchCase.replays.map((replay) => `${benchCase.id} / ${replay.name}`),
+      ),
+    ).toEqual(expect.arrayContaining(REQUIRED));
     const turns = [];
     for (const benchCase of cases) {
       for (const replay of benchCase.replays) {
@@ -26,12 +71,20 @@ describe("the chat bench's scripted replay", () => {
     }
     const scored = scoreTurns(turns);
     console.log(table(scored));
-    expect(scored.map(({ caseId, name, score }) => ({ caseId, name, score }))).toEqual(
+    expect(
+      scored.map(({ caseId, name, score, turn }) => ({
+        caseId,
+        name,
+        score,
+        requested: turn.requested,
+      })),
+    ).toEqual(
       cases.flatMap((benchCase) =>
         benchCase.replays.map((replay) => ({
           caseId: benchCase.id,
           name: replay.name,
           score: replay.expect,
+          requested: replay.requested,
         })),
       ),
     );
