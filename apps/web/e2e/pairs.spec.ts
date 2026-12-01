@@ -230,8 +230,10 @@ function legacyPlan(cases: string, firms: string): Plan {
  * Stand-ins for the desktop's openers, first on the command's path and its browser: the
  * default opener (xdg-open, or open), and a known text editor (found through xdg-mime and
  * started with gio launch, or with open -a on a Mac) unless `editor` is false. Each notes
- * what it is asked to open, one a line, as `default <path>` or `text <editor> <path>`, and
- * opens nothing, so they cannot show that an app then shows the file.
+ * what it is asked to open, one a line, as `default <path>`, `text <editor> <path>`, or, on
+ * a Mac with no editor, `failed text TextEdit <path>` for a text launch that was attempted
+ * and refused (an attempt, not an opening), and opens nothing, so they cannot show that an
+ * app then shows the file.
  */
 function standInOpeners(editor = true): {
   env: Record<string, string>;
