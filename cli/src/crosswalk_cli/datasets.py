@@ -1,14 +1,24 @@
-"""Find the datasets in a folder and build a schema card for each one."""
+"""Find the datasets in a folder and build a schema card for each one.
+
+A CSV, TSV, or Excel table is read with its column names in its first row,
+unless the person said which row holds them, or that it has none, as
+`Header` records. The rows above the header row are not read, counted, or
+sent, and a table with no column names has its columns named by position.
+They are read as the runtime reads them for a run, with its own options.
+"""
 
 from __future__ import annotations
 
+import csv
 import os
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 import polars as pl
+from crosswalk_runtime.plan import header_row
+from crosswalk_runtime.templates.read import delimited_options, named_by_position, sheet_options
 
 from crosswalk_cli.headers import HeaderLooksLikeData, HeaderMayBeData, check_header
 from crosswalk_cli.profile import ColumnProfile, profile_frame
@@ -17,6 +27,8 @@ from crosswalk_cli.workspace import CROSSWALK, Workspace
 # Profiles are computed from at most this many rows, so huge files stay fast.
 # The row count is always the real one.
 PROFILE_ROW_LIMIT = 100_000
+# How many of a table's first rows are shown when the person chooses its header row.
+PREVIEW_ROWS = 8
 
 FORMATS = {
     ".csv": "csv",
@@ -60,6 +72,31 @@ SKIPPED_FOLDERS = {
 
 
 @dataclass(frozen=True)
+class Header:
+    """Which row of a table holds its column names, as the person chose it.
+
+    `row` counts from 1, as the file numbers its rows: a workbook as the sheet
+    does, and a CSV or TSV file by its rows, leaving out blank lines at the
+    top. None means the table has no column names, so its columns are named
+    by position. It is saved with the dataset as `header` in canvas.json.
+    """
+
+    row: int | None
+
+    def to_json(self) -> dict[str, object]:
+        return {"none": True} if self.row is None else {"row": self.row}
+
+    @classmethod
+    def from_json(cls, raw: object) -> Header:
+        return cls(header_row(raw))
+
+
+def _row(header: Header | None) -> int | None:
+    """The row the column names are read from: the first, unless the person chose."""
+    return 1 if header is None else header.row
+
+
+@dataclass(frozen=True)
 class DatasetCard:
     key: str
     name: str
@@ -69,6 +106,8 @@ class DatasetCard:
     row_count: int
     profiled_rows: int
     columns: list[ColumnProfile]
+    # The header row the person chose, or None when the first row was taken as it is.
+    header: Header | None = None
 
     @property
     def label(self) -> str:
@@ -76,7 +115,7 @@ class DatasetCard:
         return self.path if self.sheet is None else f"{self.path} / {self.sheet}"
 
     def to_json(self) -> dict[str, object]:
-        return {
+        card: dict[str, object] = {
             "key": self.key,
             "name": self.name,
             "path": self.path,
@@ -86,6 +125,9 @@ class DatasetCard:
             "profiledRows": self.profiled_rows,
             "columns": [column.to_json() for column in self.columns],
         }
+        if self.header is not None:
+            card["header"] = self.header.to_json()
+        return card
 
 
 @dataclass(frozen=True)
@@ -106,37 +148,58 @@ class NotRead:
         return {"path": self.path, "reason": self.reason, "detail": self.detail}
 
 
-# Why a table the person was not asked about is held back. It is sent, so it never quotes the row.
+# Why a table the person was not asked about is held back. They are sent, so they never quote a row.
 UNASKED = (
     "Its first row may be data rather than column names, and column names are sent. "
-    "Run crosswalk in a terminal, where it asks whether that row is column names, to include it."
+    "Run crosswalk in a terminal to say which row holds them, or that the file has none."
 )
+LEFT_OUT = (
+    "It was left out in the terminal, since its first row may be data rather than column "
+    "names. Run crosswalk again to say which row holds them, or that the file has none."
+)
+
+
+def _chosen_looks(row: int) -> str:
+    return (
+        f"Row {row}, chosen to hold its column names, now looks like data. Column names are "
+        "sent, so run crosswalk in a terminal to choose again."
+    )
+
+
+type Preview = list[tuple[int, list[str]]]
 
 
 @dataclass(frozen=True)
 class Unsure:
-    """A table whose first row may be data, read only once the person says it is column names.
+    """A table whose header row only the person can settle: read once they say which row it is.
 
-    `label` names it as a held-back table is named, `card` is what is sent
-    when they say yes, and `suspects`, the names that might be values, are
-    shown on this machine only.
+    Its first row, or the row chosen before, looks like data or may be data.
+    `label` names it as a held-back table is named, `held` is what is listed
+    when nobody can be asked, and `suspects`, the names that might be
+    values, are shown on this machine only. `first_may_be_names` tells a
+    first row that may be names from one that looks like data, and `noun`
+    says whether the table is a file or one sheet of a workbook.
     """
 
     label: str
-    card: DatasetCard
     suspects: list[str]
+    held: NotRead
+    first_may_be_names: bool
+    noun: str
+    _preview: Callable[[], Preview]
+    _take: Callable[[Header], DatasetCard]
 
-    def settle(self, header: bool | None) -> DatasetCard | NotRead:
-        """The card when the first row is column names, else what is listed as not read.
+    def preview(self) -> Preview:
+        """The first rows, numbered as the file numbers them. They are shown here only."""
+        return self._preview()
 
-        None means nobody could be asked, as when the terminal is not interactive.
-        """
-        if header:
-            return self.card
-        shown = _shown(self.suspects)
-        if header is None:
-            return NotRead(self.label, HEADER, UNASKED, f"These names may be values: {shown}.")
-        return _held(self.label, HeaderLooksLikeData(self.suspects))
+    def take(self, header: Header) -> DatasetCard:
+        """The card read with that header row. Raises HeaderLooksLikeData if it looks like data."""
+        return self._take(header)
+
+    def left_out(self) -> NotRead:
+        """What is listed when the person leaves the table out."""
+        return NotRead(self.label, HEADER, LEFT_OUT, self.held.local)
 
 
 @dataclass(frozen=True)
@@ -258,12 +321,17 @@ def _format_detail(suffix: str) -> str:
 type Outcome = DatasetCard | NotRead | Unsure
 
 
-def scan(root: Path, files: list[Path]) -> Iterator[tuple[Path, list[Outcome]]]:
-    """Read each file in turn. A file that cannot be read is reported, not fatal."""
+def scan(
+    root: Path, files: list[Path], headers: Mapping[str, Header] | None = None
+) -> Iterator[tuple[Path, list[Outcome]]]:
+    """Read each file in turn. A file that cannot be read is reported, not fatal.
+
+    `headers` holds the header rows chosen before, by dataset key.
+    """
     for file in files:
         relative = file.relative_to(root).as_posix()
         try:
-            yield file, read_cards(file, relative)
+            yield file, read_cards(file, relative, headers)
         except Exception as error:
             kind = FORMAT_NAMES[FORMATS[file.suffix.lower()]]
             detail = f"It could not be opened as a {kind} file."
@@ -278,46 +346,111 @@ def _reason(error: Exception) -> str:
     return text if len(text) <= 160 else f"{text[:157]}..."
 
 
-def _shown(suspects: list[str]) -> str:
+def shown(suspects: list[str]) -> str:
+    """The first few names that gave a table away, to be shown on this machine only."""
     return ", ".join(suspects[:3]) + (", ..." if len(suspects) > 3 else "")
 
 
-def _held(path: str, held: HeaderLooksLikeData) -> NotRead:
+def _held(path: str, held: HeaderLooksLikeData, header: Header | None = None) -> NotRead:
+    row = _row(header)
+    detail = str(held) if row is None or row == 1 else _chosen_looks(row)
     if not held.suspects:
-        return NotRead(path, HEADER, str(held))
-    return NotRead(
-        path, HEADER, str(held), f"These names look like values: {_shown(held.suspects)}."
-    )
+        return NotRead(path, HEADER, detail)
+    return NotRead(path, HEADER, detail, f"These names look like values: {shown(held.suspects)}.")
 
 
-def _checked(path: str, frame: pl.DataFrame, card: Callable[[], DatasetCard]) -> Outcome:
-    """The table's card, held back when its first row looks like data, or unsure when it may be."""
+@dataclass(frozen=True)
+class _Loaded:
+    """A table as read with one header row: its first rows, and how many rows it has."""
+
+    frame: pl.DataFrame
+    rows: int
+    # Cells of a workbook's header row stored as a date, a time, or true or false.
+    typed: list[str]
+
+
+def _taken(
+    load: Callable[[Header | None], _Loaded],
+    card: Callable[[_Loaded, Header | None], DatasetCard],
+    header: Header | None,
+    loaded: _Loaded | None = None,
+) -> DatasetCard:
+    """The card read with that header row, once its names are checked.
+
+    Raises HeaderLooksLikeData when the names look like values. When the
+    first row is taken as it is, it raises HeaderMayBeData when they may be
+    values; a row the person chose is their word that it holds names. Names
+    given by position are never values, so they are not checked.
+    """
+    loaded = loaded if loaded is not None else load(header)
+    if _row(header) is not None:
+        if loaded.typed:
+            # A name is never a date or true or false, so a row holding one is data.
+            raise HeaderLooksLikeData(loaded.typed)
+        try:
+            check_header(loaded.frame)
+        except HeaderMayBeData:
+            if header is None:
+                raise
+    return card(loaded, header)
+
+
+def _table(
+    label: str,
+    load: Callable[[Header | None], _Loaded],
+    card: Callable[[_Loaded, Header | None], DatasetCard],
+    preview: Callable[[], Preview],
+    header: Header | None,
+    loaded: _Loaded | None = None,
+    noun: str = "file",
+) -> Outcome:
+    """The table's card, or the table left for the person when its header row looks like data.
+
+    `header` is the row chosen before, or None to take the first row.
+    """
+
+    def take(chosen: Header) -> DatasetCard:
+        return _taken(load, card, chosen)
+
     try:
-        check_header(frame)
+        return _taken(load, card, header, loaded)
     except HeaderLooksLikeData as held:
-        return _held(path, held)
+        held_back = _held(label, held, header)
+        return Unsure(label, held.suspects, held_back, False, noun, preview, take)
     except HeaderMayBeData as unsure:
-        return Unsure(path, card(), unsure.suspects)
-    return card()
+        local = f"These names may be values: {shown(unsure.suspects)}."
+        held_back = NotRead(label, HEADER, UNASKED, local)
+        return Unsure(label, unsure.suspects, held_back, True, noun, preview, take)
 
 
-def read_cards(file: Path, relative: str) -> list[Outcome]:
+def read_cards(
+    file: Path, relative: str, headers: Mapping[str, Header] | None = None
+) -> list[Outcome]:
     """One card per table: one for a flat file, one per sheet for a workbook.
 
-    A table whose first row looks like data is held back in its card's place,
-    and one whose first row may be data is left for the person to settle.
+    A table whose header row looks like data, or may be data, is left for the
+    person to settle in its card's place. `headers` holds the header rows
+    chosen before, by dataset key.
     """
+    headers = headers or {}
     kind = FORMATS[file.suffix.lower()]
     name = Path(relative).name
     if kind in ("xlsx", "xls"):
-        return _read_workbook(file, relative, kind)
+        return _read_workbook(file, relative, kind, headers)
     if kind in ("csv", "tsv"):
-        frame, rows = _read_delimited(file, "\t" if kind == "tsv" else ",")
-        return [
-            _checked(
-                relative, frame, lambda: _card(relative, relative, name, None, kind, frame, rows)
-            )
-        ]
+        separator = "\t" if kind == "tsv" else ","
+
+        def load(header: Header | None) -> _Loaded:
+            frame, rows = _read_delimited(file, separator, _row(header))
+            return _Loaded(frame, rows, [])
+
+        def card(loaded: _Loaded, header: Header | None) -> DatasetCard:
+            return _card(relative, relative, name, None, kind, loaded.frame, loaded.rows, header)
+
+        def preview() -> Preview:
+            return _delimited_preview(file, separator)
+
+        return [_table(relative, load, card, preview, headers.get(relative))]
     if kind == "parquet":
         frame, rows = _read_parquet(file)
     else:
@@ -333,6 +466,7 @@ def _card(
     kind: str,
     frame: pl.DataFrame,
     rows: int,
+    header: Header | None = None,
 ) -> DatasetCard:
     return DatasetCard(
         key=key,
@@ -343,10 +477,11 @@ def _card(
         row_count=rows,
         profiled_rows=frame.height,
         columns=profile_frame(frame),
+        header=header,
     )
 
 
-def _read_delimited(file: Path, separator: str) -> tuple[pl.DataFrame, int]:
+def _read_delimited(file: Path, separator: str, header: int | None = 1) -> tuple[pl.DataFrame, int]:
     # Every cell is read as text, so an identifier keeps its leading zeros and
     # the profile decides the type instead of the reader guessing it.
     options = {
@@ -356,12 +491,32 @@ def _read_delimited(file: Path, separator: str) -> tuple[pl.DataFrame, int]:
         "truncate_ragged_lines": True,
         # A file name is a name, even with brackets or a star in it.
         "glob": False,
+        **delimited_options(header),
     }
     frame = pl.read_csv(file, n_rows=PROFILE_ROW_LIMIT, **options)
+    if header is None:
+        frame = named_by_position(frame)
     if frame.height < PROFILE_ROW_LIMIT:
         return frame, frame.height
     rows = pl.scan_csv(file, **options).select(pl.len()).collect().item()
     return frame, int(rows)
+
+
+def _delimited_preview(file: Path, separator: str) -> Preview:
+    """The first rows, numbered as a header row is counted, leaving out blank lines at the top."""
+    rows: Preview = []
+    with file.open(encoding="utf-8-sig", errors="replace", newline="") as handle:
+        try:
+            for cells in csv.reader(handle, delimiter=separator):
+                if not rows and not cells:
+                    continue
+                rows.append((len(rows) + 1, cells))
+                if len(rows) == PREVIEW_ROWS:
+                    break
+        except csv.Error:
+            # A row the reader cannot take, such as one huge cell, ends what is shown.
+            pass
+    return rows
 
 
 def _read_parquet(file: Path) -> tuple[pl.DataFrame, int]:
@@ -382,14 +537,16 @@ def _read_stata(file: Path) -> tuple[pl.DataFrame, int]:
     return pl.from_pandas(frame), int(rows)
 
 
-def _typed_first_row(reader: Any, sheet_name: str) -> list[str]:
-    """The cells of a sheet's first row the workbook stores as a date, a time, or true or false.
+def _typed_header(reader: Any, sheet_name: str, header: int) -> list[str]:
+    """The cells of a sheet's header row the workbook stores as a date, a time, or true or false.
 
     The reader would name such a column __UNNAMED__ and hide the cell, so the
     row is read again as it is, with no header. A number keeps its digits as
     the column's name, which the header check weighs as it does a CSV's.
     """
-    row = reader.load_sheet(sheet_name, header_row=None, n_rows=1).to_polars()
+    # Past the first row, the row is counted as the sheet numbers it, from 0.
+    where = {"skip_rows": header - 1} if header > 1 else {}
+    row = reader.load_sheet(sheet_name, header_row=None, n_rows=1, **where).to_polars()
     if row.height == 0:
         return []
     return [
@@ -400,42 +557,66 @@ def _typed_first_row(reader: Any, sheet_name: str) -> list[str]:
     ]
 
 
-def _read_workbook(file: Path, relative: str, kind: str) -> list[Outcome]:
+def _load_sheet(reader: Any, sheet_name: str, header: Header | None) -> _Loaded:
+    row = _row(header)
+    sheet = reader.load_sheet(sheet_name, n_rows=PROFILE_ROW_LIMIT, **sheet_options(row))
+    frame = sheet.to_polars()
+    if row is None:
+        return _Loaded(named_by_position(frame), int(sheet.total_height), [])
+    return _Loaded(frame, int(sheet.total_height), _typed_header(reader, sheet_name, row))
+
+
+def _sheet_preview(reader: Any, sheet_name: str) -> Preview:
+    """The sheet's first rows from its first used row, numbered as the sheet numbers them."""
+    every = reader.load_sheet(sheet_name, header_row=None, skip_rows=0, n_rows=1)
+    used = reader.load_sheet(sheet_name, header_row=None, n_rows=PREVIEW_ROWS, dtypes="string")
+    above = int(every.total_height) - int(used.total_height)
+    return [
+        (above + index + 1, ["" if cell is None else str(cell) for cell in cells])
+        for index, cells in enumerate(used.to_polars().rows())
+    ]
+
+
+def _read_workbook(
+    file: Path, relative: str, kind: str, headers: Mapping[str, Header]
+) -> list[Outcome]:
     import fastexcel
 
     reader = fastexcel.read_excel(file)
-    tables: list[tuple[str, pl.DataFrame, int]] = []
-    typed_names: dict[str, list[str]] = {}
+    tables: list[tuple[str, Header | None, _Loaded]] = []
     for sheet_name in reader.sheet_names:
-        sheet = reader.load_sheet(sheet_name, n_rows=PROFILE_ROW_LIMIT)
-        if sheet.width == 0:
+        header = headers.get(f"{relative}#{sheet_name}")
+        loaded = _load_sheet(reader, sheet_name, header)
+        if loaded.frame.width == 0:
             continue
-        tables.append((sheet_name, sheet.to_polars(), int(sheet.total_height)))
-        typed_names[sheet_name] = _typed_first_row(reader, sheet_name)
+        tables.append((sheet_name, header, loaded))
     if not tables:
         return [NotRead(relative, UNREADABLE, "Every sheet in it is empty.")]
     file_name = Path(relative).name
     # A workbook with one table is known by its file name alone.
     single = len(tables) == 1
     outcomes: list[Outcome] = []
-    for sheet_name, frame, rows in tables:
+    for sheet_name, header, loaded in tables:
 
-        def card(sheet_name: str = sheet_name, frame: pl.DataFrame = frame, rows: int = rows):
+        def load(chosen: Header | None, sheet_name: str = sheet_name) -> _Loaded:
+            return _load_sheet(reader, sheet_name, chosen)
+
+        def card(found: _Loaded, chosen: Header | None, sheet_name: str = sheet_name):
             return _card(
                 key=f"{relative}#{sheet_name}",
                 path=relative,
                 name=file_name if single else f"{file_name} / {sheet_name}",
                 sheet=sheet_name,
                 kind=kind,
-                frame=frame,
-                rows=rows,
+                frame=found.frame,
+                rows=found.rows,
+                header=chosen,
             )
 
+        def preview(sheet_name: str = sheet_name) -> Preview:
+            return _sheet_preview(reader, sheet_name)
+
         path = relative if single else f"{relative} / {sheet_name}"
-        typed = typed_names.get(sheet_name, [])
-        if typed:
-            # A name is never a date or true or false, so a first row holding one is data.
-            outcomes.append(_held(path, HeaderLooksLikeData(typed)))
-        else:
-            outcomes.append(_checked(path, frame, card))
+        noun = "file" if single else "sheet"
+        outcomes.append(_table(path, load, card, preview, header, loaded, noun))
     return outcomes

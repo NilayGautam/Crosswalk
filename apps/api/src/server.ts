@@ -6,6 +6,7 @@ import { createAuth } from "./auth";
 import { openConfiguredDatabase } from "./db/client";
 import type { Config } from "./env";
 import { SessionHub } from "./live";
+import { createMailer } from "./mail";
 
 export interface RunningServer {
   url: string;
@@ -15,7 +16,12 @@ export interface RunningServer {
 /** Opens the database, builds the app, and listens. Used by the entry point and the tests. */
 export async function startServer(config: Config, dataDir?: string): Promise<RunningServer> {
   const database = await openConfiguredDatabase(config.databaseUrl, dataDir);
-  const auth = createAuth(database.db, config);
+  const emailVerification = config.email !== null;
+  const auth = createAuth(database.db, {
+    ...config,
+    mailer: createMailer(config.email, config.mailOutbox),
+    emailVerification,
+  });
   const hub = new SessionHub();
   const app = createApp({
     db: database.db,
@@ -26,6 +32,7 @@ export async function startServer(config: Config, dataDir?: string): Promise<Run
       anthropicClient(credentials, { baseURL: config.anthropicBaseUrl ?? undefined }),
     trustedOrigins: config.trustedOrigins,
     googleSignIn: config.google !== null,
+    emailVerification,
     publicUrl: config.publicUrl,
     webDist: config.webDist,
   });

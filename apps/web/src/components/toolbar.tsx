@@ -59,10 +59,6 @@ export function useToolShortcuts(enabled: boolean): void {
         return;
       }
       event.preventDefault();
-      if (!tool.enabled) {
-        ui.announce(`${tool.name} comes with AI steps in v3.`);
-        return;
-      }
       ui.setTool(tool.id);
       ui.announce(`${tool.name} is in hand. ${tool.hint}`);
     };
@@ -228,9 +224,7 @@ export function Toolbar({ readOnly }: { readOnly: boolean }) {
               {tip.tool.key}
             </kbd>
           </span>
-          <span className="text-leaf/80">
-            {tip.tool.enabled ? tip.tool.hint : "Comes with AI steps in v3."}
-          </span>
+          <span className="text-leaf/80">{tip.tool.hint}</span>
         </div>
       )}
     </div>
@@ -256,15 +250,12 @@ function ToolButton({
   onLeave: () => void;
   onHide: () => void;
 }) {
-  const off = !tool.enabled || disabled;
-  const label = tool.enabled
-    ? `${tool.name} (${tool.key})`
-    : `${tool.name} (${tool.key}), comes with AI steps in v3`;
+  const label = `${tool.name} (${tool.key})`;
   return (
     <button
       type="button"
       aria-pressed={active}
-      aria-disabled={off || undefined}
+      aria-disabled={disabled || undefined}
       aria-keyshortcuts={tool.key}
       aria-label={label}
       aria-describedby={described}
@@ -273,7 +264,7 @@ function ToolButton({
       className={`flex h-11 min-w-11 shrink-0 flex-col items-center justify-center gap-1 px-1.5 ${
         active
           ? "bg-ink text-leaf"
-          : off
+          : disabled
             ? "cursor-not-allowed text-ink opacity-55"
             : "text-ink hover:bg-wash"
       }`}
@@ -290,7 +281,7 @@ function ToolButton({
       }}
       onBlur={onHide}
       onClick={() => {
-        if (!off) {
+        if (!disabled) {
           onChoose();
         } else {
           onHide();

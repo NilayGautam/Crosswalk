@@ -1,4 +1,4 @@
-import type { ColumnProfile, ColumnType, DatasetFormat } from "@crosswalk/contract";
+import type { ColumnProfile, ColumnType, DatasetCard, DatasetFormat } from "@crosswalk/contract";
 
 const NUMBER = new Intl.NumberFormat("en-US");
 
@@ -27,8 +27,49 @@ export function readDays(text: string): number | null {
   return value !== null && value >= 0 ? value : null;
 }
 
+/**
+ * How a dataset's column names were read, when the person chose its header
+ * row in the terminal: from a row below the first, or by position. Null when
+ * they came from the first row as usual.
+ */
+export function headerNote(card: Pick<DatasetCard, "header" | "sheet">): string | null {
+  if (card.header === undefined) {
+    return null;
+  }
+  if ("none" in card.header) {
+    const where = card.sheet === null ? "in the file" : "on the sheet";
+    return `No column names ${where}; named by position.`;
+  }
+  return card.header.row === 1 ? null : `Column names from row ${card.header.row}.`;
+}
+
 export function plural(count: number, noun: string): string {
   return `${formatCount(count)} ${count === 1 ? noun : `${noun}s`}`;
+}
+
+/** A name match's rows counted by where each decision came from, in one plain sentence. */
+export function decisionLine(bySource: {
+  exact: number;
+  cleaned: number;
+  identifier: number;
+  reviewed: number;
+  fuzzy: number;
+  /** Matches and no matches the AI step decided; a result from before it has none. */
+  ai?: number;
+  none: number;
+}): string {
+  const parts = [
+    `${formatCount(bySource.exact)} with equal names`,
+    `${formatCount(bySource.cleaned)} equal after cleaning`,
+    ...(bySource.identifier > 0
+      ? [`${formatCount(bySource.identifier)} by an identifier alone`]
+      : []),
+    ...(bySource.reviewed > 0 ? [`${formatCount(bySource.reviewed)} by a reviewed pair`] : []),
+    ...(bySource.fuzzy > 0 ? [`${formatCount(bySource.fuzzy)} by the closest name`] : []),
+    ...((bySource.ai ?? 0) > 0 ? [`${formatCount(bySource.ai ?? 0)} by the AI`] : []),
+    `${formatCount(bySource.none)} with no match`,
+  ];
+  return `Decided: ${parts.join(", ")}.`;
 }
 
 /** A share from 0 to 1 as a percentage that never rounds a small share down to nothing. */

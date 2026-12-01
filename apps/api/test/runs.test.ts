@@ -68,6 +68,16 @@ const written: RunResult = {
       multipleRows: 0,
     },
   ],
+  decisions: [
+    {
+      stepId: "b1",
+      cardId: "cases",
+      bySource: { exact: 1, cleaned: 1, identifier: 0, reviewed: 0, fuzzy: 0, ai: 0, none: 1 },
+    },
+  ],
+  aiMatches: [],
+  aiSteps: [],
+  audits: [],
   rowsAfter: [{ stepId: "k1", cardId: "cases", rows: 3 }],
   seconds: 0.4,
   folder: "crosswalk/cases/runs/2026-11-27-120000",
@@ -169,9 +179,38 @@ describe("starting a run", () => {
         path: "cases.csv",
         name: "cases.csv",
         columns: datasets[0]?.columns,
+        // The command's outbound gate keeps every column of a confidential dataset back.
+        confidential: false,
       }),
     ]);
     expect(await latest(browser, sessionId)).toMatchObject({ id: run.id });
+  });
+
+  it("sends each dataset's chosen header row with it, so the command reads the file the same way", async () => {
+    const opened = await openCanvas(server, [
+      { ...card("cases.csv", ["case_id", "gvkey"]), header: { row: 3 } },
+      { ...card("codes.csv", ["column_1", "column_2"]), header: { none: true } },
+      card("firms.csv", ["gvkey", "name"]),
+    ]);
+    const { browser, sessionId, command } = opened;
+    const datasets = command.canvas?.datasets ?? [];
+    expect(datasets.map((dataset) => dataset.header)).toEqual([
+      { row: 3 },
+      { none: true },
+      undefined,
+    ]);
+    const plan = completePlan(datasets[0]?.id ?? "");
+    expect((await start(browser, sessionId, { kind: "estimate", plan })).status).toBe(201);
+    const sent = await command.nextCommand(0);
+    if (sent.type !== "estimate") {
+      throw new Error("Expected an estimate.");
+    }
+    expect(sent.datasets.map((dataset) => dataset.header)).toEqual([
+      { row: 3 },
+      { none: true },
+      undefined,
+    ]);
+    expect(sent.datasets[2]).not.toHaveProperty("header");
   });
 
   it("refuses a second estimate or run while one is going, until it finishes", async () => {

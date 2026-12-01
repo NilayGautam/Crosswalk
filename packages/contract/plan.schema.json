@@ -575,6 +575,132 @@
                                           "any_agrees",
                                           "identifiers_only"
                                         ]
+                                      },
+                                      "keepDecisions": {
+                                        "type": "string",
+                                        "enum": [
+                                          "run_folder",
+                                          "output"
+                                        ]
+                                      },
+                                      "reviewed": {
+                                        "anyOf": [
+                                          {
+                                            "type": "object",
+                                            "properties": {
+                                              "cardId": {
+                                                "type": "string",
+                                                "minLength": 1,
+                                                "maxLength": 64
+                                              },
+                                              "nearColumn": {
+                                                "type": "string",
+                                                "minLength": 1,
+                                                "maxLength": 600
+                                              },
+                                              "farColumn": {
+                                                "type": "string",
+                                                "minLength": 1,
+                                                "maxLength": 600
+                                              },
+                                              "verdictColumn": {
+                                                "anyOf": [
+                                                  {
+                                                    "type": "string",
+                                                    "minLength": 1,
+                                                    "maxLength": 600
+                                                  },
+                                                  {
+                                                    "type": "null"
+                                                  }
+                                                ]
+                                              }
+                                            },
+                                            "required": [
+                                              "cardId",
+                                              "nearColumn",
+                                              "farColumn",
+                                              "verdictColumn"
+                                            ],
+                                            "additionalProperties": false
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ]
+                                      },
+                                      "depth": {
+                                        "type": "object",
+                                        "properties": {
+                                          "fuzzy": {
+                                            "anyOf": [
+                                              {
+                                                "type": "object",
+                                                "properties": {
+                                                  "on": {
+                                                    "type": "string",
+                                                    "enum": [
+                                                      "raw",
+                                                      "cleaned"
+                                                    ]
+                                                  },
+                                                  "candidates": {
+                                                    "type": "integer",
+                                                    "minimum": 1,
+                                                    "maximum": 10
+                                                  },
+                                                  "matchAt": {
+                                                    "anyOf": [
+                                                      {
+                                                        "type": "number",
+                                                        "minimum": 0,
+                                                        "maximum": 1
+                                                      },
+                                                      {
+                                                        "type": "null"
+                                                      }
+                                                    ]
+                                                  }
+                                                },
+                                                "required": [
+                                                  "on",
+                                                  "candidates",
+                                                  "matchAt"
+                                                ],
+                                                "additionalProperties": false
+                                              },
+                                              {
+                                                "type": "null"
+                                              }
+                                            ]
+                                          },
+                                          "ai": {
+                                            "anyOf": [
+                                              {
+                                                "type": "object",
+                                                "properties": {
+                                                  "promptVersion": {
+                                                    "type": "string",
+                                                    "minLength": 1,
+                                                    "maxLength": 20
+                                                  }
+                                                },
+                                                "required": [
+                                                  "promptVersion"
+                                                ],
+                                                "additionalProperties": false
+                                              },
+                                              {
+                                                "type": "null"
+                                              }
+                                            ]
+                                          }
+                                        },
+                                        "required": [
+                                          "fuzzy",
+                                          "ai"
+                                        ],
+                                        "additionalProperties": false
                                       }
                                     },
                                     "required": [
@@ -1106,6 +1232,132 @@
                                             "any_agrees",
                                             "identifiers_only"
                                           ]
+                                        },
+                                        "keepDecisions": {
+                                          "type": "string",
+                                          "enum": [
+                                            "run_folder",
+                                            "output"
+                                          ]
+                                        },
+                                        "reviewed": {
+                                          "anyOf": [
+                                            {
+                                              "type": "object",
+                                              "properties": {
+                                                "cardId": {
+                                                  "type": "string",
+                                                  "minLength": 1,
+                                                  "maxLength": 64
+                                                },
+                                                "nearColumn": {
+                                                  "type": "string",
+                                                  "minLength": 1,
+                                                  "maxLength": 600
+                                                },
+                                                "farColumn": {
+                                                  "type": "string",
+                                                  "minLength": 1,
+                                                  "maxLength": 600
+                                                },
+                                                "verdictColumn": {
+                                                  "anyOf": [
+                                                    {
+                                                      "type": "string",
+                                                      "minLength": 1,
+                                                      "maxLength": 600
+                                                    },
+                                                    {
+                                                      "type": "null"
+                                                    }
+                                                  ]
+                                                }
+                                              },
+                                              "required": [
+                                                "cardId",
+                                                "nearColumn",
+                                                "farColumn",
+                                                "verdictColumn"
+                                              ],
+                                              "additionalProperties": false
+                                            },
+                                            {
+                                              "type": "null"
+                                            }
+                                          ]
+                                        },
+                                        "depth": {
+                                          "type": "object",
+                                          "properties": {
+                                            "fuzzy": {
+                                              "anyOf": [
+                                                {
+                                                  "type": "object",
+                                                  "properties": {
+                                                    "on": {
+                                                      "type": "string",
+                                                      "enum": [
+                                                        "raw",
+                                                        "cleaned"
+                                                      ]
+                                                    },
+                                                    "candidates": {
+                                                      "type": "integer",
+                                                      "minimum": 1,
+                                                      "maximum": 10
+                                                    },
+                                                    "matchAt": {
+                                                      "anyOf": [
+                                                        {
+                                                          "type": "number",
+                                                          "minimum": 0,
+                                                          "maximum": 1
+                                                        },
+                                                        {
+                                                          "type": "null"
+                                                        }
+                                                      ]
+                                                    }
+                                                  },
+                                                  "required": [
+                                                    "on",
+                                                    "candidates",
+                                                    "matchAt"
+                                                  ],
+                                                  "additionalProperties": false
+                                                },
+                                                {
+                                                  "type": "null"
+                                                }
+                                              ]
+                                            },
+                                            "ai": {
+                                              "anyOf": [
+                                                {
+                                                  "type": "object",
+                                                  "properties": {
+                                                    "promptVersion": {
+                                                      "type": "string",
+                                                      "minLength": 1,
+                                                      "maxLength": 20
+                                                    }
+                                                  },
+                                                  "required": [
+                                                    "promptVersion"
+                                                  ],
+                                                  "additionalProperties": false
+                                                },
+                                                {
+                                                  "type": "null"
+                                                }
+                                              ]
+                                            }
+                                          },
+                                          "required": [
+                                            "fuzzy",
+                                            "ai"
+                                          ],
+                                          "additionalProperties": false
                                         }
                                       },
                                       "required": [
@@ -1260,6 +1512,32 @@
                       "minLength": 1,
                       "maxLength": 200
                     },
+                    "columns": {
+                      "minItems": 1,
+                      "maxItems": 100,
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 600
+                      }
+                    },
+                    "note": {
+                      "type": "string",
+                      "maxLength": 2000
+                    },
+                    "keepDecisions": {
+                      "type": "string",
+                      "enum": [
+                        "run_folder",
+                        "output"
+                      ]
+                    },
+                    "promptVersion": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 20
+                    },
                     "categories": {
                       "minItems": 1,
                       "maxItems": 100,
@@ -1270,6 +1548,60 @@
                         "maxLength": 200
                       }
                     },
+                    "allowUnsure": {
+                      "type": "boolean"
+                    },
+                    "allowOther": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "status",
+                    "createdBy",
+                    "tool",
+                    "name",
+                    "columns",
+                    "note",
+                    "keepDecisions",
+                    "promptVersion",
+                    "categories",
+                    "allowUnsure",
+                    "allowOther"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 64
+                    },
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "proposed",
+                        "confirmed"
+                      ]
+                    },
+                    "createdBy": {
+                      "type": "string",
+                      "enum": [
+                        "user",
+                        "ai"
+                      ]
+                    },
+                    "tool": {
+                      "type": "string",
+                      "const": "extract"
+                    },
+                    "name": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 200
+                    },
                     "columns": {
                       "minItems": 1,
                       "maxItems": 100,
@@ -1279,6 +1611,35 @@
                         "minLength": 1,
                         "maxLength": 600
                       }
+                    },
+                    "note": {
+                      "type": "string",
+                      "maxLength": 2000
+                    },
+                    "keepDecisions": {
+                      "type": "string",
+                      "enum": [
+                        "run_folder",
+                        "output"
+                      ]
+                    },
+                    "promptVersion": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 20
+                    },
+                    "field": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 500
+                    },
+                    "valueType": {
+                      "type": "string",
+                      "enum": [
+                        "text",
+                        "number",
+                        "date"
+                      ]
                     }
                   },
                   "required": [
@@ -1287,8 +1648,12 @@
                     "createdBy",
                     "tool",
                     "name",
-                    "categories",
-                    "columns"
+                    "columns",
+                    "note",
+                    "keepDecisions",
+                    "promptVersion",
+                    "field",
+                    "valueType"
                   ],
                   "additionalProperties": false
                 },
@@ -1763,6 +2128,132 @@
                           "any_agrees",
                           "identifiers_only"
                         ]
+                      },
+                      "keepDecisions": {
+                        "type": "string",
+                        "enum": [
+                          "run_folder",
+                          "output"
+                        ]
+                      },
+                      "reviewed": {
+                        "anyOf": [
+                          {
+                            "type": "object",
+                            "properties": {
+                              "cardId": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 64
+                              },
+                              "nearColumn": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 600
+                              },
+                              "farColumn": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 600
+                              },
+                              "verdictColumn": {
+                                "anyOf": [
+                                  {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 600
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              }
+                            },
+                            "required": [
+                              "cardId",
+                              "nearColumn",
+                              "farColumn",
+                              "verdictColumn"
+                            ],
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "depth": {
+                        "type": "object",
+                        "properties": {
+                          "fuzzy": {
+                            "anyOf": [
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "on": {
+                                    "type": "string",
+                                    "enum": [
+                                      "raw",
+                                      "cleaned"
+                                    ]
+                                  },
+                                  "candidates": {
+                                    "type": "integer",
+                                    "minimum": 1,
+                                    "maximum": 10
+                                  },
+                                  "matchAt": {
+                                    "anyOf": [
+                                      {
+                                        "type": "number",
+                                        "minimum": 0,
+                                        "maximum": 1
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ]
+                                  }
+                                },
+                                "required": [
+                                  "on",
+                                  "candidates",
+                                  "matchAt"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "ai": {
+                            "anyOf": [
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "promptVersion": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 20
+                                  }
+                                },
+                                "required": [
+                                  "promptVersion"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          }
+                        },
+                        "required": [
+                          "fuzzy",
+                          "ai"
+                        ],
+                        "additionalProperties": false
                       }
                     },
                     "required": [
@@ -2083,6 +2574,156 @@
         ],
         "additionalProperties": false
       }
+    },
+    "runChoices": {
+      "type": "object",
+      "properties": {
+        "aiSteps": {
+          "type": "object",
+          "propertyNames": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "additionalProperties": {
+            "type": "object",
+            "properties": {
+              "provider": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "enum": [
+                      "anthropic",
+                      "openai",
+                      "typesafe"
+                    ]
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "model": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "columns": {
+                "maxItems": 500,
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "columnId": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 600
+                    },
+                    "send": {
+                      "type": "string",
+                      "enum": [
+                        "value",
+                        "tokens"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "columnId",
+                    "send"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            },
+            "required": [
+              "provider",
+              "model",
+              "columns"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "audits": {
+          "type": "object",
+          "propertyNames": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "additionalProperties": {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "deep",
+                  "wide",
+                  "custom",
+                  "by_hand",
+                  "none"
+                ]
+              },
+              "judge": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "provider": {
+                        "type": "string",
+                        "enum": [
+                          "anthropic",
+                          "openai",
+                          "typesafe"
+                        ]
+                      },
+                      "model": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 200
+                      }
+                    },
+                    "required": [
+                      "provider",
+                      "model"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "perGroup": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 500
+              },
+              "seed": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 2147483647
+              }
+            },
+            "required": [
+              "kind",
+              "judge",
+              "seed"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "aiSteps"
+      ],
+      "additionalProperties": false
     }
   },
   "required": [

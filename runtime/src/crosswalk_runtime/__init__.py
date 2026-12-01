@@ -14,6 +14,12 @@ What a Plan means is defined in packages/contract/PLAN.md. The public API:
 - `Progress` watches an estimate or run step by step, and can stop it
   between two steps, which raises `Stopped`.
 - `run_script` is what a compiled script calls.
+- `draw_examples` draws a seeded number of a finished run's name match
+  decisions into a file in the run's folder, for the person to read, and
+  never changes an output.
+- A run audits each name match as its plan chose (audit.py); `score_sheet`
+  reads back a verdict sheet a by-hand audit wrote, once the person filled it
+  in, and `waiting_sheets` finds the sheets still waiting.
 
 Every problem with a plan or its data is a `PlanError`, whose message is
 plain sentences that never contain a cell value.
@@ -27,28 +33,36 @@ from crosswalk_runtime.api import (
     run_script,
     synthetic_check,
 )
+from crosswalk_runtime.audit import Scored, accuracy_line, score_sheet, waiting_sheets
 from crosswalk_runtime.compile import VERSION, compile_plan
 from crosswalk_runtime.errors import PlanError, Stopped
+from crosswalk_runtime.examples import Drawn, draw_examples
 from crosswalk_runtime.formula import Formula, canonical, check_formula, parse_formula
 from crosswalk_runtime.progress import Progress, Snapshot
 
 __version__ = VERSION
 
 __all__ = [
+    "Drawn",
     "Formula",
     "PlanError",
     "Progress",
+    "Scored",
     "Snapshot",
     "Stopped",
     "__version__",
+    "accuracy_line",
     "canonical",
     "check_formula",
     "compile_plan",
+    "draw_examples",
     "estimate",
     "incomplete_run",
     "measure",
     "parse_formula",
     "run",
     "run_script",
+    "score_sheet",
     "synthetic_check",
+    "waiting_sheets",
 ]

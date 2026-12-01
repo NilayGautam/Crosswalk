@@ -130,6 +130,59 @@ function misalignedPlan(cases: string, aligned: boolean): Plan {
   return plan;
 }
 
+/** Made-up parties whose names pair with the firms only once cleaned, and one that never does. */
+const PARTIES = [
+  "case_id,party",
+  "C-1,Northwind Traders Inc.",
+  "C-2,contoso",
+  "C-3,Fabrikam",
+  "",
+].join("\n");
+
+/** The parties with the firm's gvkey brought over by a name match, written as one file. */
+function namePlan(cases: string, firms: string): Plan {
+  const by = { status: "confirmed", createdBy: "user" } as const;
+  const plan = emptyPlan();
+  plan.cards.push({
+    id: cases,
+    ...by,
+    name: null,
+    origin: { kind: "dataset", datasetId: cases },
+    steps: [
+      {
+        id: "s1",
+        ...by,
+        tool: "bring_over",
+        far: firms,
+        columns: ["gvkey"],
+        pairing: {
+          kind: "columns",
+          left: "party",
+          right: "firm_name",
+          rule: defaultRule("name_match"),
+        },
+        multiple: "first",
+        number: 1,
+        color: 0,
+        restored: [],
+      },
+    ],
+  });
+  plan.outputs.push({
+    id: "f1",
+    ...by,
+    fileName: "parties",
+    format: "csv",
+    cardId: cases,
+    columns: [
+      { id: "o1", ...by, columnId: "case_id", name: null },
+      { id: "o2", ...by, columnId: "s1:0", name: null },
+    ],
+    order: [],
+  });
+  return plan;
+}
+
 const files = (page: Page) => page.getByRole("complementary", { name: "Files" });
 const button = (page: Page, name: string) => files(page).getByRole("button", { name, exact: true });
 /** The value a dotted leader joins to its label, inside one labelled group of figures. */
@@ -442,5 +495,79 @@ test.describe("running the plan", () => {
     );
     await button(page, "Back to the files").click();
     await expect(button(page, "Resume the run")).toHaveCount(0);
+  });
+
+  test("a run's name match shows examples on the person's computer", async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const folder = await connectedFolder(page, FIRMS, PARTIES);
+    await savePlan(page, folder.sessionId, namePlan(folder.cases, folder.firms));
+    await button(page, "Run").click();
+    // An estimate writes no decisions, so it offers no examples.
+    await expect(files(page).getByRole("heading", { name: "The estimate" })).toBeVisible();
+    await expect(button(page, "See examples")).toHaveCount(0);
+    await button(page, "Write the files").click();
+    await expect(files(page).getByRole("heading", { name: "The files are written" })).toBeVisible();
+    const path =
+      (await files(page)
+        .getByText(/^crosswalk\/.*\.csv$/)
+        .textContent()) ?? "";
+    const runFolder = join(folder.terminal.folder, dirname(path));
+    const written = readFileSync(join(folder.terminal.folder, path));
+
+    await button(page, "See examples").click();
+    const dialog = page.getByRole("dialog", { name: "See examples of Bring over 1" });
+    await expect(dialog).toBeVisible();
+    await expect(dialog.getByLabel("Examples", { exact: true })).toHaveValue("20");
+    await expect(dialog.getByRole("radio", { name: /^Both/ })).toBeChecked();
+    await expect(dialog).toContainText("They are not sent anywhere");
+    await page.screenshot({ path: join(SCREENS, "examples-ask-1440.png") });
+    await expectNoAccessibilityViolations(page);
+
+    // A count outside 1 to 500 is not asked for.
+    await dialog.getByLabel("Examples", { exact: true }).fill("0");
+    await expect(dialog.getByRole("button", { name: "Open the examples" })).toBeDisabled();
+    await dialog.getByLabel("Examples", { exact: true }).fill("20");
+    await dialog.getByRole("button", { name: "Open the examples" }).click();
+    const notice = dialog.getByRole("status");
+    // The command was started with --no-browser, so it writes the file and opens nothing.
+    await expect(notice).toContainText(/^Wrote 3 examples in s1-both-\d+\.csv on your computer/);
+    await expect(notice).toContainText("2 matches and 1 with no match.");
+    await expect(notice.locator(".font-mono")).toHaveText(/^s1-both-\d+\.csv$/);
+    const fileName = (await notice.locator(".font-mono").textContent()) ?? "";
+    await waitForOutput(
+      folder.running.output,
+      new RegExp(`Wrote 3 examples of Bring over 1 in ${dirname(path)}/examples/${fileName}`),
+    );
+    const examples = readFileSync(join(runFolder, "examples", fileName), "utf8").replace(
+      /^\uFEFF/,
+      "",
+    );
+    expect(examples.split("\n")[0]).toBe(
+      "Decision,Source,Reason,Score,Near name,Near key,Partner name,Partner key,Partners,Row on the card,Closest names,AI answer,Confidence,Model,Audit verdict,Audit reason",
+    );
+    expect(examples).toContain("Northwind Traders Inc.");
+    // Drawing examples never changes an output.
+    expect(readFileSync(join(folder.terminal.folder, path)).equals(written)).toBe(true);
+    const record = JSON.parse(readFileSync(join(runFolder, "run.json"), "utf8"));
+    expect(record.examples).toEqual([
+      expect.objectContaining({
+        stepId: "s1",
+        kind: "both",
+        count: 3,
+        file: `examples/${fileName}`,
+      }),
+    ]);
+    await page.screenshot({ path: join(SCREENS, "examples-done-1440.png") });
+    await expectNoAccessibilityViolations(page);
+    // Escape closes it, as it does every panel.
+    await page.keyboard.press("Escape");
+    await expect(dialog).toHaveCount(0);
+
+    // On a phone the dialog opens over the output area along the bottom.
+    await page.setViewportSize({ width: 390, height: 844 });
+    await button(page, "See examples").click();
+    await expect(dialog).toBeVisible();
+    await page.screenshot({ path: join(SCREENS, "examples-ask-390.png") });
+    await expectNoAccessibilityViolations(page);
   });
 });

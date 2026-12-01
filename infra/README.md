@@ -49,6 +49,7 @@ export TF_VAR_azure_subscription_id=$(az account show --query id -o tsv)
 export TF_VAR_cloudflare_api_token=$(security find-generic-password -s cloudflare-api-token -w)
 export TF_VAR_cloudflare_zone_id=<the nilaygautam.com zone id>
 export TF_VAR_database_url=... TF_VAR_auth_secret=... TF_VAR_ai_key_secret=...
+export TF_VAR_resend_api_key=$(security find-generic-password -s resend-api-key -w)
 terraform apply
 ```
 
@@ -72,8 +73,15 @@ az containerapp exec -g rg-crosswalk -n ca-crosswalk \
 
 The script asks for the new password twice and never shows it.
 
+## Email
+
+[Resend](https://resend.com) sends the confirmation and password reset emails, from `noreply@crosswalk.nilaygautam.com`.
+The domain `crosswalk.nilaygautam.com` is added and verified in the Resend dashboard, which also adds its DNS records in Cloudflare.
+They sit under the subdomain (`send.crosswalk` and `resend._domainkey.crosswalk`), beside the site's own CNAME, and leave the root domain's mail alone.
+The container app gets the API key as the `resend-api-key` secret from the `resend_api_key` Terraform variable, which comes from the macOS Keychain entry `resend-api-key`.
+The key only needs permission to send.
+The server refuses to start without it when `DATABASE_URL` is set.
+
 ## Not done yet
 
-- Email verification and password reset.
-  Until they exist, anyone can make an account with any email address, so the site should not be announced publicly.
 - Google sign-in, which needs a Google OAuth client for this domain.

@@ -2222,6 +2222,1265 @@
       ]
     },
     {
+      "name": "name match keeps each row's match source and reason as columns",
+      "datasets": [
+        {
+          "id": "people",
+          "name": "people.csv",
+          "columns": ["id", "firm", "ticker"],
+          "rows": [
+            ["p1", "Acme Corp", "ACM"],
+            ["p2", "Beta, Inc.", null],
+            ["p3", "Gammaco", "GAM"],
+            ["p4", "Nobody", null]
+          ]
+        },
+        {
+          "id": "firms",
+          "name": "firms.csv",
+          "columns": ["name", "ticker", "code"],
+          "rows": [
+            ["Acme Corp", "ACM", "F1"],
+            ["BETA", null, "F2"],
+            ["Gamma LLC", "GAM", "F3"],
+            ["Delta", "DEL", "F4"]
+          ]
+        }
+      ],
+      "plan": {
+        "version": 2,
+        "cards": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "people",
+            "name": null,
+            "origin": {
+              "kind": "dataset",
+              "datasetId": "people"
+            },
+            "steps": [
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "b1",
+                "tool": "bring_over",
+                "far": "firms",
+                "columns": ["code"],
+                "pairing": {
+                  "kind": "columns",
+                  "left": "firm",
+                  "right": "name",
+                  "rule": {
+                    "kind": "name_match",
+                    "normalize": null,
+                    "confirmWith": null,
+                    "nameMatch": {
+                      "expectExact": false,
+                      "clean": {
+                        "case": true,
+                        "punctuation": true,
+                        "legalSuffixes": true,
+                        "spaces": true
+                      },
+                      "identifiers": [
+                        {
+                          "left": "ticker",
+                          "right": "ticker"
+                        }
+                      ],
+                      "identifierMode": "any_agrees",
+                      "keepDecisions": "output"
+                    },
+                    "window": null
+                  }
+                },
+                "multiple": "first",
+                "number": 1,
+                "color": 0,
+                "restored": []
+              }
+            ]
+          }
+        ],
+        "links": [],
+        "outputs": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "f",
+            "fileName": "f",
+            "format": "csv",
+            "cardId": "people",
+            "columns": [
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "f-0",
+                "columnId": "id",
+                "name": null
+              },
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "f-1",
+                "columnId": "b1:0",
+                "name": null
+              },
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "f-2",
+                "columnId": "b1:match_source",
+                "name": null
+              },
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "f-3",
+                "columnId": "b1:match_reason",
+                "name": null
+              }
+            ],
+            "order": []
+          }
+        ],
+        "marks": []
+      },
+      "outputs": [
+        {
+          "fileName": "f",
+          "columns": ["id", "code", "Bring over 1 match source", "Bring over 1 match reason"],
+          "rows": [
+            ["p1", "F1", "exact", "the names are equal, and the ticker agrees"],
+            ["p2", "F2", "cleaned", "equal after case, punctuation, legal suffixes, and spaces"],
+            ["p3", "F3", "identifier", "paired by the ticker alone"],
+            ["p4", null, "none", "no name equal after cleaning, and no identifier is equal"]
+          ]
+        }
+      ]
+    },
+    {
+      "name": "name match through a link keeps its decisions on every pair it grows",
+      "datasets": [
+        {
+          "id": "people",
+          "name": "people.csv",
+          "columns": ["id", "firm", "symbol"],
+          "rows": [["p1", "Acme", "ACM"], ["p2", "Beta", null], ["p3", "Zed", "ZZZ"]]
+        },
+        {
+          "id": "firms",
+          "name": "firms.csv",
+          "columns": ["name", "ticker", "code"],
+          "rows": [["Acme One", "ACM", "F1"], ["Beta", "BET", "F2"], ["Acme Two", "acm", "F3"]]
+        }
+      ],
+      "plan": {
+        "version": 2,
+        "cards": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "people",
+            "name": null,
+            "origin": {
+              "kind": "dataset",
+              "datasetId": "people"
+            },
+            "steps": [
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "b1",
+                "tool": "bring_over",
+                "far": "firms",
+                "columns": ["code"],
+                "pairing": {
+                  "kind": "link",
+                  "linkId": "l1"
+                },
+                "multiple": "all",
+                "number": 1,
+                "color": 0,
+                "restored": []
+              }
+            ]
+          }
+        ],
+        "links": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "l1",
+            "number": 4,
+            "color": 3,
+            "left": {
+              "cardId": "firms",
+              "columnId": "name"
+            },
+            "right": {
+              "cardId": "people",
+              "columnId": "firm"
+            },
+            "rule": {
+              "kind": "name_match",
+              "normalize": null,
+              "confirmWith": null,
+              "nameMatch": {
+                "expectExact": false,
+                "clean": {
+                  "case": true,
+                  "punctuation": true,
+                  "legalSuffixes": true,
+                  "spaces": true
+                },
+                "identifiers": [
+                  {
+                    "left": "ticker",
+                    "right": "symbol"
+                  }
+                ],
+                "identifierMode": "identifiers_only",
+                "keepDecisions": "output"
+              },
+              "window": null
+            },
+            "note": ""
+          }
+        ],
+        "outputs": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "f",
+            "fileName": "f",
+            "format": "csv",
+            "cardId": "people",
+            "columns": [
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "f-0",
+                "columnId": "id",
+                "name": null
+              },
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "f-1",
+                "columnId": "b1:0",
+                "name": null
+              },
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "f-2",
+                "columnId": "b1:match_source",
+                "name": null
+              },
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "f-3",
+                "columnId": "b1:match_reason",
+                "name": null
+              }
+            ],
+            "order": []
+          }
+        ],
+        "marks": []
+      },
+      "outputs": [
+        {
+          "fileName": "f",
+          "columns": ["id", "code", "Bring over 4 match source", "Bring over 4 match reason"],
+          "rows": [
+            ["p1", "F1", "identifier", "the symbol agrees"],
+            ["p1", "F3", "identifier", "the symbol agrees"],
+            ["p2", null, "none", "the symbol is blank"],
+            ["p3", null, "none", "no row has the same symbol"]
+          ]
+        }
+      ]
+    },
+    {
+      "name": "name match applies reviewed pairs first, cleaned as its names are, never stopping a match",
+      "datasets": [
+        {
+          "id": "people",
+          "name": "people.csv",
+          "columns": ["id", "firm"],
+          "rows": [
+            ["p1", "Acme, Inc."],
+            ["p2", "Beta"],
+            ["p3", "Orbital Holdings"],
+            ["p4", "Delta"]
+          ]
+        },
+        {
+          "id": "firms",
+          "name": "firms.csv",
+          "columns": ["name", "code"],
+          "rows": [["ACME", "F1"], ["Beta", "F2"], ["Orbit Group", "F3"], ["Delta", "F4"]]
+        },
+        {
+          "id": "checked",
+          "name": "checked.csv",
+          "columns": ["ours", "theirs", "answer"],
+          "rows": [
+            ["acme inc", "ACME", "NEVER"],
+            ["Orbital Holdings", "orbit group", null],
+            ["Delta", "Delta", "yes"]
+          ]
+        }
+      ],
+      "plan": {
+        "version": 2,
+        "cards": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "people",
+            "name": null,
+            "origin": {
+              "kind": "dataset",
+              "datasetId": "people"
+            },
+            "steps": [
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "b1",
+                "tool": "bring_over",
+                "far": "firms",
+                "columns": ["code"],
+                "pairing": {
+                  "kind": "columns",
+                  "left": "firm",
+                  "right": "name",
+                  "rule": {
+                    "kind": "name_match",
+                    "normalize": null,
+                    "confirmWith": null,
+                    "nameMatch": {
+                      "expectExact": false,
+                      "clean": {
+                        "case": true,
+                        "punctuation": true,
+                        "legalSuffixes": true,
+                        "spaces": true
+                      },
+                      "identifiers": [],
+                      "identifierMode": "name_no_conflict",
+                      "keepDecisions": "output",
+                      "reviewed": {
+                        "cardId": "checked",
+                        "nearColumn": "ours",
+                        "farColumn": "theirs",
+                        "verdictColumn": "answer"
+                      }
+                    },
+                    "window": null
+                  }
+                },
+                "multiple": "first",
+                "number": 1,
+                "color": 0,
+                "restored": []
+              }
+            ]
+          },
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "checked",
+            "name": null,
+            "origin": {
+              "kind": "dataset",
+              "datasetId": "checked"
+            },
+            "steps": []
+          }
+        ],
+        "links": [],
+        "outputs": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "f",
+            "fileName": "f",
+            "format": "csv",
+            "cardId": "people",
+            "columns": [
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "f-0",
+                "columnId": "id",
+                "name": null
+              },
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "f-1",
+                "columnId": "b1:0",
+                "name": null
+              },
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "f-2",
+                "columnId": "b1:match_source",
+                "name": null
+              },
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "f-3",
+                "columnId": "b1:match_reason",
+                "name": null
+              }
+            ],
+            "order": []
+          }
+        ],
+        "marks": []
+      },
+      "outputs": [
+        {
+          "fileName": "f",
+          "columns": ["id", "code", "Bring over 1 match source", "Bring over 1 match reason"],
+          "rows": [
+            ["p1", null, "reviewed", "a reviewed pair says these are different"],
+            ["p2", "F2", "exact", "the names are equal"],
+            ["p3", "F3", "reviewed", "a reviewed pair"],
+            ["p4", "F4", "reviewed", "a reviewed pair"]
+          ]
+        }
+      ]
+    },
+    {
+      "name": "name match through a link drawn the other way reads its reviewed pairs the other way",
+      "datasets": [
+        {
+          "id": "people",
+          "name": "people.csv",
+          "columns": ["id", "firm"],
+          "rows": [
+            ["p1", "Acme, Inc."],
+            ["p2", "Beta"],
+            ["p3", "Orbital Holdings"],
+            ["p4", "Delta"]
+          ]
+        },
+        {
+          "id": "firms",
+          "name": "firms.csv",
+          "columns": ["name", "code"],
+          "rows": [["ACME", "F1"], ["Beta", "F2"], ["Orbit Group", "F3"], ["Delta", "F4"]]
+        },
+        {
+          "id": "checked",
+          "name": "checked.csv",
+          "columns": ["ours", "theirs", "answer"],
+          "rows": [["Orbital Holdings", "Orbit Group", null]]
+        }
+      ],
+      "plan": {
+        "version": 2,
+        "cards": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "people",
+            "name": null,
+            "origin": {
+              "kind": "dataset",
+              "datasetId": "people"
+            },
+            "steps": [
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "b1",
+                "tool": "bring_over",
+                "far": "firms",
+                "columns": ["code"],
+                "pairing": {
+                  "kind": "link",
+                  "linkId": "l1"
+                },
+                "multiple": "first",
+                "number": 1,
+                "color": 0,
+                "restored": []
+              }
+            ]
+          },
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "checked",
+            "name": null,
+            "origin": {
+              "kind": "dataset",
+              "datasetId": "checked"
+            },
+            "steps": []
+          }
+        ],
+        "links": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "l1",
+            "number": 2,
+            "color": 1,
+            "left": {
+              "cardId": "firms",
+              "columnId": "name"
+            },
+            "right": {
+              "cardId": "people",
+              "columnId": "firm"
+            },
+            "rule": {
+              "kind": "name_match",
+              "normalize": null,
+              "confirmWith": null,
+              "nameMatch": {
+                "expectExact": false,
+                "clean": {
+                  "case": true,
+                  "punctuation": true,
+                  "legalSuffixes": true,
+                  "spaces": true
+                },
+                "identifiers": [],
+                "identifierMode": "name_no_conflict",
+                "keepDecisions": "run_folder",
+                "reviewed": {
+                  "cardId": "checked",
+                  "nearColumn": "theirs",
+                  "farColumn": "ours",
+                  "verdictColumn": null
+                }
+              },
+              "window": null
+            },
+            "note": ""
+          }
+        ],
+        "outputs": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "f",
+            "fileName": "f",
+            "format": "csv",
+            "cardId": "people",
+            "columns": [
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "f-0",
+                "columnId": "id",
+                "name": null
+              },
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "f-1",
+                "columnId": "b1:0",
+                "name": null
+              }
+            ],
+            "order": []
+          }
+        ],
+        "marks": []
+      },
+      "outputs": [
+        {
+          "fileName": "f",
+          "columns": ["id", "code"],
+          "rows": [["p1", "F1"], ["p2", "F2"], ["p3", "F3"], ["p4", "F4"]]
+        }
+      ]
+    },
+    {
+      "name": "name match refuses reviewed pairs from a column the card no longer has",
+      "datasets": [
+        {
+          "id": "people",
+          "name": "people.csv",
+          "columns": ["id", "firm"],
+          "rows": [
+            ["p1", "Acme, Inc."],
+            ["p2", "Beta"],
+            ["p3", "Orbital Holdings"],
+            ["p4", "Delta"]
+          ]
+        },
+        {
+          "id": "firms",
+          "name": "firms.csv",
+          "columns": ["name", "code"],
+          "rows": [["ACME", "F1"], ["Beta", "F2"], ["Orbit Group", "F3"], ["Delta", "F4"]]
+        },
+        {
+          "id": "checked",
+          "name": "checked.csv",
+          "columns": ["ours", "theirs", "answer"],
+          "rows": [
+            ["acme inc", "ACME", "NEVER"],
+            ["Orbital Holdings", "orbit group", null],
+            ["Delta", "Delta", "yes"]
+          ]
+        }
+      ],
+      "plan": {
+        "version": 2,
+        "cards": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "people",
+            "name": null,
+            "origin": {
+              "kind": "dataset",
+              "datasetId": "people"
+            },
+            "steps": [
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "b1",
+                "tool": "bring_over",
+                "far": "firms",
+                "columns": ["code"],
+                "pairing": {
+                  "kind": "columns",
+                  "left": "firm",
+                  "right": "name",
+                  "rule": {
+                    "kind": "name_match",
+                    "normalize": null,
+                    "confirmWith": null,
+                    "nameMatch": {
+                      "expectExact": false,
+                      "clean": {
+                        "case": true,
+                        "punctuation": true,
+                        "legalSuffixes": true,
+                        "spaces": true
+                      },
+                      "identifiers": [],
+                      "identifierMode": "name_no_conflict",
+                      "keepDecisions": "output",
+                      "reviewed": {
+                        "cardId": "checked",
+                        "nearColumn": "ours",
+                        "farColumn": "theirs",
+                        "verdictColumn": "verdict"
+                      }
+                    },
+                    "window": null
+                  }
+                },
+                "multiple": "first",
+                "number": 1,
+                "color": 0,
+                "restored": []
+              }
+            ]
+          },
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "checked",
+            "name": null,
+            "origin": {
+              "kind": "dataset",
+              "datasetId": "checked"
+            },
+            "steps": []
+          }
+        ],
+        "links": [],
+        "outputs": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "f",
+            "fileName": "f",
+            "format": "csv",
+            "cardId": "people",
+            "columns": [
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "f-0",
+                "columnId": "id",
+                "name": null
+              },
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "f-1",
+                "columnId": "b1:0",
+                "name": null
+              }
+            ],
+            "order": []
+          }
+        ],
+        "marks": []
+      },
+      "error": "takes reviewed pairs from a column that checked.csv no longer has"
+    },
+    {
+      "name": "name match fuzzy on cleaned names matches the closest name after every rule, and a tie matches nothing",
+      "datasets": [
+        {
+          "id": "people",
+          "name": "people.csv",
+          "columns": ["id", "firm"],
+          "rows": [
+            ["p1", "Acme, Inc."],
+            ["p2", "Orbital Holdingss"],
+            ["p3", "Globex Holdings"],
+            ["p4", "Nothing Alike"]
+          ]
+        },
+        {
+          "id": "firms",
+          "name": "firms.csv",
+          "columns": ["name", "code"],
+          "rows": [
+            ["ACME", "F1"],
+            ["Orbital Holdings", "F2"],
+            ["ORBITAL HOLDINGS", "F3"],
+            ["Globex Holdings X", "F4"],
+            ["X Globex Holdings", "F5"]
+          ]
+        }
+      ],
+      "plan": {
+        "version": 2,
+        "cards": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "people",
+            "name": null,
+            "origin": {
+              "kind": "dataset",
+              "datasetId": "people"
+            },
+            "steps": [
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "b1",
+                "tool": "bring_over",
+                "far": "firms",
+                "columns": ["code"],
+                "pairing": {
+                  "kind": "columns",
+                  "left": "firm",
+                  "right": "name",
+                  "rule": {
+                    "kind": "name_match",
+                    "normalize": null,
+                    "confirmWith": null,
+                    "nameMatch": {
+                      "expectExact": false,
+                      "clean": {
+                        "case": true,
+                        "punctuation": true,
+                        "legalSuffixes": true,
+                        "spaces": true
+                      },
+                      "identifiers": [],
+                      "identifierMode": "name_no_conflict",
+                      "keepDecisions": "output",
+                      "depth": {
+                        "fuzzy": {
+                          "on": "cleaned",
+                          "candidates": 3,
+                          "matchAt": 0.9
+                        },
+                        "ai": null
+                      }
+                    },
+                    "window": null
+                  }
+                },
+                "multiple": "list",
+                "number": 1,
+                "color": 0,
+                "restored": []
+              }
+            ]
+          }
+        ],
+        "links": [],
+        "outputs": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "f",
+            "fileName": "f",
+            "format": "csv",
+            "cardId": "people",
+            "columns": [
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "f-0",
+                "columnId": "id",
+                "name": null
+              },
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "f-1",
+                "columnId": "b1:0",
+                "name": null
+              },
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "f-2",
+                "columnId": "b1:match_source",
+                "name": null
+              },
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "f-3",
+                "columnId": "b1:match_reason",
+                "name": null
+              }
+            ],
+            "order": []
+          }
+        ],
+        "marks": []
+      },
+      "outputs": [
+        {
+          "fileName": "f",
+          "columns": ["id", "code", "Bring over 1 match source", "Bring over 1 match reason"],
+          "rows": [
+            ["p1", "F1", "cleaned", "equal after case, punctuation, legal suffixes, and spaces"],
+            ["p2", "F2\nF3", "fuzzy", "closest name, 0.90 similar"],
+            ["p3", null, "none", "two names are equally close"],
+            ["p4", null, "none", "no name equal after cleaning, and no name is close"]
+          ]
+        }
+      ]
+    },
+    {
+      "name": "name match fuzzy on raw names compares names as written",
+      "datasets": [
+        {
+          "id": "people",
+          "name": "people.csv",
+          "columns": ["id", "firm"],
+          "rows": [["p1", "Orbital Holdingss"], ["p2", "orbital holdingss"]]
+        },
+        {
+          "id": "firms",
+          "name": "firms.csv",
+          "columns": ["name", "code"],
+          "rows": [["Orbital Holdings", "F1"], ["ORBITAL HOLDING", "F2"]]
+        }
+      ],
+      "plan": {
+        "version": 2,
+        "cards": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "people",
+            "name": null,
+            "origin": {
+              "kind": "dataset",
+              "datasetId": "people"
+            },
+            "steps": [
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "b1",
+                "tool": "bring_over",
+                "far": "firms",
+                "columns": ["code"],
+                "pairing": {
+                  "kind": "columns",
+                  "left": "firm",
+                  "right": "name",
+                  "rule": {
+                    "kind": "name_match",
+                    "normalize": null,
+                    "confirmWith": null,
+                    "nameMatch": {
+                      "expectExact": false,
+                      "clean": {
+                        "case": true,
+                        "punctuation": true,
+                        "legalSuffixes": true,
+                        "spaces": true
+                      },
+                      "identifiers": [],
+                      "identifierMode": "name_no_conflict",
+                      "keepDecisions": "output",
+                      "depth": {
+                        "fuzzy": {
+                          "on": "raw",
+                          "candidates": 3,
+                          "matchAt": 0.85
+                        },
+                        "ai": null
+                      }
+                    },
+                    "window": null
+                  }
+                },
+                "multiple": "list",
+                "number": 1,
+                "color": 0,
+                "restored": []
+              }
+            ]
+          }
+        ],
+        "links": [],
+        "outputs": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "f",
+            "fileName": "f",
+            "format": "csv",
+            "cardId": "people",
+            "columns": [
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "f-0",
+                "columnId": "id",
+                "name": null
+              },
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "f-1",
+                "columnId": "b1:0",
+                "name": null
+              },
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "f-2",
+                "columnId": "b1:match_source",
+                "name": null
+              },
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "f-3",
+                "columnId": "b1:match_reason",
+                "name": null
+              }
+            ],
+            "order": []
+          }
+        ],
+        "marks": []
+      },
+      "outputs": [
+        {
+          "fileName": "f",
+          "columns": ["id", "code", "Bring over 1 match source", "Bring over 1 match reason"],
+          "rows": [
+            ["p1", "F1", "fuzzy", "closest name, 0.90 similar"],
+            ["p2", null, "none", "the closest name is 0.60 similar, under the 0.85 asked for"]
+          ]
+        }
+      ]
+    },
+    {
+      "name": "name match refuses a fuzzy step with no similarity and no AI step",
+      "datasets": [
+        {
+          "id": "people",
+          "name": "people.csv",
+          "columns": ["id", "firm"],
+          "rows": [
+            ["p1", "Acme, Inc."],
+            ["p2", "Orbital Holdingss"],
+            ["p3", "Globex Holdings"],
+            ["p4", "Nothing Alike"]
+          ]
+        },
+        {
+          "id": "firms",
+          "name": "firms.csv",
+          "columns": ["name", "code"],
+          "rows": [
+            ["ACME", "F1"],
+            ["Orbital Holdings", "F2"],
+            ["ORBITAL HOLDINGS", "F3"],
+            ["Globex Holdings X", "F4"],
+            ["X Globex Holdings", "F5"]
+          ]
+        }
+      ],
+      "plan": {
+        "version": 2,
+        "cards": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "people",
+            "name": null,
+            "origin": {
+              "kind": "dataset",
+              "datasetId": "people"
+            },
+            "steps": [
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "b1",
+                "tool": "bring_over",
+                "far": "firms",
+                "columns": ["code"],
+                "pairing": {
+                  "kind": "columns",
+                  "left": "firm",
+                  "right": "name",
+                  "rule": {
+                    "kind": "name_match",
+                    "normalize": null,
+                    "confirmWith": null,
+                    "nameMatch": {
+                      "expectExact": false,
+                      "clean": {
+                        "case": true,
+                        "punctuation": true,
+                        "legalSuffixes": true,
+                        "spaces": true
+                      },
+                      "identifiers": [],
+                      "identifierMode": "name_no_conflict",
+                      "keepDecisions": "output",
+                      "depth": {
+                        "fuzzy": {
+                          "on": "cleaned",
+                          "candidates": 3,
+                          "matchAt": null
+                        },
+                        "ai": null
+                      }
+                    },
+                    "window": null
+                  }
+                },
+                "multiple": "list",
+                "number": 1,
+                "color": 0,
+                "restored": []
+              }
+            ]
+          }
+        ],
+        "links": [],
+        "outputs": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "f",
+            "fileName": "f",
+            "format": "csv",
+            "cardId": "people",
+            "columns": [
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "f-0",
+                "columnId": "id",
+                "name": null
+              },
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "f-1",
+                "columnId": "b1:0",
+                "name": null
+              },
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "f-2",
+                "columnId": "b1:match_source",
+                "name": null
+              },
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "f-3",
+                "columnId": "b1:match_reason",
+                "name": null
+              }
+            ],
+            "order": []
+          }
+        ],
+        "marks": []
+      },
+      "error": "finds close names for an AI step it does not have, so it needs the similarity to match at"
+    },
+    {
+      "name": "name match refuses a similarity to match at before an AI step",
+      "datasets": [
+        {
+          "id": "people",
+          "name": "people.csv",
+          "columns": ["id", "firm"],
+          "rows": [
+            ["p1", "Acme, Inc."],
+            ["p2", "Orbital Holdingss"],
+            ["p3", "Globex Holdings"],
+            ["p4", "Nothing Alike"]
+          ]
+        },
+        {
+          "id": "firms",
+          "name": "firms.csv",
+          "columns": ["name", "code"],
+          "rows": [
+            ["ACME", "F1"],
+            ["Orbital Holdings", "F2"],
+            ["ORBITAL HOLDINGS", "F3"],
+            ["Globex Holdings X", "F4"],
+            ["X Globex Holdings", "F5"]
+          ]
+        }
+      ],
+      "plan": {
+        "version": 2,
+        "cards": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "people",
+            "name": null,
+            "origin": {
+              "kind": "dataset",
+              "datasetId": "people"
+            },
+            "steps": [
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "b1",
+                "tool": "bring_over",
+                "far": "firms",
+                "columns": ["code"],
+                "pairing": {
+                  "kind": "columns",
+                  "left": "firm",
+                  "right": "name",
+                  "rule": {
+                    "kind": "name_match",
+                    "normalize": null,
+                    "confirmWith": null,
+                    "nameMatch": {
+                      "expectExact": false,
+                      "clean": {
+                        "case": true,
+                        "punctuation": true,
+                        "legalSuffixes": true,
+                        "spaces": true
+                      },
+                      "identifiers": [],
+                      "identifierMode": "name_no_conflict",
+                      "keepDecisions": "output",
+                      "depth": {
+                        "fuzzy": {
+                          "on": "cleaned",
+                          "candidates": 3,
+                          "matchAt": 0.9
+                        },
+                        "ai": {
+                          "promptVersion": "1"
+                        }
+                      }
+                    },
+                    "window": null
+                  }
+                },
+                "multiple": "list",
+                "number": 1,
+                "color": 0,
+                "restored": []
+              }
+            ]
+          }
+        ],
+        "links": [],
+        "outputs": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "f",
+            "fileName": "f",
+            "format": "csv",
+            "cardId": "people",
+            "columns": [
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "f-0",
+                "columnId": "id",
+                "name": null
+              },
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "f-1",
+                "columnId": "b1:0",
+                "name": null
+              },
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "f-2",
+                "columnId": "b1:match_source",
+                "name": null
+              },
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "f-3",
+                "columnId": "b1:match_reason",
+                "name": null
+              }
+            ],
+            "order": []
+          }
+        ],
+        "marks": []
+      },
+      "error": "has an AI step, which decides every row the rules left, so its fuzzy step only finds close names and takes no similarity to match at"
+    },
+    {
       "name": "time-aware pairs within the window around the near date, ends included",
       "datasets": [
         {

@@ -18,6 +18,7 @@ export type ToolId =
   | "dedupe"
   | "sample"
   | "classify"
+  | "extract"
   | "confidential"
   | "output";
 
@@ -28,8 +29,6 @@ export interface Tool {
   key: string;
   /** What to do with the tool in hand, in one sentence. */
   hint: string;
-  /** False for a tool shown but switched off. */
-  enabled: boolean;
   /** Which group of the toolbar it sits in. */
   group: "hand" | "join" | "shape" | "rows" | "file";
 }
@@ -40,7 +39,6 @@ export const TOOLS: readonly Tool[] = [
     name: "Move",
     key: "V",
     hint: "Drag cards to arrange them, and point at a column to read its profile.",
-    enabled: true,
     group: "hand",
   },
   {
@@ -48,7 +46,6 @@ export const TOOLS: readonly Tool[] = [
     name: "Link",
     key: "L",
     hint: "Click a column, then a column of another card, to say they identify the same thing.",
-    enabled: true,
     group: "join",
   },
   {
@@ -56,7 +53,6 @@ export const TOOLS: readonly Tool[] = [
     name: "Bring over",
     key: "B",
     hint: "Drag a column onto another card, then choose how their rows pair.",
-    enabled: true,
     group: "join",
   },
   {
@@ -64,7 +60,6 @@ export const TOOLS: readonly Tool[] = [
     name: "Clean",
     key: "E",
     hint: "Click a column to trim it, change its case, pad it, read its dates, or rename it.",
-    enabled: true,
     group: "shape",
   },
   {
@@ -72,15 +67,20 @@ export const TOOLS: readonly Tool[] = [
     name: "Formula",
     key: "F",
     hint: "Click columns to build a computed column from them.",
-    enabled: true,
     group: "shape",
   },
   {
     id: "classify",
     name: "Classify",
     key: "I",
-    hint: "Puts each row into categories you name. It comes with AI steps in v3.",
-    enabled: false,
+    hint: "Click the columns an AI reads to put each row into categories you name.",
+    group: "shape",
+  },
+  {
+    id: "extract",
+    name: "Extract",
+    key: "X",
+    hint: "Click the columns an AI reads to find a field you describe in each row.",
     group: "shape",
   },
   {
@@ -88,7 +88,6 @@ export const TOOLS: readonly Tool[] = [
     name: "Keep",
     key: "K",
     hint: "Click a column to set a rule for which rows stay.",
-    enabled: true,
     group: "rows",
   },
   {
@@ -96,7 +95,6 @@ export const TOOLS: readonly Tool[] = [
     name: "Dedupe",
     key: "D",
     hint: "Click the columns whose values each row must not repeat.",
-    enabled: true,
     group: "rows",
   },
   {
@@ -104,7 +102,6 @@ export const TOOLS: readonly Tool[] = [
     name: "Sample",
     key: "R",
     hint: "Click a card to keep a random set of its rows, with a fixed seed.",
-    enabled: true,
     group: "rows",
   },
   {
@@ -112,7 +109,6 @@ export const TOOLS: readonly Tool[] = [
     name: "Split",
     key: "S",
     hint: "Click a column whose cells hold several values to make one row per value.",
-    enabled: true,
     group: "rows",
   },
   {
@@ -120,7 +116,6 @@ export const TOOLS: readonly Tool[] = [
     name: "Count",
     key: "G",
     hint: "Click the columns to group by, for one row per group with its counts.",
-    enabled: true,
     group: "rows",
   },
   {
@@ -128,7 +123,6 @@ export const TOOLS: readonly Tool[] = [
     name: "Spread over years",
     key: "Y",
     hint: "Click a start date to make one row per year until the end date.",
-    enabled: true,
     group: "rows",
   },
   {
@@ -136,7 +130,6 @@ export const TOOLS: readonly Tool[] = [
     name: "Stack",
     key: "A",
     hint: "Click two or more cards with the same columns to put them on top of each other.",
-    enabled: true,
     group: "rows",
   },
   {
@@ -144,7 +137,6 @@ export const TOOLS: readonly Tool[] = [
     name: "Confidential",
     key: "C",
     hint: "Click a column, or a card's name, to mark it confidential, or to take the mark off.",
-    enabled: true,
     group: "file",
   },
   {
@@ -152,7 +144,6 @@ export const TOOLS: readonly Tool[] = [
     name: "Output",
     key: "O",
     hint: "Click columns, or the strip above a card's columns for all of them, to put them in a file.",
-    enabled: true,
     group: "file",
   },
 ];

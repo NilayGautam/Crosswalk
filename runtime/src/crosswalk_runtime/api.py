@@ -18,15 +18,30 @@ from typing import Any
 
 import polars as pl
 
+from crosswalk_runtime.ai.decide import ClientFactory, make_client
+from crosswalk_runtime.ai.keys import AiKeys
+from crosswalk_runtime.audit import AUDITS, audit_problems, run_audits
 from crosswalk_runtime.cache import Cache
 from crosswalk_runtime.compile import VERSION, check_plan, script_text
-from crosswalk_runtime.engine import Engine, Prepared, carry_out, prepare, resolve_pairing, result
+from crosswalk_runtime.engine import (
+    Engine,
+    Outcome,
+    Prepared,
+    carry_out,
+    prepare,
+    resolve_pairing,
+    resolve_reviewed,
+    result,
+    reviewed_card,
+)
 from crosswalk_runtime.errors import PlanError, Stopped
-from crosswalk_runtime.plan import Dataset, load_datasets, load_plan
+from crosswalk_runtime.plan import Dataset, header_row, load_datasets, load_plan
 from crosswalk_runtime.progress import Progress
 from crosswalk_runtime.synthetic import synthetic_frame
 from crosswalk_runtime.table import RunLog
-from crosswalk_runtime.templates.bring import find_partners
+from crosswalk_runtime.templates.ai_match import AiRun
+from crosswalk_runtime.templates.bring import find_decisions, find_partners, reviewed_pairs
+from crosswalk_runtime.templates.match import FUZZY, ReviewedPair, fuzzy_of, normalize_cell
 from crosswalk_runtime.templates.read import file_hash, locate, read_dataset
 from crosswalk_runtime.templates.write import write_output
 from crosswalk_runtime.work import Work
@@ -41,6 +56,9 @@ RUNNING = "running.lock"
 ESTIMATE_CACHE = "estimate-cache"
 # An estimate's cache not used for this long is deleted instead of reused.
 ESTIMATE_CACHE_SECONDS = 24 * 60 * 60
+# Inside a run's folder: each name match's decisions, one Parquet file per Bring over.
+DECISIONS = "decisions"
+_SAFE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}")
 _RUN_NAME = re.compile(r"(\d{4}-\d{2}-\d{2}-\d{6})(?:-(\d+))?")
 
 
@@ -222,6 +240,36 @@ def _json(value: object) -> str:
     return json.dumps(value, indent=2, sort_keys=True, ensure_ascii=False) + "\n"
 
 
+def _write_decisions(outcome: Outcome, run_folder: Path, log: RunLog) -> list[dict[str, object]]:
+    """Each name match's decisions, and each Classify or Extract step's answers, as
+    `decisions/<stepId>.parquet` in the run's folder.
+
+    Gives what run.json lists of them: the step, the file relative to the
+    run's folder, and its rows. A step id that is not a plain file name is
+    written under a numbered name instead.
+    """
+    listed: list[dict[str, object]] = []
+    taken: set[str] = set()
+    for number, decided in enumerate(outcome.decisions, start=1):
+        stem = decided.step_id
+        if _SAFE_NAME.fullmatch(stem) is None or stem.lower() in taken:
+            stem = f"bring-over-{number}" if decided.kind == "match" else f"ai-step-{number}"
+        taken.add(stem.lower())
+        path = run_folder / DECISIONS / f"{stem}.parquet"
+        path.parent.mkdir(exist_ok=True)
+        decided.frame.write_parquet(path)
+        what = "match decisions" if decided.kind == "match" else "AI answers"
+        log.write(f"Wrote {DECISIONS}/{path.name}: {decided.frame.height} {what}.")
+        listed.append(
+            {
+                "stepId": decided.step_id,
+                "file": path.relative_to(run_folder).as_posix(),
+                "rows": decided.frame.height,
+            }
+        )
+    return listed
+
+
 def _start_cache(work: Path, run_folder: Path) -> Path:
     """A new run's cache: the estimates' cache, taken over. Every earlier run's cache is deleted.
 
@@ -248,6 +296,8 @@ def run(
     progress: Progress | None = None,
     cache: bool = True,
     resume: str | None = None,
+    ai_keys: AiKeys | None = None,
+    ai_clients: ClientFactory = make_client,
 ) -> dict[str, object]:
     """Carry out the plan and write a new folder `work/runs/<YYYY-MM-DD-HHMMSS>[-n]/`.
 
@@ -265,9 +315,18 @@ def run(
     once the file is written. `resume` names the run folder of a run that
     did not finish, as `incomplete_run` gives it: the run is carried out
     again in that folder, in place of what it wrote before, reusing its cache.
+
+    `ai_keys` are the keys the run was handed for the providers its AI steps
+    use, held for this run only; `ai_clients` makes the client for a step's
+    provider and model, which tests replace with a fake. The answers are
+    kept in `work/ai-cache/`, which outlives the run.
     """
     started = time.perf_counter()
     prepared = check_plan(plan, datasets)
+    # An estimate needs no audit, but a run of a name match with fuzzy or AI decisions does.
+    problems = audit_problems(prepared.plan)
+    if problems:
+        raise PlanError(*problems)
     root = folder.resolve()
     canvas = work.resolve()
     if not canvas.is_relative_to(root):
@@ -286,9 +345,12 @@ def run(
             for path in run_folder.iterdir():
                 if path.name not in (RUN_CACHE, RUNNING) and not path.is_dir():
                     path.unlink()
+            shutil.rmtree(run_folder / DECISIONS, ignore_errors=True)
+            shutil.rmtree(run_folder / AUDITS, ignore_errors=True)
             kept = run_folder / RUN_CACHE if cache else None
+        ai = AiRun(AiKeys() if ai_keys is None else ai_keys, root, canvas, ai_clients)
         return _carry_out_run(
-            plan, datasets, prepared, root, run_folder, kept, now, progress, resume, started
+            plan, datasets, prepared, root, run_folder, kept, now, progress, resume, started, ai
         )
 
 
@@ -303,6 +365,7 @@ def _carry_out_run(
     progress: Progress | None,
     resume: str | None,
     started: float,
+    ai: AiRun,
 ) -> dict[str, object]:
     """The run itself, in its folder, once that folder is held."""
     (run_folder / "script.py").write_text(script_text(plan, datasets), encoding="utf-8")
@@ -332,7 +395,7 @@ def _carry_out_run(
         progress.writes_to(run_folder, without=kept)
         progress.expect([writing for _ in outputs])
     try:
-        outcome = carry_out(prepared, read, log, work)
+        outcome = carry_out(prepared, read, log, work, ai=ai)
         tables = {str(file["id"]): frame for file, frame in outcome.files}
         paths: dict[str, str] = {}
         stata: dict[str, dict[str, str]] = {}
@@ -351,6 +414,17 @@ def _carry_out_run(
                 )
             log.write(f"Wrote {output.name}: {frame.height} rows.")
             paths[str(file["id"])] = output.relative_to(root).as_posix()
+        record["decisions"] = _write_decisions(outcome, run_folder, log)
+        # The audits read the decisions just written, and never change an output.
+        audits, shown = run_audits(
+            prepared.plan,
+            outcome,
+            record["decisions"],  # type: ignore[arg-type]
+            run_folder,
+            ai,
+            log,
+        )
+        record["audits"] = audits
         if progress is not None:
             progress.finish()
         if stata:
@@ -363,6 +437,7 @@ def _carry_out_run(
             run_folder.relative_to(root).as_posix(),
             paths,
         )
+        done["audits"] = shown
         record["state"] = "succeeded"
         record["result"] = done
         record["files"] = [
@@ -443,15 +518,18 @@ def synthetic_check(plan: Mapping[str, Any], cards: Sequence[Mapping[str, Any]])
                 sheet=card.get("sheet"),
                 format=str(card["format"]),
                 columns=tuple(str(column["name"]) for column in card["columns"]),
+                header=header_row(card.get("header")),
             )
             for card in cards
         }
         frames = {str(card["id"]): synthetic_frame(card) for card in cards}
+    except PlanError as error:
+        return [str(error)]
     except (KeyError, TypeError, ValueError) as error:
         return [f"A dataset card is not in the expected form ({error})."]
     try:
         prepared = prepare(load_plan(plan, datasets), datasets)
-        carry_out(prepared, lambda dataset: frames[dataset.id], RunLog())
+        carry_out(prepared, lambda dataset: frames[dataset.id], RunLog(), made_up=True)
     except PlanError as error:
         return error.problems
     except Exception as error:
@@ -477,6 +555,104 @@ def _count(found: Sequence[Sequence[int]], near_rows: int, far_rows: int) -> dic
     }
 
 
+def _key_count(
+    found: Sequence[Sequence[int]],
+    near_keys: Sequence[str | None],
+    far_keys: Sequence[str | None],
+) -> dict[str, int]:
+    """How the distinct keys pair, as read: never a key, only how many.
+
+    A near key is matched when any of its rows has a partner, and counted
+    among the multiple when its partners hold more than one distinct far key,
+    which is what a cleaning that merges names written apart does.
+    """
+    met: dict[str, set[str]] = {}
+    for row, rows in enumerate(found):
+        key = near_keys[row]
+        if key is None or not rows:
+            continue
+        met.setdefault(key, set()).update(
+            far for far in (far_keys[other] for other in rows) if far is not None
+        )
+    return {
+        "nearKeys": len({key for key in near_keys if key is not None}),
+        "farKeys": len({key for key in far_keys if key is not None}),
+        "matchedKeys": len(met),
+        "multipleKeys": sum(1 for fars in met.values() if len(fars) > 1),
+    }
+
+
+# The cleanings match evidence is measured under for each kind, weakest
+# first, as CLEANINGS in folder.ts names them.
+CLEANINGS_OF: dict[str, tuple[str, ...]] = {
+    "normalized_id": ("as_is", "trim_case", "punctuation", "pad_zeros", "all"),
+    "name_match": ("as_is", "trim_case", "punctuation", "legal_suffixes", "all"),
+}
+# The widest a key is padded to (normalizeSchema in plan.ts).
+MOST_PAD = 64
+
+
+def _id_cleaning(cleaning: str, width: int | None) -> dict[str, Any]:
+    """A normalized ID's key cleaning for one cleaning of CLEANINGS_OF."""
+    return {
+        "trim": cleaning in ("trim_case", "pad_zeros", "all"),
+        "stripPunctuation": cleaning in ("punctuation", "all"),
+        "case": "upper" if cleaning in ("trim_case", "all") else "keep",
+        "padZerosTo": width if cleaning in ("pad_zeros", "all") else None,
+    }
+
+
+def _name_cleaning(cleaning: str) -> dict[str, Any]:
+    """A name match's cleaning for one cleaning of CLEANINGS_OF; extra spaces always go."""
+    return {
+        "expectExact": cleaning == "as_is",
+        "clean": {
+            "case": cleaning in ("trim_case", "all"),
+            "punctuation": cleaning in ("punctuation", "all"),
+            "legalSuffixes": cleaning in ("legal_suffixes", "all"),
+            "spaces": True,
+        },
+    }
+
+
+def _pad_width(cells: Sequence[str | None], strip: bool) -> int | None:
+    """The longest key once trimmed (and stripped), to pad to: a length, never a key."""
+    settings = {"trim": True, "stripPunctuation": strip, "case": "keep", "padZerosTo": None}
+    widths = [len(key) for key in (normalize_cell(cell, settings) for cell in cells) if key]
+    return min(max(widths), MOST_PAD) if widths else None
+
+
+def _cleaned_options(
+    option: Mapping[str, Any], near_cells: Sequence[str | None], far_cells: Sequence[str | None]
+) -> list[tuple[dict[str, Any], dict[str, Any]]]:
+    """The option under each cleaning of its kind, with the settings each measured."""
+    rule = option.get("rule") if option.get("kind") == "columns" else None
+    kind = None if rule is None else rule["kind"]
+    if rule is None or kind not in CLEANINGS_OF:
+        raise PlanError("Cleanings are measured for a name match or a normalized ID.")
+    made: list[tuple[dict[str, Any], dict[str, Any]]] = []
+    for cleaning in CLEANINGS_OF[kind]:
+        if kind == "name_match":
+            names = _name_cleaning(cleaning)
+            # Match evidence is about the cleaning, so it is measured by the rules alone.
+            rules_only = {k: v for k, v in rule["nameMatch"].items() if k != "depth"}
+            cleaned = {**rule, "nameMatch": {**rules_only, **names}}
+            measured = {"cleaning": cleaning, "normalize": None, "names": names}
+        else:
+            width = None
+            if cleaning in ("pad_zeros", "all"):
+                strip = cleaning == "all"
+                widths = [
+                    w for w in (_pad_width(near_cells, strip), _pad_width(far_cells, strip)) if w
+                ]
+                width = max(widths) if widths else 1
+            normalize = _id_cleaning(cleaning, width)
+            cleaned = {**rule, "normalize": normalize}
+            measured = {"cleaning": cleaning, "normalize": normalize, "names": None}
+        made.append(({**option, "rule": cleaned}, measured))
+    return made
+
+
 def measure(
     plan: Mapping[str, Any],
     datasets: Sequence[Mapping[str, Any]],
@@ -493,9 +669,13 @@ def measure(
     `folder` as they stand after all their steps, with the plan's proposed
     parts read as if accepted, reusing the estimates' cache in `work`.
     Gives `{"counts": [...]}`, one measureCountSchema for each option in
-    order; an option that cannot be measured has a plain sentence as its
-    `error` and zero counts. Never a key or a cell. Raises PlanError when the
-    cards cannot be worked out at all.
+    order, with how many distinct keys pair as well as rows; an option that
+    cannot be measured has a plain sentence as its `error` and zero counts.
+    With `cleanings`, the one option, a name match or normalized ID by its
+    own columns, is measured under each cleaning of CLEANINGS_OF instead,
+    each count saying which cleaning and the settings it measured: match
+    evidence. Never a key or a cell. Raises PlanError when the cards cannot
+    be worked out at all.
     """
     loaded = load_datasets(datasets)
     raw_plan = load_plan(plan, loaded, proposed=True)
@@ -505,9 +685,18 @@ def measure(
             raise PlanError("A card to measure is no longer on the canvas.")
     if near_id == far_id:
         raise PlanError("A card cannot be paired with itself.")
-    # Only the two cards are worked out, as if each were a file of the plan.
+    # Only the two cards, and the cards of any reviewed pairs, are worked out, as if each
+    # were a file of the plan.
+    reviewed_cards = [
+        card_id
+        for card_id in (reviewed_card(raw_plan, option) for option in request["options"])
+        if card_id is not None and raw_plan.card(card_id) is not None
+    ]
     measured_plan = dataclasses.replace(
-        raw_plan, outputs=tuple({"cardId": card_id} for card_id in (near_id, far_id))
+        raw_plan,
+        outputs=tuple(
+            {"cardId": card_id} for card_id in dict.fromkeys((near_id, far_id, *reviewed_cards))
+        ),
     )
     prepared = prepare(measured_plan, loaded)
     files = _Files(folder)
@@ -515,20 +704,58 @@ def measure(
     engine = Engine(prepared, files.read, RunLog(), files.work(None, kept))
     near = engine.final(near_id).state
     far = engine.final(far_id).state
-    counts: list[dict[str, object]] = []
-    for option in request["options"]:
+
+    def counted(option: Mapping[str, Any]) -> dict[str, object]:
         try:
             left, right, rule, _link = resolve_pairing(
                 raw_plan, option, near_id, far_id, near, far, "This option"
             )
-            found = find_partners(near, far, left, right, rule)
+            pairs: list[ReviewedPair] = []
+            reviewed_id = reviewed_card(raw_plan, option)
+            if reviewed_id is not None:
+                if raw_plan.card(reviewed_id) is None:
+                    raise PlanError(
+                        "This option takes reviewed pairs from a card that is no longer on "
+                        "the canvas."
+                    )
+                state = engine.final(reviewed_id).state
+                columns = resolve_reviewed(raw_plan, rule, state, "This option")
+                assert columns is not None
+                pairs = reviewed_pairs(state, *columns, "This option", raw_plan.name(reviewed_id))
+            fuzzy = rule["kind"] == "name_match" and fuzzy_of(rule["nameMatch"]) is not None
+            if fuzzy:
+                decided = find_decisions(near, far, left, right, rule, pairs)
+                found = [list(decision.partnerRows) for decision in decided]
+            else:
+                found = find_partners(near, far, left, right, rule, pairs)
         except PlanError as error:
-            counts.append(
-                {
-                    **_count([[] for _ in range(near.height)], near.height, far.height),
-                    "error": str(error),
-                }
-            )
-            continue
-        counts.append(_count(found, near.height, far.height))
+            return {
+                **_count([[] for _ in range(near.height)], near.height, far.height),
+                "error": str(error),
+            }
+        # The rows a fuzzy step would match at its similarity: a count, never a name.
+        fuzzy_rows = (
+            {"fuzzyRows": sum(1 for decision in decided if decision.source == FUZZY)}
+            if fuzzy
+            else {}
+        )
+        return {
+            **_count(found, near.height, far.height),
+            **_key_count(found, near.values(left), far.values(right)),
+            **fuzzy_rows,
+        }
+
+    if not request.get("cleanings"):
+        return {"counts": [counted(option) for option in request["options"]]}
+    (option,) = request["options"]
+    # The key columns' cells, for the width to pad to; a column no longer on its card
+    # leaves every cleaning to say so in its own count.
+    left = near.resolve(str(option.get("left")))
+    right = far.resolve(str(option.get("right")))
+    near_cells = [] if left is None else near.values(left)
+    far_cells = [] if right is None else far.values(right)
+    counts = [
+        {**counted(cleaned), "cleaning": measured}
+        for cleaned, measured in _cleaned_options(option, near_cells, far_cells)
+    ]
     return {"counts": counts}

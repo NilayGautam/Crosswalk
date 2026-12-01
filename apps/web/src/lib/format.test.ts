@@ -1,10 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { errorMessage } from "./api";
 import {
+  decisionLine,
   formatBytes,
   formatDuration,
   formatShare,
   formatUserCode,
+  headerNote,
   plural,
   profileLines,
   readDays,
@@ -13,6 +15,20 @@ import {
   safeNextPath,
   timeAgo,
 } from "./format";
+
+describe("headerNote", () => {
+  it("says where the column names came from when the person chose the header row", () => {
+    expect(headerNote({ sheet: null })).toBeNull();
+    expect(headerNote({ sheet: null, header: { row: 1 } })).toBeNull();
+    expect(headerNote({ sheet: null, header: { row: 3 } })).toBe("Column names from row 3.");
+    expect(headerNote({ sheet: null, header: { none: true } })).toBe(
+      "No column names in the file; named by position.",
+    );
+    expect(headerNote({ sheet: "Codes", header: { none: true } })).toBe(
+      "No column names on the sheet; named by position.",
+    );
+  });
+});
 
 describe("plural", () => {
   it("groups thousands and agrees with the count", () => {
@@ -174,5 +190,33 @@ describe("readDays", () => {
     expect(readDays("0")).toBe(0);
     expect(readDays("-4")).toBeNull();
     expect(readDays("2.5")).toBeNull();
+  });
+});
+
+describe("decisionLine", () => {
+  it("counts a name match's rows by where each decision came from", () => {
+    expect(
+      decisionLine({ exact: 3, cleaned: 1200, identifier: 0, reviewed: 0, fuzzy: 0, none: 1 }),
+    ).toBe("Decided: 3 with equal names, 1,200 equal after cleaning, 1 with no match.");
+    expect(
+      decisionLine({ exact: 0, cleaned: 0, identifier: 2, reviewed: 0, fuzzy: 0, none: 0 }),
+    ).toBe(
+      "Decided: 0 with equal names, 0 equal after cleaning, 2 by an identifier alone, 0 with no match.",
+    );
+    expect(
+      decisionLine({ exact: 1, cleaned: 0, identifier: 0, reviewed: 4, fuzzy: 0, none: 2 }),
+    ).toBe(
+      "Decided: 1 with equal names, 0 equal after cleaning, 4 by a reviewed pair, 2 with no match.",
+    );
+    expect(
+      decisionLine({ exact: 1, cleaned: 2, identifier: 0, reviewed: 0, fuzzy: 5, none: 2 }),
+    ).toBe(
+      "Decided: 1 with equal names, 2 equal after cleaning, 5 by the closest name, 2 with no match.",
+    );
+    expect(
+      decisionLine({ exact: 1, cleaned: 0, identifier: 0, reviewed: 0, fuzzy: 2, ai: 7, none: 1 }),
+    ).toBe(
+      "Decided: 1 with equal names, 0 equal after cleaning, 2 by the closest name, 7 by the AI, 1 with no match.",
+    );
   });
 });

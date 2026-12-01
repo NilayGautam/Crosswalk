@@ -13,7 +13,7 @@ from typer.testing import CliRunner
 
 from crosswalk_cli import app as cli
 from crosswalk_cli import picker
-from crosswalk_cli.datasets import DatasetCard, NotRead, find_files
+from crosswalk_cli.datasets import DatasetCard, Header, NotRead, find_files
 from crosswalk_cli.profile import ColumnProfile
 from test_app import READY, STOP, Server, link, run, stream
 
@@ -139,21 +139,105 @@ def test_the_terminal_keys_are_read_from_what_it_sends():
     assert picker.decode_keys(b"oOqQ") == ["open", "open", "quit", "quit"]
 
 
-def test_the_header_question_waits_for_yes_or_no(capsys):
-    from rich.console import Console
+ROWS = [
+    (1, ["Made by hand, 2024", "2024-11-01"]),
+    (2, ["firm_id", "filed"]),
+    (3, ["001001", "2020-01-05"]),
+]
 
-    console = Console(width=200, highlight=False)
-    keys = picker.decode_keys(b" \rxN")
-    assert keys == ["space", "enter", "no"]
-    assert picker.ask_header("book.xlsx / Codes", ["A1"], iter(keys), console) is False
-    assert picker.ask_header("codes.csv", ["A1"], iter(picker.decode_keys(b"y")), console)
-    printed = capsys.readouterr().out
-    assert "Is the first row of book.xlsx / Codes column names?" in printed
-    assert "These names in it may be values instead: A1." in printed
-    import pytest
 
+def choosing(keys: list[str], console: Console | None = None, **options):
+    """The header row the keys choose, with every row accepted unless `refuse` says otherwise."""
+    options.setdefault("refuse", lambda header: None)
+    return picker.choose_header(
+        "report.csv", ROWS, ["2024-11-01"], iter(keys), console or screen(), **options
+    )
+
+
+def test_the_header_rows_are_chosen_with_the_arrows_and_enter():
+    assert choosing(["down", "enter"]) == Header(2)
+    # The cursor starts on row 1 when it may be names.
+    assert choosing(["enter"]) == Header(1)
+    assert choosing(["end", "up", "enter"]) == Header(None)
+    # The last choice leaves the file out.
+    assert choosing(["end", "enter"]) is None
+    assert choosing(["up", "home", "enter"]) == Header(1)
+    # Over a first row that looks like data, it starts on no column names.
+    assert choosing(["enter"], first_may_be_names=False) == Header(None)
+    assert choosing(["up", "up", "enter"], first_may_be_names=False) == Header(2)
+
+
+def test_keys_that_end_before_a_row_is_chosen_choose_nothing():
     with pytest.raises(EOFError):
-        picker.ask_header("codes.csv", ["A1"], iter(["enter"]), console)
+        choosing(["down", "space", "yes"])
+
+
+def test_a_refused_row_says_why_and_the_list_stays_open():
+    refused: list[Header] = []
+
+    def refuse(header: Header) -> str | None:
+        if header.row == 3:
+            refused.append(header)
+            return "Row 3 looks like data too: 001001."
+        return None
+
+    console = screen()
+    assert choosing(["down", "down", "enter", "up", "enter"], console, refuse=refuse) == Header(2)
+    assert refused == [Header(3)]
+    assert "Row 3 looks like data too: 001001." in console.file.getvalue()
+
+
+def test_the_question_names_a_sheet_as_a_sheet_and_says_what_was_chosen():
+    rows = [(number, [f"cell {number}-{column} " * 4 for column in range(30)]) for number in (1, 2)]
+    choices = picker.header_choices(rows, "sheet")
+    assert [choice.label for choice in choices] == [
+        "Row 1",
+        "Row 2",
+        "This sheet has no column names",
+        "Leave this sheet out",
+    ]
+    console = Console(file=io.StringIO(), width=200, highlight=False)
+    picker.choose_header(
+        "book.xlsx / Report",
+        rows,
+        [],
+        iter(["enter"]),
+        console,
+        refuse=lambda header: None,
+        noun="sheet",
+    )
+    printed = console.file.getvalue()
+    assert "Which row of book.xlsx / Report holds the column names?" in printed
+    assert "Row 1 of book.xlsx / Report holds the column names." in printed
+
+
+def test_the_header_list_lines_up_the_cells_and_says_what_the_choice_means():
+    chooser = picker.HeaderPicker(ROWS, "file", first_may_be_names=True)
+    chooser.move("down")
+    lines = [line.plain for line in chooser.lines(width=200)]
+    assert lines == [
+        "Up and Down move, Enter chooses.",
+        "  Row 1  Made by hand, 2…  2024-11-01",
+        "> Row 2  firm_id           filed",
+        "  Row 3  001001            2020-01-05",
+        "  This file has no column names",
+        "  Leave this file out",
+        "Row 2 holds the column names; row 1 is left out.",
+    ]
+    narrow = chooser.lines(width=30)
+    assert all(cell_len(line.plain) <= 30 for line in narrow)
+    chooser.move("down")
+    assert chooser.lines(width=200)[-1].plain == (
+        "Row 3 holds the column names; rows 1 and 2 are left out."
+    )
+    chooser.move("down")
+    assert chooser.lines(width=200)[-1].plain == (
+        "Every row is data; columns are named column_1, column_2, ..."
+    )
+    chooser.move("end")
+    assert chooser.lines(width=200)[-1].plain == (
+        "It is not sent; the approval page lists it as not read."
+    )
 
 
 def test_the_scan_lists_hidden_and_lock_files_so_the_list_can_show_them(tmp_path: Path):

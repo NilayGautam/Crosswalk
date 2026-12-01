@@ -164,6 +164,7 @@ export function CardView({ data, dragging }: NodeProps<CardNode>) {
       formula: "formula",
       bring_over: "brought over",
       classify: "category",
+      extract: "extracted",
       keep: "kept",
       dedupe: "deduped",
       sample: "sampled",
@@ -751,8 +752,13 @@ export function stepSummary(reader: PlanReader, cardId: string, index: number, s
       const what = step.multiple === "count" ? "a count" : plural(step.columns.length, "column");
       return `Bring over ${what} from ${reader.name(step.far)}, ${how}`;
     }
-    case "classify":
-      return `Classify into ${step.categories.join(", ")} (off until v3)`;
+    case "classify": {
+      const extra = [step.allowUnsure && "Unsure", step.allowOther && "Other"].filter(Boolean);
+      const into = [...step.categories, ...extra].join(", ");
+      return `Classify ${step.columns.map(named).join(", ")} into ${into}, as ${step.name}`;
+    }
+    case "extract":
+      return `Extract ${step.field} from ${step.columns.map(named).join(", ")}, as ${step.name}`;
     case "keep":
       return step.rule.kind === "where"
         ? `Keep rows where ${step.rule.expression}`

@@ -3,6 +3,7 @@ import { betaZodTool } from "@anthropic-ai/sdk/helpers/beta/zod";
 import {
   cardColumnRefSchema,
   cleanOpsSchema,
+  KEEP_DECISIONS,
   keepRuleSchema,
   matchRuleSchema,
   OUTPUT_FORMATS,
@@ -10,8 +11,15 @@ import {
   pairingSchema,
   SEVERAL_PARTNERS,
   SUMMARY_KINDS,
+  VALUE_TYPES,
 } from "@crosswalk/contract";
-import type { ChatDone, ChatTurn } from "@crosswalk/contract/ai";
+import {
+  type ChatDone,
+  type ChatTurn,
+  TEMPLATE_REQUEST_MAX,
+  TEMPLATE_REQUESTS_PER_TURN,
+} from "@crosswalk/contract/ai";
+import type { MatchEvidence } from "@crosswalk/contract/folder";
 import { z } from "zod";
 import { type ChatDataset, EditRefused, type FormulaChecker, PlanEditor } from "./plan-editor";
 
@@ -28,6 +36,8 @@ export interface ChatRequest {
   history: ChatTurn[];
   message: string;
   checkFormula: FormulaChecker;
+  /** The latest match evidence measured in the live session, counts only; none when left out. */
+  evidence?: readonly MatchEvidence[];
   /** Called with each piece of the reply as it is written. */
   onText: (delta: string) => void;
   /** Called after each change the model makes, with the plan as it now stands. */
@@ -48,9 +58,10 @@ Each request comes with the canvas as JSON: the cards (ids, names, and their col
 How the plan works:
 - There is no main dataset and no base file. A canvas can make several files, and each file is made from the rows of one card.
 - A card starts from a dataset, or is a derived card made from other cards. Each card has steps, carried out in order.
-- Steps that keep a card's rows: Clean (trim, change case, pad with zeros, strip punctuation, strip legal suffixes, standardize names, parse a date with a pattern, take the year, or rename one column), Formula (a new column), Bring over (columns from another card, paired row by row), Keep (keep rows where a formula is true, or whose value appears in another card's column), Dedupe (one row per value of some columns), and Sample (a random set of rows with a seed). Classify is switched off until AI steps arrive in v3.
+- Steps that keep a card's rows: Clean (trim, change case, pad with zeros, strip punctuation, strip legal suffixes, standardize names, parse a date with a pattern, take the year, or rename one column), Formula (a new column), Bring over (columns from another card, paired row by row), Keep (keep rows where a formula is true, or whose value appears in another card's column), Dedupe (one row per value of some columns), and Sample (a random set of rows with a seed).
+- Two AI steps keep a card's rows too, each adding one column under the name you give it: Classify (each row put into one of the researcher's fixed categories, read from the columns they name, with Unsure for rows it cannot tell and Other for rows that fit none when they allow it) and Extract (a field they describe found in each row, written as text, a number, or a date as YYYY-MM-DD, blank when absent). Each sends the values of its columns to an AI model, which the researcher chooses and agrees to on the estimate screen, and each run of it is audited, so propose one only when the researcher asks for categories or a field that no Clean, Formula, or Keep rule can read. A note holds what makes the step tricky, in the researcher's words; it ends the step's fixed prompt. Extract needs the text, so it cannot read a confidential column. keepDecisions output also adds each row's confidence and reason as columns; run_folder keeps them in the run's folder only, which is the usual choice.
 - Tools that change what one row is make a derived card: Split (one row per value of a cell holding several values, separated by line feeds unless another separator is given), Count (one row per group, with counts, distinct counts, sums, means, smallest, or largest), Spread over years (one row per calendar year from a start date to an end date), and Stack (the rows of two or more cards one after another). A derived card starts from its source as it stands now; later steps on the source do not reach it.
-- Bring over pairs the near card's rows (the card the step is on) with the far card's: exact (the same text), normalized_id (both keys cleaned, optionally confirmed by a second pair of columns), name_match (names cleaned as its settings say, with other identifiers such as state or ticker that can confirm a match), time_aware (keys agree and a date falls within a window around a date), or a link already drawn between the two cards. What to do with several partners: first, count, list (all in one cell), or all (one row per pair, which changes what one row is; then say whether to grow the card in place or make a new card).
+- Bring over pairs the near card's rows (the card the step is on) with the far card's: exact (the same text), normalized_id (both keys cleaned, optionally confirmed by a second pair of columns), name_match (names cleaned as its settings say, with other identifiers such as state or ticker that can confirm a match), time_aware (keys agree and a date falls within a window around a date), or a link already drawn between the two cards. A name_match can take reviewed pairs, a card of name pairs the researcher already checked with an optional verdict column (same or never), applied before any rule; set it only when they point to such a card. A name_match's depth says how far matching goes after its rules: leave it out, or set fuzzy to null, for rules only. Never choose fuzzy matching unless the researcher asks for it, because fuzzy matching can pair names that are not the same; when they do, say on raw or cleaned names, how many candidates, and the similarity to match at (matchAt, from 0 to 1), and keep ai null. What to do with several partners: first, count, list (all in one cell), or all (one row per pair, which changes what one row is; then say whether to grow the card in place or make a new card).
 - A link says two columns on two cards identify the same thing. It changes no rows by itself; a Bring over can pair through it.
 - A column brought over, or cleaned, that has the name of a column the card has takes its place; the old one is kept but left out.
 - Columns are named by id in tool calls: copy them exactly from the canvas JSON. A column a step makes has the step's id, or the step's id and a number, as the canvas JSON shows once it is made.
@@ -60,6 +71,7 @@ How the plan works:
 How to work:
 - Use the tools to propose changes. Everything you add is shown dashed until the researcher accepts it, so propose freely, but only what they asked for. Each tool answers with the id of what it proposed, which later calls can use.
 - Look at each column's type and what its values look like before choosing how to pair rows. Identifiers that lose leading zeros or differ in punctuation need normalized_id with the right cleaning; names written differently need name_match.
+- The canvas JSON may hold match_evidence: for two columns the researcher measured, the rows and distinct keys that find a partner under each cleaning (as_is, trim_case, punctuation, legal_suffixes, pad_zeros, all), the links and Bring overs (used_by) that pair by them, the suggested cleaning, and the cleanings that merge keys written apart (merges_names). These are counts only. Use them to explain how well a match works or to choose its cleaning, and say which counts you relied on; never pick a cleaning in merges_names without saying it merges names.
 - The way rows pair and what to do with several partners are settings you state in the proposal. Never recommend a pairing beyond what the request says; when the request does not say, ask.
 - year, month, and day read text as YYYY-MM-DD. A column whose values look like dates in any other order, such as "dates like MM-DD-YYYY", must first be read with date and the pattern from its description, or cleaned with a Clean that parses the date. When the description gives two orders, ask which one it is.
 - You can mark a column or a card confidential, but never remove a mark.
@@ -68,11 +80,19 @@ How to work:
 - A part is ambiguous when two or more cards or columns could each supply it and the choice changes the file, or when it can be read in more than one way that changes the file: which card a file's rows come from, which rows to keep, how rows pair, or what to do with rows that find no partner or several.
 - For an ambiguous part, propose nothing, not even the likelier candidate. Ask one short question that names each candidate exactly, and wait for the answer.
 - Still propose every part of the request that is not ambiguous, and say in the reply which part waits for the answer.
-- If Crosswalk cannot do something yet, say so plainly and propose the nearest thing it can do.
+- If no tool can do a part of the request (a regression, a chart, anything the tools above do not cover), say plainly that Crosswalk cannot do that yet, and call request_template with that part in the researcher's words. Never bend a tool into a rough stand-in for it. Still propose the parts the tools can do.
 - Reply in a few plain sentences. Say what you proposed and anything the researcher must decide. Do not repeat the plan back in full.`;
 
 const columnId = z.string().describe("A column's id, copied exactly from the canvas JSON.");
 const cardId = z.string().describe("A card's id from the canvas JSON.");
+
+const aiNote = z
+  .string()
+  .max(2000)
+  .describe("What makes the step tricky, in the researcher's words. Empty if nothing.");
+const aiKeep = z
+  .enum(KEEP_DECISIONS)
+  .describe("run_folder, or output to add each row's confidence and reason as columns.");
 
 const stepRequest = z.discriminatedUnion("tool", [
   z.object({ tool: z.literal("clean"), column: columnId, ops: cleanOpsSchema }),
@@ -106,9 +126,30 @@ const stepRequest = z.discriminatedUnion("tool", [
   }),
   z.object({
     tool: z.literal("classify"),
-    name: z.string(),
-    categories: z.array(z.string()),
-    columns: z.array(columnId),
+    name: z.string().min(1).max(200).describe("The new column's name."),
+    columns: z.array(columnId).min(1).max(20).describe("The columns each row is read from."),
+    categories: z
+      .array(z.string().min(1).max(200))
+      .min(1)
+      .max(100)
+      .describe("The researcher's categories, in their words."),
+    allowUnsure: z.boolean().describe("Whether a row may be Unsure when it does not show enough."),
+    allowOther: z.boolean().describe("Whether a row may be Other when it fits no category."),
+    note: aiNote,
+    keepDecisions: aiKeep,
+  }),
+  z.object({
+    tool: z.literal("extract"),
+    name: z.string().min(1).max(200).describe("The new column's name."),
+    columns: z.array(columnId).min(1).max(20).describe("The columns each row is read from."),
+    field: z
+      .string()
+      .min(1)
+      .max(500)
+      .describe("The field to find, in the researcher's words, such as the judge's name."),
+    valueType: z.enum(VALUE_TYPES).describe("text, number, or date (written YYYY-MM-DD)."),
+    note: aiNote,
+    keepDecisions: aiKeep,
   }),
 ]);
 
@@ -146,7 +187,7 @@ const derivedRequest = z.discriminatedUnion("tool", [
   z.object({ tool: z.literal("stack"), from: z.array(cardId).min(2).max(20) }),
 ]);
 
-function tools(editor: PlanEditor, onPlan: (plan: Plan) => void) {
+function tools(editor: PlanEditor, onPlan: (plan: Plan) => void, requested: string[]) {
   /** Runs an edit, reports the new plan, and turns a refusal into the tool result. */
   const apply = async (edit: () => string): Promise<string> => {
     try {
@@ -182,7 +223,7 @@ function tools(editor: PlanEditor, onPlan: (plan: Plan) => void) {
     betaZodTool({
       name: "add_step",
       description:
-        "Propose a step on a card: Clean, Formula, Bring over, Keep, Dedupe, or Sample. It goes after the card's last step.",
+        "Propose a step on a card: Clean, Formula, Bring over, Classify, Extract, Keep, Dedupe, or Sample. It goes after the card's last step.",
       inputSchema: z.object({ cardId, step: stepRequest }),
       run: ({ cardId: target, step }) => apply(() => editor.addStep(target, step)),
       eager_input_streaming: true,
@@ -245,6 +286,30 @@ function tools(editor: PlanEditor, onPlan: (plan: Plan) => void) {
       eager_input_streaming: true,
     }),
     betaZodTool({
+      name: "request_template",
+      description:
+        "Record a part of the request that no tool can do yet. It is kept with the canvas in the researcher's folder, and changes nothing on the canvas.",
+      inputSchema: z.object({
+        request: z
+          .string()
+          .min(1)
+          .max(TEMPLATE_REQUEST_MAX)
+          .describe("The part Crosswalk cannot do, in the researcher's words."),
+      }),
+      run: async ({ request }) => {
+        const text = request.trim();
+        if (text === "" || requested.includes(text)) {
+          return "Recorded already.";
+        }
+        if (requested.length >= TEMPLATE_REQUESTS_PER_TURN) {
+          return "Not done: this reply has recorded as many requests as it can.";
+        }
+        requested.push(text);
+        return "Recorded.";
+      },
+      eager_input_streaming: true,
+    }),
+    betaZodTool({
       name: "withdraw",
       description:
         "Remove a part you proposed earlier that the researcher has not accepted yet, by its id.",
@@ -259,7 +324,13 @@ class TruncatedToolInput extends Error {}
 
 /** One turn of the planning chat. The plan comes back changed only through proposed parts. */
 export async function runChat(request: ChatRequest): Promise<ChatResult> {
-  const editor = new PlanEditor(request.plan, request.datasets, request.checkFormula);
+  const editor = new PlanEditor(
+    request.plan,
+    request.datasets,
+    request.checkFormula,
+    request.evidence ?? [],
+  );
+  const requested: string[] = [];
   const messages: Anthropic.Beta.BetaMessageParam[] = request.history.map((turn) => ({
     role: turn.role,
     content: turn.text,
@@ -282,7 +353,7 @@ export async function runChat(request: ChatRequest): Promise<ChatResult> {
       betas: ["server-side-fallback-2026-07-01"],
       // On a refusal the API retries the same request on a model chosen for the refusal's category.
       fallbacks: "default",
-      tools: tools(editor, request.onPlan),
+      tools: tools(editor, request.onPlan, requested),
       messages,
       stream: true,
     },
@@ -333,5 +404,5 @@ export async function runChat(request: ChatRequest): Promise<ChatResult> {
     }
   }
 
-  return { plan: editor.plan, changed: editor.changed, reply, refused };
+  return { plan: editor.plan, changed: editor.changed, reply, refused, requested };
 }

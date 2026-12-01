@@ -1,6 +1,7 @@
-// Sets a new password for an account. v1 sends no email, so this is how a
-// forgotten password is recovered, on the laptop that runs Crosswalk or, with
-// DATABASE_URL and the hosted secrets set, against the hosted site's database.
+// Sets a new password for an account without email: on the laptop that runs
+// Crosswalk or, with DATABASE_URL and the hosted settings set, against the
+// hosted site's database. A person who can open their email uses
+// "Forgot your password?" on the log in page instead.
 //
 //   pnpm reset-password ada@example.com
 //
@@ -11,6 +12,7 @@ import { Writable } from "node:stream";
 import { createAuth } from "../src/auth";
 import { type DatabaseHandle, openConfiguredDatabase } from "../src/db/client";
 import { loadConfig } from "../src/env";
+import { LoggingMailer } from "../src/mail";
 
 const MIN_LENGTH = 8;
 
@@ -55,7 +57,11 @@ async function main(): Promise<number> {
     return 1;
   }
   try {
-    const auth = createAuth(database.db, config);
+    const auth = createAuth(database.db, {
+      ...config,
+      mailer: new LoggingMailer(),
+      emailVerification: config.email !== null,
+    });
     const context = await auth.$context;
     const found = await context.internalAdapter.findUserByEmail(email);
     if (found === null) {

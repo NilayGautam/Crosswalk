@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import type { EmailSettings } from "./mail";
 
 const API_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -24,6 +25,17 @@ export interface Config {
   /** Seals the AI keys users add. Kept out of the database on purpose. */
   aiKeySecret: string;
   google: { clientId: string; clientSecret: string } | null;
+  /**
+   * How email is sent, when hosted. With it, a new account must confirm its
+   * address before it can log in. Without it, each email is printed to the
+   * console and accounts are signed in right away.
+   */
+  email: EmailSettings | null;
+  /**
+   * A file each unsent email is added to, without an email service. Only the
+   * end-to-end tests set it, to read the links the server sends.
+   */
+  mailOutbox: string | null;
   /**
    * Where the Anthropic API is, when not at its usual address. Only the
    * end-to-end tests set it, to point the server at a stand-in.
@@ -68,6 +80,18 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     }
     return loadOrCreateSecret(dataDir, file);
   };
+  const secret = secretFrom("CROSSWALK_AUTH_SECRET", "auth-secret");
+  const aiKeySecret = secretFrom("CROSSWALK_AI_KEY_SECRET", "ai-key-secret");
+  const resendApiKey = env.CROSSWALK_RESEND_API_KEY?.trim() || null;
+  const emailFrom = env.CROSSWALK_EMAIL_FROM?.trim() || null;
+  if (resendApiKey === null && databaseUrl !== null) {
+    // Without email a hosted site could not confirm who owns an address or
+    // send a forgotten password's reset link.
+    throw new Error("CROSSWALK_RESEND_API_KEY must be set when DATABASE_URL is set.");
+  }
+  if (resendApiKey !== null && emailFrom === null) {
+    throw new Error("CROSSWALK_EMAIL_FROM must be set when CROSSWALK_RESEND_API_KEY is set.");
+  }
   const clientId = env.GOOGLE_CLIENT_ID?.trim();
   const clientSecret = env.GOOGLE_CLIENT_SECRET?.trim();
   return {
@@ -77,9 +101,16 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     dataDir,
     publicUrl,
     trustedOrigins: [...new Set([publicUrl, serverUrl])],
-    secret: secretFrom("CROSSWALK_AUTH_SECRET", "auth-secret"),
-    aiKeySecret: secretFrom("CROSSWALK_AI_KEY_SECRET", "ai-key-secret"),
+    secret,
+    aiKeySecret,
     google: clientId && clientSecret ? { clientId, clientSecret } : null,
+    email:
+      resendApiKey !== null && emailFrom !== null
+        ? { apiKey: resendApiKey, from: emailFrom }
+        : null,
+    mailOutbox: env.CROSSWALK_MAIL_OUTBOX?.trim()
+      ? resolve(env.CROSSWALK_MAIL_OUTBOX.trim())
+      : null,
     anthropicBaseUrl: env.CROSSWALK_ANTHROPIC_BASE_URL?.trim() || null,
     webDist: webDist !== null && existsSync(webDist) ? webDist : null,
   };

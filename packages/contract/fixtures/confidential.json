@@ -1,0 +1,931 @@
+{
+  "description": "Shared cases for how confidentiality follows the data, written from packages/contract/PLAN.md. Each case gives datasets, every cell text or null for blank, some sent as confidential, and a Plan with its marks. 'confidential' gives, for each output file by its id, the names of its columns that are confidential, in the file's order: the contract reads them from the Plan alone, and the runtime from the cards it works out.",
+  "cases": [
+    {
+      "name": "a Clean of a marked column is confidential, and the columns beside it are not",
+      "datasets": [
+        {
+          "id": "firms",
+          "name": "firms.csv",
+          "columns": ["firm", "gvkey"],
+          "rows": [[" Acme ", "1"], ["Beta", "2"]]
+        }
+      ],
+      "plan": {
+        "version": 2,
+        "cards": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "firms",
+            "name": null,
+            "origin": {
+              "kind": "dataset",
+              "datasetId": "firms"
+            },
+            "steps": [
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "s1",
+                "tool": "clean",
+                "column": "firm",
+                "ops": {
+                  "trim": true,
+                  "case": null,
+                  "padZerosTo": null,
+                  "stripPunctuation": false,
+                  "stripLegalSuffixes": false,
+                  "standardizeNames": false,
+                  "parseDate": null,
+                  "takeYear": false,
+                  "rename": null
+                },
+                "restored": []
+              }
+            ]
+          }
+        ],
+        "links": [],
+        "outputs": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "firms_out",
+            "fileName": "firms_out",
+            "format": "csv",
+            "cardId": "firms",
+            "columns": [
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "firms_out-0",
+                "columnId": "s1",
+                "name": null
+              },
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "firms_out-1",
+                "columnId": "gvkey",
+                "name": null
+              }
+            ],
+            "order": []
+          }
+        ],
+        "marks": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "m1",
+            "cardId": "firms",
+            "columnId": "firm"
+          }
+        ]
+      },
+      "confidential": {
+        "firms_out": ["firm"]
+      }
+    },
+    {
+      "name": "a Formula over a confidential column is confidential",
+      "datasets": [
+        {
+          "id": "people",
+          "name": "people.csv",
+          "columns": ["name", "age"],
+          "rows": [["Ann", "30"], ["Bo", "41"]]
+        }
+      ],
+      "plan": {
+        "version": 2,
+        "cards": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "people",
+            "name": null,
+            "origin": {
+              "kind": "dataset",
+              "datasetId": "people"
+            },
+            "steps": [
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "f1",
+                "tool": "formula",
+                "name": "greeting",
+                "expression": "\"Hi \" & [name]"
+              },
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "f2",
+                "tool": "formula",
+                "name": "older",
+                "expression": "[age] + 1"
+              }
+            ]
+          }
+        ],
+        "links": [],
+        "outputs": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "people_out",
+            "fileName": "people_out",
+            "format": "csv",
+            "cardId": "people",
+            "columns": [
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "people_out-0",
+                "columnId": "name",
+                "name": null
+              },
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "people_out-1",
+                "columnId": "f1",
+                "name": null
+              },
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "people_out-2",
+                "columnId": "f2",
+                "name": null
+              }
+            ],
+            "order": []
+          }
+        ],
+        "marks": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "m1",
+            "cardId": "people",
+            "columnId": "name"
+          }
+        ]
+      },
+      "confidential": {
+        "people_out": ["name", "greeting"]
+      }
+    },
+    {
+      "name": "a card derived from a marked card keeps every column confidential",
+      "datasets": [
+        {
+          "id": "cases",
+          "name": "cases.csv",
+          "columns": ["case_id", "parties"],
+          "rows": [["C1", "A\nB"], ["C2", "C"]]
+        }
+      ],
+      "plan": {
+        "version": 2,
+        "cards": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "cases",
+            "name": null,
+            "origin": {
+              "kind": "dataset",
+              "datasetId": "cases"
+            },
+            "steps": []
+          },
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "each",
+            "name": "Each party",
+            "origin": {
+              "kind": "split",
+              "from": {
+                "cardId": "cases",
+                "afterStep": null
+              },
+              "column": "parties",
+              "alongWith": [],
+              "separator": "\n"
+            },
+            "steps": []
+          }
+        ],
+        "links": [],
+        "outputs": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "each_out",
+            "fileName": "each_out",
+            "format": "csv",
+            "cardId": "each",
+            "columns": [
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "each_out-0",
+                "columnId": "case_id",
+                "name": null
+              },
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "each_out-1",
+                "columnId": "parties",
+                "name": null
+              }
+            ],
+            "order": []
+          }
+        ],
+        "marks": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "m1",
+            "cardId": "cases",
+            "columnId": null
+          }
+        ]
+      },
+      "confidential": {
+        "each_out": ["case_id", "parties"]
+      }
+    },
+    {
+      "name": "a Bring over of a confidential far column brings it confidential",
+      "datasets": [
+        {
+          "id": "cases",
+          "name": "cases.csv",
+          "columns": ["case_id", "gvkey"],
+          "rows": [["C1", "1"], ["C2", "9"]]
+        },
+        {
+          "id": "firms",
+          "name": "firms.csv",
+          "columns": ["gvkey", "firm", "ticker"],
+          "rows": [["1", "Acme", "ACM"]]
+        }
+      ],
+      "plan": {
+        "version": 2,
+        "cards": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "cases",
+            "name": null,
+            "origin": {
+              "kind": "dataset",
+              "datasetId": "cases"
+            },
+            "steps": [
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "b1",
+                "tool": "bring_over",
+                "far": "firms",
+                "columns": ["firm", "ticker"],
+                "pairing": {
+                  "kind": "columns",
+                  "left": "gvkey",
+                  "right": "gvkey",
+                  "rule": {
+                    "kind": "exact",
+                    "normalize": null,
+                    "confirmWith": null,
+                    "nameMatch": null,
+                    "window": null
+                  }
+                },
+                "multiple": "first",
+                "number": 1,
+                "color": 0,
+                "restored": []
+              }
+            ]
+          },
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "firms",
+            "name": null,
+            "origin": {
+              "kind": "dataset",
+              "datasetId": "firms"
+            },
+            "steps": []
+          }
+        ],
+        "links": [],
+        "outputs": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "cases_out",
+            "fileName": "cases_out",
+            "format": "csv",
+            "cardId": "cases",
+            "columns": [
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "cases_out-0",
+                "columnId": "case_id",
+                "name": null
+              },
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "cases_out-1",
+                "columnId": "b1:0",
+                "name": null
+              },
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "cases_out-2",
+                "columnId": "b1:1",
+                "name": null
+              }
+            ],
+            "order": []
+          }
+        ],
+        "marks": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "m1",
+            "cardId": "firms",
+            "columnId": "firm"
+          }
+        ]
+      },
+      "confidential": {
+        "cases_out": ["firm"]
+      }
+    },
+    {
+      "name": "a Count summary of a confidential column is confidential, and a count of rows is not",
+      "datasets": [
+        {
+          "id": "sales",
+          "name": "sales.csv",
+          "columns": ["region", "amount", "client"],
+          "rows": [["N", "5", "X"], ["N", "7", "Y"], ["S", "1", "X"]]
+        }
+      ],
+      "plan": {
+        "version": 2,
+        "cards": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "sales",
+            "name": null,
+            "origin": {
+              "kind": "dataset",
+              "datasetId": "sales"
+            },
+            "steps": []
+          },
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "by_region",
+            "name": "By region",
+            "origin": {
+              "kind": "count",
+              "from": {
+                "cardId": "sales",
+                "afterStep": null
+              },
+              "groupBy": ["region"],
+              "summaries": [
+                {
+                  "id": "n",
+                  "kind": "rows",
+                  "column": null,
+                  "name": "n"
+                },
+                {
+                  "id": "clients",
+                  "kind": "distinct",
+                  "column": "client",
+                  "name": "clients"
+                },
+                {
+                  "id": "total",
+                  "kind": "sum",
+                  "column": "amount",
+                  "name": "total"
+                }
+              ]
+            },
+            "steps": []
+          }
+        ],
+        "links": [],
+        "outputs": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "region_out",
+            "fileName": "region_out",
+            "format": "csv",
+            "cardId": "by_region",
+            "columns": [
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "region_out-0",
+                "columnId": "region",
+                "name": null
+              },
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "region_out-1",
+                "columnId": "n",
+                "name": null
+              },
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "region_out-2",
+                "columnId": "clients",
+                "name": null
+              },
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "region_out-3",
+                "columnId": "total",
+                "name": null
+              }
+            ],
+            "order": []
+          }
+        ],
+        "marks": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "m1",
+            "cardId": "sales",
+            "columnId": "client"
+          }
+        ]
+      },
+      "confidential": {
+        "region_out": ["clients"]
+      }
+    },
+    {
+      "name": "a Stack keeps a column confidential when any card it stacks has it so",
+      "datasets": [
+        {
+          "id": "a",
+          "name": "a.csv",
+          "columns": ["name", "x"],
+          "rows": [["Ann", "1"]]
+        },
+        {
+          "id": "b",
+          "name": "b.csv",
+          "columns": ["name", "x"],
+          "rows": [["Bo", "2"]]
+        }
+      ],
+      "plan": {
+        "version": 2,
+        "cards": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "a",
+            "name": null,
+            "origin": {
+              "kind": "dataset",
+              "datasetId": "a"
+            },
+            "steps": []
+          },
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "b",
+            "name": null,
+            "origin": {
+              "kind": "dataset",
+              "datasetId": "b"
+            },
+            "steps": []
+          },
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "both",
+            "name": "Both",
+            "origin": {
+              "kind": "stack",
+              "from": [
+                {
+                  "cardId": "a",
+                  "afterStep": null
+                },
+                {
+                  "cardId": "b",
+                  "afterStep": null
+                }
+              ]
+            },
+            "steps": []
+          }
+        ],
+        "links": [],
+        "outputs": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "both_out",
+            "fileName": "both_out",
+            "format": "csv",
+            "cardId": "both",
+            "columns": [
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "both_out-0",
+                "columnId": "both:name:name",
+                "name": null
+              },
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "both_out-1",
+                "columnId": "both:name:x",
+                "name": null
+              },
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "both_out-2",
+                "columnId": "both:source",
+                "name": null
+              }
+            ],
+            "order": []
+          }
+        ],
+        "marks": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "m1",
+            "cardId": "a",
+            "columnId": "name"
+          }
+        ]
+      },
+      "confidential": {
+        "both_out": ["name"]
+      }
+    },
+    {
+      "name": "the years spread from a confidential date are confidential",
+      "datasets": [
+        {
+          "id": "spells",
+          "name": "spells.csv",
+          "columns": ["id", "start", "end"],
+          "rows": [["1", "2019-01-01", "2020-06-01"]]
+        }
+      ],
+      "plan": {
+        "version": 2,
+        "cards": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "spells",
+            "name": null,
+            "origin": {
+              "kind": "dataset",
+              "datasetId": "spells"
+            },
+            "steps": []
+          },
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "years",
+            "name": "Years",
+            "origin": {
+              "kind": "spread",
+              "from": {
+                "cardId": "spells",
+                "afterStep": null
+              },
+              "start": "start",
+              "end": "end",
+              "pattern": "YYYY-MM-DD",
+              "openEndYear": 2025
+            },
+            "steps": []
+          }
+        ],
+        "links": [],
+        "outputs": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "years_out",
+            "fileName": "years_out",
+            "format": "csv",
+            "cardId": "years",
+            "columns": [
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "years_out-0",
+                "columnId": "id",
+                "name": null
+              },
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "years_out-1",
+                "columnId": "start",
+                "name": null
+              },
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "years_out-2",
+                "columnId": "end",
+                "name": null
+              },
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "years_out-3",
+                "columnId": "years:year",
+                "name": null
+              },
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "years_out-4",
+                "columnId": "years:open",
+                "name": null
+              }
+            ],
+            "order": []
+          }
+        ],
+        "marks": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "m1",
+            "cardId": "spells",
+            "columnId": "start"
+          }
+        ]
+      },
+      "confidential": {
+        "years_out": ["start", "year", "still open"]
+      }
+    },
+    {
+      "name": "a dataset sent as confidential has every column confidential",
+      "datasets": [
+        {
+          "id": "secret",
+          "name": "secret.csv",
+          "columns": ["a", "b"],
+          "rows": [["1", "2"]],
+          "confidential": true
+        }
+      ],
+      "plan": {
+        "version": 2,
+        "cards": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "secret",
+            "name": null,
+            "origin": {
+              "kind": "dataset",
+              "datasetId": "secret"
+            },
+            "steps": [
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "f1",
+                "tool": "formula",
+                "name": "one",
+                "expression": "1"
+              },
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "f2",
+                "tool": "formula",
+                "name": "a again",
+                "expression": "[a]"
+              }
+            ]
+          }
+        ],
+        "links": [],
+        "outputs": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "secret_out",
+            "fileName": "secret_out",
+            "format": "csv",
+            "cardId": "secret",
+            "columns": [
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "secret_out-0",
+                "columnId": "a",
+                "name": null
+              },
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "secret_out-1",
+                "columnId": "b",
+                "name": null
+              },
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "secret_out-2",
+                "columnId": "f1",
+                "name": null
+              },
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "secret_out-3",
+                "columnId": "f2",
+                "name": null
+              }
+            ],
+            "order": []
+          }
+        ],
+        "marks": []
+      },
+      "confidential": {
+        "secret_out": ["a", "b", "a again"]
+      }
+    },
+    {
+      "name": "a Classify of a confidential column makes confidential columns, and one of other columns does not",
+      "datasets": [
+        {
+          "id": "firms",
+          "name": "firms.csv",
+          "columns": ["firm", "sector"],
+          "rows": [["Acme", "banking"], ["Beta", "retail"]]
+        }
+      ],
+      "plan": {
+        "version": 2,
+        "cards": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "firms",
+            "name": null,
+            "origin": {
+              "kind": "dataset",
+              "datasetId": "firms"
+            },
+            "steps": [
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "c1",
+                "tool": "classify",
+                "name": "kind of sector",
+                "columns": ["sector"],
+                "note": "",
+                "keepDecisions": "output",
+                "promptVersion": "1",
+                "categories": ["bank", "other"],
+                "allowUnsure": false,
+                "allowOther": false
+              },
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "c2",
+                "tool": "classify",
+                "name": "kind of firm",
+                "columns": ["firm", "sector"],
+                "note": "",
+                "keepDecisions": "output",
+                "promptVersion": "1",
+                "categories": ["bank", "other"],
+                "allowUnsure": false,
+                "allowOther": false
+              }
+            ]
+          }
+        ],
+        "links": [],
+        "outputs": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "firms_out",
+            "fileName": "firms_out",
+            "format": "csv",
+            "cardId": "firms",
+            "columns": [
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "firms_out-0",
+                "columnId": "firm",
+                "name": null
+              },
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "firms_out-1",
+                "columnId": "sector",
+                "name": null
+              },
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "firms_out-2",
+                "columnId": "c1:category",
+                "name": null
+              },
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "firms_out-3",
+                "columnId": "c1:reason",
+                "name": null
+              },
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "firms_out-4",
+                "columnId": "c2:category",
+                "name": null
+              },
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "firms_out-5",
+                "columnId": "c2:confidence",
+                "name": null
+              }
+            ],
+            "order": []
+          }
+        ],
+        "marks": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "m1",
+            "cardId": "firms",
+            "columnId": "firm"
+          }
+        ]
+      },
+      "confidential": {
+        "firms_out": ["firm", "kind of firm", "kind of firm confidence"]
+      }
+    }
+  ]
+}

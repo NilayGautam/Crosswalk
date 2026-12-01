@@ -32,6 +32,8 @@ export type Panel =
   | { kind: "count"; cardId: string; groupBy: string[] }
   | { kind: "spread"; cardId: string; start: string }
   | { kind: "dedupe"; cardId: string; columns: string[] }
+  /** Classify or Extract, with the columns the AI reads so far. */
+  | { kind: "classify" | "extract"; cardId: string; columns: string[] }
   | { kind: "sample"; cardId: string }
   | { kind: "stack"; cards: string[] }
   | { kind: "link"; linkId: string }
@@ -66,8 +68,7 @@ export const useCanvasUi = create<CanvasUi>((set) => ({
   currentFileId: null,
   announcement: "",
   setTool: (tool) => {
-    const enabled = TOOLS.find((item) => item.id === tool)?.enabled ?? false;
-    if (!enabled) {
+    if (!TOOLS.some((item) => item.id === tool)) {
       return;
     }
     set((state) => ({
@@ -231,6 +232,12 @@ export function WorkspaceProvider({
         case "count":
           ui().openPanel({ kind: "count", cardId, groupBy: [] });
           return;
+        case "classify":
+        case "extract":
+          if (panel?.kind !== tool || panel.cardId !== cardId) {
+            ui().openPanel({ kind: tool, cardId, columns: [] });
+          }
+          return;
         case "dedupe":
           ui().openPanel({
             kind: "dedupe",
@@ -352,7 +359,17 @@ export function WorkspaceProvider({
           output(cardId, [column.id]);
           return;
         case "classify":
+        case "extract": {
+          const columns =
+            panel?.kind === tool && panel.cardId === cardId
+              ? toggle(panel.columns, column.id)
+              : [column.id];
+          ui().openPanel({ kind: tool, cardId, columns });
+          ui().announce(
+            `${columns.includes(column.id) ? "Chose" : "Took out"} ${columnName(column.name)}: the AI reads ${columns.length === 1 ? "1 column" : `${columns.length} columns`} of ${r.name(cardId)}.`,
+          );
           return;
+        }
       }
     };
 

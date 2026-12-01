@@ -2,6 +2,12 @@
 
 Text is trimmed, a cell that is empty after trimming is blank, and rows keep
 their file order. Files are only ever opened for reading.
+
+A CSV, TSV, or Excel dataset can say which row holds its column names: the
+rows above it are skipped. One with no column names has its columns named by
+position, column_1, column_2, and so on, as `positional_names` gives them.
+In a workbook a row is counted as the sheet numbers it; in a CSV or TSV file
+blank lines at the top are not counted, as the reader skips them.
 """
 
 from __future__ import annotations
@@ -38,6 +44,32 @@ def file_hash(file: Path) -> str:
     return digest.hexdigest()
 
 
+def positional_names(count: int) -> list[str]:
+    """The names of a table's columns when it has none: column_1, column_2, and so on."""
+    return [f"column_{index}" for index in range(1, count + 1)]
+
+
+def delimited_options(header: int | None) -> dict[str, object]:
+    """How polars reads a CSV or TSV file whose column names are in row `header`, or nowhere."""
+    if header is None:
+        return {"has_header": False}
+    return {"skip_rows": header - 1} if header > 1 else {}
+
+
+def sheet_options(header: int | None) -> dict[str, object]:
+    """How fastexcel reads a sheet whose column names are in row `header`, or nowhere.
+
+    Past the first row, fastexcel counts the row as the sheet numbers it, from 0.
+    """
+    if header is None:
+        return {"header_row": None}
+    return {"header_row": header - 1} if header > 1 else {}
+
+
+def named_by_position(frame: pl.DataFrame) -> pl.DataFrame:
+    return frame.rename(dict(zip(frame.columns, positional_names(frame.width), strict=True)))
+
+
 def read_dataset(folder: Path, dataset: Dataset) -> pl.DataFrame:
     """Every row of the dataset, every column as text."""
     file = locate(folder, dataset)
@@ -56,16 +88,19 @@ def read_dataset(folder: Path, dataset: Dataset) -> pl.DataFrame:
 
 def _read(file: Path, dataset: Dataset) -> pl.DataFrame:
     if dataset.format in ("csv", "tsv"):
-        return pl.read_csv(
+        frame = pl.read_csv(
             file,
             separator="\t" if dataset.format == "tsv" else ",",
             infer_schema=False,
             encoding="utf8-lossy",
             truncate_ragged_lines=True,
             glob=False,
+            **delimited_options(dataset.header),
         )
+        return named_by_position(frame) if dataset.header is None else frame
     if dataset.format in ("xlsx", "xls"):
-        return _read_sheet(file, dataset)
+        frame = _read_sheet(file, dataset)
+        return named_by_position(frame) if dataset.header is None else frame
     if dataset.format == "parquet":
         return pl.read_parquet(file, glob=False)
     import pyreadstat
@@ -97,7 +132,7 @@ def _read_sheet(file: Path, dataset: Dataset) -> pl.DataFrame:
     if sheet not in reader.sheet_names:
         raise PlanError(f"The workbook of {dataset.name} no longer has the sheet {sheet}.")
     texts, truths, numbers, dates = (
-        reader.load_sheet(sheet, dtypes=dtype).to_polars()
+        reader.load_sheet(sheet, dtypes=dtype, **sheet_options(dataset.header)).to_polars()
         for dtype in ("string", "boolean", "float", "datetime")
     )
     columns = []

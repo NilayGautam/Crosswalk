@@ -141,7 +141,8 @@ Click one, or press its letter, and the cursor shows it; Escape puts it down aga
 | Bring over        | B   | Drag a column onto another card, then choose how their rows pair and what to do when several match.                                              |
 | Clean             | E   | Click a column to trim it, change its case, pad it with zeros, strip punctuation or legal suffixes, read its dates, take the year, or rename it. |
 | Formula           | F   | Click columns to build a computed column from them.                                                                                              |
-| Classify          | I   | Shown but switched off: it comes with AI steps in v3.                                                                                            |
+| Classify          | I   | Click the columns an AI reads to put each row into categories you name, with Unsure or Other if you allow them.                                  |
+| Extract           | X   | Click the columns an AI reads to find a field you describe in each row, as text, a number, or a date.                                            |
 | Keep              | K   | Click a column to keep the rows where a rule holds, or whose value is found in another card.                                                     |
 | Dedupe            | D   | Click the columns whose values each row must not repeat.                                                                                         |
 | Sample            | R   | Click a card to keep a random set of its rows, with a seed you can write down.                                                                   |
@@ -160,6 +161,9 @@ Click one, or press its letter, and the cursor shows it; Escape puts it down aga
   Only the counts leave your computer.
 - The built-in name match is by rules: it cleans the names as you choose, and can check other identifiers in both cards, such as state, ticker, or CUSIP.
   Choosing a name match, in Bring over or as a link's kind, opens its settings, and clicking a name match's line opens them again.
+  Under "Pairs you have already checked" it can take any card of name pairs you trust, with an optional verdict column of same or never: these pairs are applied first, and a "never" pair stops a match whatever the rules find.
+  Under "How far should matching go?" it can also try fuzzy matching, on raw or cleaned names, for the rows the rules left without a partner: the closest name is a match when it is at least as similar as you say, 0.90 at first, and the settings show how many rows that would match.
+  Fuzzy matching can pair names that are not the same, so it is off unless you choose it.
 - A tool that changes a column, such as Clean, puts the new column beside the old one, which is struck through and left out of later steps and files.
   Restore brings the old one back with one click.
 - Split, Count, Spread over years, Stack, and a Bring over that makes a new card put the new card beside its source, joined by a thin line.
@@ -191,6 +195,8 @@ Leave `crosswalk` running in the folder, and press Run in the Files pane.
 2. Press Write the files.
    The pane shows where each file was written.
 3. Each run writes every file into one new folder, `crosswalk/<canvas name>/runs/<date and time>/`, beside the `script.py` that made them, `run.json` with the plan and the input files' hashes, and `log.txt`.
+   Each name match also writes its row-by-row match decisions to `decisions/<step id>.parquet` there.
+   After the run, See examples under a name match in the Files pane asks how many matches, rows with no match, or both you want to see, then `crosswalk` writes them to `examples/` in the run's folder and opens the file on your computer.
    The input files are only read.
 
 While an estimate or run works, the terminal's status box keeps itself up to date with the step, a bar of the steps done, the rows so far, the time so far and the time left, and how much the run has written to disk.
@@ -236,7 +242,7 @@ The chat uses your own Anthropic key.
 4. The assistant uses the same tools as the toolbar: links, steps on a card, new cards, confidential marks, files and their columns, and a file's name and format.
    Everything it proposes is dashed on the canvas and in the Files pane until you accept or reject it.
    A Bring over it proposes says how rows pair and what to do with several partners, as settings you see before you accept.
-   It can mark a column confidential but never remove a mark, and it cannot use Classify before AI steps arrive.
+   It can propose Classify and Extract, whose model and columns you choose and agree to on the estimate screen, and it can mark a column confidential but never remove a mark.
 
 The chat runs on the server, with the model `claude-opus-5-5`.
 When the model declines a request, the API's server-side fallback tries again on a model suited to it, and a reply that is still declined is shown as declined.
@@ -262,7 +268,7 @@ The web app forwards `/api` to the API, so the browser sees one origin.
 | `pnpm typecheck`              | Type checks every TypeScript package.                                             |
 | `pnpm test`                   | Unit tests: Vitest and pytest.                                                    |
 | `pnpm e2e`                    | Builds the app and runs the real server, browser, and command line tool together. |
-| `pnpm reset-password <email>` | Sets a new password. Stop the server first.                                       |
+| `pnpm reset-password <email>` | Sets a new password without email. Stop the server first.                         |
 
 After changing the command line tool, run `pnpm install-cli` again to update the installed `crosswalk` command.
 To release the command, set the same version in `cli/pyproject.toml`, `cli/src/crosswalk_cli/__init__.py`, and `runtime/pyproject.toml` (the command requires that exact runtime), merge it, and push a tag such as `v0.2.0`.
@@ -271,7 +277,7 @@ After changing the database schema in `apps/api/src/db/schema.ts`, run `pnpm --f
 
 ## Settings
 
-All settings are environment variables, and none are required, except the two secrets when `DATABASE_URL` is set.
+All settings are environment variables, and none are required, except the two secrets and the email settings when `DATABASE_URL` is set.
 
 | Variable                       | Default                             | Purpose                                                                                                                                 |
 | ------------------------------ | ----------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
@@ -282,9 +288,12 @@ All settings are environment variables, and none are required, except the two se
 | `DATABASE_URL`                 | Not set                             | A Postgres server to keep accounts in, as the hosted site does. Without it, the embedded database in the data folder is used.           |
 | `CROSSWALK_AUTH_SECRET`        | Made in the data folder             | The signing secret. Required when `DATABASE_URL` is set.                                                                                |
 | `CROSSWALK_AI_KEY_SECRET`      | Made in the data folder             | The secret that seals AI keys. Required when `DATABASE_URL` is set.                                                                     |
+| `CROSSWALK_RESEND_API_KEY`     | Not set                             | Sends email through Resend and turns on email verification. Without it, email is printed to the console.                                |
+| `CROSSWALK_EMAIL_FROM`         | Not set                             | The address email comes from. Required with `CROSSWALK_RESEND_API_KEY`.                                                                 |
 | `GOOGLE_CLIENT_ID`             | Not set                             | Turns on Google sign-in, with the secret below.                                                                                         |
 | `GOOGLE_CLIENT_SECRET`         | Not set                             | The Google OAuth client secret.                                                                                                         |
 | `CROSSWALK_SERVER`             | `https://crosswalk.nilaygautam.com` | The server the command line tool talks to. `--server` overrides it. Set it to `http://localhost:8787` to use a server you run yourself. |
+| `CROSSWALK_MAIL_OUTBOX`        | Not set                             | For tests only: a file each printed email is also added to. The end-to-end tests read the links from it.                                |
 | `CROSSWALK_ANTHROPIC_BASE_URL` | Not set                             | For tests only: the address the server calls the Anthropic API at. The end-to-end tests point it at a stand-in.                         |
 
 For Google sign-in, create an OAuth client in Google Cloud with the redirect address `<public URL>/api/auth/callback/google`.

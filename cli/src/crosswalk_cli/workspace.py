@@ -241,6 +241,10 @@ class CanvasFolder:
             if not isinstance(entries, list):
                 return {"ok": False, "error": "The chat turn has no messages.", "stale": False}
             canvas["chat"] = [*canvas["chat"], *entries]
+            # What the chat found no template for is kept with the canvas, never sent anywhere.
+            requests = change.get("templateRequests")
+            if isinstance(requests, list):
+                canvas["templateRequests"] = [*canvas["templateRequests"], *requests]
         else:
             return {
                 "ok": False,

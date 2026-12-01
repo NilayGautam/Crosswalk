@@ -67,6 +67,10 @@ resource "azurerm_container_app" "main" {
     name  = "ai-key-secret"
     value = var.ai_key_secret
   }
+  secret {
+    name  = "resend-api-key"
+    value = var.resend_api_key
+  }
 
   ingress {
     external_enabled = true
@@ -104,6 +108,14 @@ resource "azurerm_container_app" "main" {
       env {
         name        = "CROSSWALK_AI_KEY_SECRET"
         secret_name = "ai-key-secret"
+      }
+      env {
+        name        = "CROSSWALK_RESEND_API_KEY"
+        secret_name = "resend-api-key"
+      }
+      env {
+        name  = "CROSSWALK_EMAIL_FROM"
+        value = var.email_from
       }
     }
   }

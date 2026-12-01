@@ -20,6 +20,7 @@ import {
   type PutKeyResponse,
   putKeyBodySchema,
 } from "@crosswalk/contract/ai";
+import { registryFor } from "@crosswalk/contract/models";
 import type { Context } from "hono";
 import { Hono } from "hono";
 import { streamSSE } from "hono/streaming";
@@ -196,15 +197,21 @@ const formulaChecker: FormulaChecker = (expression, card) => {
  * canvas's chat. It is not waited for: the reply has already reached the
  * browser, and the tab may have closed.
  */
-function saveTurn(session: LiveSession, entries: ChatEntry[]): void {
+function saveTurn(session: LiveSession, entries: ChatEntry[], requested: string[] = []): void {
+  const createdAt = new Date().toISOString();
+  const templateRequests = requested.map((request) => ({ request, createdAt }));
   void session.change(() => ({
-    change: { kind: "chat", entries },
+    change:
+      templateRequests.length > 0
+        ? { kind: "chat", entries, templateRequests }
+        : { kind: "chat", entries },
     commit: (answer) => {
       const canvas = session.canvas;
       if (canvas !== null) {
         session.canvas = {
           ...canvas,
           chat: [...canvas.chat, ...entries],
+          templateRequests: [...canvas.templateRequests, ...templateRequests],
           updatedAt: answer.updatedAt,
         };
         session.publish("chat");
@@ -264,6 +271,17 @@ export function aiRoutes(deps: AiRouteDeps) {
       note,
     };
     return c.json(answer);
+  });
+
+  // The run-time models the estimate screen offers: only those of providers
+  // the user has a key for. It says nothing about the keys but which exist.
+  routes.get("/ai-models", async (c) => {
+    const refused = await refuseCli(c, "Models are chosen");
+    if (refused !== null) {
+      return refused;
+    }
+    const saved = await keys.list(c.get("userId"));
+    return c.json(registryFor(saved.map((key) => key.provider)));
   });
 
   routes.delete("/ai-keys/:provider", async (c) => {
@@ -365,6 +383,7 @@ export function aiRoutes(deps: AiRouteDeps) {
           history,
           message: body.message,
           checkFormula: formulaChecker,
+          evidence: session.evidence,
           onText: (delta) => {
             text += delta;
             send("text", { delta });
@@ -376,12 +395,18 @@ export function aiRoutes(deps: AiRouteDeps) {
           signal: controller.signal,
         });
         send("done", result);
-        saveTurn(session, [
-          { role: "user", text: body.message },
-          result.refused
-            ? { role: "assistant", text: result.reply, refused: true }
-            : { role: "assistant", text: result.reply },
-        ]);
+        saveTurn(
+          session,
+          [
+            { role: "user", text: body.message },
+            result.refused
+              ? { role: "assistant", text: result.reply, refused: true }
+              : result.requested.length > 0
+                ? { role: "assistant", text: result.reply, requested: result.requested }
+                : { role: "assistant", text: result.reply },
+          ],
+          result.refused ? [] : result.requested,
+        );
       } catch (error) {
         if (!controller.signal.aborted) {
           send("error", { message: chatErrorMessage(error) });

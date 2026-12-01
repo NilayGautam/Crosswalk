@@ -24,6 +24,7 @@ import { createAuth } from "../src/auth";
 import { type Database, openDatabase } from "../src/db/client";
 import * as schema from "../src/db/schema";
 import { DEFAULT_HUB_OPTIONS, type HubOptions, SessionHub } from "../src/live";
+import type { Email, Mailer } from "../src/mail";
 
 export const ORIGIN = "http://localhost:8787";
 const MIGRATIONS = join(import.meta.dirname, "..", "drizzle");
@@ -32,8 +33,12 @@ export interface TestServer {
   request: (path: string, init?: RequestInit) => Promise<Response>;
   hub: SessionHub;
   db: Database;
+  /** The users' sealed AI keys, for a test to put a key in place without the key check. */
+  keys: KeyStore;
   /** The keys of every Anthropic client the server made, in order. */
   anthropicKeys: string[];
+  /** Every email the server sent, in order. */
+  mail: RecordingMailer;
   close: () => Promise<void>;
 }
 
@@ -43,6 +48,30 @@ export type AnthropicFetch = (url: string, init: RequestInit) => Promise<Respons
 const noAnthropic: AnthropicFetch = async () => {
   throw new Error("This test did not expect a call to Anthropic.");
 };
+
+/** Keeps each email instead of sending it. */
+export class RecordingMailer implements Mailer {
+  readonly sent: Email[] = [];
+
+  async send(email: Email): Promise<void> {
+    this.sent.push(email);
+  }
+
+  /** The emails sent to this address, in order. */
+  to(address: string): Email[] {
+    return this.sent.filter((email) => email.to === address);
+  }
+
+  /** The one link in the last email sent to this address. */
+  lastLink(address: string): string {
+    const email = this.to(address).at(-1);
+    const link = email?.text.match(/https?:\/\/\S+/)?.[0];
+    if (link === undefined) {
+      throw new Error(`No email with a link was sent to ${address}.`);
+    }
+    return link;
+  }
+}
 
 let template: Promise<PGlite> | null = null;
 
@@ -57,7 +86,12 @@ function migratedTemplate(): Promise<PGlite> {
 }
 
 export async function startTestServer(
-  options: { anthropicFetch?: AnthropicFetch; hub?: Partial<HubOptions> } = {},
+  options: {
+    anthropicFetch?: AnthropicFetch;
+    hub?: Partial<HubOptions>;
+    /** Whether a new account must confirm its email, as on the hosted site. Off, as on a laptop, by default. */
+    emailVerification?: boolean;
+  } = {},
 ): Promise<TestServer> {
   const database = await openDatabase(undefined, await migratedTemplate());
   const settings = {
@@ -66,15 +100,18 @@ export async function startTestServer(
     secret: "test-secret-that-is-long-enough-for-signing",
     google: null,
   };
-  const auth = createAuth(database.db, settings);
+  const mail = new RecordingMailer();
+  const emailVerification = options.emailVerification ?? false;
+  const auth = createAuth(database.db, { ...settings, mailer: mail, emailVerification });
   const hub = new SessionHub({ ...DEFAULT_HUB_OPTIONS, ...options.hub });
   const anthropicKeys: string[] = [];
   const anthropicFetch = options.anthropicFetch ?? noAnthropic;
+  const keys = new KeyStore(database.db, new KeySealer(randomBytes(32).toString("base64url")));
   const app = createApp({
     db: database.db,
     auth,
     hub,
-    keys: new KeyStore(database.db, new KeySealer(randomBytes(32).toString("base64url"))),
+    keys,
     anthropic: (credentials) => {
       anthropicKeys.push(credentials.apiKey);
       return anthropicClient(credentials, {
@@ -84,6 +121,7 @@ export async function startTestServer(
     },
     trustedOrigins: settings.trustedOrigins,
     googleSignIn: false,
+    emailVerification,
     publicUrl: settings.publicUrl,
     webDist: null,
   });
@@ -91,7 +129,9 @@ export async function startTestServer(
     request: async (path, init) => app.fetch(new Request(`${ORIGIN}${path}`, init)),
     hub,
     db: database.db,
+    keys,
     anthropicKeys,
+    mail,
     close: async () => {
       hub.closeAll();
       await database.close();
@@ -495,6 +535,10 @@ export class FakeCommand {
 
   answerMeasure(measureId: string, answer: unknown): Promise<Response> {
     return this.send(`/api/sessions/${this.sessionId}/measures/${measureId}`, "POST", answer);
+  }
+
+  answerExamples(examplesId: string, answer: unknown): Promise<Response> {
+    return this.send(`/api/sessions/${this.sessionId}/examples/${examplesId}`, "POST", answer);
   }
 
   report(body: unknown): Promise<Response> {

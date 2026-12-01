@@ -1,15 +1,24 @@
 import { describe, expect, it } from "vitest";
+import { ruleProblems } from "./cards";
+import { runResultSchema } from "./folder";
 import {
+  AI_MATCH_PROMPT_VERSION,
+  DEFAULT_AI_MATCH,
+  DEFAULT_FUZZY,
+  DEFAULT_NAME_MATCH,
   defaultRule,
   emptyPlan,
   flipRule,
+  keptDecisions,
   type Link,
+  matchDepth,
   newProposals,
   nextMatchSlot,
   orientedPairing,
   type Plan,
   planSchema,
   proposedCount,
+  RULES_ONLY,
 } from "./plan";
 
 function link(id: string, number: number, status: Link["status"] = "confirmed"): Link {
@@ -217,5 +226,266 @@ describe("orientedPairing", () => {
     plan.links.push(link("l1", 1));
     expect(orientedPairing(plan, { kind: "link", linkId: "gone" }, "cases", "firms")).toBeNull();
     expect(orientedPairing(plan, { kind: "link", linkId: "l1" }, "cases", "sp500")).toBeNull();
+  });
+});
+
+describe("where a name match keeps its decisions", () => {
+  const withNameMatch = (nameMatch: unknown) => {
+    const plan = emptyPlan();
+    const drawn = link("l1", 1);
+    plan.links.push(drawn);
+    return {
+      ...plan,
+      links: [{ ...drawn, rule: { ...drawn.rule, kind: "name_match", nameMatch } }],
+    };
+  };
+
+  it("reads a plan saved before the choice as keeping them in the run's folder", () => {
+    const { keepDecisions: _kept, ...before } = DEFAULT_NAME_MATCH;
+    const parsed = planSchema.parse(withNameMatch(before));
+    const settings = parsed.links[0]?.rule.nameMatch;
+    expect(settings).not.toHaveProperty("keepDecisions");
+    expect(settings === null || settings === undefined ? null : keptDecisions(settings)).toBe(
+      "run_folder",
+    );
+  });
+
+  it("keeps either choice, refuses another, and keeps it when a link is turned about", () => {
+    for (const keepDecisions of ["run_folder", "output"] as const) {
+      const parsed = planSchema.parse(withNameMatch({ ...DEFAULT_NAME_MATCH, keepDecisions }));
+      const rule = parsed.links[0]?.rule;
+      expect(rule?.nameMatch?.keepDecisions).toBe(keepDecisions);
+      expect(rule === undefined ? null : flipRule(rule).nameMatch?.keepDecisions).toBe(
+        keepDecisions,
+      );
+    }
+    const refused = withNameMatch({ ...DEFAULT_NAME_MATCH, keepDecisions: "columns" });
+    expect(planSchema.safeParse(refused).success).toBe(false);
+  });
+});
+
+describe("a name match's reviewed pairs", () => {
+  const withNameMatch = (nameMatch: unknown) => {
+    const plan = emptyPlan();
+    const drawn = link("l1", 1);
+    return {
+      ...plan,
+      links: [{ ...drawn, rule: { ...drawn.rule, kind: "name_match", nameMatch } }],
+    };
+  };
+  const reviewed = {
+    cardId: "checked",
+    nearColumn: "ours",
+    farColumn: "theirs",
+    verdictColumn: "verdict",
+  };
+
+  it("reads a plan saved before them as having none", () => {
+    const { reviewed: _none, ...before } = DEFAULT_NAME_MATCH;
+    const settings = planSchema.parse(withNameMatch(before)).links[0]?.rule.nameMatch;
+    expect(settings).not.toHaveProperty("reviewed");
+    expect(DEFAULT_NAME_MATCH.reviewed).toBeNull();
+  });
+
+  it("takes a card with or without a verdict column, and refuses one without its names", () => {
+    for (const pairs of [reviewed, { ...reviewed, verdictColumn: null }, null]) {
+      const parsed = planSchema.parse(withNameMatch({ ...DEFAULT_NAME_MATCH, reviewed: pairs }));
+      expect(parsed.links[0]?.rule.nameMatch?.reviewed).toEqual(pairs);
+    }
+    const { farColumn: _far, ...short } = reviewed;
+    expect(
+      planSchema.safeParse(withNameMatch({ ...DEFAULT_NAME_MATCH, reviewed: short })).success,
+    ).toBe(false);
+  });
+
+  it("swaps the near and far names when a link is turned about", () => {
+    const rule = planSchema.parse(withNameMatch({ ...DEFAULT_NAME_MATCH, reviewed })).links[0]
+      ?.rule;
+    expect(rule === undefined ? null : flipRule(rule).nameMatch?.reviewed).toEqual({
+      ...reviewed,
+      nearColumn: "theirs",
+      farColumn: "ours",
+    });
+    expect(rule === undefined ? null : flipRule(flipRule(rule))).toEqual(rule);
+  });
+});
+
+describe("how far a name match goes", () => {
+  const withNameMatch = (nameMatch: unknown) => {
+    const plan = emptyPlan();
+    const drawn = link("l1", 1);
+    return {
+      ...plan,
+      links: [{ ...drawn, rule: { ...drawn.rule, kind: "name_match", nameMatch } }],
+    };
+  };
+  const ruleOf = (nameMatch: unknown) => {
+    const rule = planSchema.parse(withNameMatch(nameMatch)).links[0]?.rule;
+    if (rule === undefined) {
+      throw new Error("no rule");
+    }
+    return rule;
+  };
+
+  it("reads a plan saved before depths as rules only", () => {
+    const { depth: _none, ...before } = DEFAULT_NAME_MATCH;
+    const settings = ruleOf(before).nameMatch;
+    expect(settings).not.toHaveProperty("depth");
+    expect(settings === null ? null : matchDepth(settings)).toEqual(RULES_ONLY);
+    expect(DEFAULT_NAME_MATCH.depth).toEqual({ fuzzy: null, ai: null });
+  });
+
+  it("takes fuzzy matching on raw or cleaned names, and keeps it when a link is turned about", () => {
+    for (const fuzzy of [
+      DEFAULT_FUZZY,
+      { on: "raw", candidates: 1, matchAt: 0 },
+      { on: "cleaned", candidates: 10, matchAt: 1 },
+    ]) {
+      const rule = ruleOf({ ...DEFAULT_NAME_MATCH, depth: { fuzzy, ai: null } });
+      expect(rule.nameMatch?.depth?.fuzzy).toEqual(fuzzy);
+      expect(flipRule(rule).nameMatch?.depth).toEqual(rule.nameMatch?.depth);
+      expect(ruleProblems(rule, "Link 1")).toEqual([]);
+    }
+  });
+
+  it("refuses candidates or a similarity out of range, and an AI step without its prompt", () => {
+    for (const fuzzy of [
+      { ...DEFAULT_FUZZY, candidates: 0 },
+      { ...DEFAULT_FUZZY, candidates: 11 },
+      { ...DEFAULT_FUZZY, candidates: 2.5 },
+      { ...DEFAULT_FUZZY, matchAt: 1.1 },
+      { ...DEFAULT_FUZZY, matchAt: -0.1 },
+      { ...DEFAULT_FUZZY, on: "both" },
+    ]) {
+      const refused = withNameMatch({ ...DEFAULT_NAME_MATCH, depth: { fuzzy, ai: null } });
+      expect(planSchema.safeParse(refused).success).toBe(false);
+    }
+    const withAi = withNameMatch({
+      ...DEFAULT_NAME_MATCH,
+      depth: { fuzzy: DEFAULT_FUZZY, ai: {} },
+    });
+    expect(planSchema.safeParse(withAi).success).toBe(false);
+  });
+
+  it("takes an AI step after fuzzy matching that only finds candidates", () => {
+    expect(DEFAULT_AI_MATCH).toEqual({ promptVersion: AI_MATCH_PROMPT_VERSION });
+    const rule = ruleOf({
+      ...DEFAULT_NAME_MATCH,
+      depth: { fuzzy: { ...DEFAULT_FUZZY, matchAt: null }, ai: DEFAULT_AI_MATCH },
+    });
+    expect(rule.nameMatch?.depth?.ai).toEqual(DEFAULT_AI_MATCH);
+    expect(flipRule(rule).nameMatch?.depth).toEqual(rule.nameMatch?.depth);
+    expect(ruleProblems(rule, "Link 1")).toEqual([]);
+  });
+
+  it("says fuzzy matching makes no match of its own before an AI step", () => {
+    const fuzzyFirst = ruleOf({
+      ...DEFAULT_NAME_MATCH,
+      depth: { fuzzy: { ...DEFAULT_FUZZY, matchAt: 0.95 }, ai: DEFAULT_AI_MATCH },
+    });
+    expect(ruleProblems(fuzzyFirst, "Link 1")).toEqual([
+      "Link 1 has an AI step, which decides every row the rules left, so its fuzzy step only finds close names and takes no similarity to match at.",
+    ]);
+  });
+
+  it("says an AI step needs fuzzy matching, and a prompt this version knows", () => {
+    const alone = ruleOf({ ...DEFAULT_NAME_MATCH, depth: { fuzzy: null, ai: DEFAULT_AI_MATCH } });
+    expect(ruleProblems(alone, "Link 1")).toEqual([
+      "Link 1 has an AI step, which chooses among close names, so it needs fuzzy matching to find them.",
+    ]);
+    const newer = ruleOf({
+      ...DEFAULT_NAME_MATCH,
+      depth: { fuzzy: { ...DEFAULT_FUZZY, matchAt: null }, ai: { promptVersion: "99" } },
+    });
+    expect(ruleProblems(newer, "Link 1")).toEqual([
+      "Link 1 asks the AI with a prompt this version of Crosswalk does not know. Choose the AI step again.",
+    ]);
+  });
+
+  it("says a fuzzy step needs its similarity without an AI step, and names to compare", () => {
+    const candidatesOnly = ruleOf({
+      ...DEFAULT_NAME_MATCH,
+      depth: { fuzzy: { ...DEFAULT_FUZZY, matchAt: null }, ai: null },
+    });
+    expect(ruleProblems(candidatesOnly, "Link 1")).toEqual([
+      "Link 1 finds close names for an AI step it does not have, so it needs the similarity to match at.",
+    ]);
+    const byIdentifiers = ruleOf({
+      ...DEFAULT_NAME_MATCH,
+      identifiers: [{ left: "a", right: "b" }],
+      identifierMode: "identifiers_only",
+      depth: { fuzzy: DEFAULT_FUZZY, ai: null },
+    });
+    expect(ruleProblems(byIdentifiers, "Link 1")).toEqual([
+      "Link 1 pairs by identifiers only, so it cannot compare names for close ones.",
+    ]);
+  });
+});
+
+describe("runResultSchema", () => {
+  const result = {
+    files: [],
+    bringOvers: [],
+    rowsAfter: [],
+    seconds: 0.1,
+    folder: null,
+  };
+
+  it("reads a result made before name match decisions as having none", () => {
+    expect(runResultSchema.parse(result).decisions).toEqual([]);
+  });
+
+  it("takes each name match's counts by source, and refuses a count that is not one", () => {
+    const decided = {
+      stepId: "b1",
+      cardId: "cases",
+      bySource: { exact: 2, cleaned: 5, identifier: 0, reviewed: 3, fuzzy: 4, ai: 6, none: 1 },
+    };
+    expect(runResultSchema.parse({ ...result, decisions: [decided] }).decisions).toEqual([decided]);
+    const negative = { ...decided, bySource: { ...decided.bySource, none: -1 } };
+    expect(runResultSchema.safeParse({ ...result, decisions: [negative] }).success).toBe(false);
+    const { none: _none, ...short } = decided.bySource;
+    expect(
+      runResultSchema.safeParse({ ...result, decisions: [{ ...decided, bySource: short }] })
+        .success,
+    ).toBe(false);
+  });
+
+  it("reads counts made before reviewed pairs as none decided by them", () => {
+    const { reviewed: _reviewed, ...before } = {
+      exact: 1,
+      cleaned: 0,
+      identifier: 0,
+      reviewed: 0,
+      none: 2,
+    };
+    const parsed = runResultSchema.parse({
+      ...result,
+      decisions: [{ stepId: "b1", cardId: "cases", bySource: before }],
+    });
+    expect(parsed.decisions[0]?.bySource.reviewed).toBe(0);
+    expect(parsed.decisions[0]?.bySource.fuzzy).toBe(0);
+    expect(parsed.decisions[0]?.bySource.ai).toBe(0);
+    expect(parsed.aiMatches).toEqual([]);
+  });
+
+  it("takes what each AI name match asked, in counts and money only", () => {
+    const asked = {
+      stepId: "b1",
+      cardId: "cases",
+      provider: "typesafe",
+      model: "jev-latest",
+      questions: 12,
+      asked: 10,
+      cached: 2,
+      inputTokens: 5000,
+      outputTokens: 0,
+      cost: null,
+      estimated: false,
+    };
+    expect(runResultSchema.parse({ ...result, aiMatches: [asked] }).aiMatches).toEqual([asked]);
+    expect(
+      runResultSchema.safeParse({ ...result, aiMatches: [{ ...asked, cost: -1 }] }).success,
+    ).toBe(false);
   });
 });

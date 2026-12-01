@@ -207,6 +207,13 @@ class Client:
         """Gives the server a measure's counts, or why there are none. Never a key or a cell."""
         self._json("POST", f"/api/sessions/{session_id}/measures/{measure_id}", body)
 
+    def answer_examples(self, session_id: str, examples_id: str, body: dict) -> None:
+        """Gives the server the examples' file name and counts, or why there are none.
+
+        Never a value.
+        """
+        self._json("POST", f"/api/sessions/{session_id}/examples/{examples_id}", body)
+
 
 def read_events(lines: Iterable[str]) -> Iterator[Event]:
     """Server-sent events from the lines of a stream."""
@@ -234,6 +241,7 @@ _COMMAND_FIELDS: dict[str, dict[str, type | tuple[type, ...]]] = {
     "estimate": {"runId": str, "plan": dict, "datasets": list},
     "run": {"runId": str, "plan": dict, "datasets": list, "resume": (str, type(None))},
     "measure": {"measureId": str, "plan": dict, "datasets": list, "request": dict},
+    "examples": {"examplesId": str, "runFolder": str, "stepId": str, "kind": str, "count": int},
     "stop": {"reason": str},
 }
 
@@ -250,6 +258,10 @@ def parse_command(data: str) -> dict:
     for field, kind in _COMMAND_FIELDS.get(command["type"], {}).items():
         if field not in command or not isinstance(command[field], kind):
             raise ValueError(f"A {command['type']} command has no {field}.")
+    # The AI keys a run is handed ride on the run command alone, and are taken
+    # off it before it is kept (runs.Job). Any other command loses them here.
+    if command["type"] != "run":
+        command.pop("aiKeys", None)
     return command
 
 

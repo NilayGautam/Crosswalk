@@ -18,7 +18,8 @@ export const MEASURE_DELAY_MS = 350;
  * Counts the folder's command measured for each pairing option, on the plan
  * as it is on screen. Only counts come back, never a key or a cell. A change
  * to the options asks again after a short pause; an answer for options that
- * have changed since is dropped.
+ * have changed since is dropped. With `cleanings`, the one option is
+ * measured under each cleaning instead: match evidence.
  */
 export function useMeasure(
   sessionId: string,
@@ -26,9 +27,10 @@ export function useMeasure(
   near: string,
   far: string,
   options: Pairing[] | null,
+  cleanings = false,
 ): Measured {
   const [measured, setMeasured] = useState<Measured>({ status: "idle" });
-  const key = options === null ? null : JSON.stringify({ near, far, options });
+  const key = options === null ? null : JSON.stringify({ near, far, options, cleanings });
   // biome-ignore lint/correctness/useExhaustiveDependencies: the key stands for the options, and the plan is read when they are measured
   useEffect(() => {
     if (key === null || options === null || options.length === 0) {
@@ -38,25 +40,27 @@ export function useMeasure(
     let current = true;
     setMeasured({ status: "measuring" });
     const timer = setTimeout(() => {
-      api.measure(sessionId, { plan, near, far, options }).then(
-        (answer) => {
-          if (current) {
-            setMeasured(
-              answer.ok
-                ? { status: "done", counts: answer.counts }
-                : { status: "failed", error: answer.error },
-            );
-          }
-        },
-        (error: unknown) => {
-          if (current) {
-            setMeasured({
-              status: "failed",
-              error: error instanceof Error ? error.message : "The counts could not be measured.",
-            });
-          }
-        },
-      );
+      api
+        .measure(sessionId, { plan, near, far, options, ...(cleanings ? { cleanings } : {}) })
+        .then(
+          (answer) => {
+            if (current) {
+              setMeasured(
+                answer.ok
+                  ? { status: "done", counts: answer.counts }
+                  : { status: "failed", error: answer.error },
+              );
+            }
+          },
+          (error: unknown) => {
+            if (current) {
+              setMeasured({
+                status: "failed",
+                error: error instanceof Error ? error.message : "The counts could not be measured.",
+              });
+            }
+          },
+        );
     }, MEASURE_DELAY_MS);
     return () => {
       current = false;

@@ -1,0 +1,676 @@
+{
+  "description": "Shared cases for Classify and Extract, written from packages/contract/PLAN.md. 'prompts' gives steps and the fixed prompt each asks, which classifyPrompt and extractPrompt in ai-steps.ts build and the runtime's templates/ai_rows.py sends. Each case gives datasets, every cell text or null for blank, a Plan, and 'answers', what a fake model answers for each row it is sent, by the row's columns as sent. 'asked' is how many distinct rows the model is asked about. 'outputs' are the files the runtime must make, with each column's name and, for a column Classify or Extract made, its type, and their rows exactly; the contract checks the names and types from the Plan alone.",
+  "prompts": [
+    {
+      "name": "classify with Unsure and a note",
+      "step": {
+        "status": "confirmed",
+        "createdBy": "user",
+        "id": "c1",
+        "tool": "classify",
+        "name": "kind",
+        "columns": ["party", "role"],
+        "note": "A trust counts as a company.",
+        "keepDecisions": "output",
+        "promptVersion": "1",
+        "categories": ["company", "person"],
+        "allowUnsure": true,
+        "allowOther": false
+      },
+      "prompt": {
+        "question": "category",
+        "task": "Put the row into the one category that fits it best.",
+        "instructions": "The row holds the columns this step reads, each under its name on the card. Choose the one category, of those listed, that fits the row best, reading every column it holds. Answer Unsure when the row does not show enough to tell. Never answer with a category that is not listed.\n\nThe person who set up this step noted: A trust counts as a company.",
+        "choices": {
+          "company": "The row belongs in the category \"company\".",
+          "person": "The row belongs in the category \"person\".",
+          "Unsure": "The row does not show enough to tell."
+        },
+        "answer": "choice",
+        "promptVersion": "1",
+        "templateVersion": "1"
+      }
+    },
+    {
+      "name": "classify with Other",
+      "step": {
+        "status": "confirmed",
+        "createdBy": "user",
+        "id": "c2",
+        "tool": "classify",
+        "name": "side",
+        "columns": ["role"],
+        "note": "",
+        "keepDecisions": "run_folder",
+        "promptVersion": "1",
+        "categories": ["for", "against"],
+        "allowUnsure": false,
+        "allowOther": true
+      },
+      "prompt": {
+        "question": "category",
+        "task": "Put the row into the one category that fits it best.",
+        "instructions": "The row holds the columns this step reads, each under its name on the card. Choose the one category, of those listed, that fits the row best, reading every column it holds. Answer Other when the row fits none of the categories. Never answer with a category that is not listed.",
+        "choices": {
+          "for": "The row belongs in the category \"for\".",
+          "against": "The row belongs in the category \"against\".",
+          "Other": "The row fits none of the categories."
+        },
+        "answer": "choice",
+        "promptVersion": "1",
+        "templateVersion": "1"
+      }
+    },
+    {
+      "name": "classify that must choose the closest category",
+      "step": {
+        "status": "confirmed",
+        "createdBy": "user",
+        "id": "c2",
+        "tool": "classify",
+        "name": "side",
+        "columns": ["role"],
+        "note": "",
+        "keepDecisions": "run_folder",
+        "promptVersion": "1",
+        "categories": ["for", "against"],
+        "allowUnsure": false,
+        "allowOther": false
+      },
+      "prompt": {
+        "question": "category",
+        "task": "Put the row into the one category that fits it best.",
+        "instructions": "The row holds the columns this step reads, each under its name on the card. Choose the one category, of those listed, that fits the row best, reading every column it holds. Choose the closest category even when none fits well, and say so in your reason. Never answer with a category that is not listed.",
+        "choices": {
+          "for": "The row belongs in the category \"for\".",
+          "against": "The row belongs in the category \"against\"."
+        },
+        "answer": "choice",
+        "promptVersion": "1",
+        "templateVersion": "1"
+      }
+    },
+    {
+      "name": "extract a number",
+      "step": {
+        "status": "confirmed",
+        "createdBy": "user",
+        "id": "x1",
+        "tool": "extract",
+        "name": "amount",
+        "columns": ["caption"],
+        "note": "",
+        "keepDecisions": "run_folder",
+        "promptVersion": "1",
+        "field": "the amount claimed, in dollars",
+        "valueType": "number"
+      },
+      "prompt": {
+        "question": "value",
+        "task": "Find one field in the row: the amount claimed, in dollars.",
+        "instructions": "The row holds the columns this step reads, each under its name on the card. Write the field as the row gives it, as a number in digits only, such as 1234.5, with no thousands separators, units, or currency signs. Leave the answer empty when the row does not hold the field, and never guess a value the row does not show.",
+        "choices": {},
+        "answer": "text",
+        "promptVersion": "1",
+        "templateVersion": "1"
+      }
+    },
+    {
+      "name": "extract a date, its field ending with a full stop, with a note",
+      "step": {
+        "status": "confirmed",
+        "createdBy": "user",
+        "id": "x2",
+        "tool": "extract",
+        "name": "filed on",
+        "columns": ["caption"],
+        "note": "Use the date the complaint was filed.",
+        "keepDecisions": "output",
+        "promptVersion": "1",
+        "field": "the date the case was filed.",
+        "valueType": "date"
+      },
+      "prompt": {
+        "question": "value",
+        "task": "Find one field in the row: the date the case was filed.",
+        "instructions": "The row holds the columns this step reads, each under its name on the card. Write the field as the row gives it, as a date written YYYY-MM-DD, such as 2019-03-01. Leave the answer empty when the row does not hold the field, and never guess a value the row does not show.\n\nThe person who set up this step noted: Use the date the complaint was filed.",
+        "choices": {},
+        "answer": "text",
+        "promptVersion": "1",
+        "templateVersion": "1"
+      }
+    },
+    {
+      "name": "extract text",
+      "step": {
+        "status": "confirmed",
+        "createdBy": "user",
+        "id": "x3",
+        "tool": "extract",
+        "name": "judge",
+        "columns": ["caption"],
+        "note": "",
+        "keepDecisions": "run_folder",
+        "promptVersion": "1",
+        "field": "the judge's name",
+        "valueType": "text"
+      },
+      "prompt": {
+        "question": "value",
+        "task": "Find one field in the row: the judge's name.",
+        "instructions": "The row holds the columns this step reads, each under its name on the card. Write the field as the row gives it, as text, with no words of your own around it. Leave the answer empty when the row does not hold the field, and never guess a value the row does not show.",
+        "choices": {},
+        "answer": "text",
+        "promptVersion": "1",
+        "templateVersion": "1"
+      }
+    }
+  ],
+  "cases": [
+    {
+      "name": "classify keeps to its categories, asks each distinct row once, and leaves an answer outside them blank",
+      "datasets": [
+        {
+          "id": "parties",
+          "name": "parties.csv",
+          "columns": ["party", "role"],
+          "rows": [
+            ["Acme Corp", "defendant"],
+            ["Jane Roe", "plaintiff"],
+            ["Acme Corp", "defendant"],
+            ["Mystery", "defendant"],
+            [null, null],
+            ["Zed LLC", "defendant"]
+          ]
+        }
+      ],
+      "plan": {
+        "version": 2,
+        "cards": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "parties",
+            "name": null,
+            "origin": {
+              "kind": "dataset",
+              "datasetId": "parties"
+            },
+            "steps": [
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "c1",
+                "tool": "classify",
+                "name": "kind",
+                "columns": ["party", "role"],
+                "note": "A trust counts as a company.",
+                "keepDecisions": "output",
+                "promptVersion": "1",
+                "categories": ["company", "person"],
+                "allowUnsure": true,
+                "allowOther": false
+              }
+            ]
+          }
+        ],
+        "links": [],
+        "outputs": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "parties_out",
+            "fileName": "parties_out",
+            "format": "csv",
+            "cardId": "parties",
+            "columns": [
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "parties_out-0",
+                "columnId": "party",
+                "name": null
+              },
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "parties_out-1",
+                "columnId": "c1:category",
+                "name": null
+              },
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "parties_out-2",
+                "columnId": "c1:confidence",
+                "name": null
+              },
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "parties_out-3",
+                "columnId": "c1:reason",
+                "name": null
+              }
+            ],
+            "order": []
+          }
+        ],
+        "marks": [],
+        "runChoices": {
+          "aiSteps": {
+            "c1": {
+              "provider": "anthropic",
+              "model": "claude-haiku-5-5",
+              "columns": [
+                {
+                  "columnId": "party",
+                  "send": "value"
+                },
+                {
+                  "columnId": "role",
+                  "send": "value"
+                }
+              ]
+            }
+          },
+          "audits": {
+            "c1": {
+              "kind": "none",
+              "judge": null,
+              "seed": 1
+            }
+          }
+        }
+      },
+      "answers": [
+        {
+          "row": {
+            "party": "Acme Corp",
+            "role": "defendant"
+          },
+          "choice": "company",
+          "confidence": 0.95,
+          "reason": "A corporation."
+        },
+        {
+          "row": {
+            "party": "Jane Roe",
+            "role": "plaintiff"
+          },
+          "choice": "person",
+          "confidence": 0.9,
+          "reason": "A person's name."
+        },
+        {
+          "row": {
+            "party": "Mystery",
+            "role": "defendant"
+          },
+          "choice": "Unsure",
+          "confidence": 0.4,
+          "reason": "Cannot tell."
+        },
+        {
+          "row": {
+            "party": "Zed LLC",
+            "role": "defendant"
+          },
+          "choice": "government",
+          "confidence": 0.7,
+          "reason": "An agency."
+        }
+      ],
+      "asked": 4,
+      "outputs": [
+        {
+          "fileName": "parties_out",
+          "columns": [
+            {
+              "name": "party",
+              "type": null
+            },
+            {
+              "name": "kind",
+              "type": "text"
+            },
+            {
+              "name": "kind confidence",
+              "type": "number"
+            },
+            {
+              "name": "kind reason",
+              "type": "text"
+            }
+          ],
+          "rows": [
+            ["Acme Corp", "company", "0.95", "A corporation."],
+            ["Jane Roe", "person", "0.9", "A person's name."],
+            ["Acme Corp", "company", "0.95", "A corporation."],
+            ["Mystery", "Unsure", "0.4", "Cannot tell."],
+            [
+              null,
+              null,
+              null,
+              "Every column this step reads is blank in this row, so it was not asked."
+            ],
+            [
+              "Zed LLC",
+              null,
+              null,
+              "The model answered with something that is not one of the categories, so the row is left blank."
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "name": "extract writes a number in plain digits, and leaves an answer that is not one blank",
+      "datasets": [
+        {
+          "id": "cases",
+          "name": "cases.csv",
+          "columns": ["case_id", "caption"],
+          "rows": [
+            ["C1", "Claims of 1,250,000 dollars"],
+            ["C2", "Claims of twelve dollars and fifty cents"],
+            ["C3", "Claims of about ten"],
+            ["C4", "No amount"]
+          ]
+        }
+      ],
+      "plan": {
+        "version": 2,
+        "cards": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "cases",
+            "name": null,
+            "origin": {
+              "kind": "dataset",
+              "datasetId": "cases"
+            },
+            "steps": [
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "x1",
+                "tool": "extract",
+                "name": "amount",
+                "columns": ["caption"],
+                "note": "",
+                "keepDecisions": "run_folder",
+                "promptVersion": "1",
+                "field": "the amount claimed, in dollars",
+                "valueType": "number"
+              }
+            ]
+          }
+        ],
+        "links": [],
+        "outputs": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "cases_out",
+            "fileName": "cases_out",
+            "format": "csv",
+            "cardId": "cases",
+            "columns": [
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "cases_out-0",
+                "columnId": "case_id",
+                "name": null
+              },
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "cases_out-1",
+                "columnId": "x1:value",
+                "name": null
+              }
+            ],
+            "order": []
+          }
+        ],
+        "marks": [],
+        "runChoices": {
+          "aiSteps": {
+            "x1": {
+              "provider": "anthropic",
+              "model": "claude-haiku-5-5",
+              "columns": [
+                {
+                  "columnId": "caption",
+                  "send": "value"
+                }
+              ]
+            }
+          },
+          "audits": {
+            "x1": {
+              "kind": "none",
+              "judge": null,
+              "seed": 1
+            }
+          }
+        }
+      },
+      "answers": [
+        {
+          "row": {
+            "caption": "Claims of 1,250,000 dollars"
+          },
+          "choice": "1,250,000",
+          "confidence": 0.9,
+          "reason": "Stated."
+        },
+        {
+          "row": {
+            "caption": "Claims of twelve dollars and fifty cents"
+          },
+          "choice": "12.50",
+          "confidence": 0.8,
+          "reason": "Written in words."
+        },
+        {
+          "row": {
+            "caption": "Claims of about ten"
+          },
+          "choice": "about ten",
+          "confidence": 0.3,
+          "reason": "Vague."
+        },
+        {
+          "row": {
+            "caption": "No amount"
+          },
+          "choice": "",
+          "confidence": 0.9,
+          "reason": "No amount is given."
+        }
+      ],
+      "asked": 4,
+      "outputs": [
+        {
+          "fileName": "cases_out",
+          "columns": [
+            {
+              "name": "case_id",
+              "type": null
+            },
+            {
+              "name": "amount",
+              "type": "number"
+            }
+          ],
+          "rows": [["C1", "1250000"], ["C2", "12.5"], ["C3", null], ["C4", null]]
+        }
+      ]
+    },
+    {
+      "name": "extract writes a date as YYYY-MM-DD, and leaves another form, or a day that does not exist, blank",
+      "datasets": [
+        {
+          "id": "cases",
+          "name": "cases.csv",
+          "columns": ["case_id", "caption"],
+          "rows": [
+            ["C1", "Filed March 1, 2019"],
+            ["C2", "Filed 3/1/2019"],
+            ["C3", "Filed February 30, 2020"]
+          ]
+        }
+      ],
+      "plan": {
+        "version": 2,
+        "cards": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "cases",
+            "name": null,
+            "origin": {
+              "kind": "dataset",
+              "datasetId": "cases"
+            },
+            "steps": [
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "x2",
+                "tool": "extract",
+                "name": "filed on",
+                "columns": ["caption"],
+                "note": "Use the date the complaint was filed.",
+                "keepDecisions": "output",
+                "promptVersion": "1",
+                "field": "the date the case was filed.",
+                "valueType": "date"
+              }
+            ]
+          }
+        ],
+        "links": [],
+        "outputs": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "cases_out",
+            "fileName": "cases_out",
+            "format": "csv",
+            "cardId": "cases",
+            "columns": [
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "cases_out-0",
+                "columnId": "case_id",
+                "name": null
+              },
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "cases_out-1",
+                "columnId": "x2:value",
+                "name": null
+              },
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "cases_out-2",
+                "columnId": "x2:reason",
+                "name": null
+              }
+            ],
+            "order": []
+          }
+        ],
+        "marks": [],
+        "runChoices": {
+          "aiSteps": {
+            "x2": {
+              "provider": "anthropic",
+              "model": "claude-haiku-5-5",
+              "columns": [
+                {
+                  "columnId": "caption",
+                  "send": "value"
+                }
+              ]
+            }
+          },
+          "audits": {
+            "x2": {
+              "kind": "none",
+              "judge": null,
+              "seed": 1
+            }
+          }
+        }
+      },
+      "answers": [
+        {
+          "row": {
+            "caption": "Filed March 1, 2019"
+          },
+          "choice": "2019-3-1",
+          "confidence": 0.9,
+          "reason": "Stated."
+        },
+        {
+          "row": {
+            "caption": "Filed 3/1/2019"
+          },
+          "choice": "03/01/2019",
+          "confidence": 0.9,
+          "reason": "Stated."
+        },
+        {
+          "row": {
+            "caption": "Filed February 30, 2020"
+          },
+          "choice": "2020-02-30",
+          "confidence": 0.5,
+          "reason": "As written."
+        }
+      ],
+      "asked": 3,
+      "outputs": [
+        {
+          "fileName": "cases_out",
+          "columns": [
+            {
+              "name": "case_id",
+              "type": null
+            },
+            {
+              "name": "filed on",
+              "type": "date"
+            },
+            {
+              "name": "filed on reason",
+              "type": "text"
+            }
+          ],
+          "rows": [
+            ["C1", "2019-03-01", "Stated."],
+            [
+              "C2",
+              null,
+              "The model's answer is not a date written YYYY-MM-DD, so the row is left blank."
+            ],
+            [
+              "C3",
+              null,
+              "The model's answer is not a date written YYYY-MM-DD, so the row is left blank."
+            ]
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -23,6 +23,25 @@ Measuring how two cards' rows pair, for the Bring over dialog and the name
 match settings, runs on a thread of its own, so a long run does not hold up
 the counts, and its answer is counts only, or a plain sentence.
 
+Examples of a finished run's name match are drawn on a thread of their own
+too, from the decisions in the run's folder, with a seed chosen here. They
+are written to a file in the run's folder and opened with the computer's
+default app for it, unless the command was started with --no-browser. The
+answer is the file's name and how many rows of each kind it holds, never a
+value.
+
+Once a run has written its files, each name match's audit is said in the
+terminal: its accuracy, or the verdict sheet to fill in by hand, which is
+opened as examples are; `crosswalk audit` then scores the filled sheet.
+
+A run whose plan has AI steps is handed the user's keys for the providers
+those steps use, on the run command. They are taken off the command before
+anything keeps it, so the command a Job reports, carries, or resends never
+holds them, and they are held in memory for that run only and passed to the
+runtime's run as `AiKeys`, never written to run.json, log.txt, the cache, or
+a traceback, and let go when the run ends.
+A run that needs a key it was not handed fails and asks for it again.
+
 Every report goes to the server, so nothing in one may quote a cell value:
 the runtime's `PlanError` messages are written for that, and progress is
 counts and times only. Any other failure is described by what was being
@@ -31,6 +50,10 @@ done, and its details are printed only here, in the terminal.
 
 from __future__ import annotations
 
+import os
+import secrets
+import subprocess
+import sys
 import threading
 import traceback
 from collections.abc import Callable
@@ -43,15 +66,46 @@ from crosswalk_runtime import (
     Progress,
     Snapshot,
     Stopped,
+    accuracy_line,
+    draw_examples,
     estimate,
     measure,
     run,
     synthetic_check,
 )
+from crosswalk_runtime.ai import AiKeys, providers_needed
+from crosswalk_runtime.examples import bring_label
 
 from crosswalk_cli.limits import shorten
+from crosswalk_cli.workspace import Damaged, read_canvas
 
 Report = Callable[[dict[str, Any]], None]
+
+
+def with_saved_marks(datasets: list[dict[str, Any]], work: Path) -> list[dict[str, Any]]:
+    """The run's datasets, each confidential when the server or the canvas's canvas.json says so.
+
+    The canvas folder on this machine is the source of truth, so a dataset it
+    saved as confidential stays so whatever the server sent, and the outbound
+    gate never sends its values.
+    """
+    try:
+        saved = read_canvas(work)
+    except Damaged:
+        saved = {}
+    marked = {
+        str(dataset["id"])
+        for dataset in saved.get("datasets", [])
+        if isinstance(dataset, dict) and dataset.get("confidential") is True
+    }
+    return [
+        {
+            **dataset,
+            "confidential": dataset.get("confidential") is True
+            or str(dataset.get("datasetId")) in marked,
+        }
+        for dataset in datasets
+    ]
 
 
 class Say(Protocol):
@@ -77,6 +131,7 @@ MOST_MEASURE_ERROR = 1000
 # The most of each list, and the longest of each text, a run's result may hold (runResultSchema).
 MOST_FILES = 100
 MOST_BRING_OVERS = 2000
+MOST_DECISIONS = 2000
 MOST_ROWS_AFTER = 5000
 MOST_FILE_NAME = 200
 MOST_FORMAT = 10
@@ -148,11 +203,40 @@ def _fitted(result: dict[str, Any]) -> dict[str, Any]:
         "bringOvers": result["bringOvers"][:MOST_BRING_OVERS],
         "rowsAfter": result["rowsAfter"][:MOST_ROWS_AFTER],
         "folder": path(result["folder"]),
+        # A runtime from before name match decisions gives none, and the server reads that as [].
+        **({"decisions": result["decisions"][:MOST_DECISIONS]} if "decisions" in result else {}),
     }
 
 
+PROVIDER_NAMES = {"anthropic": "Anthropic", "typesafe": "TypeSafe"}
+
+
+def take_keys(command: dict[str, Any]) -> tuple[AiKeys, str | None]:
+    """The AI keys taken off a command, and why they could not be read, if they could not."""
+    try:
+        return AiKeys.take(command), None
+    except ValueError as error:
+        return AiKeys(), f"{error} Press Run again."
+
+
+def missing_keys(plan: dict[str, Any], keys: AiKeys) -> str | None:
+    """Why the run cannot start for want of a key it was not handed, or None."""
+    missing = sorted(providers_needed(plan) - keys.providers)
+    if not missing:
+        return None
+    names = " and ".join(PROVIDER_NAMES.get(provider, provider) for provider in missing)
+    return (
+        f"This run's AI steps use {names}, and Crosswalk did not hand this computer the key. "
+        "Check it on the AI keys page, then press Run again."
+    )
+
+
 class Job:
-    """One estimate or run, from the command that asked for it to its last report."""
+    """One estimate or run, from the command that asked for it to its last report.
+
+    The AI keys of a run are taken off its command here, before the command
+    is kept, and held until the run ends.
+    """
 
     def __init__(
         self,
@@ -163,7 +247,10 @@ class Job:
         say: Say,
         watch: Watch,
         keep: Callable[[dict[str, Any]], None] = lambda _body: None,
+        opener: Callable[[Path], bool] | None = None,
     ) -> None:
+        self._keys, self._keys_damaged = take_keys(command)
+        self.opener = opener
         self.command = command
         self.folder = folder
         self.work = work
@@ -232,6 +319,8 @@ class Job:
         try:
             final = self._final()
         finally:
+            # The run has ended, so its keys go with it.
+            self._keys.forget()
             self._done.set()
             self.watch.end()
         self.send(final, last=True)
@@ -246,9 +335,32 @@ class Job:
             if snapshot.steps_total > 0 and not self._done.is_set():
                 self.send(_body(self.run_id, self.started, snapshot.step, progress=snapshot))
 
+    def _audited(self, result: dict[str, Any]) -> None:
+        """Says how each audit went, and opens each verdict sheet to fill in by hand."""
+        for audit in result.get("audits") or []:
+            label = bring_label(self.command["plan"], str(audit["stepId"]))
+            if audit["state"] == "judged":
+                self.say(f"{label}: {accuracy_line(audit)}", kind="done")
+            elif audit["state"] == "failed":
+                self.say(f"{label}: the audit stopped. {audit['error']}", kind="problem")
+            elif audit["state"] == "waiting" and audit.get("sheet") and result.get("folder"):
+                sheet = self.folder / str(result["folder"]) / "audits" / str(audit["sheet"])
+                where = _shown(sheet, self.folder)
+                opened = self.opener is not None and self.opener(sheet)
+                self.say(
+                    f"{label}: {'opened' if opened else 'wrote'} the verdict sheet {where}. "
+                    "Write correct, wrong, or unsure in each row's Verdict, save it as CSV, then "
+                    "run crosswalk audit in this folder to score it."
+                )
+
     def _final(self) -> dict[str, Any]:
         """Carry out the command, and give its last report."""
-        run_id, plan, datasets = self.run_id, self.command["plan"], self.command["datasets"]
+        run_id, plan = self.run_id, self.command["plan"]
+        datasets = with_saved_marks(self.command["datasets"], self.work)
+        if not self.estimating:
+            unkeyed = self._keys_damaged or missing_keys(plan, self._keys)
+            if unkeyed is not None:
+                return _body(run_id, "failed", "", error=unkeyed)
         try:
             self.send(_body(run_id, self.started, "Checking the plan on made-up rows"))
             # The made-up rows are shaped by each dataset's profiled columns.
@@ -267,9 +379,12 @@ class Job:
                 datetime.now(),
                 progress=self.progress,
                 resume=self.command.get("resume"),
+                # For this run only: the runtime never shows, writes, or keeps them.
+                ai_keys=self._keys,
             )
             for written in result["files"]:
                 self.say(f"Wrote {written['path']}", kind="done")
+            self._audited(result)
             return _body(run_id, "succeeded", "", result=result)
         except Stopped as stopped:
             where = (
@@ -302,11 +417,14 @@ class PlanWorker:
         work: Callable[[], Path | None],
         say: Say = _print,
         watch: Watch | None = None,
+        opener: Callable[[Path], bool] | None = None,
     ) -> None:
         self.folder = folder
         self.work = work
         self.say = say
         self.watch = PlainWatch(say) if watch is None else watch
+        # Opens a verdict sheet to fill in by hand, or None when nothing is to be opened.
+        self.opener = opener
         self._lock = threading.Lock()
         self._thread: threading.Thread | None = None
         self._job: Job | None = None
@@ -337,6 +455,8 @@ class PlanWorker:
         work = self.work()
         with self._lock:
             if work is None or self.busy:
+                # A run refused here lets its keys go at once.
+                take_keys(command)[0].forget()
                 error = (
                     "Send the datasets onto the canvas first."
                     if work is None
@@ -358,7 +478,14 @@ class PlanWorker:
                     )
                 return False
             self._job = Job(
-                command, self.folder, work, report, self.say, self.watch, keep=self._keep
+                command,
+                self.folder,
+                work,
+                report,
+                self.say,
+                self.watch,
+                keep=self._keep,
+                opener=self.opener,
             )
             self._thread = threading.Thread(
                 target=self._job.carry_out, name="crosswalk-run", daemon=True
@@ -452,3 +579,135 @@ class MeasureWorker:
                 for count in counts["counts"]
             ],
         }
+
+
+# The seeds examples are drawn with: short enough to read in the file's name.
+MOST_SEED = 1_000_000
+# How long opening a file may take before it is left to open on its own.
+OPEN_SECONDS = 15
+
+
+def open_file(path: Path) -> bool:
+    """Opens a file with the computer's default app for it. False when nothing could."""
+    if sys.platform == "win32":
+        try:
+            os.startfile(path)
+        except OSError:
+            return False
+        return True
+    command = ["open" if sys.platform == "darwin" else "xdg-open", str(path)]
+    try:
+        done = subprocess.run(
+            command,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=OPEN_SECONDS,
+            check=False,
+        )
+    except subprocess.TimeoutExpired:
+        # Some openers wait for the app; it was started, and opens on its own.
+        return True
+    except OSError:
+        return False
+    return done.returncode == 0
+
+
+def _examples(number: int) -> str:
+    return f"{number} example" if number == 1 else f"{number} examples"
+
+
+class ExamplesWorker:
+    """Draws examples of a run's name match, each draw on a thread of its own, and opens them.
+
+    `opener` opens a file and says whether it could, or is None when the
+    command was asked not to open anything, and `seed` gives each draw its seed.
+    """
+
+    def __init__(
+        self,
+        folder: Path,
+        work: Callable[[], Path | None],
+        say: Say = _print,
+        opener: Callable[[Path], bool] | None = open_file,
+        seed: Callable[[], int] = lambda: secrets.randbelow(MOST_SEED),
+    ) -> None:
+        self.folder = folder
+        self.work = work
+        self.say = say
+        self.opener = opener
+        self.seed = seed
+        self._threads: list[threading.Thread] = []
+
+    def submit(self, command: dict[str, Any], answer: Answer) -> None:
+        thread = threading.Thread(
+            target=self._draw, args=(command, answer), name="crosswalk-examples", daemon=True
+        )
+        self._threads = [*(item for item in self._threads if item.is_alive()), thread]
+        thread.start()
+
+    def join(self, timeout: float | None = None) -> None:
+        for thread in list(self._threads):
+            thread.join(timeout)
+
+    def _draw(self, command: dict[str, Any], answer: Answer) -> None:
+        body = self._answer(command)
+        try:
+            answer(body)
+        except Exception as error:
+            self.say(f"Crosswalk could not be told about the examples: {error}", kind="problem")
+
+    def _answer(self, command: dict[str, Any]) -> dict[str, Any]:
+        """The file's name and counts, or why there is none (examplesAnswerSchema in folder.ts)."""
+        work = self.work()
+        if work is None:
+            return {"ok": False, "error": "Send the datasets onto the canvas first."}
+        try:
+            drawn = draw_examples(
+                work,
+                command["runFolder"],
+                command["stepId"],
+                command["kind"],
+                command["count"],
+                self.seed(),
+                datetime.now(UTC),
+            )
+        except PlanError as error:
+            message = " ".join(error.problems) or str(error)
+            return {"ok": False, "error": shorten(message, MOST_MEASURE_ERROR)}
+        except Exception:
+            # The details may quote a cell, so they stay in this terminal.
+            self.say(traceback.format_exc(), kind="problem")
+            return {
+                "ok": False,
+                "error": "The examples could not be drawn because of a problem reading the "
+                "run's folder. The terminal where crosswalk is running shows the details.",
+            }
+        where = _shown(drawn.path, self.folder)
+        what = f"{_examples(drawn.count)} of {drawn.label}"
+        opened = self.opener is not None and self.opener(drawn.path)
+        if opened:
+            self.say(f"Opened {what} in {where}", kind="done")
+        elif self.opener is None:
+            self.say(f"Wrote {what} in {where}", kind="done")
+        else:
+            self.say(
+                f"Wrote {what} in {where}, but nothing on this computer could open it. "
+                "Open it from the folder.",
+                kind="problem",
+            )
+        return {
+            "ok": True,
+            "fileName": drawn.path.name,
+            "matches": drawn.matches,
+            "noMatches": drawn.no_matches,
+            "opened": opened,
+        }
+
+
+def _shown(path: Path, folder: Path) -> str:
+    """The file as the terminal names it: from the data folder, where crosswalk runs."""
+    try:
+        return path.resolve().relative_to(folder.resolve()).as_posix()
+    except ValueError:
+        return str(path)

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import functools
 import json
 import re
 import threading
@@ -12,12 +13,13 @@ from pathlib import Path
 
 import httpx
 import pytest
+from crosswalk_runtime.ai import Answer
 from typer.testing import CliRunner
 
 from crosswalk_cli import app as cli
 from crosswalk_cli import runs, store
 from crosswalk_cli.api import ApiError, Client
-from crosswalk_cli.datasets import find_files, scan
+from crosswalk_cli.datasets import LEFT_OUT, Header, find_files, read_cards, scan
 from crosswalk_cli.workspace import CanvasFolder, Workspace, in_use, read_canvas
 
 SERVER = "http://crosswalk.test"
@@ -146,6 +148,8 @@ def result_problem(result: dict) -> str | None:
     """What the server's runResultSchema (packages/contract/src/folder.ts) refuses, or None."""
     if len(result["files"]) > 100 or len(result["bringOvers"]) > 2000:
         return "A result has too many files or Bring overs."
+    if len(result.get("decisions", [])) > 2000:
+        return "A result has too many name match decisions."
     if len(result["rowsAfter"]) > 5000:
         return "A result has too many steps that remove rows."
     for item in result["files"]:
@@ -172,7 +176,7 @@ class Server:
 
     `upgrade` gives the canvas the server converted for a session opened
     with a canvas, as the real server does with one saved before Canvas
-    tools. Each measure's answer is kept in `measured`. An answer to a change
+    tools. Each answer to a measure or to examples is kept in `measured`. An answer to a change
     in `lose_answers` is lost on the way, answered 503.
     """
 
@@ -247,9 +251,9 @@ class Server:
                     "upgraded": None if canvas is None else self.upgrade(canvas),
                 },
             )
-        measured = re.fullmatch(r"/api/sessions/(\w+)/measures/([\w-]+)", path)
+        measured = re.fullmatch(r"/api/sessions/(\w+)/(measures|examples)/([\w-]+)", path)
         if measured is not None:
-            session, measure_id = measured.groups()
+            session, _kind, measure_id = measured.groups()
             self.measured.append((session, measure_id, json.loads(request.content)))
             return httpx.Response(200, json={"ok": True})
         match = re.fullmatch(r"/api/sessions/(\w+)/(commands|reports|changes/\w+)", path)
@@ -1500,36 +1504,105 @@ def test_a_table_whose_first_row_may_be_data_is_sent_when_the_person_says_it_is_
 ):
     link()
     (folder / "codes.csv").write_text(UNSURE_CODES, encoding="utf-8")
-    left = answering(monkeypatch, ["yes", "enter"])
+    # Enter on row 1, where the cursor starts, then Enter on the file list.
+    left = answering(monkeypatch, ["enter", "enter"])
     server = Server([stream(READY, STOP)])
     result = run(monkeypatch, server)
     assert result.exit_code == 0, result.output
     assert left == []
-    assert "Is the first row of codes.csv column names?" in result.output
+    assert "Which row of codes.csv holds the column names?" in result.output
+    assert "Row 1 of codes.csv holds the column names." in result.output
     [scan] = server.scans
-    assert [item["key"] for item in scan["datasets"]] == ["codes.csv"]
-    assert [column["name"] for column in scan["datasets"][0]["columns"]] == ["E11", "AB12"]
+    [card] = scan["datasets"]
+    assert card["key"] == "codes.csv"
+    assert [column["name"] for column in card["columns"]] == ["E11", "AB12"]
+    assert card["header"] == {"row": 1}
 
 
-def test_a_table_the_person_says_has_no_header_row_is_held_back(folder: Path, monkeypatch):
+# An export stamped with the day it was made above its column names: its first row looks like data.
+STAMPED = '"Made by hand, 2024",2024-11-01\nfirm_id,filed\n001001,2020-01-05\n001002,2021-03-01\n'
+
+
+def test_the_person_chooses_the_row_that_holds_the_column_names(folder: Path, monkeypatch):
+    link()
+    (folder / "report.csv").write_text(STAMPED, encoding="utf-8")
+    # The cursor starts on no column names; Home and Down reach row 2.
+    answering(monkeypatch, ["home", "down", "enter", "enter"])
+    server = Server([stream(READY, STOP)])
+    result = run(monkeypatch, server)
+    assert result.exit_code == 0, result.output
+    assert "Row 2 of report.csv holds the column names." in result.output
+    [scan] = server.scans
+    [card] = scan["datasets"]
+    assert [column["name"] for column in card["columns"]] == ["firm_id", "filed"]
+    assert (card["rowCount"], card["header"]) == (2, {"row": 2})
+    # The row above the names is neither counted nor sent.
+    sent = json.dumps(scan)
+    for value in ("Made by hand", "2024-11-01", "001001", "2020-01-05"):
+        assert value not in sent
+
+
+def test_a_row_whose_names_look_like_values_is_refused_and_chosen_again(folder: Path, monkeypatch):
+    link()
+    (folder / "report.csv").write_text(STAMPED, encoding="utf-8")
+    answering(monkeypatch, ["home", "down", "down", "enter", "up", "enter", "enter"])
+    server = Server([stream(READY, STOP)])
+    result = run(monkeypatch, server)
+    assert result.exit_code == 0, result.output
+    [scan] = server.scans
+    assert scan["datasets"][0]["header"] == {"row": 2}
+
+
+def test_a_table_the_person_says_has_no_column_names_is_named_by_position(
+    folder: Path, monkeypatch
+):
+    link()
+    (folder / "firms.csv").write_text(
+        "001001,Northwind Traders,2019\n001002,Contoso Ltd,2020\n", encoding="utf-8"
+    )
+    # Over a first row that looks like data, the cursor starts on no column names.
+    answering(monkeypatch, ["enter", "enter"])
+    server = Server([stream(READY, STOP)])
+    result = run(monkeypatch, server)
+    assert result.exit_code == 0, result.output
+    assert "firms.csv has no column names, so its columns are named by position." in result.output
+    [scan] = server.scans
+    [card] = scan["datasets"]
+    assert [column["name"] for column in card["columns"]] == ["column_1", "column_2", "column_3"]
+    assert (card["rowCount"], card["header"]) == (2, {"none": True})
+    for value in ("001001", "Northwind", "2019"):
+        assert value not in json.dumps(scan)
+
+
+def test_a_table_the_person_leaves_out_is_held_back(folder: Path, monkeypatch):
     link()
     (folder / "codes.csv").write_text(UNSURE_CODES, encoding="utf-8")
     (folder / "firms.csv").write_text("firm_id,firm_name\nA1,Northwind\n", encoding="utf-8")
-    answering(monkeypatch, ["no", "enter"])
+    answering(monkeypatch, ["end", "enter", "enter"])
     server = Server([stream(READY, STOP)])
     result = run(monkeypatch, server)
     assert result.exit_code == 0, result.output
     [scan] = server.scans
     assert [item["key"] for item in scan["datasets"]] == ["firms.csv"]
-    assert scan["notRead"] == [
-        {
-            "path": "codes.csv",
-            "reason": "header",
-            "detail": "Its first row looks like data rather than column names. "
-            "Column names are sent, so add a header row and run crosswalk again.",
-        }
-    ]
+    assert scan["notRead"] == [{"path": "codes.csv", "reason": "header", "detail": LEFT_OUT}]
     assert "E11" not in json.dumps(scan)
+
+
+def test_a_header_row_saved_with_the_canvas_is_used_without_asking(folder: Path, monkeypatch):
+    link()
+    (folder / "report.csv").write_text(STAMPED, encoding="utf-8")
+    [card] = read_cards(folder / "report.csv", "report.csv", {"report.csv": Header(2)})
+    path = saved_canvas(folder, "Survey panel", [card.to_json()])
+    assert read_canvas(path)["datasets"][0]["header"] == {"row": 2}
+    # Nobody is at the terminal, and the saved choice is used.
+    server = Server([stream(READY, STOP)])
+    result = run(monkeypatch, server)
+    assert result.exit_code == 0, result.output
+    assert "Which row" not in result.output
+    [sent] = server.scans
+    assert [item["key"] for item in sent["datasets"]] == ["report.csv"]
+    assert sent["datasets"][0]["header"] == {"row": 2}
+    assert (sent["changedKeys"], sent["notRead"]) == ([], [])
 
 
 def test_with_no_terminal_a_table_whose_first_row_may_be_data_is_held_back(
@@ -1935,7 +2008,7 @@ def test_a_result_over_the_servers_limits_is_reported_cut_to_them(
     fake_runtime(monkeypatch, [])
     name = "f" * 300
 
-    def huge_run(plan, datasets, data_folder, work, started, progress, resume):
+    def huge_run(plan, datasets, data_folder, work, started, progress, resume, **_named):
         return {
             "files": [
                 {
@@ -1949,6 +2022,20 @@ def test_a_result_over_the_servers_limits_is_reported_cut_to_them(
                 }
             ],
             "bringOvers": [],
+            "decisions": [
+                {
+                    "stepId": f"b{n}",
+                    "cardId": "d1",
+                    "bySource": {
+                        "exact": 1,
+                        "cleaned": 0,
+                        "identifier": 0,
+                        "reviewed": 0,
+                        "none": 0,
+                    },
+                }
+                for n in range(2500)
+            ],
             "rowsAfter": [{"stepId": f"k{n}", "cardId": "d1", "rows": 1} for n in range(6000)],
             "seconds": 1.0,
             "folder": "crosswalk/survey-panel/runs/x",
@@ -1962,6 +2049,7 @@ def test_a_result_over_the_servers_limits_is_reported_cut_to_them(
     final = server.reports[-1][1]
     assert final["state"] == "succeeded"
     assert len(final["result"]["rowsAfter"]) == 5000
+    assert len(final["result"]["decisions"]) == 2000
     assert final["result"]["files"][0]["fileName"].startswith("fff")
     assert utf16(final["result"]["files"][0]["fileName"]) <= 200
 
@@ -1982,3 +2070,566 @@ def test_a_measure_options_long_error_is_cut_to_the_servers_limit(
     error = answer["counts"][0]["error"]
     assert error.startswith("The pairing cannot be counted.")
     assert utf16(error) <= 1000
+
+
+# Examples of a run's name match, drawn from the run the canvas made.
+
+PEOPLE_CSV = 'id,firm\np1,"Acme, Inc."\np2,Beta\np3,Nobody\n'
+COMPANIES_CSV = "name,code\nACME,F1\nBeta,F2\n"
+
+
+def file_dataset(dataset_id: str, columns: list[str]) -> dict:
+    return {
+        "datasetId": dataset_id,
+        "key": f"{dataset_id}.csv",
+        "path": f"{dataset_id}.csv",
+        "sheet": None,
+        "format": "csv",
+        "name": f"{dataset_id}.csv",
+        "columns": [
+            {
+                "name": column,
+                "type": "text",
+                "nullRate": 0,
+                "distinctCount": 3,
+                "uniqueRate": 1,
+                "shape": "text",
+            }
+            for column in columns
+        ],
+    }
+
+
+def name_match_plan() -> dict:
+    """A file of the people with the code of the company each one's firm names, by a name match."""
+    by = {"status": "confirmed", "createdBy": "user"}
+    names = {
+        "expectExact": False,
+        "clean": {"case": True, "punctuation": True, "legalSuffixes": True, "spaces": True},
+        "identifiers": [],
+        "identifierMode": "name_no_conflict",
+    }
+    bring = {
+        **by,
+        "id": "b1",
+        "tool": "bring_over",
+        "far": "companies",
+        "columns": ["code"],
+        "pairing": {
+            "kind": "columns",
+            "left": "firm",
+            "right": "name",
+            "rule": {
+                "kind": "name_match",
+                "normalize": None,
+                "confirmWith": None,
+                "nameMatch": names,
+                "window": None,
+            },
+        },
+        "multiple": "first",
+        "restored": [],
+        "number": 2,
+        "color": 1,
+    }
+    return {
+        "version": 2,
+        "cards": [
+            {
+                **by,
+                "id": "people",
+                "name": None,
+                "origin": {"kind": "dataset", "datasetId": "people"},
+                "steps": [bring],
+            }
+        ],
+        "links": [],
+        "marks": [],
+        "outputs": [
+            {
+                **by,
+                "id": "f1",
+                "fileName": "people_out",
+                "format": "csv",
+                "cardId": "people",
+                "columns": [
+                    {**by, "id": "o1", "columnId": "id", "name": None},
+                    {**by, "id": "o2", "columnId": "b1:0", "name": None},
+                ],
+                "order": [],
+            }
+        ],
+    }
+
+
+def made_run(folder: Path, canvas: Path) -> str:
+    """A run of the name match plan in the canvas's folder, as an earlier start made it."""
+    (folder / "people.csv").write_text(PEOPLE_CSV, encoding="utf-8")
+    (folder / "companies.csv").write_text(COMPANIES_CSV, encoding="utf-8")
+    datasets = [file_dataset("people", ["id", "firm"]), file_dataset("companies", ["name", "code"])]
+    done = runs.run(name_match_plan(), datasets, folder, canvas, datetime(2026, 11, 27, 14, 2, 5))
+    return Path(done["folder"]).name
+
+
+def examples_command(run_folder: str, kind: str = "both", count: int = 20) -> tuple[str, str]:
+    body = {
+        "type": "examples",
+        "examplesId": "e1",
+        "runFolder": run_folder,
+        "stepId": "b1",
+        "kind": kind,
+        "count": count,
+    }
+    return ("command", json.dumps(body))
+
+
+@pytest.fixture
+def files_opened(monkeypatch) -> list[Path]:
+    """Every file the command opened with the computer's default app."""
+    paths: list[Path] = []
+    monkeypatch.setattr(cli, "open_file", lambda path: paths.append(path) or True)
+    return paths
+
+
+def test_examples_are_drawn_opened_and_answered_without_a_value(
+    folder: Path, monkeypatch, opened: list[str], files_opened: list[Path]
+):
+    link()
+    canvas = saved_canvas(folder)
+    name = made_run(folder, canvas)
+    out = canvas / "runs" / name / "people_out.csv"
+    before = out.read_bytes()
+    monkeypatch.setattr(runs.secrets, "randbelow", lambda _most: 4242)
+    server = Server([])
+    server.streams = [measuring_stream(server, READY, examples_command(name))]
+    result = run(monkeypatch, server)
+    assert result.exit_code == 0, result.output
+    answer = {
+        "ok": True,
+        "fileName": "b1-both-4242.csv",
+        "matches": 2,
+        "noMatches": 1,
+        "opened": True,
+    }
+    assert server.measured == [("s1", "e1", answer)]
+    # Only the file's name and counts are sent: no name from the files.
+    sent = json.dumps(server.measured)
+    for value in ("Acme", "ACME", "Beta", "Nobody", "F1"):
+        assert value not in sent
+    drawn = canvas / "runs" / name / "examples" / "b1-both-4242.csv"
+    assert files_opened == [drawn]
+    assert "Acme, Inc." in drawn.read_text(encoding="utf-8-sig")
+    assert out.read_bytes() == before
+    record = json.loads((canvas / "runs" / name / "run.json").read_text(encoding="utf-8"))
+    assert [(item["kind"], item["count"], item["seed"]) for item in record["examples"]] == [
+        ("both", 3, 4242)
+    ]
+    shown = drawn.relative_to(folder).as_posix()
+    assert f"Opened 3 examples of Bring over 2 in {shown}" in " ".join(result.output.split())
+
+
+def test_examples_are_written_and_not_opened_with_no_browser(
+    folder: Path, monkeypatch, opened: list[str], files_opened: list[Path]
+):
+    link()
+    canvas = saved_canvas(folder)
+    name = made_run(folder, canvas)
+    server = Server([])
+    server.streams = [measuring_stream(server, READY, examples_command(name, "match", 1))]
+    result = run(monkeypatch, server, ["--no-browser"])
+    assert result.exit_code == 0, result.output
+    [(_session, _id, answer)] = server.measured
+    assert (answer["matches"], answer["noMatches"], answer["opened"]) == (1, 0, False)
+    assert files_opened == []
+    assert "Wrote 1 example of Bring over 2 in" in " ".join(result.output.split())
+
+
+def test_examples_of_a_run_whose_decisions_are_gone_say_so(
+    folder: Path, monkeypatch, opened: list[str], files_opened: list[Path]
+):
+    link()
+    canvas = saved_canvas(folder)
+    name = made_run(folder, canvas)
+    (canvas / "runs" / name / "decisions" / "b1.parquet").unlink()
+    server = Server([])
+    server.streams = [measuring_stream(server, READY, examples_command(name))]
+    assert run(monkeypatch, server).exit_code == 0
+    [(_session, _id, answer)] = server.measured
+    assert answer["ok"] is False
+    assert "no longer in its folder" in answer["error"]
+    assert files_opened == []
+
+
+def test_examples_before_the_canvas_is_made_are_answered_plainly(
+    folder: Path, monkeypatch, opened: list[str]
+):
+    link()
+    server = Server([])
+    server.streams = [measuring_stream(server, READY, examples_command("2026-11-27-140205"))]
+    assert run(monkeypatch, server).exit_code == 0
+    assert server.measured == [
+        ("s1", "e1", {"ok": False, "error": "Send the datasets onto the canvas first."})
+    ]
+
+
+# The AI keys a run is handed. Every key here is made up.
+
+ANTHROPIC_KEY = "sk-ant-made-up-cli-key-5c1e8a2f9d7b3e4a"
+TYPESAFE_KEY = "ts-made-up-cli-key-7a3d9e1c5b8f2a6d"
+HANDED = {
+    "anthropic": {"apiKey": ANTHROPIC_KEY, "workspaceId": None},
+    "typesafe": {"apiKey": TYPESAFE_KEY},
+}
+
+
+def keyed_run(run_id: str, plan: dict | None = None, keys: dict | None = HANDED) -> dict:
+    body = json.loads(run_command(run_id, plan)[1])
+    return body if keys is None else {**body, "aiKeys": keys}
+
+
+def no_key_in(text: str) -> bool:
+    return ANTHROPIC_KEY not in text and TYPESAFE_KEY not in text
+
+
+def files_under(root: Path) -> str:
+    return "\n".join(
+        path.read_bytes().decode("utf-8", errors="replace")
+        for path in sorted(root.rglob("*"))
+        if path.is_file()
+    )
+
+
+def plan_classifying(provider: str = "typesafe") -> dict:
+    """A plan whose Classify step uses this provider, audited by hand."""
+    by = {"status": "confirmed", "createdBy": "user"}
+    plan = plan_keeping()
+    plan["cards"] = [
+        {
+            **by,
+            "id": "d1",
+            "name": None,
+            "origin": {"kind": "dataset", "datasetId": "d1"},
+            "steps": [
+                {
+                    **by,
+                    "id": "c1",
+                    "tool": "classify",
+                    "name": "kind",
+                    "categories": ["bank", "other"],
+                    "allowUnsure": False,
+                    "allowOther": False,
+                    "columns": ["case_id"],
+                    "note": "",
+                    "keepDecisions": "run_folder",
+                    "promptVersion": "1",
+                }
+            ],
+        }
+    ]
+    model = "jev-latest" if provider == "typesafe" else "claude-haiku-5-5"
+    plan["runChoices"] = {
+        "aiSteps": {
+            "c1": {
+                "provider": provider,
+                "model": model,
+                "columns": [{"columnId": "case_id", "send": "value"}],
+            }
+        },
+        "audits": {"c1": {"kind": "by_hand", "judge": None, "seed": 1}},
+    }
+    return plan
+
+
+def test_a_run_handed_keys_never_writes_reports_or_prints_them(
+    folder: Path, monkeypatch, opened: list[str]
+):
+    link()
+    (folder / "cases.csv").write_text(CASES_CSV, encoding="utf-8")
+    saved_canvas(folder)
+    server = Server([stream(READY, ("command", json.dumps(keyed_run("run-k1"))), STOP)])
+    result = run(monkeypatch, server)
+    assert result.exit_code == 0, result.output
+    final = server.reports[-1][1]
+    assert final["state"] == "succeeded", server.reports
+    assert no_key_in(json.dumps(server.reports))
+    assert no_key_in(result.output)
+    # run.json, log.txt, the script, the output, the cache, and canvas.json alike.
+    written_files = files_under(folder / "crosswalk")
+    assert "run.json" in {path.name for path in (folder / "crosswalk").rglob("*")}
+    assert no_key_in(written_files)
+
+
+def test_what_a_run_is_handed_reaches_the_runtime_with_its_keys_hidden(
+    folder: Path, monkeypatch, opened: list[str]
+):
+    link()
+    (folder / "cases.csv").write_text(CASES_CSV, encoding="utf-8")
+    saved_canvas(folder)
+
+    def failing(*arguments, **named):
+        # Everything the runtime was given, in an error whose traceback the terminal prints.
+        raise RuntimeError(f"failed with {arguments!r} {named!r}")
+
+    monkeypatch.setattr(runs, "run", failing)
+    server = Server([stream(READY, ("command", json.dumps(keyed_run("run-k2"))), STOP)])
+    result = run(monkeypatch, server)
+    assert result.exit_code == 0, result.output
+    final = server.reports[-1][1]
+    assert final["state"] == "failed"
+    # The traceback was printed, and it holds no key, though the runtime was handed them.
+    assert "RuntimeError: failed with" in result.output
+    assert "ai_keys': AiKeys(anthropic, typesafe)" in result.output
+    assert no_key_in(result.output)
+    assert no_key_in(json.dumps(server.reports))
+
+
+@pytest.mark.parametrize("handed", [None, {"anthropic": HANDED["anthropic"]}])
+def test_a_run_whose_ai_steps_need_a_key_it_was_not_handed_asks_for_it_again(
+    folder: Path, monkeypatch, opened: list[str], handed: dict | None
+):
+    link()
+    (folder / "cases.csv").write_text(CASES_CSV, encoding="utf-8")
+    saved_canvas(folder)
+    command = keyed_run("run-k3", plan_classifying(), handed)
+    server = Server([stream(READY, ("command", json.dumps(command)), STOP)])
+    result = run(monkeypatch, server)
+    assert result.exit_code == 0, result.output
+    final = server.reports[-1][1]
+    assert final["state"] == "failed"
+    assert final["error"] == (
+        "This run's AI steps use TypeSafe, and Crosswalk did not hand this computer the key. "
+        "Check it on the AI keys page, then press Run again."
+    )
+    assert no_key_in(json.dumps(server.reports))
+
+
+def test_damaged_keys_on_a_run_are_refused_without_quoting_them(
+    folder: Path, monkeypatch, opened: list[str]
+):
+    link()
+    (folder / "cases.csv").write_text(CASES_CSV, encoding="utf-8")
+    saved_canvas(folder)
+    damaged = {"typesafe": TYPESAFE_KEY}
+    command = keyed_run("run-k5", plan_classifying(), damaged)
+    server = Server([stream(READY, ("command", json.dumps(command)), STOP)])
+    result = run(monkeypatch, server)
+    assert result.exit_code == 0, result.output
+    final = server.reports[-1][1]
+    assert final["state"] == "failed"
+    assert "not in the expected form" in final["error"]
+    assert no_key_in(json.dumps(server.reports)) and no_key_in(result.output)
+
+
+def test_a_job_keeps_its_command_without_keys_and_lets_them_go_when_it_ends(
+    folder: Path, monkeypatch
+):
+    saved = saved_canvas(folder)
+    monkeypatch.setattr(runs, "synthetic_check", lambda plan, cards: [])
+    seen: list[runs.AiKeys] = []
+    reports: list[dict] = []
+
+    def fake_run(plan, datasets, data_folder, work, now, **named):
+        # The runtime is handed the job's own keys, for this run only.
+        assert named["ai_keys"] is job._keys
+        seen.append(job._keys)
+        assert job._keys.get("typesafe").reveal() == TYPESAFE_KEY
+        return {"files": [], "bringOvers": [], "rowsAfter": [], "seconds": 0.0, "folder": None}
+
+    monkeypatch.setattr(runs, "run", fake_run)
+    command = keyed_run("run-k6")
+    job = runs.Job(
+        command, folder, saved, reports.append, lambda *_a, **_k: None, runs.PlainWatch(print)
+    )
+    # Taken off before anything keeps the command.
+    assert "aiKeys" not in command and "aiKeys" not in job.command
+    assert no_key_in(json.dumps(job.carried()))
+    assert no_key_in(repr(job._keys))
+    job.carry_out()
+    assert reports[-1]["state"] == "succeeded", reports
+    assert seen and not job._keys
+    assert job._keys.get("typesafe") is None
+    assert no_key_in(json.dumps(job.carried())) and no_key_in(json.dumps(reports))
+
+
+def test_a_run_sent_again_without_keys_never_uses_the_keys_of_the_run_before(
+    folder: Path, monkeypatch
+):
+    saved = saved_canvas(folder)
+    monkeypatch.setattr(runs, "synthetic_check", lambda plan, cards: [])
+    monkeypatch.setattr(
+        runs,
+        "run",
+        lambda *a, **k: {
+            "files": [],
+            "bringOvers": [],
+            "rowsAfter": [],
+            "seconds": 0.0,
+            "folder": None,
+        },
+    )
+    reports: list[dict] = []
+    worker = runs.PlanWorker(folder, lambda: saved, say=lambda *_a, **_k: None)
+    assert worker.submit(keyed_run("run-k7", plan_classifying()), reports.append)
+    worker.join()
+    assert reports[-1]["state"] == "succeeded", reports
+    # The same run, sent again as a resume would be, comes without keys, and asks for them.
+    assert worker.submit(keyed_run("run-k8", plan_classifying(), None), reports.append)
+    worker.join()
+    assert reports[-1]["runId"] == "run-k8"
+    assert reports[-1]["state"] == "failed"
+    assert "did not hand this computer the key" in reports[-1]["error"]
+    assert no_key_in(json.dumps(worker.carried()))
+
+
+def test_a_run_refused_as_busy_lets_its_keys_go(folder: Path):
+    command = keyed_run("run-k9")
+    worker = runs.PlanWorker(folder, lambda: None, say=lambda *_a, **_k: None)
+    reports: list[dict] = []
+    assert not worker.submit(command, reports.append)
+    assert "aiKeys" not in command
+    assert no_key_in(json.dumps(reports))
+
+
+MATCHED_PEOPLE_CSV = "id,firm\np1,Orbital Holdings\np2,Orbital Holdingss\np3,Nothing Alike\n"
+MATCHED_FIRMS_CSV = "name,code\nORBITAL HOLDINGS,F1\nORBITAL HOLDING,F2\n"
+
+
+def profiled_file(dataset_id: str, columns: list[str]) -> dict:
+    return {
+        "datasetId": dataset_id,
+        "key": f"{dataset_id}.csv",
+        "path": f"{dataset_id}.csv",
+        "sheet": None,
+        "format": "csv",
+        "name": f"{dataset_id}.csv",
+        "columns": [
+            {
+                "name": name,
+                "type": "text",
+                "nullRate": 0,
+                "distinctCount": 3,
+                "uniqueRate": 1,
+                "shape": "text, 4 to 20 characters",
+            }
+            for name in columns
+        ],
+    }
+
+
+def plan_matching_by_ai() -> dict:
+    """People with each firm's code, paired by a name match whose AI step uses System One."""
+    by = {"status": "confirmed", "createdBy": "user"}
+    name_match = {
+        "expectExact": False,
+        "clean": {"case": True, "punctuation": True, "legalSuffixes": True, "spaces": True},
+        "identifiers": [],
+        "identifierMode": "name_no_conflict",
+        "depth": {
+            "fuzzy": {"on": "cleaned", "candidates": 3, "matchAt": None},
+            "ai": {"promptVersion": "1"},
+        },
+    }
+    rule = {
+        "kind": "name_match",
+        "normalize": None,
+        "confirmWith": None,
+        "nameMatch": name_match,
+        "window": None,
+    }
+    bring = {
+        **by,
+        "id": "b1",
+        "tool": "bring_over",
+        "far": "firms",
+        "columns": ["code"],
+        "pairing": {"kind": "columns", "left": "firm", "right": "name", "rule": rule},
+        "multiple": "first",
+        "number": 1,
+        "color": 0,
+        "restored": [],
+    }
+    column = {**by, "id": "o1", "columnId": "b1:0", "name": None}
+    return {
+        "version": 2,
+        "cards": [
+            {
+                **by,
+                "id": "people",
+                "name": None,
+                "origin": {"kind": "dataset", "datasetId": "people"},
+                "steps": [bring],
+            },
+        ],
+        "links": [],
+        "outputs": [
+            {
+                **by,
+                "id": "f1",
+                "fileName": "people_out",
+                "format": "csv",
+                "cardId": "people",
+                "columns": [column],
+                "order": [],
+            }
+        ],
+        "marks": [],
+        "runChoices": {
+            "aiSteps": {
+                "b1": {
+                    "provider": "typesafe",
+                    "model": "jev-latest",
+                    "columns": [
+                        {"columnId": "near:firm", "send": "value"},
+                        {"columnId": "far:name", "send": "value"},
+                    ],
+                }
+            },
+            "audits": {"b1": {"kind": "none", "judge": None, "seed": 1}},
+        },
+    }
+
+
+def test_a_run_hands_its_keys_to_the_ai_matcher_and_nowhere_else(
+    folder: Path, monkeypatch, opened: list[str]
+):
+    link()
+    (folder / "people.csv").write_text(MATCHED_PEOPLE_CSV, encoding="utf-8")
+    (folder / "firms.csv").write_text(MATCHED_FIRMS_CSV, encoding="utf-8")
+    saved_canvas(folder)
+    handed: list[str] = []
+
+    class Matcher:
+        provider = "typesafe"
+        model = "jev-latest"
+
+        def decide(self, prompt, payload):
+            return Answer(choice="1", confidence=0.9, reason=None, model=self.model)
+
+    def clients(provider, model, keys):
+        handed.append(keys.get(provider).reveal())
+        return Matcher()
+
+    monkeypatch.setattr(runs, "run", functools.partial(runs.run, ai_clients=clients))
+    body = {
+        "type": "run",
+        "runId": "run-ai",
+        "plan": plan_matching_by_ai(),
+        "datasets": [
+            profiled_file("people", ["id", "firm"]),
+            profiled_file("firms", ["name", "code"]),
+        ],
+        "resume": None,
+        "aiKeys": {"typesafe": HANDED["typesafe"]},
+    }
+    server = Server([stream(READY, ("command", json.dumps(body)), STOP)])
+    result = run(monkeypatch, server)
+    assert result.exit_code == 0, result.output
+    final = server.reports[-1][1]
+    assert final["state"] == "succeeded", server.reports
+    assert handed == [TYPESAFE_KEY]
+    assert final["result"]["decisions"][0]["bySource"]["ai"] == 1
+    assert final["result"]["aiMatches"][0]["asked"] == 1
+    written = (folder / final["result"]["files"][0]["path"]).read_text(encoding="utf-8")
+    assert written.splitlines() == ["code", "F1", "F1", ""]
+    assert no_key_in(json.dumps(server.reports)) and no_key_in(result.output)
+    assert no_key_in(files_under(folder / "crosswalk"))

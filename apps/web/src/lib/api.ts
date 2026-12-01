@@ -1,6 +1,8 @@
 import type { Plan, PublicConfig, StoredPlan } from "@crosswalk/contract";
 import type { AiKeySummary, AiProvider, ChatEntry, PutKeyResponse } from "@crosswalk/contract/ai";
 import type {
+  ExamplesAnswer,
+  ExamplesRequest,
   MeasureAnswer,
   MeasureRequest,
   RunKind,
@@ -8,6 +10,7 @@ import type {
   SessionSummary,
   SessionView,
 } from "@crosswalk/contract/folder";
+import type { ModelRegistry } from "@crosswalk/contract/models";
 import type { SaveResult } from "./plan-store";
 
 /** An error whose message is written for the person using the app. */
@@ -118,8 +121,24 @@ export const api = {
   config: () => request<PublicConfig>("/api/config"),
   me: () => request<Account>("/api/me"),
 
-  signUp: (name: string, email: string, password: string) =>
-    request<unknown>("/api/auth/sign-up/email", "POST", { name, email, password }),
+  /**
+   * Makes an account. The answer has no token when the address must be
+   * confirmed first: the emailed link signs the person in and opens callbackURL.
+   */
+  signUp: (name: string, email: string, password: string, callbackURL: string) =>
+    request<{ token: string | null }>("/api/auth/sign-up/email", "POST", {
+      name,
+      email,
+      password,
+      callbackURL,
+    }),
+  sendVerificationEmail: (email: string, callbackURL: string) =>
+    request<unknown>("/api/auth/send-verification-email", "POST", { email, callbackURL }),
+  /** Answers the same whether or not the address has an account. */
+  requestPasswordReset: (email: string) =>
+    request<unknown>("/api/auth/request-password-reset", "POST", { email }),
+  resetPassword: (token: string, newPassword: string) =>
+    request<unknown>("/api/auth/reset-password", "POST", { token, newPassword }),
   signIn: (email: string, password: string) =>
     request<unknown>("/api/auth/sign-in/email", "POST", { email, password }),
   signOut: () => request<unknown>("/api/auth/sign-out", "POST", {}),
@@ -151,6 +170,12 @@ export const api = {
   /** Asks the canvas's command to measure how two cards' rows pair, for each option. Counts only. */
   measure: async (sessionId: string, body: MeasureRequest & { plan: Plan }) =>
     (await request<{ answer: MeasureAnswer }>(at(sessionId, "/measure"), "POST", body)).answer,
+  /**
+   * Asks the canvas's command to draw examples of a run's name match, and to
+   * open them on the person's computer. Only the file's name and counts come back.
+   */
+  examples: async (sessionId: string, body: ExamplesRequest) =>
+    (await request<{ answer: ExamplesAnswer }>(at(sessionId, "/examples"), "POST", body)).answer,
   removeDataset: (sessionId: string, datasetId: string) =>
     request<unknown>(at(sessionId, `/datasets/${datasetId}`), "DELETE"),
 
@@ -195,6 +220,8 @@ export const api = {
       ...(workspaceId === null ? {} : { workspaceId }),
     }),
   removeAiKey: (provider: AiProvider) => request<unknown>(`/api/ai-keys/${provider}`, "DELETE"),
+  /** The run-time models of the providers the user has a key for. */
+  aiModels: () => request<ModelRegistry>("/api/ai-models"),
 
   devices: async () => (await request<{ devices: Device[] }>("/api/devices")).devices,
   unlinkDevice: (id: string) => request<unknown>(`/api/devices/${id}`, "DELETE"),

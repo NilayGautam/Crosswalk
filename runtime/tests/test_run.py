@@ -6,6 +6,7 @@ import ast
 import datetime as dt
 import hashlib
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -148,6 +149,10 @@ EXPECTED_RESULT = {
             "multipleRows": 0,
         }
     ],
+    "decisions": [],
+    "aiMatches": [],
+    "aiSteps": [],
+    "audits": [],
     "rowsAfter": [
         {"stepId": "k1", "cardId": "cases", "rows": 4},
         {"stepId": "k2", "cardId": "cases", "rows": 3},
@@ -277,12 +282,15 @@ def test_run_writes_every_file_into_one_new_folder(tmp_path: Path) -> None:
     assert (out / "output.csv").read_text(encoding="utf-8") == EXPECTED_CSV
     assert (out / "firms.csv").read_text(encoding="utf-8") == FIRMS_CSV
     # The saved script, run on its own from the folder as its header says, writes the same files.
+    # It looks for the runtime where this process found it, since Python skips an editable
+    # install's .pth file when macOS has marked it hidden.
     again = subprocess.run(
         [sys.executable, str(out / "script.py")],
         cwd=folder,
         capture_output=True,
         text=True,
         check=True,
+        env={**os.environ, "PYTHONPATH": os.pathsep.join(sys.path)},
     )
     written = [folder / line for line in again.stdout.split()]
     assert [path.name for path in written] == ["output.csv", "firms.csv"]

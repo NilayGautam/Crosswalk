@@ -470,6 +470,46 @@ describe("the chat", () => {
     return steps.flatMap((step) => (step.tool === "formula" ? [step.name] : []));
   }
 
+  it("records what no tool can do as a template request, in the reply and the canvas folder", async () => {
+    const ask = (id: string, request: string) => ({
+      type: "tool_use",
+      id,
+      name: "request_template",
+      input: { request },
+    });
+    const fake = scripted([
+      () =>
+        sse(
+          [
+            ask("toolu_1", "Run a regression of damages on firm size"),
+            ask("toolu_2", "Run a regression of damages on firm size"),
+          ],
+          "tool_use",
+        ),
+      () => sse([{ type: "text", text: "Crosswalk cannot run regressions yet." }], "end_turn"),
+    ]);
+    server = await startTestServer({ anthropicFetch: fake.fetch });
+    const { browser, projectId, command } = await project();
+    const seen = await events(await chat(browser, projectId, {}));
+    const done = seen.at(-1)?.data as ChatDone;
+    expect(done.requested).toEqual(["Run a regression of damages on firm size"]);
+    expect(done.changed).toBe(false);
+
+    await command.until(() => command.changes.some((change) => change.kind === "chat"));
+    const saved = command.changes.find((change) => change.kind === "chat");
+    expect(saved).toMatchObject({
+      entries: [
+        { role: "user" },
+        {
+          role: "assistant",
+          text: "Crosswalk cannot run regressions yet.",
+          requested: ["Run a regression of damages on firm size"],
+        },
+      ],
+      templateRequests: [{ request: "Run a regression of damages on firm size" }],
+    });
+  });
+
   it("checks the AI's formulas by the canvas's rules, against the card's own columns", async () => {
     const fake = scripted([
       (call) =>
@@ -641,6 +681,107 @@ describe("the chat", () => {
     for (const named of ["firms.csv", "firm_name", "parents.csv"]) {
       expect(systems[0]).not.toContain(named);
     }
+  });
+
+  it("tells the chat never to choose fuzzy matching unless asked, and lets its tools say a depth", async () => {
+    const fake = scripted([() => sse([{ type: "text", text: "Done." }], "end_turn")]);
+    server = await startTestServer({ anthropicFetch: fake.fetch });
+    const { browser, projectId } = await project();
+    await events(await chat(browser, projectId, {}));
+    const call = fake.calls.find((found) => new URL(found.url).pathname === "/v1/messages");
+    const system = JSON.stringify(call?.body?.system);
+    expect(system).toContain("Never choose fuzzy matching unless the researcher asks for it");
+    // The tools take the name match settings of the shared schema, depth and its choices too.
+    const tools = JSON.stringify(call?.body?.tools);
+    for (const word of ['"depth"', '"fuzzy"', '"matchAt"', '"raw"', '"cleaned"']) {
+      expect(tools).toContain(word);
+    }
+  });
+
+  it("shows the chat the latest match evidence, counts only, and keeps the system prompt the same", async () => {
+    const fake = scripted([
+      () => sse([{ type: "text", text: "Hello." }], "end_turn"),
+      () => sse([{ type: "text", text: "Trim and fold case." }], "end_turn"),
+    ]);
+    server = await startTestServer({ anthropicFetch: fake.fetch });
+    const { browser, projectId, command, cases, firms } = await project();
+    await events(await chat(browser, projectId, {}));
+
+    const exact = {
+      kind: "exact",
+      normalize: null,
+      confirmWith: null,
+      nameMatch: null,
+      window: null,
+    };
+    const rule = { ...exact, kind: "normalized_id", normalize: null };
+    const measuring = browser.json(`/api/sessions/${projectId}/measure`, "POST", {
+      near: cases,
+      far: firms,
+      options: [{ kind: "columns", left: "gvkey", right: "gvkey", rule }],
+      cleanings: true,
+      plan: emptyPlan(),
+    });
+    const asked = await command.nextCommand(0);
+    if (asked.type !== "measure") {
+      throw new Error(`Expected a measure, got ${asked.type}.`);
+    }
+    const counted = (cleaning: string, matchedRows: number, multipleKeys: number) => ({
+      nearRows: 100,
+      farRows: 10,
+      pairs: matchedRows,
+      matchedRows,
+      multipleRows: 0,
+      unmatchedRows: 100 - matchedRows,
+      rowsWithAll: 100,
+      nearKeys: 40,
+      farKeys: 10,
+      matchedKeys: 4,
+      multipleKeys,
+      cleaning: {
+        cleaning,
+        normalize: { trim: true, stripPunctuation: false, case: "upper", padZerosTo: null },
+        names: null,
+      },
+      error: null,
+    });
+    const counts = [counted("as_is", 10, 0), counted("trim_case", 60, 0), counted("all", 90, 5)];
+    expect((await command.answerMeasure(asked.measureId, { ok: true, counts })).status).toBe(200);
+    expect((await measuring).status).toBe(200);
+
+    await events(await chat(browser, projectId, { message: "How well do the gvkeys pair?" }));
+    const calls = fake.calls.filter((call) => new URL(call.url).pathname === "/v1/messages");
+    expect(calls).toHaveLength(2);
+    expect(JSON.stringify(calls[0]?.body?.system)).toBe(JSON.stringify(calls[1]?.body?.system));
+    expect(JSON.stringify(calls[0]?.body?.system)).toContain("match_evidence");
+    expect("match_evidence" in canvasOf(calls[0])).toBe(false);
+    const evidence = (canvasOf(calls[1]) as unknown as { match_evidence: unknown[] })
+      .match_evidence;
+    expect(evidence).toEqual([
+      {
+        near_card: cases,
+        near_column: "gvkey",
+        far_card: firms,
+        far_column: "gvkey",
+        kind: "normalized_id",
+        used_by: [],
+        cleanings: [
+          expect.objectContaining({
+            cleaning: "as_is",
+            matched_rows: 10,
+            keys_meeting_several_far_keys: 0,
+          }),
+          expect.objectContaining({ cleaning: "trim_case", matched_rows: 60, near_rows: 100 }),
+          expect.objectContaining({
+            cleaning: "all",
+            matched_rows: 90,
+            keys_meeting_several_far_keys: 5,
+          }),
+        ],
+        suggested: "trim_case",
+        merges_names: ["all"],
+      },
+    ]);
   });
 
   it("answers 409 with a way to the AI keys page when no Anthropic key is added", async () => {

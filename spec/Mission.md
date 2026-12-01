@@ -144,7 +144,8 @@ The names below are working names, to be refined in the design pass.
 | Spread over years | Y   | A row with a start and an end date becomes one row per year.                                                           |
 | Dedupe            | D   | Keep one row per value of a column.                                                                                    |
 | Sample            | R   | A random set of rows, with a fixed seed.                                                                               |
-| Classify          | I   | An AI step that puts each row into categories the user names, shown but switched off until AI steps arrive.            |
+| Classify          | I   | An AI step that puts each row into categories the user names.                                                          |
+| Extract           | X   | An AI step that reads one field the user describes out of the columns chosen, as text, a number, or a date.            |
 | Confidential      | C   | Mark a column, or a whole card, as confidential.                                                                       |
 | Output            | O   | Click columns, or the wider strip above a card's column headers to pick them all, to put them in a file.               |
 
@@ -158,8 +159,8 @@ Crosswalk offers no recommendation for the pairing, because a guess here would t
 Counting partners leaves a row with no partner blank, never 0.
 A row missing from the other card is not the same as a row with nothing to count, and Crosswalk never turns one into the other.
 
-Classify is shown in the toolbar but switched off until AI steps arrive in v3, and says so.
-Once on, it goes through every rule for AI steps below: the columns it would send are shown, the user agrees, confidential columns are refused, the cost is estimated, and its accuracy is audited.
+Classify and Extract go through every rule for AI steps below: the columns they would send are shown, the user agrees, confidential columns are refused or sent only as tokens, the cost is estimated, and their accuracy is audited.
+Extract reads text, so it never takes a column sent as tokens.
 
 ### Changed columns
 

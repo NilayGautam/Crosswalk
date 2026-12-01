@@ -1,14 +1,26 @@
 import { z } from "zod";
+import { KEY_MAX_LENGTH, WORKSPACE_ID_MAX_LENGTH } from "./ai";
+import { AUDIT_GROUPS } from "./audit";
 import { type CanvasFile, canvasChangeSchema, storedCanvasSchema } from "./canvas";
 import {
   CANVAS_NAME_MAX,
   type ColumnProfile,
   type Dataset,
   type DatasetCard,
+  type DatasetHeader,
   datasetCardSchema,
   MAX_DATASETS_PER_REQUEST,
 } from "./index";
-import { type Plan, pairingSchema, planSchema } from "./plan";
+import {
+  AUDIT_KINDS,
+  type MatchKind,
+  nameMatchSchema,
+  normalizeSchema,
+  type Pairing,
+  type Plan,
+  pairingSchema,
+  planSchema,
+} from "./plan";
 
 /**
  * The live session between a running `crosswalk` command and the server.
@@ -40,7 +52,14 @@ import { type Plan, pairingSchema, planSchema } from "./plan";
  *    name match settings, is a `measure` command, which the command answers
  *    with counts only, with `POST /api/sessions/:id/measures/:measureId`.
  *    The browser asks for it with `POST /api/sessions/:id/measure`, which
- *    answers `{ answer }` once the command has.
+ *    answers `{ answer }` once the command has. Match evidence, a measure
+ *    under each cleaning, is kept in the session for the chat, counts only.
+ * 7. Seeing examples of a finished run's name match is an `examples`
+ *    command: the command draws them from the run's decisions, writes them
+ *    to a file in the run's folder, opens it on the person's computer, and
+ *    answers with counts and the file's name only, with
+ *    `POST /api/sessions/:id/examples/:examplesId`. The browser asks for it
+ *    with `POST /api/sessions/:id/examples`, which answers `{ answer }`.
  *
  * When the command disconnects, the canvas is read-only. The server keeps the
  * session for 5 minutes, so a network blip or a laptop sleeping does not end
@@ -103,6 +122,145 @@ export const bringReportSchema = z.object({
 });
 export type BringReport = z.infer<typeof bringReportSchema>;
 
+/**
+ * How a name match's rows ended, counted by where each decision came from:
+ * equal names, names equal after cleaning, an identifier alone, a reviewed
+ * pair, a fuzzy step, an AI step, or no match.
+ * Counts only, never a value; the decisions themselves stay in the run's folder.
+ */
+export const decisionReportSchema = z.object({
+  /** The Bring over's step, or its derived card when it made one. */
+  stepId: z.string(),
+  /** The card whose rows were decided. */
+  cardId: z.string(),
+  bySource: z.object({
+    exact: z.number().int().min(0),
+    cleaned: z.number().int().min(0),
+    identifier: z.number().int().min(0),
+    /** Decided by a pair the user already checked. A result from before reviewed pairs has none. */
+    reviewed: z.number().int().min(0).default(0),
+    /** Matched by a fuzzy step, the closest name at its similarity. A result from before fuzzy steps has none. */
+    fuzzy: z.number().int().min(0).default(0),
+    /**
+     * Decided by an AI step, a match or no match. A result from before the AI
+     * matcher has none.
+     */
+    ai: z.number().int().min(0).default(0),
+    none: z.number().int().min(0),
+  }),
+});
+export type DecisionReport = z.infer<typeof decisionReportSchema>;
+
+/**
+ * What a name match's AI step asked, or would ask, in counts and money only.
+ * An estimate asks nothing: it counts the questions a run would ask and
+ * prices them from the model registry, with `estimated` true.
+ */
+export const aiMatchReportSchema = z.object({
+  /** The Bring over's step, or its derived card when it made one. */
+  stepId: z.string(),
+  cardId: z.string(),
+  /** The provider and model chosen, or null while none is. */
+  provider: z.string().max(50).nullable(),
+  model: z.string().max(200).nullable(),
+  /** Distinct questions: rows that would send the same thing are asked once. */
+  questions: z.number().int().min(0),
+  /** Questions sent to the provider in this run. */
+  asked: z.number().int().min(0),
+  /** Questions answered from the AI cache, paid for before. */
+  cached: z.number().int().min(0),
+  inputTokens: z.number().int().min(0),
+  outputTokens: z.number().int().min(0),
+  /** In US dollars, or null when the price is not confirmed or no model is chosen. */
+  cost: z.number().min(0).nullable(),
+  estimated: z.boolean(),
+});
+export type AiMatchReport = z.infer<typeof aiMatchReportSchema>;
+
+/**
+ * What a Classify or Extract step asked, or would ask, in counts and money
+ * only, with how its rows ended: answered, left blank, or with nothing to
+ * read because every column it reads was blank. An estimate asks nothing, so
+ * it counts `rows` and its questions, and answers none.
+ */
+export const aiStepReportSchema = aiMatchReportSchema.extend({
+  tool: z.enum(["classify", "extract"]),
+  /** Rows with something to read, which a run asks about. */
+  rows: z.number().int().min(0),
+  answered: z.number().int().min(0),
+  /** Asked, and left blank: no answer, an answer that is not one it may give, or one that did not read. */
+  blank: z.number().int().min(0),
+  /** Rows left blank without asking, since every column the step reads is blank there. */
+  nothing: z.number().int().min(0),
+});
+export type AiStepReport = z.infer<typeof aiStepReportSchema>;
+
+/** A 95% Wilson interval of an accuracy, from its low end to its high end. */
+const intervalSchema = z.tuple([z.number().min(0).max(1), z.number().min(0).max(1)]);
+
+/** One group of an audit's sample, in counts: its rows, those sampled, and their verdicts. */
+export const auditGroupReportSchema = z.object({
+  group: z.enum(AUDIT_GROUPS),
+  /** The group's rows in the name match's decisions. */
+  size: z.number().int().min(0),
+  sampled: z.number().int().min(0),
+  correct: z.number().int().min(0),
+  wrong: z.number().int().min(0),
+  /** Left out of the accuracy, and counted on their own. */
+  unsure: z.number().int().min(0),
+  /** Correct among those judged correct or wrong, or null when none was. */
+  accuracy: z.number().min(0).max(1).nullable(),
+  interval: intervalSchema.nullable(),
+});
+export type AuditGroupReport = z.infer<typeof auditGroupReportSchema>;
+
+/** Where an audit is: judged and scored, waiting for a verdict sheet, failed, or not chosen. */
+export const AUDIT_STATES = ["judged", "waiting", "failed", "none"] as const;
+export type AuditState = (typeof AUDIT_STATES)[number];
+
+/**
+ * An audit after a run, of a name match or an AI row step, in counts only: the choice it was made
+ * with, each group's verdicts, and the accuracy over all groups, weighted by
+ * their size, with its 95% interval. Never a value; the sample and its
+ * verdicts stay in the run's folder.
+ */
+export const auditReportSchema = z.object({
+  /** The Bring over's step, or its derived card when it made one, or the Classify or Extract step. */
+  stepId: z.string(),
+  /** What was audited: a name match's decisions, or a Classify or Extract step's answers. */
+  step: z.enum(["name_match", "classify", "extract"]).default("name_match"),
+  cardId: z.string(),
+  kind: z.enum(AUDIT_KINDS),
+  seed: z.number().int().min(0),
+  /** The model that judged, or null for an audit by hand or none. */
+  judge: z.object({ provider: z.string().max(50), model: z.string().max(200) }).nullable(),
+  state: z.enum(AUDIT_STATES),
+  groups: z.array(auditGroupReportSchema).max(AUDIT_GROUPS.length),
+  /**
+   * Rows no audit judges: reviewed pairs, which are trusted, rows with no
+   * close name, and, for Classify or Extract, rows with nothing to read.
+   */
+  notAudited: z.object({
+    reviewed: z.number().int().min(0),
+    noCloseName: z.number().int().min(0),
+    nothingToRead: z.number().int().min(0).default(0),
+  }),
+  correct: z.number().int().min(0),
+  wrong: z.number().int().min(0),
+  unsure: z.number().int().min(0),
+  accuracy: z.number().min(0).max(1).nullable(),
+  interval: intervalSchema.nullable(),
+  /** Questions sent to the judge in this run, those answered from the AI cache, and their cost. */
+  asked: z.number().int().min(0),
+  cached: z.number().int().min(0),
+  cost: z.number().min(0).nullable(),
+  /** The sheet in the run's audits/ folder: the verdicts, or the one to fill in by hand. */
+  sheet: z.string().max(300).nullable(),
+  /** A plain sentence when it failed. Never a value. */
+  error: z.string().max(1000).nullable(),
+});
+export type AuditReport = z.infer<typeof auditReportSchema>;
+
 /** The rows a card has after a step that removes rows: Keep, Dedupe, or Sample. */
 export const rowsAfterSchema = z.object({
   stepId: z.string(),
@@ -128,6 +286,14 @@ export const runResultSchema = z.object({
   files: z.array(fileResultSchema).max(100),
   /** Every Bring over that was carried out, in the order it was. */
   bringOvers: z.array(bringReportSchema).max(2000),
+  /** Every name match's decisions in counts, in the order they were made; empty in a result made before them. */
+  decisions: z.array(decisionReportSchema).max(2000).default([]),
+  /** Every AI name match, in the order it was made; empty in a result made before them. */
+  aiMatches: z.array(aiMatchReportSchema).max(2000).default([]),
+  /** Every Classify and Extract step, in the order it was carried out; empty in a result made before them. */
+  aiSteps: z.array(aiStepReportSchema).max(2000).default([]),
+  /** Every audit after a run, in counts; empty for an estimate and a result made before them. */
+  audits: z.array(auditReportSchema).max(2000).default([]),
   /** The rows left after each step that removes rows, in the order they were carried out. */
   rowsAfter: z.array(rowsAfterSchema).max(5000),
   seconds: z.number().min(0),
@@ -301,7 +467,77 @@ export interface RunDataset {
   name: string;
   /** The profiled columns, so the command can try the plan on made-up rows first. */
   columns: ColumnProfile[];
+  /** Which row holds the column names, when the person chose it; left out for the first row. */
+  header?: DatasetHeader;
+  /**
+   * Sent as confidential, which makes every column of its card confidential.
+   * The command also keeps a dataset confidential that its own canvas.json saved so.
+   */
+  confidential?: boolean;
 }
+
+/**
+ * Which examples of a name match to see: rows it matched, rows it left with
+ * no match, both, or the rows its audit judged, with their verdicts.
+ */
+export const EXAMPLE_KINDS = ["match", "no_match", "both", "audited"] as const;
+export type ExampleKind = (typeof EXAMPLE_KINDS)[number];
+
+/** The most examples drawn at once, and how many the dialog offers first. */
+export const EXAMPLES_MAX = 500;
+export const EXAMPLES_DEFAULT = 20;
+
+/**
+ * Which examples to draw: from the decisions of the name match `stepId`
+ * made in the run `runFolder` of the canvas's runs/, `count` of `kind`.
+ * For both, the count is split fairly between matches and rows with no match.
+ */
+export const examplesRequestSchema = z.object({
+  runFolder: runFolderSchema,
+  stepId: z.string().min(1).max(200),
+  kind: z.enum(EXAMPLE_KINDS),
+  count: z.number().int().min(1).max(EXAMPLES_MAX),
+});
+export type ExamplesRequest = z.infer<typeof examplesRequestSchema>;
+
+/**
+ * What the command answers examples with: the name of the file it wrote in
+ * the run's folder, how many of each kind it holds, and whether the file was
+ * opened on the person's computer; or why there are none. Never a value.
+ */
+export const examplesAnswerSchema = z.discriminatedUnion("ok", [
+  z.object({
+    ok: z.literal(true),
+    fileName: z.string().min(1).max(300),
+    matches: z.number().int().min(0).max(EXAMPLES_MAX),
+    noMatches: z.number().int().min(0).max(EXAMPLES_MAX),
+    /** False when the command was started with --no-browser, or nothing could open the file. */
+    opened: z.boolean(),
+  }),
+  z.object({ ok: z.literal(false), error: z.string().min(1).max(1000) }),
+]);
+export type ExamplesAnswer = z.infer<typeof examplesAnswerSchema>;
+
+/**
+ * The AI keys a run is handed for the providers its AI steps use, and no
+ * others. They ride on the run command only: the server unseals them as it
+ * sends the command, keeps no copy, and never sends them again, and the
+ * command holds them in memory for that run alone. Nothing that is saved,
+ * logged, or reported ever holds them.
+ */
+export const runKeysSchema = z
+  .object({
+    anthropic: z
+      .object({
+        apiKey: z.string().min(1).max(KEY_MAX_LENGTH),
+        /** The workspace a key that belongs to the whole organization is used in, or null. */
+        workspaceId: z.string().min(1).max(WORKSPACE_ID_MAX_LENGTH).nullable(),
+      })
+      .optional(),
+    typesafe: z.object({ apiKey: z.string().min(1).max(KEY_MAX_LENGTH) }).optional(),
+  })
+  .strict();
+export type RunKeys = z.infer<typeof runKeysSchema>;
 
 /** Commands the server sends to the running command. */
 export const commandSchema = z.discriminatedUnion("type", [
@@ -325,6 +561,8 @@ export const commandSchema = z.discriminatedUnion("type", [
     plan: planSchema,
     datasets: z.array(z.custom<RunDataset>()),
     resume: runFolderSchema.nullable(),
+    /** Left out when the plan has no AI step. Never on any other command. */
+    aiKeys: runKeysSchema.optional(),
   }),
   /**
    * Measure how rows of two cards pair, for each option, on the real files.
@@ -336,6 +574,14 @@ export const commandSchema = z.discriminatedUnion("type", [
     plan: planSchema,
     datasets: z.array(z.custom<RunDataset>()),
     request: z.lazy(() => measureRequestSchema),
+  }),
+  /**
+   * Draw examples of a finished run's name match, write them to a file in
+   * the run's folder, and open it. The command answers by the examples' id.
+   */
+  examplesRequestSchema.extend({
+    type: z.literal("examples"),
+    examplesId: z.string().min(1),
   }),
   /** The computer was unlinked, or the session was closed. */
   z.object({ type: z.literal("stop"), reason: z.string() }),
@@ -377,15 +623,72 @@ export const MEASURE_OPTIONS_MAX = 12;
  * What to measure: how the rows of the near card, as it stands after all
  * its steps, pair with the far card's under each option.
  */
-export const measureRequestSchema = z.object({
+const measureRequestShape = {
   near: z.string().min(1).max(64),
   far: z.string().min(1).max(64),
   options: z.array(pairingSchema).min(1).max(MEASURE_OPTIONS_MAX),
-});
+  /**
+   * Measure the one option, a name match or normalized ID by its own
+   * columns, under each cleaning of CLEANINGS that fits its kind instead:
+   * match evidence. Left out, each option is measured as it is.
+   */
+  cleanings: z.boolean().optional(),
+};
+
+const ONE_OPTION_TO_CLEAN = "Cleanings are measured for one option that pairs by its own columns.";
+
+function cleaningsOfOne(request: { options: Pairing[]; cleanings?: boolean | undefined }): boolean {
+  return (
+    request.cleanings !== true ||
+    (request.options.length === 1 && request.options[0]?.kind === "columns")
+  );
+}
+
+export const measureRequestSchema = z
+  .object(measureRequestShape)
+  .refine(cleaningsOfOne, { message: ONE_OPTION_TO_CLEAN });
 export type MeasureRequest = z.infer<typeof measureRequestSchema>;
 
 /** The browser asks the canvas's command to measure, on the Plan as it is on screen. */
-export const measureBodySchema = measureRequestSchema.extend({ plan: planSchema });
+export const measureBodySchema = z
+  .object({ ...measureRequestShape, plan: planSchema })
+  .refine(cleaningsOfOne, { message: ONE_OPTION_TO_CLEAN });
+
+/**
+ * The cleanings match evidence is measured under, weakest first: as read,
+ * trimmed and case-folded, punctuation stripped, legal suffixes stripped
+ * (names only), padded with zeros to the longest key (identifiers only),
+ * and all of them together.
+ */
+export const CLEANINGS = [
+  "as_is",
+  "trim_case",
+  "punctuation",
+  "legal_suffixes",
+  "pad_zeros",
+  "all",
+] as const;
+export type Cleaning = (typeof CLEANINGS)[number];
+
+/** How many cleanings each is made of, so fewer win at equal counts. */
+export const CLEANING_STRENGTH: Record<Cleaning, number> = {
+  as_is: 0,
+  trim_case: 1,
+  punctuation: 1,
+  legal_suffixes: 1,
+  pad_zeros: 1,
+  all: 3,
+};
+
+/** The settings one cleaning measured, to apply it with one click. Settings only, never a key. */
+export const measuredCleaningSchema = z.object({
+  cleaning: z.enum(CLEANINGS),
+  /** A normalized ID's key cleaning, or null for a name match. */
+  normalize: normalizeSchema.nullable(),
+  /** A name match's cleaning, or null for a normalized ID. */
+  names: nameMatchSchema.pick({ expectExact: true, clean: true }).nullable(),
+});
+export type MeasuredCleaning = z.infer<typeof measuredCleaningSchema>;
 
 /** How one option pairs the rows, in counts. Never a key or a cell. */
 export const measureCountSchema = z.object({
@@ -402,6 +705,20 @@ export const measureCountSchema = z.object({
   unmatchedRows: z.number().int().min(0),
   /** The rows the near card would have keeping every partner: one per pair, and one per near row with none. */
   rowsWithAll: z.number().int().min(0),
+  /** Distinct key values on each side, as read: blank keys are not counted. */
+  nearKeys: z.number().int().min(0).optional(),
+  farKeys: z.number().int().min(0).optional(),
+  /** Distinct near keys with at least one partner. */
+  matchedKeys: z.number().int().min(0).optional(),
+  /**
+   * Distinct near keys whose partners hold more than one distinct far key:
+   * names or identifiers a cleaning merged that were written apart.
+   */
+  multipleKeys: z.number().int().min(0).optional(),
+  /** For a name match with a fuzzy step, the near rows it would match at its similarity. */
+  fuzzyRows: z.number().int().min(0).optional(),
+  /** For match evidence, the cleaning these counts are for. */
+  cleaning: measuredCleaningSchema.optional(),
   /** Why this option could not be measured, in a plain sentence, or null. */
   error: z.string().max(1000).nullable(),
 });
@@ -413,3 +730,71 @@ export const measureAnswerSchema = z.discriminatedUnion("ok", [
   z.object({ ok: z.literal(false), error: z.string().min(1).max(1000) }),
 ]);
 export type MeasureAnswer = z.infer<typeof measureAnswerSchema>;
+
+/**
+ * How far the distinct near keys with more than one far key may rise above
+ * the as-read count before a cleaning is said to merge names written apart:
+ * more than 1% of the distinct near keys, and always more than one.
+ */
+export function collisionLimit(count: MeasureCount): number {
+  return Math.max(1, Math.floor((count.nearKeys ?? count.nearRows) / 100));
+}
+
+/** What the match evidence suggests. */
+export interface CleaningSuggestion {
+  /** The cleaning that pairs the most near rows without merging names, or null when none pairs any. */
+  best: Cleaning | null;
+  /** The cleanings that merge keys written apart, compared with measuring them as read. */
+  merging: Cleaning[];
+  /** A merging cleaning that would pair more rows than the best, or null. */
+  passedOver: Cleaning | null;
+}
+
+/**
+ * The cleaning that fits best, from match evidence: the most near rows with
+ * a partner, among the cleanings whose many-to-one collisions (distinct near
+ * keys meeting more than one distinct far key) do not jump above the
+ * as-read count by more than collisionLimit. At equal counts, the fewer
+ * cleanings win, then the earlier in CLEANINGS. Counts only, deterministic.
+ */
+export function suggestCleaning(counts: readonly MeasureCount[]): CleaningSuggestion {
+  const measured = counts.filter(
+    (count): count is MeasureCount & { cleaning: MeasuredCleaning } =>
+      count.cleaning !== undefined && count.error === null,
+  );
+  const collisions = (count: MeasureCount) => count.multipleKeys ?? count.multipleRows;
+  const baseline = measured.find((count) => count.cleaning.cleaning === "as_is");
+  const merges = (count: MeasureCount) =>
+    baseline !== undefined && collisions(count) - collisions(baseline) > collisionLimit(baseline);
+  const order = (a: (typeof measured)[number], b: (typeof measured)[number]) =>
+    b.matchedRows - a.matchedRows ||
+    CLEANING_STRENGTH[a.cleaning.cleaning] - CLEANING_STRENGTH[b.cleaning.cleaning] ||
+    CLEANINGS.indexOf(a.cleaning.cleaning) - CLEANINGS.indexOf(b.cleaning.cleaning);
+  const merging = measured.filter(merges);
+  const kept = measured.filter((count) => !merges(count)).sort(order);
+  const top = kept[0];
+  const best = top === undefined || top.matchedRows === 0 ? null : top;
+  const tempting = [...merging].sort(order)[0];
+  return {
+    best: best?.cleaning.cleaning ?? null,
+    merging: merging.map((count) => count.cleaning.cleaning),
+    passedOver:
+      tempting !== undefined && tempting.matchedRows > (best?.matchedRows ?? 0)
+        ? tempting.cleaning.cleaning
+        : null,
+  };
+}
+
+/**
+ * The latest match evidence measured for two columns, as the server keeps
+ * it for the live session, so the chat can explain or choose a cleaning.
+ * Counts only: `left` and `right` are column ids, never a key or a cell.
+ */
+export interface MatchEvidence {
+  near: string;
+  far: string;
+  left: string;
+  right: string;
+  kind: MatchKind;
+  counts: MeasureCount[];
+}

@@ -1,5 +1,6 @@
 import { writeFileSync } from "node:fs";
 import { canvasJsonSchema, canvasV1JsonSchema } from "../src/canvas";
+import { MODEL_REGISTRY } from "../src/models";
 import { planJsonSchema } from "../src/plan";
 
 function write(url: URL, schema: Record<string, unknown>): void {
@@ -18,3 +19,7 @@ write(
   new URL("../../../cli/src/crosswalk_cli/canvas.v1.schema.json", import.meta.url),
   canvasV1JsonSchema(),
 );
+// The runtime prices and checks AI steps with this copy of the model registry, which ships in its package.
+write(new URL("../../../runtime/src/crosswalk_runtime/ai/models.json", import.meta.url), {
+  ...MODEL_REGISTRY,
+});

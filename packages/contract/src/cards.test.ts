@@ -11,8 +11,11 @@ import {
 import {
   type Card,
   type CardOrigin,
+  CLASSIFY_PROMPT_VERSION,
   type CleanOps,
+  DEFAULT_NAME_MATCH,
   defaultRule,
+  EXTRACT_PROMPT_VERSION,
   emptyPlan,
   type Plan,
   type Step,
@@ -22,6 +25,7 @@ const datasets: PlanDataset[] = [
   { id: "cases", name: "cases.csv", columns: ["case_id", "gvkey", "filed", "closed"] },
   { id: "firms", name: "firms.csv", columns: ["gvkey", "name", "state"] },
   { id: "secret", name: "secret.csv", columns: ["gvkey", "salary"], confidential: true },
+  { id: "checked", name: "checked.csv", columns: ["ours", "theirs", "verdict"] },
 ];
 
 const by = { status: "confirmed", createdBy: "user" } as const;
@@ -358,6 +362,70 @@ describe("planProblems", () => {
     ]);
   });
 
+  describe("a name match's reviewed pairs", () => {
+    const reviewed = {
+      cardId: "checked",
+      nearColumn: "ours",
+      farColumn: "theirs",
+      verdictColumn: "verdict" as string | null,
+    };
+    const nameMatch = (pairs: typeof reviewed | null) => {
+      const rule = defaultRule("name_match");
+      return { ...rule, nameMatch: { ...DEFAULT_NAME_MATCH, reviewed: pairs } };
+    };
+    const byNames = (pairs: typeof reviewed | null, steps: Step[] = []) =>
+      plan([
+        datasetCard("cases", [
+          bring("b1", "firms", ["state"], {
+            pairing: { kind: "columns", left: "case_id", right: "name", rule: nameMatch(pairs) },
+          }),
+        ]),
+        datasetCard("checked", steps),
+      ]);
+
+    it("accepts a reviewed card whose columns are there, with or without a verdict", () => {
+      expect(planProblems(byNames(reviewed), datasets)).toEqual([]);
+      expect(planProblems(byNames({ ...reviewed, verdictColumn: null }), datasets)).toEqual([]);
+      expect(planProblems(byNames(null), datasets)).toEqual([]);
+    });
+
+    it("names a reviewed card that is gone, and a column it no longer has", () => {
+      expect(planProblems(byNames({ ...reviewed, cardId: "gone" }), datasets)).toEqual([
+        "Step 1 on cases.csv (Bring over) takes reviewed pairs from a card that is no longer on the canvas.",
+      ]);
+      const renamed = clean("s1", "verdict", { rename: "answer" });
+      expect(planProblems(byNames(reviewed, [renamed]), datasets)).toEqual([]);
+      expect(planProblems(byNames({ ...reviewed, verdictColumn: "nothing" }), datasets)).toEqual([
+        "Step 1 on cases.csv (Bring over) takes reviewed pairs from a column that checked.csv no longer has.",
+      ]);
+    });
+
+    it("names a reviewed card that would depend on the card it pairs", () => {
+      const made = byNames({ ...reviewed, cardId: "cases", nearColumn: "case_id" });
+      expect(planProblems(made, datasets)).toContain(
+        "cases.csv would depend on itself, so it cannot be worked out.",
+      );
+    });
+
+    it("checks a link's reviewed pairs too", () => {
+      const made = plan([datasetCard("checked", [])], (p) => {
+        p.links.push({
+          id: "l1",
+          ...by,
+          number: 1,
+          color: 0,
+          left: { cardId: "cases", columnId: "case_id" },
+          right: { cardId: "firms", columnId: "name" },
+          rule: nameMatch({ ...reviewed, farColumn: "nothing" }),
+          note: "",
+        });
+      });
+      expect(planProblems(made, datasets)).toEqual([
+        "Link 1 takes reviewed pairs from a column that checked.csv no longer has.",
+      ]);
+    });
+  });
+
   it("accepts a plan whose every reference holds", () => {
     expect(planProblems(plan([]), datasets)).toEqual([]);
   });
@@ -470,21 +538,64 @@ describe("planProblems", () => {
     ]);
   });
 
-  it("says Classify is not switched on yet", () => {
+  const classify = (overrides: Record<string, unknown> = {}) =>
+    ({
+      id: "c1",
+      ...by,
+      tool: "classify",
+      name: "kind",
+      categories: ["civil", "criminal"],
+      allowUnsure: true,
+      allowOther: false,
+      columns: ["case_id"],
+      note: "",
+      keepDecisions: "run_folder",
+      promptVersion: CLASSIFY_PROMPT_VERSION,
+      ...overrides,
+    }) as Step;
+  const extract = (overrides: Record<string, unknown> = {}) =>
+    ({
+      id: "x1",
+      ...by,
+      tool: "extract",
+      name: "year filed",
+      field: "the year the case was filed",
+      valueType: "number",
+      columns: ["case_id", "gvkey"],
+      note: "",
+      keepDecisions: "output",
+      promptVersion: EXTRACT_PROMPT_VERSION,
+      ...overrides,
+    }) as Step;
+
+  it("runs Classify and Extract, each adding its column, and its confidence and reason when kept", () => {
+    const made = plan([datasetCard("cases", [classify(), extract()])]);
+    expect(planProblems(made, datasets)).toEqual([]);
+    const reader = new PlanReader(made, datasets);
+    expect(
+      liveColumns(reader.final("cases"))
+        .filter((column) => column.madeBy !== null)
+        .map(({ id, name, valueType }) => ({ id, name, valueType })),
+    ).toEqual([
+      { id: "c1:category", name: "kind", valueType: "text" },
+      { id: "x1:value", name: "year filed", valueType: "number" },
+      { id: "x1:confidence", name: "year filed confidence", valueType: "number" },
+      { id: "x1:reason", name: "year filed reason", valueType: "text" },
+    ]);
+  });
+
+  it("names what is wrong with a Classify or Extract step", () => {
     const made = plan([
       datasetCard("cases", [
-        {
-          id: "c1",
-          ...by,
-          tool: "classify",
-          name: "kind",
-          categories: ["a"],
-          columns: ["case_id"],
-        },
+        classify({ categories: ["civil", "Unsure"], name: "gvkey", promptVersion: "9" }),
+        extract({ columns: ["gone"] }),
       ]),
     ]);
     expect(planProblems(made, datasets)).toEqual([
-      "Step 1 on cases.csv (Classify): Classify comes with AI steps in v3, so this plan cannot run yet.",
+      "Step 1 on cases.csv (Classify) asks the AI with a prompt this version of Crosswalk does not know. Make the step again.",
+      'Step 1 on cases.csv (Classify) offers the category "Unsure" twice.',
+      'Step 1 on cases.csv (Classify) makes a column called "gvkey", which the card already has.',
+      "Step 2 on cases.csv (Extract) uses a column that an earlier step removed, or that the card no longer has.",
     ]);
   });
 

@@ -4,9 +4,12 @@ import {
   type Card,
   type CardColumnRef,
   type CardState,
+  CLASSIFY_PROMPT_VERSION,
   type CleanOps,
   type DerivedOrigin,
+  EXTRACT_PROMPT_VERSION,
   fileNameSchema,
+  type KeepDecisions,
   type KeepRule,
   liveColumns,
   type MatchRule,
@@ -21,11 +24,14 @@ import {
   resolveColumn,
   ruleProblems,
   type SeveralPartners,
+  STEP_LABELS,
   type Step,
   type SummaryKind,
   sameColumns,
   startsOf,
+  type ValueType,
 } from "@crosswalk/contract";
+import { type MatchEvidence, suggestCleaning } from "@crosswalk/contract/folder";
 
 /** What the chat knows about one dataset: never a cell value. */
 export interface ChatDataset {
@@ -69,7 +75,25 @@ export type StepRequest =
       size: { kind: "rows"; rows: number } | { kind: "share"; share: number };
       seed: number;
     }
-  | { tool: "classify"; name: string; categories: string[]; columns: string[] };
+  | {
+      tool: "classify";
+      name: string;
+      columns: string[];
+      categories: string[];
+      allowUnsure: boolean;
+      allowOther: boolean;
+      note: string;
+      keepDecisions: KeepDecisions;
+    }
+  | {
+      tool: "extract";
+      name: string;
+      columns: string[];
+      field: string;
+      valueType: ValueType;
+      note: string;
+      keepDecisions: KeepDecisions;
+    };
 
 /** A derived card the chat asks for, made from the source cards as they stand now. */
 export type DerivedRequest =
@@ -117,6 +141,8 @@ export class PlanEditor {
     plan: Plan,
     readonly datasets: ChatDataset[],
     private readonly checkFormula: FormulaChecker,
+    /** The latest match evidence measured in the live session, counts only. */
+    private readonly evidence: readonly MatchEvidence[] = [],
   ) {
     this.current = structuredClone(plan);
     this.byId = new Map(datasets.map((dataset) => [dataset.id, dataset]));
@@ -294,9 +320,43 @@ export class PlanEditor {
     const id = randomUUID();
     switch (request.tool) {
       case "classify":
-        throw new EditRefused(
-          "Classify comes with AI steps in v3, so it cannot be proposed yet. Say so to the researcher, and offer a Formula or a Keep rule if one would do.",
+      case "extract": {
+        const columns = [...new Set(request.columns.map((column) => this.column(cardId, column)))];
+        if (columns.length === 0) {
+          throw new EditRefused(`Say which columns ${STEP_LABELS[request.tool]} reads.`);
+        }
+        const shared = {
+          id,
+          ...PROPOSED,
+          name: request.name.trim(),
+          columns,
+          note: request.note.slice(0, 2000),
+          keepDecisions: request.keepDecisions,
+        };
+        const step: Step =
+          request.tool === "classify"
+            ? {
+                ...shared,
+                tool: "classify",
+                categories: request.categories.map((category) => category.trim()),
+                allowUnsure: request.allowUnsure,
+                allowOther: request.allowOther,
+                promptVersion: CLASSIFY_PROMPT_VERSION,
+              }
+            : {
+                ...shared,
+                tool: "extract",
+                field: request.field.trim(),
+                valueType: request.valueType,
+                promptVersion: EXTRACT_PROMPT_VERSION,
+              };
+        return this.commit(
+          () => {
+            this.entry(cardId).steps.push(step);
+          },
+          `Proposed ${request.tool === "classify" ? "a Classify" : "an Extract"} step (id ${id}) on ${name}, making "${shared.name}". The researcher chooses its model and agrees to what it sends on the estimate screen.`,
         );
+      }
       case "clean": {
         const column = this.column(cardId, request.column);
         return this.commit(() => {
@@ -688,10 +748,78 @@ export class PlanEditor {
             }),
           };
         }),
+        ...(this.evidence.length > 0 ? { match_evidence: this.describeEvidence(reader) } : {}),
         plan: this.current,
       },
       null,
       1,
     );
+  }
+
+  /**
+   * The match evidence for columns still on the canvas, with the links and
+   * Bring overs that pair by them, the counts under each cleaning, and the
+   * cleaning that fits best. Counts only, never a key or a cell.
+   */
+  private describeEvidence(reader: PlanReader) {
+    const plan = this.current;
+    return this.evidence
+      .filter((item) => reader.card(item.near) !== undefined && reader.card(item.far) !== undefined)
+      .map((item) => {
+        const pairs = (pairing: Pairing, near: string, far: string) =>
+          pairing.kind === "columns" &&
+          near === item.near &&
+          far === item.far &&
+          pairing.left === item.left &&
+          pairing.right === item.right;
+        const links = plan.links
+          .filter(
+            (link) =>
+              (link.left.cardId === item.near &&
+                link.left.columnId === item.left &&
+                link.right.cardId === item.far &&
+                link.right.columnId === item.right) ||
+              (link.left.cardId === item.far &&
+                link.left.columnId === item.right &&
+                link.right.cardId === item.near &&
+                link.right.columnId === item.left),
+          )
+          .map((link) => link.id);
+        const bringOvers = plan.cards.flatMap((card) => [
+          ...card.steps
+            .filter((step) => step.tool === "bring_over" && pairs(step.pairing, card.id, step.far))
+            .map((step) => step.id),
+          ...(card.origin.kind === "bring_over" &&
+          pairs(card.origin.pairing, card.origin.from.cardId, card.origin.far)
+            ? [card.id]
+            : []),
+        ]);
+        const suggestion = suggestCleaning(item.counts);
+        return {
+          near_card: item.near,
+          near_column: item.left,
+          far_card: item.far,
+          far_column: item.right,
+          kind: item.kind,
+          used_by: [...links, ...bringOvers],
+          cleanings: item.counts.map((count) => ({
+            cleaning: count.cleaning?.cleaning ?? null,
+            ...(count.error === null
+              ? {
+                  near_rows: count.nearRows,
+                  matched_rows: count.matchedRows,
+                  rows_with_several_partners: count.multipleRows,
+                  unmatched_rows: count.unmatchedRows,
+                  near_keys: count.nearKeys ?? null,
+                  far_keys: count.farKeys ?? null,
+                  matched_keys: count.matchedKeys ?? null,
+                  keys_meeting_several_far_keys: count.multipleKeys ?? null,
+                }
+              : { error: count.error }),
+          })),
+          suggested: suggestion.best,
+          merges_names: suggestion.merging,
+        };
+      });
   }
 }

@@ -52,6 +52,19 @@ export const columnProfileSchema = z.object({
 });
 export type ColumnProfile = z.infer<typeof columnProfileSchema>;
 
+/**
+ * Which row of a CSV, TSV, or Excel table holds its column names, when the
+ * person said so in the terminal. `row` counts from 1, as the file numbers
+ * its rows, and the rows above it are skipped: they are not read, counted, or
+ * sent. `none` says the table has no column names, so its columns are named
+ * by position, column_1, column_2, and so on. Left out, the first row holds them.
+ */
+export const datasetHeaderSchema = z.union([
+  z.strictObject({ row: z.number().int().min(1).max(MAX_ROW_COUNT) }),
+  z.strictObject({ none: z.literal(true) }),
+]);
+export type DatasetHeader = z.infer<typeof datasetHeaderSchema>;
+
 export const datasetCardSchema = z.object({
   /** Stable identity inside a data folder: the relative path, plus the sheet for workbooks. */
   key: text(1000, 1),
@@ -65,6 +78,8 @@ export const datasetCardSchema = z.object({
   /** How many rows the column profiles were computed from. */
   profiledRows: z.number().int().min(0).max(MAX_ROW_COUNT),
   columns: z.array(columnProfileSchema).max(MAX_COLUMNS),
+  /** How the file is read when the person chose its header row; left out for the first row. */
+  header: datasetHeaderSchema.optional(),
 });
 export type DatasetCard = z.infer<typeof datasetCardSchema>;
 
@@ -141,10 +156,14 @@ export type Dataset = z.infer<typeof canvasDatasetSchema>;
 
 export interface PublicConfig {
   googleSignIn: boolean;
+  /** Whether a new account must confirm its email before it can log in. */
+  emailVerification: boolean;
   /** The address of the web app. */
   publicUrl: string;
 }
 
+export * from "./ai-steps";
+export * from "./audit";
 export * from "./cards";
 export * from "./formula";
 export * from "./layout";

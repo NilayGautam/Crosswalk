@@ -43,6 +43,7 @@ export const STEP_TOOLS = [
   "formula",
   "bring_over",
   "classify",
+  "extract",
   "keep",
   "dedupe",
   "sample",
@@ -63,6 +64,18 @@ export const IDENTIFIER_MODES = [
   "identifiers_only",
 ] as const;
 export type IdentifierMode = (typeof IDENTIFIER_MODES)[number];
+
+/**
+ * Where a name match keeps each near row's decision: only in the run's
+ * folder, or there and also as two columns on the near card, the match
+ * source and the reason.
+ */
+export const KEEP_DECISIONS = ["run_folder", "output"] as const;
+export type KeepDecisions = (typeof KEEP_DECISIONS)[number];
+
+/** Which names a fuzzy step compares: as written and trimmed, or cleaned as the match cleans them. */
+export const FUZZY_ON = ["raw", "cleaned"] as const;
+export type FuzzyOn = (typeof FUZZY_ON)[number];
 
 export const SUMMARY_KINDS = ["rows", "distinct", "sum", "mean", "min", "max"] as const;
 export type SummaryKind = (typeof SUMMARY_KINDS)[number];
@@ -101,6 +114,93 @@ export type Normalize = z.infer<typeof normalizeSchema>;
 /** Two columns, one on each side of a match: left is a link's left card, or a Bring over's near card. */
 const pairOfColumns = z.object({ left: columnId, right: columnId });
 
+/**
+ * A card of pairs the user has already checked, applied before any rule:
+ * each row says a near name is the far name, or is never it. `nearColumn`
+ * holds names like the near card's, a link's left card or a Bring over's
+ * near card, and `farColumn` names like the far card's.
+ */
+export const reviewedPairsSchema = z.object({
+  cardId: id,
+  nearColumn: columnId,
+  farColumn: columnId,
+  /**
+   * "same", "yes", "true", or "1", or "never", "no", "false", or "0", read
+   * ignoring case. Null, or a blank cell, means "same".
+   */
+  verdictColumn: columnId.nullable(),
+});
+export type ReviewedPairs = z.infer<typeof reviewedPairsSchema>;
+
+/**
+ * A fuzzy step: the rows the rules left with no match get the far names
+ * closest to theirs, `candidates` of them, compared on raw or cleaned names.
+ * With no AI step, `matchAt` must be set: the closest name at least that
+ * similar, from 0 to 1, is a match, unless another is just as close. With an
+ * AI step, `matchAt` must be null: the fuzzy step only finds candidates, and
+ * the AI decides every row the rules left.
+ */
+export const fuzzySchema = z.object({
+  on: z.enum(FUZZY_ON),
+  candidates: z.number().int().min(1).max(10),
+  matchAt: z.number().min(0).max(1).nullable(),
+});
+export type Fuzzy = z.infer<typeof fuzzySchema>;
+
+/**
+ * The version of the AI matcher's fixed prompt, as the runtime asks it. A
+ * plan names the version it was made with, so a new prompt is never used
+ * on a plan that was estimated with the old one.
+ */
+export const AI_MATCH_PROMPT_VERSION = "1";
+
+/**
+ * An AI step at the end of a name match: the model chooses among the close
+ * names the fuzzy step found, for the rows still without a partner. The
+ * model, and what each column sends, are the Bring over's run choices
+ * (`runChoices.aiSteps`, by the Bring over's id), not part of the match.
+ */
+export const aiMatchSchema = z.object({
+  promptVersion: z.string().min(1).max(20),
+});
+export type AiMatch = z.infer<typeof aiMatchSchema>;
+
+/**
+ * How far a name match goes after its rules: no further (`fuzzy` null), a
+ * fuzzy step, or a fuzzy step and then an AI step (`ai`), which chooses
+ * among the fuzzy step's candidates and so needs one.
+ */
+export const depthSchema = z.object({
+  fuzzy: fuzzySchema.nullable(),
+  ai: aiMatchSchema.nullable(),
+});
+export type Depth = z.infer<typeof depthSchema>;
+
+/** An AI step as it is first offered, with the prompt this version asks. */
+export const DEFAULT_AI_MATCH: AiMatch = { promptVersion: AI_MATCH_PROMPT_VERSION };
+
+/** A name match by its rules only, as a plan saved before depths means. */
+export const RULES_ONLY: Depth = { fuzzy: null, ai: null };
+
+/** A fuzzy step as it is first offered: on cleaned names, five candidates, matching at 0.9. */
+export const DEFAULT_FUZZY: Fuzzy = { on: "cleaned", candidates: 5, matchAt: 0.9 };
+
+/**
+ * The versions of the fixed prompts Classify and Extract ask, as the runtime
+ * asks them. A step names the version it was made with, so a new prompt is
+ * never used on a step that was estimated with the old one.
+ */
+export const CLASSIFY_PROMPT_VERSION = "1";
+export const EXTRACT_PROMPT_VERSION = "1";
+
+/** The categories Classify adds when the person allows them, for rows it cannot tell and rows that fit none. */
+export const UNSURE_CATEGORY = "Unsure";
+export const OTHER_CATEGORY = "Other";
+
+/** What an Extract step writes: text, a number, or a date written YYYY-MM-DD, each blank when absent. */
+export const VALUE_TYPES = ["text", "number", "date"] as const;
+export type ValueType = (typeof VALUE_TYPES)[number];
+
 /** The name match settings, rules only in v2. */
 export const nameMatchSchema = z.object({
   /** Names are compared as read, trimmed, with no further cleaning. */
@@ -115,6 +215,12 @@ export const nameMatchSchema = z.object({
   /** Other identifiers in both cards that can confirm a match, such as state, ticker, or CUSIP. */
   identifiers: z.array(pairOfColumns).max(10),
   identifierMode: z.enum(IDENTIFIER_MODES),
+  /** Where each row's match decision is kept. Left out, as in a plan saved before it, it is "run_folder". */
+  keepDecisions: z.enum(KEEP_DECISIONS).optional(),
+  /** Pairs the user already trusts, applied first. Left out, as in a plan saved before it, there are none. */
+  reviewed: reviewedPairsSchema.nullable().optional(),
+  /** How far matching goes after the rules. Left out, as in a plan saved before it, rules only. */
+  depth: depthSchema.optional(),
 });
 export type NameMatch = z.infer<typeof nameMatchSchema>;
 
@@ -238,6 +344,20 @@ const seed = z.number().int().min(0).max(2_147_483_647);
  */
 const restored = z.array(columnId).max(500);
 
+/**
+ * What Classify and Extract share: the new column's name, the columns each
+ * row is read from, the person's note, which is the one part of the fixed
+ * prompt they write, where each row's confidence and reason are kept, as a
+ * name match keeps its decisions, and the version of the prompt.
+ */
+const aiRowStep = {
+  name: columnName,
+  columns: z.array(columnId).min(1).max(100),
+  note,
+  keepDecisions: z.enum(KEEP_DECISIONS),
+  promptVersion: z.string().min(1).max(20),
+};
+
 export const stepSchema = z.discriminatedUnion("tool", [
   z.object({ ...part, tool: z.literal("clean"), column: columnId, ops: cleanOpsSchema, restored }),
   z.object({ ...part, tool: z.literal("formula"), name: columnName, expression: formula }),
@@ -250,9 +370,21 @@ export const stepSchema = z.discriminatedUnion("tool", [
   z.object({
     ...part,
     tool: z.literal("classify"),
-    name: columnName,
+    ...aiRowStep,
+    /** The person's categories, in the order the prompt offers them. */
     categories: z.array(z.string().min(1).max(200)).min(1).max(100),
-    columns: z.array(columnId).min(1).max(100),
+    /** Whether the AI may answer "Unsure" when the row does not show enough to tell. */
+    allowUnsure: z.boolean(),
+    /** Whether the AI may answer "Other" when the row fits none of the categories. */
+    allowOther: z.boolean(),
+  }),
+  z.object({
+    ...part,
+    tool: z.literal("extract"),
+    ...aiRowStep,
+    /** The field to find in each row, in the person's words, such as "the judge's name". */
+    field: z.string().min(1).max(500),
+    valueType: z.enum(VALUE_TYPES),
   }),
   z.object({ ...part, tool: z.literal("keep"), rule: keepRuleSchema }),
   z.object({ ...part, tool: z.literal("dedupe"), columns: z.array(columnId).min(1).max(5000) }),
@@ -260,6 +392,15 @@ export const stepSchema = z.discriminatedUnion("tool", [
 ]);
 export type Step = z.infer<typeof stepSchema>;
 export type StepOf<T extends StepTool> = Extract<Step, { tool: T }>;
+
+/** The steps that ask an AI about each row of their card, one at a time. */
+export const AI_ROW_TOOLS = ["classify", "extract"] as const satisfies readonly StepTool[];
+export type AiRowTool = (typeof AI_ROW_TOOLS)[number];
+export type AiRowStep = StepOf<AiRowTool>;
+
+export function isAiRowStep(step: Step): step is AiRowStep {
+  return step.tool === "classify" || step.tool === "extract";
+}
 
 /** Where a derived card starts: a card as it stood just after one of its steps, or before any with null. */
 export const startSchema = z.object({ cardId: id, afterStep: id.nullable() });
@@ -383,12 +524,93 @@ export const outputFileSchema = z.object({
 });
 export type OutputFile = z.infer<typeof outputFileSchema>;
 
+/**
+ * How an AI step may send one of the columns it reads: its values, or
+ * tokens, a keyed hash of each value made on the user's machine, so equal
+ * values give equal tokens. A column the choices leave out is not sent, and
+ * a step that needs it cannot run.
+ */
+export const SEND_AS = ["value", "tokens"] as const;
+export type SendAs = (typeof SEND_AS)[number];
+
+/** Providers a run-time AI step can use; the same list the AI keys page takes keys for. */
+export const RUN_PROVIDERS = ["anthropic", "openai", "typesafe"] as const;
+
+export const aiColumnChoiceSchema = z.object({ columnId, send: z.enum(SEND_AS) });
+export type AiColumnChoice = z.infer<typeof aiColumnChoiceSchema>;
+
+/**
+ * What the person chose for one AI step on the estimate screen: its provider
+ * and model, null until they are chosen, and how each column it reads is sent.
+ */
+export const aiStepChoiceSchema = z.object({
+  provider: z.enum(RUN_PROVIDERS).nullable(),
+  model: z.string().min(1).max(200).nullable(),
+  columns: z.array(aiColumnChoiceSchema).max(500),
+});
+export type AiStepChoice = z.infer<typeof aiStepChoiceSchema>;
+
+/**
+ * How a name match's decisions are audited after a run: a larger sample of
+ * fewer groups with an expensive judge (`deep`), smaller samples of every
+ * group (`wide`), a count per group the person sets (`custom`), a verdict
+ * sheet the person fills in (`by_hand`), or not at all (`none`).
+ */
+export const AUDIT_KINDS = ["deep", "wide", "custom", "by_hand", "none"] as const;
+export type AuditKind = (typeof AUDIT_KINDS)[number];
+
+/** The audits an AI model judges, which need a judge. */
+export const JUDGED_AUDITS = ["deep", "wide", "custom"] as const satisfies readonly AuditKind[];
+
+/** The most rows an audit samples from one group, and the largest seed it takes. */
+export const AUDIT_PER_GROUP_MAX = 500;
+export const AUDIT_SEED_MAX = 2_147_483_647;
+
+/** The model that judges an audit's sample: never the model that made the decisions. */
+export const judgeSchema = z.object({
+  provider: z.enum(RUN_PROVIDERS),
+  model: z.string().min(1).max(200),
+});
+export type Judge = z.infer<typeof judgeSchema>;
+
+/**
+ * What the person chose to audit one name match with. `judge` is the model
+ * for a judged audit and null otherwise; `perGroup` is the rows sampled from
+ * each group for `custom` and `by_hand`; `seed` draws the sample, so the
+ * same seed always samples the same rows.
+ */
+export const auditChoiceSchema = z.object({
+  kind: z.enum(AUDIT_KINDS),
+  judge: judgeSchema.nullable(),
+  perGroup: z.number().int().min(1).max(AUDIT_PER_GROUP_MAX).optional(),
+  seed: z.number().int().min(0).max(AUDIT_SEED_MAX),
+});
+export type AuditChoice = z.infer<typeof auditChoiceSchema>;
+
+/**
+ * The choices a run is made with. They are part of the Plan, so a run carries
+ * exactly the choices that were estimated and agreed to, and any change to
+ * them, as to the rest of the plan, voids that agreement until a new estimate.
+ */
+export const runChoicesSchema = z.object({
+  /** By the AI step's id: a step on a card, or the Bring over whose name match it ends. */
+  aiSteps: z.record(id, aiStepChoiceSchema),
+  /**
+   * By the name match's Bring over id: how its decisions are audited. Left
+   * out, as in a plan saved before audits, no name match has chosen yet.
+   */
+  audits: z.record(id, auditChoiceSchema).optional(),
+});
+export type RunChoices = z.infer<typeof runChoicesSchema>;
+
 export const planSchema = z.object({
   version: z.literal(PLAN_VERSION),
   cards: z.array(cardSchema).max(500),
   links: z.array(linkSchema).max(200),
   outputs: z.array(outputFileSchema).max(100),
   marks: z.array(markSchema).max(5000),
+  /** Left out, as in a plan saved before it, no AI step has any choices. */
+  runChoices: runChoicesSchema.optional(),
 });
 export type Plan = z.infer<typeof planSchema>;
 
@@ -554,7 +776,22 @@ export function flipRule(rule: MatchRule): MatchRule {
     nameMatch:
       rule.nameMatch === null
         ? null
-        : { ...rule.nameMatch, identifiers: rule.nameMatch.identifiers.map(flip) },
+        : {
+            ...rule.nameMatch,
+            identifiers: rule.nameMatch.identifiers.map(flip),
+            ...(rule.nameMatch.reviewed === undefined
+              ? {}
+              : {
+                  reviewed:
+                    rule.nameMatch.reviewed === null
+                      ? null
+                      : {
+                          ...rule.nameMatch.reviewed,
+                          nearColumn: rule.nameMatch.reviewed.farColumn,
+                          farColumn: rule.nameMatch.reviewed.nearColumn,
+                        },
+                }),
+          },
     window:
       rule.window === null
         ? null
@@ -580,7 +817,20 @@ export const DEFAULT_NAME_MATCH: NameMatch = {
   clean: { case: true, punctuation: true, legalSuffixes: true, spaces: true },
   identifiers: [],
   identifierMode: "name_no_conflict",
+  keepDecisions: "run_folder",
+  reviewed: null,
+  depth: RULES_ONLY,
 };
+
+/** How far a name match goes, rules only when its plan does not say. */
+export function matchDepth(settings: NameMatch): Depth {
+  return settings.depth ?? RULES_ONLY;
+}
+
+/** Where a name match keeps its decisions, "run_folder" when its plan does not say. */
+export function keptDecisions(settings: NameMatch): KeepDecisions {
+  return settings.keepDecisions ?? "run_folder";
+}
 
 /** A rule of the kind given, with the settings that kind needs at their defaults. */
 export function defaultRule(

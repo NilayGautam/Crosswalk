@@ -1,18 +1,34 @@
 "use client";
 
 import {
+  aiStepsOf,
+  auditProblems,
   bringOvers,
   type Plan,
   type PlanDataset,
   PlanReader,
   STEP_LABELS,
 } from "@crosswalk/contract";
-import type { RunProgress, RunRecord, RunResult } from "@crosswalk/contract/folder";
-import { useEffect, useMemo, useRef } from "react";
-import { formatBytes, formatCount, formatDuration, formatShare, plural } from "@/lib/format";
+import type { AuditReport, RunProgress, RunRecord, RunResult } from "@crosswalk/contract/folder";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { everyStepAgreed, sendSteps } from "@/lib/ai-send";
+import { accuracyLine, groupLines } from "@/lib/audit";
+import { runFolderName } from "@/lib/examples";
+import {
+  decisionLine,
+  formatBytes,
+  formatCount,
+  formatDuration,
+  formatShare,
+  plural,
+} from "@/lib/format";
 import { type RunFlow, staleReason } from "@/lib/run-flow";
-import { usePlan, useWorkspace } from "@/lib/workspace";
-import { Chip } from "./plan-ui";
+import { useModels } from "@/lib/use-models";
+import { usePlan, usePlanChange, useWorkspace } from "@/lib/workspace";
+import { AiSendList } from "./ai-send";
+import { AuditList } from "./audit-list";
+import { ExamplesDialog } from "./examples-dialog";
+import { Chip, SmallButton } from "./plan-ui";
 import { Button, Leader, Problem, Skeleton } from "./ui";
 
 /** Why the shown estimate no longer describes the plan and its datasets, or null while it does. */
@@ -26,6 +42,24 @@ function useStale(flow: RunFlow, run: RunRecord, reason: string | null): string 
     reason,
     datasets,
   });
+}
+
+/**
+ * The AI steps of the plan on the canvas, with the columns each would send,
+ * whether the person agreed to every one, and whether every name match that
+ * needs an audit has one it can run. A plan with no AI step and no fuzzy
+ * name match has nothing to agree to.
+ */
+function useAiSteps() {
+  const plan = usePlan((state) => state.plan);
+  const { planDatasets } = useWorkspace();
+  const steps = useMemo(() => aiStepsOf(plan, planDatasets), [plan, planDatasets]);
+  const audited = useMemo(
+    () => auditProblems(plan, planDatasets).length === 0,
+    [plan, planDatasets],
+  );
+  const sends = everyStepAgreed(sendSteps(steps, plan.runChoices));
+  return { plan, steps, sends, audited, agreed: sends && audited };
 }
 
 const HEADINGS: Record<RunRecord["state"], (run: RunRecord) => string> = {
@@ -52,6 +86,9 @@ export function RunView({
 }) {
   const { planDatasets } = useWorkspace();
   const stale = useStale(flow, run, reason);
+  const ai = useAiSteps();
+  const models = useModels(ai.steps.length > 0);
+  const change = usePlanChange();
   const heading = useRef<HTMLHeadingElement>(null);
   const title = HEADINGS[run.state](run);
 
@@ -104,10 +141,28 @@ export function RunView({
             </p>
           )}
           <Figures result={run.result} plan={run.plan} datasets={planDatasets} />
-          <p className="mt-5 text-sm">
-            This run has no AI steps, so no data leaves your computer. The files are written in your
-            folder by the crosswalk command, together in one run folder.
-          </p>
+          {ai.steps.length > 0 ? (
+            <AiSendList
+              steps={ai.steps}
+              plan={ai.plan}
+              onChange={change}
+              registry={models}
+              asked={run.result.aiMatches}
+              rowsAsked={run.result.aiSteps}
+            />
+          ) : (
+            <p className="mt-5 text-sm">
+              This run has no AI steps, so no data leaves your computer. The files are written in
+              your folder by the crosswalk command, together in one run folder.
+            </p>
+          )}
+          <AuditList
+            plan={ai.plan}
+            datasets={planDatasets}
+            result={run.result}
+            registry={models}
+            onChange={change}
+          />
         </>
       )}
       {run.state === "succeeded" && run.result !== null && (
@@ -121,7 +176,12 @@ export function RunView({
           <p className="mt-2 text-xs text-mute">
             The same folder holds the script that made them and a record of the run.
           </p>
-          <Figures result={run.result} plan={run.plan} datasets={planDatasets} />
+          <Figures
+            result={run.result}
+            plan={run.plan}
+            datasets={planDatasets}
+            runFolder={run.result.folder === null ? null : runFolderName(run.result.folder)}
+          />
         </>
       )}
       {run.state === "failed" && (
@@ -184,18 +244,24 @@ function Going({ progress }: { progress: RunProgress }) {
 /**
  * The counts of an estimate or a run: each file's size, each Bring over's
  * pairing, and the rows left after each step that removes rows, named from
- * the plan the run was made from.
+ * the plan the run was made from. A run that wrote its folder offers to show
+ * examples of each name match's decisions.
  */
 function Figures({
   result,
   plan,
   datasets,
+  runFolder = null,
 }: {
   result: RunResult;
   plan: Plan;
   datasets: PlanDataset[];
+  /** The run's folder in the canvas's runs/, once a run has written it; null for an estimate. */
+  runFolder?: string | null;
 }) {
   const reader = useMemo(() => new PlanReader(plan, datasets), [plan, datasets]);
+  // The name match whose examples are being asked for, by its step.
+  const [examplesOf, setExamplesOf] = useState<string | null>(null);
   const brings = useMemo(() => bringOvers(plan), [plan]);
   const stepLabel = (cardId: string, stepId: string) => {
     const steps = reader.card(cardId)?.card.steps ?? [];
@@ -233,6 +299,8 @@ function Figures({
           <ul aria-label="How each Bring over paired rows" className="flex flex-col">
             {result.bringOvers.map((report) => {
               const bring = brings.find((item) => item.id === report.stepId);
+              const decided = result.decisions.find((item) => item.stepId === report.stepId);
+              const audit = result.audits.find((item) => item.stepId === report.stepId);
               const label =
                 bring === undefined
                   ? "A Bring over that is no longer in the plan"
@@ -262,6 +330,76 @@ function Figures({
                         : formatShare(report.matchedRows / report.nearRows)}
                     </Leader>
                   </dl>
+                  {decided !== undefined && (
+                    <p className="mt-1 text-sm text-mute">{decisionLine(decided.bySource)}</p>
+                  )}
+                  {audit !== undefined && <AuditResult report={audit} label={label} />}
+                  {decided !== undefined && runFolder !== null && (
+                    <SmallButton
+                      className="mt-2"
+                      aria-haspopup="dialog"
+                      aria-expanded={examplesOf === report.stepId}
+                      onClick={() => setExamplesOf(report.stepId)}
+                    >
+                      See examples
+                    </SmallButton>
+                  )}
+                  {decided !== undefined && runFolder !== null && examplesOf === report.stepId && (
+                    <ExamplesDialog
+                      runFolder={runFolder}
+                      stepId={report.stepId}
+                      bring={
+                        bring === undefined ? null : { number: bring.number, color: bring.color }
+                      }
+                      far={bring === undefined ? "a removed card" : reader.name(bring.far)}
+                      near={reader.name(report.cardId)}
+                      matched={report.matchedRows}
+                      unmatched={report.unmatchedRows}
+                      audited={
+                        audit === undefined
+                          ? 0
+                          : audit.groups.reduce((total, group) => total + group.sampled, 0)
+                      }
+                      onClose={() => setExamplesOf(null)}
+                    />
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        </>
+      )}
+      {result.aiSteps.length > 0 && (
+        <>
+          <h4 className="double-rule mt-5 pb-1.5 text-sm font-bold">What the AI steps answered</h4>
+          <ul aria-label="What each AI step answered" className="flex flex-col">
+            {result.aiSteps.map((report) => {
+              const audit = result.audits.find((item) => item.stepId === report.stepId);
+              const label = `${reader.name(report.cardId)}: ${stepLabel(report.cardId, report.stepId)}`;
+              return (
+                <li key={report.stepId} className="border-b border-hair py-2.5 text-sm">
+                  <p className="break-words">{label}</p>
+                  <dl className="mt-1.5 flex flex-col gap-0.5" aria-label={label}>
+                    {report.estimated ? (
+                      <Leader label="Rows to ask about">{plural(report.rows, "row")}</Leader>
+                    ) : (
+                      <>
+                        <Leader label={report.tool === "classify" ? "Put in a category" : "Found"}>
+                          {plural(report.answered, "row")}
+                        </Leader>
+                        <Leader label="Left blank">{plural(report.blank, "row")}</Leader>
+                      </>
+                    )}
+                    {report.nothing > 0 && (
+                      <Leader label="Nothing to read">{plural(report.nothing, "row")}</Leader>
+                    )}
+                    <Leader label={report.estimated ? "Would ask" : "Asked the AI"}>
+                      {report.estimated
+                        ? plural(report.questions, "distinct row")
+                        : `${plural(report.asked, "request")}, ${formatCount(report.cached)} from the AI cache`}
+                    </Leader>
+                  </dl>
+                  {audit !== undefined && <AuditResult report={audit} label={label} />}
                 </li>
               );
             })}
@@ -289,6 +427,40 @@ function Figures({
   );
 }
 
+/**
+ * A name match's audit under its counts: the accuracy with its interval, its
+ * sample, and its judge, and each group's verdicts when the person opens it.
+ */
+function AuditResult({ report, label }: { report: AuditReport; label: string }) {
+  const line = accuracyLine(report);
+  const groups = groupLines(report);
+  const tone = report.state === "failed" ? "text-rubric-deep" : "";
+  if (report.state === "none" || groups.length === 0) {
+    return <p className={`mt-1.5 text-sm ${tone}`}>{line}</p>;
+  }
+  return (
+    <details className="group mt-1.5 text-sm">
+      <summary className="cursor-pointer list-none [&::-webkit-details-marker]:hidden">
+        <span className={`font-semibold ${tone}`}>{line}</span>{" "}
+        <span className="text-xs text-mute underline underline-offset-2 group-open:hidden">
+          By group
+        </span>
+        <span className="hidden text-xs text-mute underline underline-offset-2 group-open:inline">
+          Hide the groups
+        </span>
+      </summary>
+      <dl className="mt-1.5 flex flex-col gap-1" aria-label={`Audit of ${label} by group`}>
+        {groups.map((item) => (
+          <div key={item.group} className="border-l-2 border-hair pl-2">
+            <dt className="text-xs font-semibold">{item.group}</dt>
+            <dd className="text-xs text-mute">{item.line}</dd>
+          </div>
+        ))}
+      </dl>
+    </details>
+  );
+}
+
 /** The foot of the output pane while an estimate or run is shown. */
 export function RunActions({
   flow,
@@ -301,6 +473,7 @@ export function RunActions({
   reason: string | null;
 }) {
   const stale = useStale(flow, run, reason);
+  const { agreed, sends, audited } = useAiSteps();
   const going = run.state === "estimating" || run.state === "running";
   const fresh = run.state === "estimated" && stale === null;
   const back = run.state === "estimated" ? "Cancel" : "Back to the files";
@@ -319,6 +492,8 @@ export function RunActions({
             className="px-6"
             busy={flow.starting === "run"}
             busyLabel="Starting"
+            disabled={!agreed}
+            aria-describedby={agreed ? undefined : "run-agree-reason"}
             onClick={flow.write}
           >
             Write the files
@@ -342,6 +517,15 @@ export function RunActions({
         )}
         <Button onClick={flow.close}>{back}</Button>
       </div>
+      {fresh && !agreed && (
+        <p id="run-agree-reason" className="text-xs text-mute">
+          {!sends && !audited
+            ? "Choose what each AI step sends and how each step is audited before writing the files."
+            : !sends
+              ? "Choose what each AI step sends before writing the files."
+              : "Choose how each step is audited before writing the files."}
+        </p>
+      )}
       {blocked && (
         <p id="run-again-reason" className="text-xs text-mute">
           {reason}

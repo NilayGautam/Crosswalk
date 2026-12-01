@@ -10,7 +10,8 @@ import { CloseIcon, Leader, Skeleton } from "./ui";
  * A panel a tool opens over the canvas: Leaf, ruled in Ink, with the Lifted
  * shadow, since it sits above the paper. Its heading closes on the double
  * rule, and Escape or the cross closes it. `placement` puts a tool's panel at
- * the canvas's top right, and a dialog that asks for a decision in the middle.
+ * the canvas's top right, a dialog that asks for a decision in the middle, and
+ * a dialog opened from the output pane across the pane's width.
  */
 export function ToolPanel({
   title,
@@ -26,7 +27,7 @@ export function ToolPanel({
   onClose: () => void;
   children: ReactNode;
   foot?: ReactNode;
-  placement?: "corner" | "center";
+  placement?: "corner" | "center" | "pane";
   /** The panel's name for a screen reader, when the title is not plain text. */
   label?: string;
 }) {
@@ -57,7 +58,9 @@ export function ToolPanel({
       className={`nodrag nowheel absolute z-30 flex max-h-[calc(100%-2rem)] flex-col border border-ink bg-leaf shadow-lifted ${
         placement === "center"
           ? "top-4 left-1/2 w-[min(40rem,calc(100%-2rem))] -translate-x-1/2"
-          : "top-4 right-4 w-[min(22rem,calc(100%-2rem))]"
+          : placement === "pane"
+            ? "inset-x-4 top-4"
+            : "top-4 right-4 w-[min(22rem,calc(100%-2rem))]"
       }`}
       onKeyDown={(event) => {
         if (event.key === "Escape") {

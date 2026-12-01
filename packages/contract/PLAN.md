@@ -17,7 +17,7 @@ This file describes the Plan of the Canvas tools phase in `spec/Roadmap.md`: car
   A derived card names its source card or cards, the step of each source it starts after, the tool that made it, and that tool's settings.
 - **Steps**: each card has an ordered list of steps.
   A step names its tool, its settings, the columns it reads, and the columns it adds or replaces.
-  The tools whose steps sit on a card are Clean, Formula, Bring over, Classify, Keep, Dedupe, and Sample.
+  The tools whose steps sit on a card are Clean, Formula, Bring over, Classify, Extract, Keep, Dedupe, and Sample.
 - **Links**: each says that a column on one card and a column on another identify the same thing, with a number, a colour, a match kind, its cleaning settings, and a nuance note.
   A link changes no rows by itself; it is measured for evidence and can be chosen as the pairing of a Bring over.
 - **Output files**: an ordered list.
@@ -35,6 +35,7 @@ A step sees a card's columns as they stand after the steps before it.
 
 - A dataset's column has its name in the file as its id.
 - A column a step makes has the step's id: a Clean's or a Formula's new column is the step's id, a Bring over's brought columns are `<step id>:0`, `<step id>:1`, and so on in the order brought, and its count of partners is `<step id>:count`.
+  Classify makes `<step id>:category` and Extract `<step id>:value`, and either, when it keeps its decisions in the output, `<step id>:confidence` and `<step id>:reason` after it.
 - A derived card keeps the ids of the columns it carries from its source, except Stack, whose columns are `<card id>:name:<name>` for each name its sources' columns pair by, then `<card id>:restored:<name>` for each name of a restored column, each in the order the names first appear, and `<card id>:source`.
 - A column a derived card makes has the card's id with a suffix: Spread over years makes `<card id>:year` and `<card id>:open`, a Bring over that makes a card numbers its brought columns as a step does, and a Count's summaries have their own ids.
 - Names on a card are compared trimmed and ignoring case, and two columns of one card with the same name are a problem, except for one going away beside its new column.
@@ -46,7 +47,7 @@ A step sees a card's columns as they stand after the steps before it.
 - Each step, each derived card, and each output file maps to one template, with the settings the Plan gives it.
 - The same Plan, the same input files, and the same runtime version give the same script, byte for byte, and the same files.
 - No step depends on anything outside the Plan and the input files: no clock, no randomness without its seed, and no order other than file order.
-- An AI step, which only Classify is once it is switched on in v3, gives the same answers on a second run because its answers are cached by model, prompt text, template version, and row.
+- An AI step, Classify, Extract, or the AI step of a name match, gives the same answers on a second run because its answers are cached by model, prompt text, template version, and row.
 - The chat never changes a confirmed part.
   It only adds `proposed` parts, which do nothing until the user accepts them.
 
@@ -125,7 +126,38 @@ Two cells agree through a link by the link's kind:
     - `identifiers_only`: names are not compared, and a pair of rows is a partner when every identifier pair agrees.
   - With no identifiers, every mode is the same: the names agree.
   - The several-partners choice of the Bring over applies to the partners left after these rules.
-  - In a later phase, a name that finds no partner by these rules may be given to an AI that chooses only among close candidates, using the identifier columns too; that never changes the rules above for rows they pair.
+  - Every near row ends as a decision: `match` when it has a partner and `no_match` when it has none, with the source and a short plain reason.
+    The source is `exact` when the trimmed names of the row and its first partner are equal, `cleaned` when they are equal only after the chosen cleaning, `identifier` when the first partner was paired by an identifier alone (under `any_agrees` with names that differ, or under `identifiers_only`), and `none` for no match.
+    A reviewed pair gives the source `reviewed`, below.
+    A fuzzy step gives the source `fuzzy`, and an AI step the source `ai`, below.
+    Later phases may add sources of their own, so a source is not limited to these.
+    A reason names columns by their names on the near card, never a cell, such as "equal after case, punctuation, and legal suffixes", "the ticker disagrees", or "no name equal after cleaning".
+  - `keepDecisions` says where the decisions are kept: `run_folder`, the default and what a plan without it means, keeps them only in the run's folder; `output` also brings two columns onto the near card through the Bring over, the match source and the match reason.
+    They come after the brought columns, with ids `<Bring over id>:match_source` and `<Bring over id>:match_reason`, and are named `Bring over <number> match source` and `Bring over <number> match reason`, the number being the one the Bring over wears, with a number after it when the card has the name already.
+    With `all`, each row of a pair carries its near row's decision; with `count`, they come after the count.
+    The choice changes no partner and no decision.
+  - `reviewed`, optional, says which card holds pairs the user already checked, applied before any rule; null or left out, as in a plan saved before it, there are none.
+    `cardId` is any card on the canvas, read as it stands after all its steps; `nearColumn` holds names like the near card's (a link's left card), `farColumn` names like the far card's, and `verdictColumn`, or null, the verdict.
+    A verdict of `same`, `yes`, `true`, or `1` says the two names are the same entity, and `never`, `no`, `false`, or `0` says they never are, read trimmed and ignoring case; a blank verdict, or no verdict column, means same.
+    Any other verdict stops the work with a sentence that names its row and column, never the cell.
+    Both reviewed names are cleaned as the data's names are, by `expectExact` and `clean`, also under `identifiers_only`; a pair with a blank name is skipped.
+    A near row whose name has a `same` pair is a match with every far row whose name is one of its same names, with source `reviewed` and reason "a reviewed pair", and no rule is asked; a `never` pair for the same two names wins over a `same` pair.
+    Otherwise the rules decide, and then every partner whose name has a `never` pair with the near name is taken away; a row left with none is `no_match` with source `reviewed` and reason "a reviewed pair says these are different".
+    Turned about, a link's reviewed columns swap, as its identifiers do.
+  - `depth`, optional, says how far matching goes after the rules: `{ fuzzy, ai }`; left out, as in a plan saved before it, or with `fuzzy` null, it is rules only.
+    Reviewed pairs and the rules, exact names among them, always decide first, and a fuzzy step comes only after them and never changes a row they matched.
+    `fuzzy` is `{ on, candidates, matchAt }`: each near row left with no match, and with a name, gets the `candidates` (1 to 10) far names closest to its own, compared as written and trimmed (`raw`) or cleaned by `expectExact` and `clean` (`cleaned`).
+    How alike two names are is the Sorensen-Dice coefficient of their sets of three-letter pieces, each name padded with a space at each end, from 0 to 1; a far name less than 0.6 alike, or less than `matchAt` when that is lower, or sharing no piece, is no candidate.
+    A far name a `never` pair rules out for the near name is no candidate, and the identifiers hold as for the rules: under `name_no_conflict` a far row with a disagreeing identifier is left out and those agreeing on the most are kept, under `all_agree` every identifier must agree, and under `any_agrees` the name is enough.
+    Candidates are ordered by similarity, then by the far name's text, and each names the first far row of its name, so they are the same on every run and in any order of the rows.
+    With no AI step, `matchAt` must be set, and the closest name at least that similar is a match with every far row of that name, with source `fuzzy`, its `score`, and a reason such as "closest name, 0.93 similar", the score shown to two decimals rounded down; two names equally close at the top make no match, with source `none` and reason "two names are equally close", and a closest name under `matchAt` makes no match, with reason such as "the closest name is 0.82 similar, under the 0.9 asked for".
+    With an AI step, `matchAt` must be null: the fuzzy step only finds candidates and makes no match, and the row stays `no_match` with source `none` and the reason "3 candidates found for the AI step" until the AI step decides it.
+    A row with no candidate keeps its decision, its reason followed by ", and no name is close".
+    `ai` is null for no AI step, or `{ promptVersion }`, the version of the AI matcher's fixed prompt, which must be the one this version of Crosswalk asks; an AI step needs a fuzzy step to find its candidates, and a name match by identifiers only cannot have a fuzzy step.
+    The AI step asks about every row still `no_match` that has candidates, with its name, its identifier columns, and its candidates, numbered in their order, through the outbound gate; the model and how each column is sent are the Bring over's run choices.
+    The model answers a candidate's number or none: a number is a match with every far row of that candidate's name, with source `ai`, the candidate's `score`, the model's `confidence` and reason, and the `model`; none is `no_match` with source `ai` and the model's reason; any other answer is `no_match` with source `ai` and the reason "the model's answer was not one of the candidates", so the AI never pairs a row with a far row that is not one of its candidates.
+    The AI step never changes a row the reviewed pairs or the rules decided.
+  - A decision also has a `score`, the similarity of a fuzzy or AI match and null otherwise, and `candidates`, the close names a fuzzy step found, each its far row, its far name as written, and its score; they are cells of the user's files and never leave the machine.
 - **time_aware**: the keys agree, exactly or, when `normalize` is set, after that cleaning, and a date on the card the columns come from falls within a window around a date on the card that receives them, with both ends of the window and whether they are included given as settings.
   The window is from `daysBefore` days before the left date to `daysAfter` days after it, and `includeEnds` says whether a date on either end is inside.
   Dates are read as `YYYY-MM-DD`, and a date with a time by its date alone; a blank date, or one that does not read, never agrees.
@@ -156,6 +188,8 @@ The card the columns come from is the **far** card.
 - A brought column keeps its far card's name, and a name already on the near card is the changed-column case above.
 - A brought column wears the number and colour of the link it was paired through, and a Bring over that paired by its own settings gets a number and colour of its own from the same sequence.
 - An estimate or run reports, for every Bring over it carried out, the near rows that found a partner, the rows that found none, and the rows that found more than one.
+  For a name match it also reports how many near rows each source decided, in counts only.
+- A run writes each name match's decisions to `decisions/<Bring over id>.parquet` in its folder, one row per near row, and lists them in `run.json`; an estimate writes none.
 
 ## Steps on a card
 
@@ -170,9 +204,17 @@ These keep the card's rows, or only remove some of them.
   A Clean whose only operation is rename changes the column's name in place, without the old column beside it.
 - **Formula** adds one column, named by the user, whose value on each row is its formula, written as `text()` writes it.
   Empty text is a blank, as an empty cell of a file is, so later steps treat the two alike.
-- **Classify** is switched off until AI steps arrive in v3, so a Plan holding a Classify step cannot be run before then.
-  Once on, it adds a category column and a confidence column, filled by an AI model for each row from the categories the user named, from the columns the user agreed to send.
-  Every row gets one of the named categories or `other`, so no row is left without an answer.
+- **Classify** adds one column, named by the user, holding one of the user's categories for each row, as an AI model chose it from the columns the step reads.
+  With `allowUnsure` the model may answer `Unsure` for a row that does not show enough to tell, and with `allowOther`, `Other` for a row that fits no category; these are written as they are.
+  An answer that is not one of these, or that does not read, leaves the row blank, so the step never invents a category.
+- **Extract** adds one column, named by the user, holding the field the user described as the model found it in each row: text, a number written in plain digits as `text()` writes one, or a date written `YYYY-MM-DD`.
+  A row that does not hold the field is blank, and so is a number or a date that does not read as one; thousands separators in their usual places are read, and nothing else.
+- Both read only the columns they name, as the card stands just before them, and send each row on its own through the outbound gate with the columns the user agreed to; Extract reads text, so it takes no column as tokens and no confidential column.
+  A row whose columns are all blank is not asked about and stays blank, and rows that would send the same thing are asked once.
+  Each row's decision, its confidence, and its reason are kept in the run's folder as `decisions/<step id>.parquet`, and, with `keepDecisions` set to `output`, also as the columns `<name> confidence` and `<name> reason`.
+  Their columns are confidential when any column they read is.
+  The prompt is fixed and versioned, and its only part the user writes is the note at its end.
+  An estimate asks nothing and leaves the column blank.
 - **Keep** removes rows by one rule:
   - `where` keeps a row when its formula is true; false and blank both drop the row.
   - `in_card` keeps a row when its column's value, as text, appears among the values of a column on another card, as that card stands after all its steps; `negate` keeps the rows that do not appear instead.
@@ -218,6 +260,11 @@ These change what one row is, so each makes a new card.
 - A confidential mark is on a dataset's column, or on a whole card, which marks every column it has.
 - A column made from a confidential column, by any step, on the same card, on a card derived from it, or brought over onto another card, is confidential too.
 - The marks change no file, and are enforced by the CLI's outbound gate for every AI step.
+- A Count summary of a confidential column is confidential, and a count of rows is not.
+- A Stack's column is confidential when the column it stacks from any of its cards is.
+- `runChoices.aiSteps` says, for each AI step by its id, its provider and model and how each column it reads is sent: as values, or as tokens, a keyed hash of each trimmed value.
+  A column left out is not sent, and a step that needs it cannot run.
+  A confidential column is never sent as values.
 
 ## Output files
 
@@ -258,6 +305,9 @@ The same Plan and the same input files give byte-identical files with or without
 - A read's inputs are the SHA-256 of the dataset's file, and its part is the file's path, sheet, and format.
 - Every later step's inputs are the keys of the steps it starts from, and of the last step of every card it reads, such as a Bring over's far card or a Keep rule's other card, so a key covers everything upstream of it.
   A step's part is its tool and settings, with every formula in canonical form and every card it names by its id.
+- A name match's decisions are a step of their own, worked out before its Bring over, keyed by the pairing and its two cards, so a Bring over taken from the cache still has them for the run's folder.
+  A name match with reviewed pairs also reads its reviewed card, whose last step is an input of both the decisions and the Bring over, so a change to the pairs is worked out again.
+  Where they are kept is not part of their key, since it changes no decision, and a depth of rules only is left out of it, as a plan saved before depths has none.
 - A card that several output files or steps read is worked out once and shared by them.
 - A step whose key is in the cache is not carried out again, so changing one output file's columns does not read or join the files again, and changing a file redoes only the steps that depend on it.
 - An entry is written in a folder of its own and then renamed into place, so it is either whole or absent.

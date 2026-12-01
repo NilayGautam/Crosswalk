@@ -6,9 +6,13 @@ const here = dirname(fileURLToPath(import.meta.url));
 const PORT = 8899;
 /** Where the tests' stand-in for the Anthropic API listens while a test needs it. */
 export const FAKE_ANTHROPIC_PORT = 8898;
+/** Where the tests' stand-in for TypeSafe's System One listens, for the command's AI steps. */
+export const FAKE_TYPESAFE_PORT = 8897;
 const dataDir = join(here, "test-results", "server-data");
 
 export const SERVER_URL = `http://localhost:${PORT}`;
+/** Where the server adds each email it would have sent. There is no email service in the tests. */
+export const OUTBOX = join(dataDir, "outbox.jsonl");
 
 // The tests run against the real thing: the built web app served by the API
 // server with a fresh database, and the real command line tool.
@@ -36,6 +40,7 @@ export default defineConfig({
       CROSSWALK_DATA_DIR: dataDir,
       CROSSWALK_WEB_DIST: join(here, "out"),
       CROSSWALK_ANTHROPIC_BASE_URL: `http://localhost:${FAKE_ANTHROPIC_PORT}`,
+      CROSSWALK_MAIL_OUTBOX: OUTBOX,
     },
   },
 });

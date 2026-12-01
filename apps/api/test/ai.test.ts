@@ -338,15 +338,56 @@ describe("PlanEditor", () => {
     expect(edit.plan.cards).toEqual([]);
   });
 
-  it("refuses Classify, which comes with AI steps in v3", () => {
-    expect(() =>
-      editor().addStep("cases", {
+  it("proposes Classify and Extract with the prompt version this Crosswalk asks", () => {
+    const edit = editor();
+    edit.addStep("cases", {
+      tool: "classify",
+      name: "kind",
+      columns: ["case_id", "gvkey"],
+      categories: [" civil ", "criminal"],
+      allowUnsure: true,
+      allowOther: false,
+      note: "Bankruptcy is civil.",
+      keepDecisions: "run_folder",
+    });
+    edit.addStep("cases", {
+      tool: "extract",
+      name: "year filed",
+      columns: ["case_id"],
+      field: "the year the case was filed",
+      valueType: "number",
+      note: "",
+      keepDecisions: "output",
+    });
+    expect(edit.plan.cards[0]?.steps).toMatchObject([
+      {
         tool: "classify",
-        name: "kind",
-        categories: ["a"],
-        columns: ["case_id"],
-      }),
-    ).toThrow(/Classify comes with AI steps in v3/);
+        status: "proposed",
+        createdBy: "ai",
+        categories: ["civil", "criminal"],
+        columns: ["case_id", "gvkey"],
+        note: "Bankruptcy is civil.",
+        promptVersion: "1",
+      },
+      { tool: "extract", status: "proposed", valueType: "number", promptVersion: "1" },
+    ]);
+  });
+
+  it("refuses a Classify that would offer a category twice or clash with a column", () => {
+    const step = {
+      tool: "classify" as const,
+      name: "gvkey",
+      columns: ["case_id"],
+      categories: ["civil"],
+      allowUnsure: false,
+      allowOther: false,
+      note: "",
+      keepDecisions: "run_folder" as const,
+    };
+    expect(() => editor().addStep("cases", step)).toThrow(/already has/);
+    expect(() =>
+      editor().addStep("cases", { ...step, name: "kind", categories: ["Other"], allowOther: true }),
+    ).toThrow(/offers the category "Other" twice/);
   });
 
   it("never changes or removes what the user confirmed", () => {
@@ -585,6 +626,83 @@ describe("PlanEditor", () => {
   });
 });
 
+describe("match evidence in the canvas JSON", () => {
+  const counted = (cleaning: "as_is" | "trim_case", matchedRows: number) => ({
+    nearRows: 100,
+    farRows: 10,
+    pairs: matchedRows,
+    matchedRows,
+    multipleRows: 0,
+    unmatchedRows: 100 - matchedRows,
+    rowsWithAll: 100,
+    cleaning: { cleaning, normalize: null, names: null },
+    error: null,
+  });
+  const evidence = {
+    near: "cases",
+    far: "firms",
+    left: "gvkey",
+    right: "gvkey",
+    kind: "normalized_id" as const,
+    counts: [counted("as_is", 5), { ...counted("trim_case", 0), error: "No key." }],
+  };
+
+  it("names the links and Bring overs that pair by the measured columns", () => {
+    const edit = new PlanEditor(emptyPlan(), DATASETS, noFormulaProblems, [
+      evidence,
+      { ...evidence, near: "gone" },
+    ]);
+    edit.addLink({
+      left: { cardId: "firms", columnId: "gvkey" },
+      right: { cardId: "cases", columnId: "gvkey" },
+      rule: EXACT,
+      note: "",
+    });
+    edit.addStep("cases", {
+      tool: "bring_over",
+      far: "firms",
+      columns: ["name"],
+      pairing: { kind: "columns", left: "gvkey", right: "gvkey", rule: EXACT },
+      multiple: "first",
+      allRows: null,
+    });
+    const linkId = edit.plan.links[0]?.id;
+    const stepId = edit.plan.cards.find((card) => card.id === "cases")?.steps[0]?.id;
+    const described = JSON.parse(edit.describe()) as { match_evidence: object[] };
+    // Evidence for a card no longer on the canvas is left out.
+    expect(described.match_evidence).toEqual([
+      {
+        near_card: "cases",
+        near_column: "gvkey",
+        far_card: "firms",
+        far_column: "gvkey",
+        kind: "normalized_id",
+        used_by: [linkId, stepId],
+        cleanings: [
+          {
+            cleaning: "as_is",
+            near_rows: 100,
+            matched_rows: 5,
+            rows_with_several_partners: 0,
+            unmatched_rows: 95,
+            near_keys: null,
+            far_keys: null,
+            matched_keys: null,
+            keys_meeting_several_far_keys: null,
+          },
+          { cleaning: "trim_case", error: "No key." },
+        ],
+        suggested: "as_is",
+        merges_names: [],
+      },
+    ]);
+  });
+
+  it("is left out when nothing was measured", () => {
+    expect("match_evidence" in JSON.parse(editor().describe())).toBe(false);
+  });
+});
+
 describe("runChat", () => {
   it("runs the model's tool calls on a copy of the plan and streams the reply", async () => {
     const requests: Record<string, unknown>[] = [];
@@ -663,8 +781,85 @@ describe("runChat", () => {
       "add_output_file",
       "add_output_column",
       "set_output_file",
+      "request_template",
       "withdraw",
     ]);
+  });
+
+  it("takes Classify and Extract through the add_step tool, and its schema refuses a bad type", async () => {
+    const requests: Record<string, unknown>[] = [];
+    const call = (id: string, step: Record<string, unknown>) => ({
+      type: "tool_use",
+      id,
+      name: "add_step",
+      input: { cardId: "cases", step },
+    });
+    const classify = {
+      tool: "classify",
+      name: "kind",
+      columns: ["case_id"],
+      categories: ["civil", "criminal"],
+      allowUnsure: true,
+      allowOther: true,
+      note: "",
+      keepDecisions: "run_folder",
+    };
+    const extract = {
+      tool: "extract",
+      name: "judge",
+      columns: ["case_id"],
+      field: "the judge's name",
+      valueType: "text",
+      note: "",
+      keepDecisions: "output",
+    };
+    const replies = [
+      sse(
+        [
+          call("toolu_1", classify),
+          call("toolu_2", extract),
+          call("toolu_3", { ...extract, name: "money", valueType: "currency" }),
+        ],
+        "tool_use",
+      ),
+      sse([{ type: "text", text: "I proposed both steps." }], "end_turn"),
+    ];
+    const client = new Anthropic({
+      apiKey: "sk-ant-test",
+      maxRetries: 0,
+      fetch: async (_url, init) => {
+        requests.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
+        const next = replies.shift();
+        if (next === undefined) {
+          throw new Error("More requests than the test expected.");
+        }
+        return next;
+      },
+    });
+    const result = await runChat({
+      client,
+      plan: emptyPlan(),
+      datasets: DATASETS,
+      history: [],
+      message: "Classify each case, and find its judge.",
+      checkFormula: noFormulaProblems,
+      onText: () => {},
+      onPlan: () => {},
+    });
+    expect(result.plan.cards[0]?.steps.map((step) => step.tool)).toEqual(["classify", "extract"]);
+    const sent = JSON.stringify(
+      (requests[0] as { tools: { name: string; input_schema: unknown }[] }).tools.find(
+        (tool) => tool.name === "add_step",
+      )?.input_schema,
+    );
+    expect(sent).toContain('"const":"classify"');
+    expect(sent).toContain('"const":"extract"');
+    const results = JSON.stringify(
+      (requests[1] as { messages: { content: unknown }[] }).messages.at(-1)?.content,
+    );
+    expect(results).toContain("Proposed a Classify step");
+    expect(results).toContain("Proposed an Extract step");
+    expect(results).toMatch(/is_error|valueType/);
   });
 
   /** A stream that sends these events, then breaks off with malformed data, as a dropped stream can. */

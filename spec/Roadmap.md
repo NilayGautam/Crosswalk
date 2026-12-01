@@ -66,7 +66,7 @@ v2 has no AI steps: Classify is in the toolbar but switched off, marked as comin
 - [x] It links the computer through the browser when needed, with no separate login command.
 - [x] The approval page: pick or create the project, see every dataset with every column name, and send.
       Replaced by Local-first: the page names a new canvas instead of picking a project.
-- [ ] The header check, with a way to say which row holds the headers.
+- [x] The header check, with a way to say which row holds the headers.
 - [x] A "not read" list on the approval page: other file types, links, and files that could not be opened.
 - [x] The folder's choices are remembered, so a second start goes straight to the canvas.
       Replaced by Local-first: the terminal lists the saved canvases, and a resumed canvas with unchanged files opens without approval.
@@ -104,7 +104,8 @@ v2 has no AI steps: Classify is in the toolbar but switched off, marked as comin
       Replaced in part by Local-first: runs move from `crosswalk_out/` to `crosswalk/<canvas-name>/runs/`.
 - [x] Run status and the result shown in the output area: rows, columns, and the match rate of each match.
       Replaced in part by Canvas tools: the output pane shows them for every file, with each Bring over's pairing rate.
-- [ ] A clear message when no template fits, and a recorded template request.
+- [x] A clear message when no template fits, and a recorded template request.
+      The chat says plainly that Crosswalk cannot do that part yet, calls `request_template` with it in the person's words, and the reply shows it under "Crosswalk cannot do this yet".
 - [ ] **Replace-me check:** an identifier join and a filtered subset that I built by hand come out identical through Crosswalk.
 
 ### Phase 7: Keys and chat
@@ -143,8 +144,8 @@ The account keeps only sign-in, linked computers, and AI keys.
 - [x] When the command disconnects, the canvas says so and is read-only; the server keeps the session for 5 minutes, then drops it.
 - [x] After that window or a server restart, an open tab says the command has gone and how to start it again, and the canvas comes back when the command reconnects.
 - [x] A lock file in the canvas folder, so a second command for the same canvas is refused with a plain message, while two commands on different canvases of one folder work at once.
-- [ ] Template requests are recorded in the canvas folder, and nothing about them goes to the server.
-      canvas.json has a `templateRequests` list ready for them, but nothing records one until the Phase 6 item for a message when no template fits is built.
+- [x] Template requests are recorded in the canvas folder, and nothing about them is kept on the server.
+      They are saved in canvas.json's `templateRequests` with the chat turn that made them.
 - [x] A test that nothing about a canvas reaches the server's database or logs.
 - [x] The end-to-end test starts a canvas, names it, stops the command, and resumes it.
 - [ ] **Replace-me check:** I stop `crosswalk` halfway through a canvas, run it again in the same folder the next day, and pick up exactly where I left off.
@@ -232,28 +233,58 @@ Design and checks:
 
 ### Phase 8: Name matching and accuracy
 
-- [ ] Name match template: clean, match exactly, retrieve candidates, AI picks only from candidates.
-      Moved in part to Canvas tools: v2's name match is rules only, cleaning names as its settings say and pairing the ones that come out equal, and the AI choosing among close candidates stays here.
-- [ ] Match evidence: the folder's command measures how many keys find a partner under each cleaning, and sends back counts only.
-      Moved in part to Canvas tools: the measuring of counts per pairing option, for the Bring over dialog and the name match settings; showing evidence on the match panel and to the chat stays here.
-- [ ] The match panel shows the evidence and suggests the cleaning that fits best.
-- [ ] The chat sees match evidence when it proposes or explains a match.
+Decided with the user on 2026-11-29:
+
+- Every row of a name match ends as a match or no match with its source, its reason, and, for an AI decision, its confidence.
+  The person chooses, per name match, whether these are kept in the run's folder or also written as columns of the output file.
+- Exact matches always count.
+  Every other row goes through the rest of the pipeline the person chose for that match.
+- The person chooses how deep the pipeline goes: fuzzy matching on raw names, fuzzy matching on cleaned names, or either of those followed by an AI step.
+  A fuzzy step can make matches only when the person chose to stop at fuzzy matching, at a similarity they set; otherwise fuzzy only finds candidates.
+- Choosing an AI step opens a second screen with three kinds of matcher: System 1 models (TypeSafe's System One), cheaper LLMs, and more expensive LLMs, which give a full description of each decision.
+  Each kind says how many requests a match of this size usually takes and estimates the cost before anything is sent.
+- The first providers are Anthropic and TypeSafe, for the matcher and the auditor.
+- See examples comes first, for rule matches, and asks how many matches, unmatched rows, or both to show, on the person's own machine.
+
+- [x] Name match template: clean, match exactly, retrieve candidates, AI picks only from candidates.
+      Rules and reviewed pairs came with Canvas tools, close candidates with the fuzzy step, and the AI matcher picks only among them.
+- [x] Match evidence: the folder's command measures how many keys find a partner under each cleaning, and sends back counts only.
+      The measuring of counts per pairing option, for the Bring over dialog and the name match settings, came with Canvas tools.
+- [x] The match panel shows the evidence and suggests the cleaning that fits best.
+- [x] The chat sees match evidence when it proposes or explains a match.
+      It sees the latest evidence measured on the canvas for each pair of columns; it does not ask for new measures itself.
 - [ ] Time-aware match template.
       Moved to Canvas tools: Bring over pairs rows within a date window, and Link has the time-aware kind.
-- [ ] AI classify and AI extract templates, with their prompts shown and editable through the nuance note.
-- [ ] The Classify tool, shown but switched off since Canvas tools, is switched on, going through every AI step rule: columns shown, consent, confidential, estimate, and audit.
-- [ ] The AI matcher chooses among close name candidates for names the rules left without a partner, and uses the confirming identifiers from the name match settings as evidence.
-- [ ] AI client with retries, bounded concurrency, and a versioned, checkpointed cache.
-- [ ] The key handed to the linked CLI for one run and held in memory only.
-- [ ] Model registry, limited to the providers the user has keys for.
-- [ ] Confidential columns and datasets, sending a column as tokens, and the outbound gate, with tests that try to leak a value.
-- [ ] The estimate screen lists the columns each AI step would send and asks for each.
-- [ ] Every row ends as a match or no match, with the source and confidence recorded and nothing withheld.
-- [ ] The auditor: seeded sampling across AI matches, exact matches, and unmatched rows.
-- [ ] Audit choices on the estimate screen with their cost: deep, wide, custom, by hand, none.
-- [ ] Accuracy shown in the output pane and saved in the run record.
-- [ ] See examples: after a step that made a judgment, the user asks for a number of examples of matches, unmatched rows, or both, drawn seeded and shown on their machine with the reason for each, never changing the output.
-- [ ] Reviewed pairs: a name match can take a card of pairs the user already trusts (this name is that one, or this name is never that one), applied before any rule or AI.
+- [x] AI classify and AI extract templates, with their prompts shown and editable through the nuance note.
+      Classify and Extract are steps on a card; the step's panel shows the fixed, versioned prompt as it is sent, and the note ends it.
+      An answer outside the categories, or a number or date that does not read, leaves the row blank with its reason.
+- [x] The Classify tool, shown but switched off since Canvas tools, is switched on, going through every AI step rule: columns shown, consent, confidential, estimate, and audit.
+      Extract sits beside it in the toolbar (X) and goes through the same rules; it reads text, so it takes no column as tokens and no confidential column.
+      The chat can propose both.
+      See examples for them is still to come.
+- [x] The AI matcher chooses among close name candidates for names the rules left without a partner, and uses the confirming identifiers from the name match settings as evidence.
+      Chosen on the "Which matcher?" panel among System 1 matches and cheaper and more expensive models that explain each decision, each with its typical requests and estimated cost.
+- [x] AI client with retries, bounded concurrency, and a versioned, checkpointed cache.
+      Anthropic through its SDK and TypeSafe's System One as the research pipeline calls it; no step uses them until the AI matcher.
+- [x] The key handed to the linked CLI for one run and held in memory only.
+- [x] Model registry, limited to the providers the user has keys for.
+      TypeSafe's price per request is not confirmed yet, and the Anthropic prices still need checking before a release.
+- [x] Confidential columns and datasets, sending a column as tokens, and the outbound gate, with tests that try to leak a value.
+      Nothing calls a provider yet: the AI client and the AI steps come next, and each call goes through the gate.
+- [x] The estimate screen lists the columns each AI step would send and asks for each.
+      The AI matcher is the first AI step that runs; Classify and Extract use the same list.
+- [x] Every row ends as a match or no match, with the source and confidence recorded and nothing withheld.
+- [x] The auditor: seeded sampling across AI matches, exact matches, and unmatched rows.
+      Stratified over the AI's matches, the rule and fuzzy matches, and the rows with no match that had close names; reviewed pairs and rows with no close name are counted as not audited.
+- [x] Audit choices on the estimate screen with their cost: deep, wide, custom, by hand, none.
+      An AI judge is offered only for a match with an AI step, whose columns were agreed to; a match with a fuzzy step alone is audited by hand or not at all.
+- [x] Accuracy shown in the output pane and saved in the run record.
+      A by-hand sheet is scored afterwards with `crosswalk audit`, into run.json and the terminal; the canvas shows the score a run reported.
+- [x] See examples: after a step that made a judgment, the user asks for a number of examples of matches, unmatched rows, or both, drawn seeded and shown on their machine with the reason for each, never changing the output.
+      Built for rule matches: the output pane's See examples opens a file of them on the user's computer; AI reasons come with the AI matcher.
+- [x] Reviewed pairs: a name match can take a card of pairs the user already trusts (this name is that one, or this name is never that one), applied before any rule or AI.
+- [x] How deep a name match goes: rules only, or fuzzy matching on raw or cleaned names for the rows the rules left without a partner, matching the closest name at a similarity the person sets, with its candidates and score kept in the decisions.
+      Fuzzy matching that only finds candidates waits for the AI matcher, whose choice is shown switched off.
 - [ ] **Replace-me check:** I run a name match on files of my own, read the accuracy, and then check it with a by-hand audit of the same run.
 
 ### Phase 8b: Company families
@@ -296,7 +327,8 @@ Design and checks:
 - [x] Choose a host that scales to zero and a hosted Postgres.
       Built early, so a version is live: one container on Azure Container Apps, sharing Stepwise's environment and Postgres server, at `crosswalk.nilaygautam.com`.
 - [x] Deploy on merge to `main`.
-- [ ] Email verification and password reset.
+- [x] Email verification and password reset.
+      Email goes through Resend from `crosswalk.nilaygautam.com`; on a laptop each email is printed to the console and no confirmation is needed.
 - [ ] Shared projects.
       Replaced by Local-first: the server stores no projects, so how a canvas is shared is still to be decided.
 - [ ] Saved definitions: save a confirmed link, Formula step, or Keep rule with a name and description, on the user's machine, and reuse it in another canvas by choosing which column plays each role.
@@ -345,8 +377,8 @@ Each one is written into the spec as if decided, and should be confirmed or chan
 5. **The old commands are removed.**
    `login`, `link`, and `status` go away in Phase 4, since one command does everything.
 6. **Linking Google to an email account.**
-   An account made with email and password is not verified yet, because no email is sent.
-   Before public sign-up, email accounts must be verified, or someone could sign up with another person's address and wait for them to arrive through Google.
+   Settled in Phase 11: the hosted site confirms an email account's address before it can log in, and Google is linked only to an account whose address is confirmed.
+   So someone who signs up with another person's address cannot wait for them to arrive through Google.
 7. **PGlite on the laptop.**
    It allows one server process at a time, which is fine until deployment.
 8. **Python is the only script language until Phase 12.**

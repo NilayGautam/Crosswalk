@@ -16,6 +16,8 @@ describe("loadConfig", () => {
     expect(config.host).toBe("127.0.0.1");
     expect(readFileSync(join(dataDir, "auth-secret"), "utf8").trim()).toBe(config.secret);
     expect(loadConfig({ CROSSWALK_DATA_DIR: dataDir }).aiKeySecret).toBe(config.aiKeySecret);
+    // Without an email service each email is printed, and no address needs confirming.
+    expect(config.email).toBeNull();
   });
 
   it("takes a hosted server's database, address, and secrets from the environment", () => {
@@ -25,6 +27,12 @@ describe("loadConfig", () => {
       CROSSWALK_HOST: "0.0.0.0",
       CROSSWALK_AUTH_SECRET: "auth-from-env",
       CROSSWALK_AI_KEY_SECRET: "seal-from-env",
+      CROSSWALK_RESEND_API_KEY: "re_test_key",
+      CROSSWALK_EMAIL_FROM: "crosswalk@mail.example",
+    });
+    expect(config.email).toEqual({
+      apiKey: "re_test_key",
+      from: "crosswalk@mail.example",
     });
     expect(config.databaseUrl).toBe("postgres://user:pass@db.example:5432/crosswalk");
     expect(config.host).toBe("0.0.0.0");
@@ -40,5 +48,25 @@ describe("loadConfig", () => {
         CROSSWALK_AI_KEY_SECRET: "seal-from-env",
       }),
     ).toThrow("CROSSWALK_AUTH_SECRET must be set when DATABASE_URL is set.");
+  });
+
+  it("refuses to start a hosted server that cannot send email", () => {
+    expect(() =>
+      loadConfig({
+        CROSSWALK_DATA_DIR: folder(),
+        DATABASE_URL: "postgres://user:pass@db.example:5432/crosswalk",
+        CROSSWALK_AUTH_SECRET: "auth-from-env",
+        CROSSWALK_AI_KEY_SECRET: "seal-from-env",
+      }),
+    ).toThrow("CROSSWALK_RESEND_API_KEY must be set when DATABASE_URL is set.");
+  });
+
+  it("refuses a Resend key without the address the email comes from", () => {
+    expect(() =>
+      loadConfig({
+        CROSSWALK_DATA_DIR: folder(),
+        CROSSWALK_RESEND_API_KEY: "re_test_key",
+      }),
+    ).toThrow("CROSSWALK_EMAIL_FROM must be set when CROSSWALK_RESEND_API_KEY is set.");
   });
 });

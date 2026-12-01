@@ -101,6 +101,15 @@ export function Problem({ children }: { children: ReactNode }) {
   );
 }
 
+/** Something that went as asked, said plainly, such as an email that was sent. */
+export function Notice({ children }: { children: ReactNode }) {
+  return (
+    <p role="status" className="border border-ink bg-leaf px-3 py-2.5 text-sm font-medium">
+      {children}
+    </p>
+  );
+}
+
 /** A label joined to its value by a dotted leader. */
 export function Leader({
   label,

@@ -55,7 +55,7 @@ async function overlaps(page: Page, a: string, b: string): Promise<boolean> {
 test.afterEach(stopCommands);
 
 test.describe("the toolbar", () => {
-  test("switches tools by click and by key, shows Classify switched off, and Escape returns to Move", async ({
+  test("switches tools by click and by key, Classify and Extract among them, and Escape returns to Move", async ({
     page,
   }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
@@ -109,14 +109,16 @@ test.describe("the toolbar", () => {
     await page.keyboard.press("Escape");
     await expect(move).toHaveAttribute("aria-pressed", "true");
 
+    // Classify and Extract, the AI steps, are switched on and picked up like any tool.
     const classify = toolbar(page).getByRole("button", { name: /^Classify \(I\)/ });
-    await expect(classify).toHaveAttribute("aria-disabled", "true");
-    // A tool that is switched off cannot be clicked into hand, nor picked up by its key.
-    await classify.dispatchEvent("click");
+    const extract = toolbar(page).getByRole("button", { name: /^Extract \(X\)/ });
+    await expect(classify).not.toHaveAttribute("aria-disabled", "true");
     await page.keyboard.press("i");
+    await expect(classify).toHaveAttribute("aria-pressed", "true");
+    await page.keyboard.press("x");
+    await expect(extract).toHaveAttribute("aria-pressed", "true");
+    await page.keyboard.press("Escape");
     await expect(move).toHaveAttribute("aria-pressed", "true");
-    await classify.hover();
-    await expect(page.getByRole("tooltip")).toContainText("Comes with AI steps in v3.");
     await page.screenshot({ path: join(SCREENS, "toolbar-1440.png") });
     await expectNoAccessibilityViolations(page);
 
@@ -280,6 +282,12 @@ test.describe("shaping cards with the tools", () => {
     await bring.getByLabel("Key in cases.csv").selectOption({ label: "gvkey" });
     await bring.getByLabel("Key in firms.csv").selectOption({ label: "gvkey" });
     await bring.getByLabel("Pad with zeros to").fill("6");
+    // The match evidence finds padding is in use, and a key on two firm rows is not a merge.
+    const evidence = bring.getByRole("table", { name: "Rows with a partner under each cleaning" });
+    await expect(evidence.getByRole("row", { name: /^All of these/ })).toContainText(/4\s*0/);
+    await expect(bring).toContainText("Suggested: Padded with zeros to 6.");
+    await evidence.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: join(SCREENS, "bring-evidence-1440.png") });
     await bring.getByLabel("Keep them all as extra rows").check();
     await expect(bring.getByRole("img", { name: /a new card beside it has 4/ })).toBeVisible();
     await expect(bring.getByRole("img", { name: /the same card has 4/ })).toBeVisible();
@@ -369,6 +377,75 @@ test.describe("shaping cards with the tools", () => {
     await expect(dialog(page)).toContainText("Do you expect exact matches?");
     await page.setViewportSize({ width: 390, height: 844 });
     await page.screenshot({ path: join(SCREENS, "name-match-390.png") });
+  });
+
+  test("a name match asks how far matching goes, and counts what fuzzy matching would add", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await signUp(page);
+    const people = ["employer", "Northwind Trader", "Contosso", "Fabrikam", ""].join("\n");
+    await openCanvas(page, "Depth", { "people.csv": people, "firms.csv": FIRMS });
+    await page.keyboard.press("l");
+    await row(page, "Dataset people.csv", "employer").click();
+    await row(page, "Dataset firms.csv", "firm_name").click();
+    const panel = dialog(page);
+    await panel.getByLabel("Name match").check();
+    const question = panel.getByRole("group", { name: "How far should matching go?" });
+    await expect(question.getByLabel("Rules only (exact and cleaned names)")).toBeChecked();
+    await expect(question.getByLabel(/^Then an AI step/)).toBeEnabled();
+    await question.getByLabel(/^Also fuzzy matching on cleaned names/).check();
+    const similarity = question.getByLabel(/Match the closest name when it is at least/);
+    await expect(similarity).toHaveValue("0.90");
+    // Only the near misspelling is at least 0.9 alike; at 0.8 the second one is too.
+    await expect(question).toContainText("At this similarity it would match 1 more row.");
+    await similarity.fill("0.8");
+    await expect(question).toContainText("At this similarity it would match 2 more rows.");
+    await similarity.fill("2");
+    await expect(question).toContainText("A similarity is from 0 to 1.");
+    await similarity.fill("0.8");
+    await question.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: join(SCREENS, "match-depth-1440.png") });
+    await expectNoAccessibilityViolations(page);
+    await question.getByLabel(/^Also fuzzy matching on raw names/).check();
+    // Raw names keep their case, so neither misspelling is close to the firms' names now.
+    await expect(similarity).toHaveValue("0.80");
+    await expect(question).toContainText(/At this similarity it would match/);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await question.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: join(SCREENS, "match-depth-390.png") });
+    await question.getByLabel("Rules only (exact and cleaned names)").check();
+    await expect(similarity).toHaveCount(0);
+  });
+
+  test("a link's panel shows the match evidence and applies the suggested cleaning in one click", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await signUp(page);
+    await openCanvas(page, "Evidence", { "cases.csv": CASES, "firms.csv": FIRMS });
+    await page.keyboard.press("l");
+    await row(page, "Dataset cases.csv", "gvkey").click();
+    await row(page, "Dataset firms.csv", "gvkey").click();
+    const panel = dialog(page);
+    await panel.getByLabel(/^Normalized ID/).check();
+    const table = panel.getByRole("table", { name: "Rows with a partner under each cleaning" });
+    // Only padding the keys to six digits pairs every case with a firm, so it is suggested.
+    await expect(table.getByRole("row", { name: /^Padded with zeros to 6/ })).toContainText("4");
+    await expect(table.getByRole("row", { name: /^As written/ })).toContainText("2");
+    await expect(panel).toContainText("Suggested: Padded with zeros to 6.");
+    await table.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: join(SCREENS, "match-evidence-1440.png") });
+    await expectNoAccessibilityViolations(page);
+    await panel.getByRole("button", { name: "Use this cleaning" }).click();
+    await expect(panel.getByLabel("Pad with zeros to")).toHaveValue("6");
+    await expect(panel.getByRole("button", { name: "Use this cleaning" })).toHaveCount(0);
+    await expect(
+      table.getByRole("row", { name: /^Padded with zeros to 6\s*in use/ }),
+    ).toBeVisible();
+    await page.setViewportSize({ width: 390, height: 844 });
+    await table.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: join(SCREENS, "match-evidence-390.png") });
   });
 
   test("Confidential marks a column and a card, and Split, Stack, Dedupe, and Sample are steps or cards", async ({

@@ -23,6 +23,7 @@ import {
   useReader,
   useWorkspace,
 } from "@/lib/workspace";
+import { AiStepPanel } from "./ai-step-panel";
 import { Check, Choice, Input, Pick, Question, ToolPanel } from "./panel";
 import { SmallButton } from "./plan-ui";
 import { Button } from "./ui";
@@ -122,6 +123,16 @@ export function ToolPanels({ panel }: { panel: Panel | null }) {
       return <SamplePanel key={panel.cardId} cardId={panel.cardId} />;
     case "stack":
       return <StackPanel cards={panel.cards} />;
+    case "classify":
+    case "extract":
+      return (
+        <AiStepPanel
+          key={`${panel.kind}:${panel.cardId}`}
+          tool={panel.kind}
+          cardId={panel.cardId}
+          columns={panel.columns}
+        />
+      );
     default:
       return null;
   }

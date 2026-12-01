@@ -84,9 +84,24 @@ There are three parts.
 ### Accounts
 
 - Email and password works with no outside service.
+- Email is sent through Resend, from `noreply@crosswalk.nilaygautam.com`, when `CROSSWALK_RESEND_API_KEY` and `CROSSWALK_EMAIL_FROM` are set.
+  A hosted server refuses to start without them.
+  Without them, on a laptop, each email is printed to the server's console instead, so its link can still be opened.
+- Email verification is on only where email really leaves the server.
+  Then a new email account cannot log in until its address is confirmed: sign up sends a link, and opening it confirms the address and signs the person in, on the page they were going to, such as the device page the command opened.
+  Logging in before that is refused with a plain message and an offer to send the link again.
+  `GET /api/config` says whether verification is on, so the web app shows the right words.
+  On a laptop a new account is signed in right away, as before.
+- Accounts made before verification existed were marked confirmed by a migration, since none of them was ever asked to confirm.
+- A confirmation link works for one day.
+- A forgotten password is reset by email: "Forgot your password?" on the log in page asks for the address and answers the same whether or not it has an account.
+  The emailed link opens `/reset-password/` to choose a new password, works once and for one hour, signs out every browser and linked computer, and ends on the log in page.
+  A reset also confirms an address that was not confirmed yet, since the link reached it.
+  Without email, `pnpm reset-password` sets a new password from the terminal.
+- Signing up again with an address that has an account answers the same as a new sign up, and emails the owner that they already have an account.
 - Google sign-in is switched on by setting a Google OAuth client ID and secret.
   Without them the Google button is not shown.
-- An account signed up by email and the same email signing in through Google are one account.
+- An account signed up by email and the same email signing in through Google are one account, once the email account's address is confirmed.
 - An account exists only for signing in, linked computers, the user's AI keys, and later bought credits and their usage.
 - It holds no projects, canvases, datasets, profiles, Plans, chat history, or run records, and there is no project list page.
 - Signing in on the website with no command running shows the account, with its AI keys and linked computers, and says to open a terminal in a data folder and run `crosswalk`.
@@ -107,8 +122,18 @@ There are three parts.
 - Keys are managed only from a browser; the linked CLI is refused.
 - For a run, the server hands the needed key to the user's own linked CLI over its authenticated connection.
   The CLI holds it in memory for that run and never writes it to disk.
+- When the browser starts a run whose plan has AI steps, the server unseals the user's keys for exactly the providers those steps and their audits' judges use and puts them on that one `run` command as `aiKeys: { anthropic?: { apiKey, workspaceId }, typesafe?: { apiKey } }`.
+  The contract takes `aiKeys` on the run command only: any other command, and the browser's request to start a run, loses it.
+- The server keeps no copy: the run it holds for the canvas has the plan and never the keys, nothing logs them, and no command is ever sent again.
+  Every run, a resumed one too, unseals the keys afresh, so a key replaced or removed since the last run is never used.
+- A run whose AI step uses a provider with no key is refused with a sentence naming the key to add, and so is a step whose model the registry does not offer.
+  An estimate calls no provider and is handed no key.
+- The command takes the keys off the run command before it keeps the command, so the command it reports, carries when it opens its session again, or resends never holds them.
+  It holds them as `AiKeys` in the runtime, whose text, copies, and pickles never show a key, and lets them go when the run ends.
+  A run that needs a key it was not handed fails and asks for it again.
 - AI calls then go from the user's machine straight to the provider, so cell values never pass through Crosswalk's server.
 - The model registry offers only models from providers the user has a key for, and a plan that needs AI cannot be confirmed until one is added.
+  `GET /api/ai-models` gives the browser the registry cut down to those providers, and says nothing about the keys but which providers have one.
 - Later, credits will let a user skip keys altogether.
   Credit calls are made through Crosswalk's server, which is the one case where values pass through it, and that needs its own privacy terms first.
 
@@ -158,7 +183,8 @@ Each tool on the toolbar writes one kind of Plan part, and each kind of step is 
 | Spread over years | A derived card                                                   | Reshape: one row per year between two dates                            |
 | Dedupe            | A step on the card                                               | Rows: remove duplicates                                                |
 | Sample            | A step on the card                                               | Rows: seeded sample                                                    |
-| Classify          | A step on the card, adding the category and its confidence       | Enrich: classify each row with AI; switched off until v3               |
+| Classify          | A step on the card, adding the category                          | Enrich: classify each row into fixed categories with AI                |
+| Extract           | A step on the card, adding the field found in each row           | Enrich: extract a field with AI                                        |
 | Confidential      | A confidential mark on a dataset's column or on a card           | None: enforced by the outbound gate                                    |
 | Output            | An output file, or a column added to one                         | Write                                                                  |
 
@@ -172,10 +198,19 @@ Each tool on the toolbar writes one kind of Plan part, and each kind of step is 
   A column brought over through it wears its number and colour.
 - Choosing a **name match**, for a link or a Bring over, opens the name match settings: whether exact matches are expected, which cleanings to apply first (case, punctuation, legal suffixes, extra spaces), which other identifiers in both cards confirm a match, and how the name and identifiers combine.
   Each way of combining shows measured counts of pairs found, rows with several partners, and rows with none.
+  It can take a card of pairs the person has already checked, under "Pairs you have already checked": the card, its column of names like each side's, and an optional verdict column, with plain words saying these pairs are applied first and that a "never" pair stops a match.
+  Then it asks "How far should matching go?": rules only (exact and cleaned names), the default, also fuzzy matching on raw names, also fuzzy matching on cleaned names, or then an AI step, whose settings are under the AI matcher below.
+  Choosing fuzzy matching shows "Match the closest name when it is at least [0.90] similar" and the measured count of rows it would match at that similarity.
+  Pairing by the identifiers alone compares no names, so it switches fuzzy matching off.
+  Last, it asks where each row's match decision is kept: in the run's folder only, the default, or also as two columns on the card, the match source and the match reason, which can then go into an output file like any column.
 - When a Bring over keeps every partner, its dialog asks whether to make a new card or grow the card in place, with measured counts and a small before-and-after picture for each, and a warning on growing in place that later steps and outputs will count one row per pair.
   Clicking a name match's line opens the same settings.
 - A Bring over that counts partners writes a blank, never 0, for a row with no partner.
-- **Classify** is in the toolbar but switched off, saying it comes with AI steps in v3.
+- **Classify** (I) and **Extract** (X) are the AI steps, beside Formula in the toolbar.
+  Clicking a column with either in hand opens its panel on that card with the column chosen, and each further click on the card adds or takes out a column.
+  The panel asks for the columns the AI reads, Classify's categories one a line with whether Unsure and Other are allowed, or Extract's field in the person's words and whether it is text, a number, or a date, the new column's name, the person's note, and where each row's confidence and reason are kept.
+  It shows the fixed prompt as it will be sent, with the note at its end, which is how the person changes it.
+  Extract refuses a confidential column in the panel, since its text cannot leave the machine.
 - The **toolbar** switches the cursor between tools, each with a one-letter shortcut and a cursor that shows it.
   Move is the default, and Escape returns to it.
 - The **output pane** is fixed beside the canvas and is not part of it, so output cards cannot be moved.
@@ -296,7 +331,7 @@ The planning models in the first two AI rows are paid for with the user's own An
 - The model sees the datasets as names, column names, types, and profiles, and the Plan as JSON.
   It never sees a cell value, because the server never has one.
   A confidential dataset is shown to it the same way, since confidential governs cell values, not names or profiles.
-- It changes the Plan only through tools that mirror the toolbar: `add_link`, `add_step` (Bring over, Clean, Keep, Formula, Dedupe, or Sample on a card, and Classify once it is switched on in v3), `add_derived_card` (Split, Count, Spread over years, or Stack), `mark_confidential`, `add_output_file`, `add_output_column`, `set_output_file` for a file's name and format, and `withdraw` for its own proposals.
+- It changes the Plan only through tools that mirror the toolbar: `add_link`, `add_step` (Bring over, Clean, Keep, Formula, Classify, Extract, Dedupe, or Sample on a card), `add_derived_card` (Split, Count, Spread over years, or Stack), `mark_confidential`, `add_output_file`, `add_output_column`, `set_output_file` for a file's name and format, and `withdraw` for its own proposals.
   Every part it adds is `proposed`, it cannot change or remove a part the user confirmed, and its formulas pass the same checks as the canvas's.
   `set_output_file` only proposes a name and format, held on that output file as `proposedFile`; the file keeps the user's until they accept it.
   A Bring over it proposes states its pairing and what to do with several matches, like any other setting, and the user sees both before accepting; it is a proposal, not a recommendation made inside the dialog.
@@ -313,9 +348,36 @@ The planning models in the first two AI rows are paid for with the user's own An
 ### Model registry
 
 The registry is one versioned file that lists each run-time model Crosswalk supports, with its provider, price per token, typical speed, and which templates it has been tested on.
-Each model is also tagged `strong` or `fast`, which is what the deep and wide audits choose from.
+Each model's tier is also what the audits choose their judge from: a deep audit prefers the more expensive tier, and a wide one the cheaper.
 The chooser picks the cheapest model that has passed the template's test set, among the providers the user has keys for.
 Prices are updated from the providers' published pricing, never guessed.
+
+How this is built so far:
+
+- `MODEL_REGISTRY` in `packages/contract/src/models.ts`, with `MODEL_REGISTRY_VERSION`, is the one file.
+  `pnpm --filter @crosswalk/contract schema` writes the runtime's copy, `runtime/src/crosswalk_runtime/ai/models.json`, and a contract test checks the two are the same.
+- Its providers are Anthropic and TypeSafe.
+  Each model has its provider, id, display name, tier, whether it explains its decisions in full, its price, and the requests a name match usually makes per 1,000 rows.
+- The tiers are the estimate screen's three kinds of matcher: `system1` for TypeSafe's System One (`jev-latest`), `cheaper` for Claude Haiku 5.5 and Claude Sonnet 5.5, and `expensive` for Claude Opus 5.5, the one that describes each decision in full.
+- An LLM is priced per million input and output tokens, and System One per request.
+  The prices are kept in one place in `models.ts`, with where they came from: Anthropic's standard rates as its model table listed them on 2026-11-03, still to be checked against its pricing page before a release.
+  TypeSafe's price per request is null until it is confirmed, and the estimate screen says so rather than guessing.
+- A name match usually makes one request per distinct name the rules left without a partner, so every model says 1,000 requests per 1,000 rows.
+- Speed and tested templates are still to come.
+- `MODEL_REGISTRY_VERSION` is 3: the registry also holds `matchPrompt`, what one AI match question holds in tokens.
+  The fixed prompt is about 400 tokens, each candidate it may choose adds a line of about 15, every name or identifier sent adds about 12, and the answer is about 300 tokens from a model that describes its decision in full and about 60 from one that gives a sentence.
+  The figures come from the runtime's prompt at four characters a token, and a runtime test checks they still fit it.
+- `estimateMatch` in `models.ts` is the pure estimate of an AI name match, and `estimate_match` in the runtime's `registry.py` does the same arithmetic on counted questions:
+  requests = ceil(names x requestsPer1000Rows / 1000);
+  input tokens a request = 400 + candidates x 15 + (1 + candidates) x (1 + identifiers) x 12;
+  output tokens a request = 300 or 60;
+  cost = requests x the price per request, or (input x the input price + output x the output price) / 1,000,000, and null while a price is not confirmed.
+- It also holds `rowPrompt`, what one Classify or Extract question holds in tokens: about 350 for the fixed prompt, 15 for each category offered, 40 for each column sent, and the same answers as a match question.
+  `estimateRows` in `models.ts` and `estimate_rows` in `registry.py` price a step's distinct rows with it: one request a row, input tokens a request = 350 + categories x 15 + columns x 40, and the cost as above.
+- Each model says whether it writes an answer of its own (`writesText`), as Extract needs: the Claude models do, and System One only chooses among the answers it is offered, so Extract is never offered it and its client refuses a prompt that asks for text.
+- On the estimate screen, each AI step chooses its model among the registry the browser was given, grouped by tier, each with its provider, price, and requests per 1,000 rows.
+  Choosing one sets the step's provider and model in the plan's run choices and keeps what its columns send.
+  With no key at all, the step says to add one on the AI keys page.
 
 ## The CLI
 
@@ -335,7 +397,7 @@ Prices are updated from the providers' published pricing, never guessed.
   - An Office lock file (`~$name.xlsx`) means the workbook is open in Excel; the list says so and suggests closing it and starting again.
   - Hidden files are listed too, at the end, so nothing is skipped without the user seeing it.
   - For a resumed canvas, files that changed or vanished since it was saved are marked.
-  - Choosing the canvas, this, and saying whether a file's first row is column names when the header check cannot tell, are the only choices made in the terminal; everything else happens in the browser.
+  - Choosing the canvas, this, and saying which row of a file holds its column names when the header check finds its first row may be data, are the only choices made in the terminal; everything else happens in the browser.
   - With `--all`, or when the terminal is not interactive (its input or output is not a terminal), the choice is skipped and every readable file is sent.
   - The list is drawn one row per line, each cut to the terminal's width, and scrolls when it is longer than the terminal; the reasons cut short there are printed in full once the choice is made.
   - The keys are read from the terminal with Python's standard library and the list is drawn with Rich, so the choice needs no further library.
@@ -366,6 +428,7 @@ The folder is the project.
 - `canvas.json` is written atomically, to a temporary file that is then renamed into place.
   It carries a schema version and is validated against the contract when it is read.
 - `runs/<timestamp>/` in that subfolder holds each run's output, run record, and script, and its `cache/` while the run is incomplete.
+- `ai-cache/` in that subfolder keeps the answers AI steps were given, one file per provider and model.
 - This layout replaces the old `.crosswalk/folder.json` and the `crosswalk_out/` output folder.
 - While a command has a canvas open, it holds a lock file in the canvas's subfolder.
   A second command for the same canvas is refused with a plain message.
@@ -405,34 +468,61 @@ The approval page lists every dataset the command found, with its row count and 
 
 ### Header check
 
-Every reader treats the first row of a file as its column names, and column names are sent.
+Every reader treats the first row of a file as its column names, unless the user said which row holds them, and column names are sent.
 A file whose first row is really data would leak cell values that way.
 
 - The command checks each file's first row before offering it.
   Names that look like values mark the file as suspect: a decimal number, a whole number or a date with the very shape of the values beneath it, an email address over email addresses, a name holding a digit with the exact pattern of the values beneath it (a code such as `A-001` over `A-002`), or a name that appears again among its own column's values.
   A year over counts, as in a wide panel, and names made only of words are kept as names.
   A name holding a digit with only the outline of the values beneath it, the same runs of letters, digits, and signs but not the same lengths (`icd10` over `E11` and `J45`), is kept as a name when every other name of the file looks like a name.
-  Otherwise, in an interactive terminal, the command asks whether that file's first row is column names, naming the file, and follows the answer; without one, it holds the file back and says that running `crosswalk` in a terminal includes it.
   Over a column with no values, an email address, a whole number, or a date is taken for a value, since nothing shows it is a name.
   A file with no rows beneath its first row is suspect whatever its names are.
-- A suspect file is held back and shown on the approval page with the reason.
+  In a workbook, a first row holding a cell stored as a date or as true or false is suspect too.
+- In an interactive terminal, the command asks about each suspect file, naming it, before the file list and before the live screen starts.
+  It shows the file's first rows, up to 8, each cut to the terminal's width, since the terminal is on the user's own machine.
+  The arrow keys and Enter choose the row that holds the column names, that the file has no column names, or to leave the file out.
+  The cursor starts on row 1 when it may be names, and on "has no column names" when it looks like data.
+  Rows are numbered as the file numbers them: a sheet's rows as Excel does, and a CSV or TSV file's rows leaving out blank lines at the top.
+- The rows above the chosen row are skipped: they are not read, counted, profiled, or sent.
+  The chosen row's names are checked again, and a row whose names look like values too is refused in the terminal, so the user chooses again.
+- A file with no column names has its columns named by position, `column_1`, `column_2`, and so on, and every row is data.
+  No cell is ever sent as a name.
+- The choice is sent with the dataset's card as `header`, `{ "row": 3 }` or `{ "none": true }`, and saved with the dataset in canvas.json.
+  A dataset without it is read from its first row, as before.
+  A resumed canvas reads the file the same way without asking again, even when the terminal is not interactive.
+  A saved row whose names now look like values is asked about again.
+- Runs, estimates, and measures read the file as the saved choice says, so the plan's column names are the ones the canvas shows.
+- Parquet and Stata files carry their column names in their schema and are never asked about.
+- A suspect file is held back and shown on the approval page with the reason when nobody can be asked, or when the user leaves it out.
   What is sent about it never quotes the row; the names that looked like values are printed in the terminal only.
-  For now the user adds a header row to the file and runs `crosswalk` again.
-  Saying which row holds the headers, or that the file has none so its columns are named by position, is later work.
+  The reason says that running `crosswalk` in a terminal lets the user say which row holds the column names, or that the file has none.
+- The approval page notes a dataset read from a chosen row, such as "Column names from row 3.", or "No column names in the file; named by position."
+- A file whose first row looks like names, such as a title above the real header, is read as it is; the check only asks about rows that look like data.
 
 ### Match evidence
 
 When a match line is drawn or suggested, or a Bring over's pairing is being chosen, the server asks the folder's command to measure it.
-The measuring needed by the Bring over dialog and the name match settings is in v2; showing evidence on a match's panel and to the chat stays in Phase 8.
 
 - The command reads both columns in full, on the user's machine.
-- For each cleaning the match could use (as is, trimmed, punctuation stripped, padded with zeros to the common width), it counts the distinct keys on each side, the keys that find a partner, and the keys with more than one partner.
 - For each pairing option in the Bring over dialog, and each way of combining names and identifiers in the name match settings, it counts the pairs found, the near rows with more than one partner, and the near rows with none.
+- For each option it also counts the distinct keys on each side as read, the near keys that find a partner, and the near keys whose partners hold more than one distinct far key, which is what a cleaning that merges names written apart does.
 - For keeping every partner, it counts the near card's rows now and the rows it would have, for a new card and for growing in place.
-- It sends back only those counts and the share they make, never a key or a cell.
+- For a name match or a normalized ID by its own columns, it measures match evidence: the same counts under each cleaning, as read, trimmed and case-folded, punctuation stripped, legal suffixes stripped for names, padded with zeros to the longest key for identifiers, and all of them together.
+- Each cleaning's counts come back with the settings it measured, so the canvas can apply it as it is.
+- For a name match with a fuzzy step, it also counts the near rows the fuzzy step would match at its similarity, so the settings can show the effect before a run; match evidence is about the cleaning, so it is measured by the rules alone.
+- It sends back only those counts, the share they make, and the settings, never a key or a cell.
 - A confidential dataset is measured the same way, since only counts leave the machine.
-- The canvas shows the best cleaning on the match's panel, and the chat sees the counts when it proposes or explains a match.
 - Measuring is deterministic and uses no AI.
+
+The panel of a link, the Bring over dialog, and the name match settings show the match evidence as a table of cleaning against near rows with a partner and keys merged.
+They suggest the cleaning with the most near rows with a partner, among those whose merged keys rise above the as-read count by no more than 1% of the distinct near keys, or by no more than one when that is less.
+At equal counts the fewer cleanings win.
+A cleaning passed over for merging keys is named with how many more rows it would pair, and one click applies the suggested one.
+
+The server keeps the latest match evidence for each pair of columns, up to 20, in memory for the live session, as counts only.
+The chat's canvas JSON carries it as `match_evidence`, with the links and Bring overs that pair by those columns, the suggested cleaning, and the cleanings that merge keys.
+The system prompt says once that it may be there and how to use it, and stays the same from request to request so it can be cached.
+It also says never to choose fuzzy matching unless the researcher asks for it, because fuzzy matching can pair names that are not the same.
 
 ### What is sent to the server
 
@@ -443,6 +533,7 @@ The measuring needed by the Bring over dialog and the name match settings is in 
 | Column profiles | Inferred type, null rate, uniqueness, and value shape.                                       |
 | Run status      | Step reached, row counts, match rates, time, cost, and the audit result.                     |
 | Canvas state    | For a resumed canvas: its cards, Plan, confidential marks, card positions, and chat history. |
+| Match evidence  | Rows and distinct keys that find a partner under each cleaning, and the settings measured.   |
 
 Value shape describes form, not content, for example "six digits", "date as MM-DD-YYYY", or "several lines per cell".
 A profile is computed from the first 100,000 rows of a file, and the row count is always the real one.
@@ -462,9 +553,36 @@ Cell values leave the machine only for an AI step, and only to the AI provider.
 - A column can be sent as tokens: a keyed hash of the cleaned value.
   The same value gets the same token in every canvas of the data folder, because the key is kept once per data folder, in `crosswalk/`.
   The key and the token-to-value map stay on the user's machine.
-- A step that compares names needs real values, so it cannot use a confidential or tokenized column.
-  The Plan is refused at confirm time with an explanation.
+- A step that compares names needs real values, so a confidential column can reach it only as tokens, which say whether two names are equal and nothing more.
+  A Plan whose name compare would need a confidential column's values, with no choice to send it as tokens, is refused at confirm time with an explanation.
 - The outbound gate is the one place these rules are enforced, and every AI call passes through it.
+
+How this is built:
+
+- `PlanReader` in `packages/contract/src/cards.ts` gives each column of a card at each point of its steps a `confidential` flag, which the canvas shows.
+  A column is confidential when its dataset was sent as confidential, when it or its card is marked, or when a Clean, a Formula, a Bring over of a confidential far column, a Split, a Count summary of it, a Spread over years, a Stack, or a Classify or an Extract made it from a confidential column.
+- The runtime works out the same flags in `confidential.py`, from the cards as the engine made them and never from the cache, so a mark added after a step was cached still counts.
+  A column made in a way those rules do not know is confidential whenever anything its card read was.
+  `packages/contract/fixtures/confidential.json` holds the two to the same answers.
+- The command keeps a dataset confidential when its own `canvas.json` saved it so, whatever the server sent with the run.
+- The Plan's `runChoices.aiSteps` holds, by step id, what the person chose for each AI step: `{ provider, model, columns: [{ columnId, send }] }`, where `send` is `value` or `tokens`, and a column left out is not sent.
+  Provider and model are null until they are chosen.
+- The choices are part of the Plan, so a run carries exactly the choices that were estimated and agreed to, and changing one makes the estimate out of date, as any change to the Plan does.
+  The chat cannot set them.
+- `aiStepsOf` lists each AI step with the columns it would send, and `planProblems` refuses a confidential column chosen as values, and a name compare on a confidential column that is not sent as tokens.
+- An AI name match is a Bring over whose name match ends with an AI step, its own rule or its link's, and its run choices are kept under the Bring over's id, or its derived card's.
+  It reads two cards, so its columns are named `near:<columnId>` and `far:<columnId>`, each with the name of its card.
+  It sends the near name, the far name of each candidate, and the confirming identifiers of both cards, which are marked as evidence: they are not names compared, so a confidential one may be kept back or sent as tokens without refusing the plan.
+- Classify and Extract read one card, so their columns are named by their ids on it.
+  Extract reads the text of its columns, which a token would hide, so `planProblems` refuses a column of it sent as tokens, any confidential column it reads, and a model that does not write its answer.
+  The server checks every plan with `planProblems` alone.
+- `gate_match` in `outbound.py` gates both cards of an AI name match with the same rules, and gives one row: the near row's columns, named `near: <column>`, then each candidate's, named `candidate <n>: <column>`.
+- `gate` in `runtime/src/crosswalk_runtime/outbound.py` takes the step, the columns it asks for, the card with its confidential columns, the rows, and the choices, and gives an `Outbound` holding only what was approved.
+  Only the gate can make an `Outbound`: made any other way, copied, pickled, or changed, it refuses, and its text shows counts only.
+- The gate refuses a step with no choices or no model, a column chosen not to be sent, and a confidential column chosen as values.
+  A step marked `reads_text`, as Extract is, is also refused a column as tokens and any confidential column.
+  Every refusal names the step and the column and never a value, so no value reaches an error, the log, or `run.json`.
+- A token is `tok_` and the first 24 hex digits of the HMAC-SHA256 of the trimmed value under the data folder's `crosswalk/token-key`, and a blank stays blank.
 
 This is the same idea as the pointer tokens in `src/lex_machina_vault`, made general.
 
@@ -474,10 +592,17 @@ This is the same idea as the pointer tokens in `src/lex_machina_vault`, made gen
 2. The server sends the Plan to the canvas's running command.
 3. The command compiles the Plan into a script with its templates.
 4. The command runs the script on synthetic data built from the profiles, to catch crashes before touching real data.
-5. The command does a dry run on the real data: it runs every deterministic step that any output file needs, counts the rows that still need AI, and reports the estimated time and cost for the run and for each audit option.
+5. The command does a dry run on the real data: it runs every deterministic step that any output file needs, counts the rows that still need AI, and reports the estimated time and cost for the run; the browser prices each audit option from those counts.
 6. The estimate screen shows that, the columns each AI step would send, and the audit choices, for every output file of the canvas.
    For each file it shows its rows and columns, and for each card the file is made from it shows each Bring over's paired and unpaired rows and pairing rate and the rows left after each step that removes rows, with the time the estimate took.
-   When no step of the Plan is an AI step, it says that no data leaves the computer.
+   Under a name match's pairing rate, one line counts its rows by how each was decided: equal names, equal after cleaning, an identifier alone, a reviewed pair, the closest name, the AI, and no match.
+   These are counts only, so they may go to the server, which reads a result without them as having none.
+   For each AI step it lists the columns it would send, each with "Send values", "Send as tokens", or "Do not send", which leaves the step unable to run, and it offers a confidential column only as tokens or not at all.
+   For an AI name match it also says how many distinct names the estimate found to ask about, and their cost with the model chosen, from `aiMatches` in the result.
+   For Classify and Extract it says how many distinct rows the estimate found to ask about, how many have nothing to read, and their cost, from `aiSteps`, and each model it offers says what those rows would cost with it.
+   An Extract column is offered as values or not at all, and only models that write their answer are offered for Extract.
+   The files cannot be written until every AI step can run as chosen, and every name match with fuzzy or AI decisions and every Classify and Extract has its audit.
+   When no step of the Plan is an AI step, it says that no data leaves the computer, and the list is not shown.
    An estimate describes the Plan it was made from: once the Plan changes, the screen says so and only a new estimate can lead to a run.
    The user agrees.
 7. The command runs the script.
@@ -487,7 +612,7 @@ This is the same idea as the pointer tokens in `src/lex_machina_vault`, made gen
    Each report carries them as counts and times only: steps done and in all, steps taken from the cache, rows so far, time so far and left, and bytes written.
    They are reported as each step begins and every two seconds between, which also keeps a long step from looking like a command that died.
    The time left is the input still to work through, by bytes, at the pace of the steps worked out so far.
-8. The chosen audit runs, and the result is shown in the output pane and saved with the files.
+8. The chosen audits run once the decisions are written, and their accuracy is shown in the output pane and saved in run.json.
 
 ### Caching and resuming
 
@@ -525,60 +650,257 @@ It holds the templates, and it is where the accumulated judgment lives.
 - **Formula evaluator** for computed columns.
 - **Cell tools** for columns that hold several values per cell, which keep every derived column aligned.
 - **AI client** with retries, bounded concurrency, results consumed in order, and a versioned cache that is saved in checkpoints so an interrupted run resumes without paying twice.
-- **Outbound gate** that enforces confidential and tokenized columns.
+  It is described under The AI client below.
+- **Outbound gate** that enforces confidential and tokenized columns, and the only maker of what is sent to a provider.
 - **Auditor**, described below.
 - **Run record**: input hashes, the Plan, template versions, models, token counts, cost, row counts at every step, and the audit result.
+  `run.json` lists each name match's decisions, and each Classify and Extract step's answers, as `decisions: [{stepId, file, rows}]`, where `file` is `decisions/<stepId>.parquet` in the run's folder.
+  Its result holds `aiMatches`, one for each AI name match: the provider and model, the distinct questions, how many were asked and how many came from the AI cache, the tokens, and the cost, or the estimate of them.
+  It holds `aiSteps`, one for each Classify and Extract step, with the same figures and the step's tool, its rows with something to read, those answered and left blank, and those with nothing to read (`aiStepReportSchema` in folder.ts).
+  It lists each draw of examples as `examples: [{stepId, kind, count, seed, file, createdAt}]`, where `file` is `examples/<stepId>-<kind>-<seed>.csv` in the run's folder.
+  It lists each audit as `audits: [{stepId, cardId, step, kind, seed, judge, state, groups, notAudited, correct, wrong, unsure, accuracy, interval, asked, cached, cost, sheet, error, rows, file}]`, described under The auditor.
 
 A change to a template or a prompt bumps its version, which invalidates the matching cache entries.
+
+### The AI client
+
+The AI client is `runtime/src/crosswalk_runtime/ai/`.
+The AI steps ask through it: the AI matcher in `templates/ai_match.py`, and Classify and Extract in `templates/ai_rows.py`.
+Each gates every question before it sends any, then asks `decide_all` about the distinct ones through one `Counted` client, which counts what was really asked and the tokens it took.
+
+- Every client has one method, `decide(prompt, payload)`, which takes a template's fixed `Prompt` and an `Outbound` from the gate, and gives an `Answer`: one of the prompt's choices, the AI's confidence, its reason, the model that answered, and the tokens it used.
+  A client refuses anything but an `Outbound`, and one made for another provider or model.
+- `AnthropicClient` uses the official `anthropic` Python SDK's Messages API, with structured output that holds the answer to a JSON schema whose choice can only be one the prompt offered.
+  A `Prompt` whose `answer` is `text`, as Extract's is, offers no choices, and the schema then takes any text, an empty one for none; only such a prompt names its answer in its cache key, so every other prompt's answers stay cached.
+  A model that explains its decisions is asked for a full description, and the others for one short sentence.
+  It sends the workspace in the `anthropic-workspace-id` header when the key has one.
+  A refusal or an answer cut short is an error that names the model, never the row.
+- `TypeSafeClient` posts to `https://api.typesafe.ai/v1/systemone` with httpx, exactly as the research pipeline's `call_jev` does.
+  The body is `{ model, state: { task, rows, prompt_version }, questions: { <name>: { type: "choice", instructions, criteria } } }`, the key goes in `Authorization: Bearer`, and the host is reached over IPv4 only.
+  The answer is `answers.<name>.choice`, with its confidence, or the choice's probability when there is none; System One gives no reason.
+  Columns sent as tokens are named in `state.columns_sent_as_tokens`, and Claude is told the same.
+- Both try again with a growing wait, up to 30 seconds, or as long as the provider asks, on 408, 409, 429, 500, 502, 503, 504, and 529, a dropped connection, and a timeout, eight tries in all.
+  The SDK's own retries are off, so both providers are tried again the same way.
+  A refused key, 401 or 403, is never tried again and ends with "<Provider> did not accept your key. Add it again on the AI keys page, then press Run again."
+  Any other error ends the call at once.
+- An answer that is not one of the prompt's choices, or that does not read, is `Unreadable`, an `AiError` a step may take as no decision, as the AI matcher does.
+- `CROSSWALK_TYPESAFE_URL` points the TypeSafe client at a stand-in, for tests that run the real command, and `CROSSWALK_ANTHROPIC_URL` does the same for the Anthropic client; each is taken only for an address on this machine, so a key is never sent anywhere else.
+- A `Prompt` can be `brief`, as the judge's is, which asks even a model that explains its decisions for one short sentence; only a brief prompt says so in its cache key, so every other prompt's answers stay cached.
+- Every error is an `AiError`, a `PlanError` whose sentence is written in the client and never holds a key, a value, or the provider's own text, and it is raised with the provider's error left out of its traceback.
+- `decide_all` asks about many payloads with at most four calls going at once and no more than eight waiting, and gives the answers back in the payloads' order, as the research pipeline's `_iter_jev_responses` does, so a failure still keeps every answer before it.
+- `AnswerCache` keeps the answers in `crosswalk/<canvas-name>/ai-cache/<provider>-<model>.json`, under the SHA-256 of the provider, the model, the prompt's version, the template's version, and the exact data the request sends, prompt text included.
+  The file carries `CACHE_SCHEMA_VERSION`, and one of another version is read as empty.
+  It is written whole and renamed into place every 100 new answers and whenever the work stops, so an interrupted run resumes from its last checkpoint without paying twice.
+  Unlike a run's step cache, it is kept after the run, because its answers were paid for; deleting it asks again.
 
 ### Match decisions
 
 A match template gives every row one of two answers, `match` or `no_match`.
 There is no uncertain answer, no threshold that withholds a match, and no approval step.
-Each decision records its source (exact rule or AI), the model, and the AI's confidence, as columns in the output.
+Each decision records its source, its reason, and, for an AI decision, the model and the AI's confidence.
+The name match's rules give the sources `exact` (the trimmed names are equal), `cleaned` (equal after the chosen cleaning), `identifier` (paired by an identifier alone), and `none`; a fuzzy step gives `fuzzy`, and an AI step gives `ai`.
+Reviewed pairs, a card of name pairs the person already trusts, are applied before any rule and give the source `reviewed`, as the research pipeline this grew from applied its reviewed company relationships first.
+Each pair says a near name is the far name ("same", "yes", "true", or "1", or a blank verdict) or never is ("never", "no", "false", or "0"), read ignoring case, and its names are cleaned as the match cleans the data's.
+A "same" pair matches the row with every far row of that name, with the reason "a reviewed pair", and a "never" pair takes its partner out of what the rules find, leaving the row no_match with the reason "a reviewed pair says these are different" when none is left.
+A verdict it cannot read stops the run with a sentence naming its row and column, never the cell, though the check on made-up data counts it as same.
+The reviewed card is read as it stands after its steps and is an input of the match's cache keys, so a change to it is worked out again.
+
+How deep a name match goes is its `depth`: rules only, as a plan saved before it means, or a fuzzy step on raw names (trimmed) or on names cleaned as the match cleans them.
+Reviewed pairs and the rules, exact names among them, always decide first, and the fuzzy step looks only at the rows they left with no match, so it never changes a match they made.
+It finds each such row's closest far names, up to the number of candidates set (1 to 10), leaving out a far name a "never" pair rules out and far rows the identifiers do not let pair, as the rules would.
+Similarity is the Sorensen-Dice coefficient of the two names' sets of three-letter pieces, each name padded with a space at each end, from 0 to 1.
+It was chosen because rapidfuzz is not a dependency, and a set measure lets an inverted index of pieces, ordered rarest first, block the search exactly by prefix and size filtering, so no two names are compared unless they can reach the floor of 0.6 (or the similarity to match at, when lower), and the result is what comparing every pair would give.
+On a laptop, 5,000 unmatched rows against 20,000 far names take about two seconds.
+Candidates are ordered by similarity and then by the far name's text, so they are the same on every run and in any order of the rows.
+With a similarity to match at, the closest name at or above it is a match with every far row of that name, with source `fuzzy`, its score, and a reason such as "closest name, 0.93 similar", the score rounded down to two decimals.
+Two names equally close at the top make no match, with the reason "two names are equally close", and a closest name under the similarity makes none, with the reason saying how close it was.
+Without a similarity, fuzzy matching only finds candidates for an AI step, and the row stays no_match with source `none` and a reason such as "3 candidates found for the AI step"; a fuzzy step with no AI step must have a similarity, which the contract and the runtime both check.
+A decision also holds its `score`, null for a rule, and its `candidates`, a list of the far row, the far name as written, and the score, kept in the decisions file on the machine.
+A depth of rules only is left out of the decisions' cache key, so a plan saved before depths keeps its cache, and any other depth is part of it.
+A decision holds the near row, the partners' count and rows, the first partner's row, the near and partner names as read and as compared, and a short plain reason that names columns but never quotes a cell; confidence and model are null for a rule.
+Decisions are cached under a step key of their own, and a run writes them to `decisions/<stepId>.parquet` in its folder; an estimate writes none.
+Cell values in them never leave the machine: the server sees only the counts by source.
+The person chooses, per name match, to keep them in the run's folder only, or also as two columns on the near card, `Bring over <n> match source` and `Bring over <n> match reason`.
+
+### The AI matcher
+
+An AI step at the end of a name match chooses among the close names the fuzzy step found, for the rows still without a partner.
+
+- The depth's `ai` is `null` or `{ promptVersion }`, and needs a fuzzy step.
+  The model and what each column sends are the Bring over's run choices, `runChoices.aiSteps[<Bring over id>]`.
+- With an AI step, the fuzzy step only finds candidates and takes no similarity to match at: the AI decides every row the rules left that has candidates, and the contract and the runtime refuse a plan that sets both.
+- Reviewed pairs and the rules decide first, so the AI never changes their decisions, and a "never" pair or identifiers that disagree keep a far name out of the candidates, so the AI can never pick it.
+- Each question goes through `gate_match`, and every question is gated before anything is sent.
+  Rows that would send exactly the same thing are asked once, and the answers are kept in the AI cache, so a run asked again or resumed asks only what it has not.
+- The answer is a candidate's number or `none`, with a confidence; a model that explains its decisions also gives its reason.
+  A number with no candidate, or anything else, is no_match with the reason "the model's answer was not one of the candidates", so the AI never invents a partner.
+- Every row it decides gets source `ai`, the model, the confidence, `aiAnswer` (what it answered), and a reason: the model's own, or one written for it, such as "System 1 chose candidate 2" or "System 1 chose none of the candidates".
+  A pick matches the row with every far row of that candidate's name that the identifiers let pair.
+- An estimate, a measure, and the check on made-up rows ask nothing.
+  An estimate counts the distinct questions a run would ask and prices them with `estimate_match`, and its decisions and Bring over are cached apart from a run's, so a run never reuses an estimate's unasked rows.
+- The prompt is fixed and versioned (`AI_MATCH_PROMPT_VERSION` in `plan.ts`, `PROMPT_VERSION` in `ai_match.py`, both "1").
+  Its only part the person writes is the note on the link, which ends the instructions as "The person who set up this match noted: <note>".
+  The question is `same_entity`, the choices are `1` to the number of candidates and `none`, and the task and instructions are:
+
+> Decide which of the numbered candidate names, if any, is the same entity as the near name.
+>
+> The row holds one name from the near file, in the columns whose names start with "near:", and the close names found for it in the far file, in the columns that start with "candidate 1:", "candidate 2:", and so on, the closest first.
+> Beside each name are its identifiers, such as a state, a ticker, or a CUSIP, as evidence: an identifier that agrees makes the two more likely the same entity, one that disagrees makes them less likely, and a blank one says nothing.
+> A candidate is the same entity only when both names refer to the same organization or person, not to a related one such as a parent, a subsidiary, or another with a similar name.
+> Choose the number of the one candidate that is the same entity, or none when no candidate is.
+> Never choose a number that has no candidate in the row.
+
+- The command hands the run the keys it holds for that run, and the runtime passes them only to the client that calls the provider.
+
+How it is shown:
+
+- "Then an AI step" in "How far should matching go?" opens the AI step's settings: which names the fuzzy step compares, how many close names it offers for each row, and "Which matcher?".
+- "Which matcher?" offers three kinds from the whole registry: "System 1 matches" (TypeSafe's System One, fast and cheap, answering with a choice and a confidence), "Cheaper models that explain each decision", and "More expensive models that explain each decision".
+  Each model shows its provider, about how many requests this match takes, from the distinct names the measure found without a partner, and its estimated cost from `estimateMatch`; a model whose provider the person has no key for says so and cannot be chosen.
+- The Bring over dialog keeps the choice for the Bring over it makes, and a link's panel writes it for every Bring over that pairs through the link.
+  A confidential name starts as tokens, the one way it can go, which the estimate screen still shows and lets the person change.
+
+### Classify and Extract
+
+Classify and Extract are AI steps on a card: each asks a model about every row, one row at a time, and adds one column under the name the person gives it.
+They are `templates/ai_rows.py` in the runtime, and their prompts and new columns are `packages/contract/src/ai-steps.ts`.
+
+- A Classify step is `{ name, columns, categories, allowUnsure, allowOther, note, keepDecisions, promptVersion }`, and an Extract step `{ name, columns, field, valueType, note, keepDecisions, promptVersion }`, where `valueType` is `text`, `number`, or `date`.
+- Classify adds `<step id>:category`, holding one of the person's categories, or `Unsure` or `Other` when they allow it.
+  Extract adds `<step id>:value`, holding the field as text, a number in plain digits, or a date written `YYYY-MM-DD`, blank when the row does not hold it.
+- With `keepDecisions` set to `output`, either also adds `<step id>:confidence` and `<step id>:reason`, named `<name> confidence` and `<name> reason`; with `run_folder`, the default, they are kept only in the run's `decisions/<step id>.parquet`.
+- The new columns' ids, names, and types are `madeColumns` in the contract and `made_columns` in the runtime, and `fixtures/ai-steps.json` holds the two to the same answers, with the rows a fake model's answers give.
+- Each row goes alone through `gate`, every row is gated before anything is sent, and rows that would send exactly the same thing are asked once.
+  A row whose columns are all blank is not asked, and stays blank with the reason that there was nothing to read.
+- Every answer is kept in the AI cache, so a run asked again, or resumed after it stopped, asks only what it has not.
+- Each row gets a confidence, and a reason: a model that explains its decisions gives its own, and System One, which gives none, gets one written for it, such as "System 1 chose company."
+- An answer that is not one of the categories, a number or a date that does not read as one, or an answer that does not read at all, leaves the row blank with its reason, so the step never invents a category or a value.
+  A category answered in another case or with other spaces is read as that category; a number may have thousands separators in their usual places, and nothing else.
+- Extract needs the text of its columns, so the gate refuses a column of it sent as tokens and any confidential column, and the step refuses a model that does not write its answer; Classify may send a confidential column as tokens, like any AI step.
+  The columns either makes are confidential when any column it reads is.
+- An estimate, a measure, and the check on made-up rows ask nothing: an estimate counts the distinct rows a run would ask about and prices them with `estimate_rows`, and its answers are cached apart from a run's.
+- Each step's run choices are kept under its own id, like any AI step's, and each must choose an audit before a run, as described under The auditor.
+- The prompts are fixed and versioned (`CLASSIFY_PROMPT_VERSION` and `EXTRACT_PROMPT_VERSION` in `plan.ts`, both "1", and `AI_ROW_TEMPLATE_VERSION`, "1").
+  Their only part the person writes is the note, which ends the instructions as "The person who set up this step noted: <note>".
+  The step's panel shows the prompt as it will be sent.
+
+Classify asks the question `category`, with the person's categories as its choices, each meaning `The row belongs in the category "<category>".`, then `Unsure` ("The row does not show enough to tell.") and `Other` ("The row fits none of the categories.") when allowed.
+Its task and instructions, with Unsure allowed, are:
+
+> Put the row into the one category that fits it best.
+>
+> The row holds the columns this step reads, each under its name on the card.
+> Choose the one category, of those listed, that fits the row best, reading every column it holds.
+> Answer Unsure when the row does not show enough to tell.
+> Never answer with a category that is not listed.
+
+With Other allowed it adds "Answer Other when the row fits none of the categories." after that, and with neither allowed it says "Choose the closest category even when none fits well, and say so in your reason." instead.
+
+Extract asks the question `value`, writes its own answer, and offers no choices.
+For a field such as "the amount claimed, in dollars", to be written as a number, its task and instructions are:
+
+> Find one field in the row: the amount claimed, in dollars.
+>
+> The row holds the columns this step reads, each under its name on the card.
+> Write the field as the row gives it, as a number in digits only, such as 1234.5, with no thousands separators, units, or currency signs.
+> Leave the answer empty when the row does not hold the field, and never guess a value the row does not show.
+
+A text field is written "as text, with no words of your own around it", and a date "as a date written YYYY-MM-DD, such as 2019-03-01".
 
 ### The auditor
 
 The auditor is modeled on how accuracy was checked by hand in this repo: `scripts/evaluation/sample_final_audit.py` draws the sample and `scripts/evaluation/score_company_group_holdout.py` scores it.
+It is `runtime/src/crosswalk_runtime/audit.py`, and its choices and costs are `packages/contract/src/audit.ts`.
 
-| Audit     | Sample size                     | Judge                        |
-| --------- | ------------------------------- | ---------------------------- |
-| `deep`    | 10% of matches, at most 100     | A `strong` model             |
-| `wide`    | 20% of matches, at most 1,000   | A `fast` model               |
-| `custom`  | A share and a cap the user sets | A model the user picks       |
-| `by_hand` | Chosen by the user              | The user, in a verdict sheet |
-| `none`    | None                            | None                         |
+| Audit     | Sample                                                            | Judge                                             |
+| --------- | ----------------------------------------------------------------- | ------------------------------------------------- |
+| `deep`    | 100 rows from each of the AI's matches and the rows with no match | A more expensive model, unless the matcher is one |
+| `wide`    | 40 rows from every group                                          | A cheaper model, unless the matcher is one        |
+| `custom`  | The rows from each group the person sets, 30 at first             | The model the person picks                        |
+| `by_hand` | The rows from each group the person sets, 20 at first             | The person, in a verdict sheet                    |
+| `none`    | None                                                              | None                                              |
 
-There is no default.
-The user chooses on the estimate screen, where each option shows its sample size and cost.
-
+- **Choosing.**
+  Each name match's audit is part of the plan's run choices, `runChoices.audits[<Bring over id>] = { kind, judge: { provider, model } | null, perGroup?, seed }`.
+  There is no default: the estimate screen asks under "How each name match is audited", and "Write the files" stays off until every name match with fuzzy or AI decisions has chosen.
+  A name match by its rules alone needs none, and its choice reads "Rules alone are not audited."
+  An AI judge sends what the AI step was agreed to send, so it is offered only for a match with an AI step; a match with a fuzzy step alone can be audited by hand or not at all.
+  The seed is drawn in the browser when an audit is first chosen and kept when the kind changes, so a sample can always be drawn again.
+  `auditProblems` names what stops a run: a match with no audit, an AI judge where there is no AI step, and a judge that is missing, not in the registry, or the matcher.
+  The server checks it before a run is started, and the runtime again before a run's folder is made; an estimate needs none.
+- **Costs.**
+  Each choice shows what it would sample and cost from `estimateAudit`, a pure function like `estimateMatch`: at most the rows per group, or the group's size when smaller, for each group it samples, and for a judged audit one request a row, priced as a match question with a short answer.
+  An estimate asks no AI, so the AI's matches and the rows with no match are counted at most, and the screen says "At most".
+- **Groups.**
+  A name match's decisions fall into the AI's matches (`ai`), the rule and fuzzy matches (`rules`: exact, cleaned, identifier, and fuzzy), and the rows left with no match that had close names to choose from (`unmatched`, the AI's "none" among them).
+  Reviewed pairs are trusted and never audited, and a row with no close name gave nothing to choose from; both are counted as not audited, and the output pane says so.
 - **Sampling.**
-  Seeded, without replacement, over unique keys rather than rows, so a name that appears a thousand times is judged once.
-  The sample is split across three groups: matches chosen by AI, matches made by exact rules, and rows left unmatched.
-  The seed and the sampled keys are written to the run record.
+  Seeded, without replacement, and stratified: each group is sampled on its own, over distinct pairs of near and partner keys, so a name that appears a thousand times is judged once.
+  The groups are drawn in a fixed order from one `random.Random(seed)`, so the same seed and decisions always give the same rows.
+  The seed and the sampled rows, by their row on the near card, are written to run.json; no key or value is.
 - **Judging.**
-  The judge is a different model from the matcher when the user's providers allow it.
-  It sees the row, the chosen match, and the candidate list, and answers `correct` or `incorrect`.
-  For an unmatched row it answers whether any candidate should have been chosen.
-  A by-hand reviewer may also answer `uncertain`, which is left out of the score and counted separately.
+  The judge must be a different model from the matcher, and a different tier is preferred; the same model is refused with "<Bring over> would be judged by <model>, the model that made its matches. A model cannot check its own answers, so choose a different judge."
+  It sees the same gated payload as the matcher, through `gate_match` with the judge's provider and model and the AI step's column choices, so a confidential column still goes only as tokens.
+  A match is sent with its partner as candidate 1, then its other close names; a row with no match is sent with its close names.
+  Its prompt is fixed and versioned (`JUDGE_PROMPT_VERSION`, "1"), brief, and ends with the person's note on the link, like the matcher's.
+  An answer that does not read counts as unsure.
+  The judge's answers are kept in the AI cache like the matcher's, so a run asked again pays nothing twice.
+  A judge that fails, or a gate that refuses, fails that audit with its plain sentence and leaves the run's files as they are.
+  For a row with no match, its instructions say instead that the close names are in the "candidate" columns and that the match decided none of them is the same entity, and `correct` means no candidate is.
+  The question is `decision_right`, the choices are `correct`, `wrong`, and `unsure`, and the task and instructions for a match are:
+
+> Judge whether a name match decided this row rightly.
+>
+> The row holds one name from the near file, in the columns whose names start with "near:", and the name the match paired it with, in the columns that start with "candidate 1:".
+> Any further candidates, "candidate 2:" and on, are other close names the match could have chosen.
+> Beside each name are its identifiers, such as a state, a ticker, or a CUSIP, as evidence: an identifier that agrees makes the two more likely the same entity, one that disagrees makes them less likely, and a blank one says nothing.
+> Two names are the same entity only when both refer to the same organization or person, not to a related one such as a parent, a subsidiary, or another with a similar name.
+> Answer unsure when the row does not show enough to tell, and give a one-line reason.
+
 - **Scoring.**
-  Accuracy, match precision, and the missed-match rate among unmatched rows, each with its sample size, and the same numbers per group.
-  Every disagreement is listed with both answers.
-- **Naming.**
-  The result is called accuracy.
-  The report states which audit produced it, the sample size, and the judge.
+  Accuracy is correct over correct and wrong, per group and over all groups, each group weighted by its rows.
+  Unsure verdicts are left out of it, and counted on their own.
+  Each accuracy has its 95% Wilson interval; the overall one is Wilson's at the effective sample size of the weighted estimate, p(1 - p) over its variance, which for one group is exactly that group's interval.
+- **Reporting.**
+  run.json keeps each audit with its sampled rows and its sheet, and the run's result carries it as `audits`, counts only (`auditReportSchema` in folder.ts).
+  The output pane shows, under the name match's counts, "Accuracy 94% (90 to 97%), judged by Claude Haiku 5.5 on 120 sampled rows", with how many unsure verdicts were left out, and each group's verdicts and the rows not audited when it is opened.
+  An audit of `none` reads "Not audited."
+- **Sheets.**
+  A judged audit writes its sample with each verdict and the judge's reason to `audits/<stepId>-<kind>-<seed>.csv` in the run's folder, on the person's machine only.
+- **By hand.**
+  A by-hand audit writes the same sheet with an empty Verdict column, which the command opens on the person's computer, as it opens examples, unless it was started with `--no-browser`.
+  The person writes correct, wrong, or unsure in each row (right, yes, no, uncertain, and the like are read too, ignoring case) and saves it.
+  `crosswalk audit [sheet]`, run in the data folder, scores it, or the one sheet still waiting when none is named, prints the accuracy and each group, and saves the score in the run's run.json.
+  A sheet not done yet, a verdict it cannot read, or a row that is not one the audit sampled is refused with the sheet's row numbers, never what was written in them.
+  The canvas shows the score the run reported, so a sheet scored later is read in run.json and the terminal.
+- **Classify and Extract.**
+  Each Classify and Extract step chooses its audit the same way, and every audit is offered for it.
+  Its answers fall into two groups: the rows the AI answered (`ai`, shown as "Rows the AI put in a category" or "Rows the AI found a value for") and the rows it was asked about and left blank (`unmatched`, "Rows left blank"); deep and wide both sample the two.
+  Rows with nothing to read were not asked, so they are counted as not audited (`notAudited.nothingToRead`), and the sample is drawn over distinct inputs.
+  A step that reads a confidential column gives confidential answers, which no AI judge may see, so it is offered an audit by hand or none.
+  Its judge sees the row's columns as the step was agreed to send them, and the step's answer beside them, read from the card just after the step, through the same gate; the judge's prompt (`ROW_JUDGE_PROMPT_VERSION`, "1") is brief, names the categories or the field, and ends with the step's note.
+  An estimate counts the rows with something to read as the most either group could hold, and a judge's request is priced as the row's question with its answer: 350 + categories x 15 + (columns + 1) x 40 tokens in, and a short answer out.
+  Its sheet has the answer, what the row read, the reason, the AI's own answer, the confidence, the model, and the row on the card.
 - **No feedback.**
   The auditor never changes the output it audited, and its sample is never used to tune a prompt or a template.
-- **By hand.**
-  The verdict sheet is a file in the output folder that the user fills in, and the score appears once it is complete.
 
 ### Examples to see
 
-- After a run, every step that made a judgment (a name match that is not exact, an AI match, a Classify) offers "See examples" on its card.
-- The browser asks how many and which kind (matches, rows left unmatched, or both), and sends only that request to the command.
-- The command draws the examples on the user's machine, seeded, from the run's decision columns: the row, its partner or label, and the reason (the cleaning or identifier that paired it, or the AI's answer with its candidates).
-- It writes them as a file in the run's folder and opens it on the user's machine; no example passes through the server.
-- The seed and count are added to the run record, and drawing examples never changes an output.
+- After a run, every step that made a judgment (a name match that is not exact, an AI match, a Classify, an Extract) offers "See examples" on its card.
+  See examples is built for name matches; Classify and Extract keep their answers in the run's folder for it, and their own button is still to come.
+  For name matches, the button is under each Bring over's counts in the output pane, once the run has written its folder.
+- The browser asks how many (20 at first, from 1 to 500) and which kind (matches, rows with no match, both, or, once the run was audited, the audited rows), and sends only that request to the command.
+  It is the `examples` command, `{examplesId, runFolder, stepId, kind, count}`, which the server passes on like a measure.
+- The command draws the examples on the user's machine from the run's decisions file, with a seed it chooses, so the same seed always gives the same rows.
+  For both, the count is split in half, the odd one going to the matches, and a kind with fewer rows than its half leaves the rest to the other.
+  A count larger than there are takes them all.
+- It writes them to `examples/<stepId>-<kind>-<seed>.csv` in the run's folder, one row per example: the decision, its source, its reason, its score, the near name and key, the partner name and key, the number of partners, the row on the card, and the closest names a fuzzy step found, one a line with its score.
+  The closest names are numbered, and the AI's answer, its confidence, and its model follow, blank for a rule's decision.
+  Last come the audit's verdict and why, read from the audit's sheet, blank for a row the audit did not sample.
+- It opens the file with the computer's default app for it (`open` on macOS, `xdg-open` on Linux), unless the command was started with `--no-browser`, and says so in the terminal.
+- It answers the server with the file's name, how many matches and rows with no match it holds, and whether it was opened; no example passes through the server.
+- A run whose decisions are gone, or a command that is not connected, gets a plain sentence in the dialog instead.
+- The seed and count are added to the run record, and drawing examples never changes an output: only `examples/` and `run.json` are written.
 
 ### Evaluation across runs (later)
 

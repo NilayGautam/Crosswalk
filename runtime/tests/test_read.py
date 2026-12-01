@@ -12,7 +12,7 @@ import xlwt
 
 from conftest import write_csv
 from crosswalk_runtime import PlanError
-from crosswalk_runtime.plan import Dataset
+from crosswalk_runtime.plan import Dataset, load_datasets
 from crosswalk_runtime.templates.read import file_hash, read_dataset
 
 # The reading cases shared with the TypeScript side, read in place from the contract.
@@ -41,8 +41,10 @@ def typed_frame() -> pl.DataFrame:
     )
 
 
-def ds(path: str, format: str, sheet: str | None = None) -> Dataset:
-    return Dataset(id="d", name=Path(path).name, path=path, sheet=sheet, format=format)
+def ds(path: str, format: str, sheet: str | None = None, header: int | None = 1) -> Dataset:
+    return Dataset(
+        id="d", name=Path(path).name, path=path, sheet=sheet, format=format, header=header
+    )
 
 
 def rows(frame: pl.DataFrame) -> list[tuple]:
@@ -389,3 +391,75 @@ def test_file_hash_is_sha256(tmp_path: Path) -> None:
         file_hash(tmp_path / "a.csv")
         == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
     )
+
+
+def test_a_csv_read_from_its_chosen_header_row_skips_the_rows_above(tmp_path: Path) -> None:
+    (tmp_path / "report.csv").write_text(
+        'Firm report\n"Made in 2024, by hand",x\nfirm_id,name\n 001 ,Northwind\n002,\n',
+        encoding="utf-8",
+    )
+    frame = read_dataset(tmp_path, ds("report.csv", "csv", header=3))
+    assert frame.columns == ["firm_id", "name"]
+    assert rows(frame) == [("001", "Northwind"), ("002", None)]
+
+
+def test_a_tsv_with_no_column_names_is_named_by_position(tmp_path: Path) -> None:
+    (tmp_path / "codes.tsv").write_text("E11\tdiabetes\nJ45\tasthma\n", encoding="utf-8")
+    frame = read_dataset(tmp_path, ds("codes.tsv", "tsv", header=None))
+    assert frame.columns == ["column_1", "column_2"]
+    assert rows(frame) == [("E11", "diabetes"), ("J45", "asthma")]
+
+
+def test_a_sheet_read_from_its_chosen_header_row_counts_rows_as_the_sheet_does(
+    tmp_path: Path,
+) -> None:
+    import xlsxwriter
+
+    with xlsxwriter.Workbook(tmp_path / "report.xlsx") as book:
+        sheet = book.add_worksheet("Firms")
+        # Row 1 is blank, so the sheet's first used row is row 2.
+        sheet.write_row(1, 0, ["Firm report"])
+        sheet.write_row(2, 0, ["firm_id", "year"])
+        sheet.write_row(3, 0, ["001", 2019])
+        sheet.write_row(4, 0, ["002", 2020])
+    frame = read_dataset(tmp_path, ds("report.xlsx", "xlsx", "Firms", header=3))
+    assert frame.columns == ["firm_id", "year"]
+    assert rows(frame) == [("001", "2019"), ("002", "2020")]
+
+
+def test_a_sheet_with_no_column_names_is_named_by_position(tmp_path: Path) -> None:
+    import xlsxwriter
+
+    with xlsxwriter.Workbook(tmp_path / "codes.xlsx") as book:
+        sheet = book.add_worksheet("Codes")
+        sheet.write_row(0, 0, ["E11", 12.5])
+        sheet.write_row(1, 0, ["J45", 3])
+    frame = read_dataset(tmp_path, ds("codes.xlsx", "xlsx", "Codes", header=None))
+    assert frame.columns == ["column_1", "column_2"]
+    assert rows(frame) == [("E11", "12.5"), ("J45", "3")]
+
+
+def run_dataset(dataset_id: str, **extra: object) -> dict[str, object]:
+    path = f"{dataset_id}.csv"
+    return {
+        "datasetId": dataset_id,
+        "name": path,
+        "path": path,
+        "sheet": None,
+        "format": "csv",
+        **extra,
+    }
+
+
+def test_the_header_setting_is_read_from_the_runs_datasets() -> None:
+    loaded = load_datasets(
+        [
+            run_dataset("a"),
+            run_dataset("b", header={"row": 4}),
+            run_dataset("c", header={"none": True}),
+        ]
+    )
+    assert [loaded[key].header for key in "abc"] == [1, 4, None]
+    for wrong in ({"row": 0}, {"none": False}, {"row": 2, "none": True}):
+        with pytest.raises(PlanError):
+            load_datasets([run_dataset("d", header=wrong)])

@@ -28,6 +28,7 @@ STEP_LABELS = {
     "formula": "Formula",
     "bring_over": "Bring over",
     "classify": "Classify",
+    "extract": "Extract",
     "keep": "Keep",
     "dedupe": "Dedupe",
     "sample": "Sample",
@@ -39,7 +40,15 @@ ORIGIN_LABELS = {
     "stack": "Stack",
     "bring_over": "Bring over",
 }
-CLASSIFY_OFF = "Classify comes with AI steps in v3, so this plan cannot run yet."
+# The AI matcher's prompt version: AI_MATCH_PROMPT_VERSION in plan.ts and PROMPT_VERSION
+# in ai_match.py.
+AI_MATCH_PROMPT_VERSION = "1"
+# The prompt versions of Classify and Extract: CLASSIFY_PROMPT_VERSION and
+# EXTRACT_PROMPT_VERSION in plan.ts, asked by templates/ai_rows.py.
+CLASSIFY_PROMPT_VERSION = "1"
+EXTRACT_PROMPT_VERSION = "1"
+# The steps that ask an AI about each row of their card (AI_ROW_TOOLS in plan.ts).
+AI_ROW_TOOLS = ("classify", "extract")
 
 
 @dataclass(frozen=True)
@@ -51,6 +60,28 @@ class Dataset:
     format: str
     # The column names on the dataset's card, when the server sent them.
     columns: tuple[str, ...] | None = None
+    # The row that holds the column names, counting from 1, or None when the
+    # file has none and its columns are named by position.
+    header: int | None = 1
+    # Sent as confidential, which makes every column of its card confidential.
+    confidential: bool = False
+
+
+def header_row(raw: object) -> int | None:
+    """The header row a dataset's "header" setting names (DatasetHeader in index.ts).
+
+    Left out, the first row holds the column names. `{"row": n}` names row n,
+    and `{"none": true}` says there are no column names, which gives None.
+    """
+    if raw is None:
+        return 1
+    if isinstance(raw, Mapping):
+        if raw.get("none") is True and len(raw) == 1:
+            return None
+        row = raw.get("row")
+        if isinstance(row, int) and not isinstance(row, bool) and row >= 1 and len(raw) == 1:
+            return row
+    raise PlanError("A dataset's header row is not in the expected form.")
 
 
 @dataclass(frozen=True)
@@ -133,6 +164,8 @@ def load_datasets(datasets: Sequence[Mapping[str, Any]]) -> dict[str, Dataset]:
                     str(column["name"]) if isinstance(column, Mapping) else str(column)
                     for column in raw["columns"]
                 ),
+                header=header_row(raw.get("header")),
+                confidential=raw.get("confidential") is True,
             )
             for raw in datasets
         ]
@@ -146,8 +179,8 @@ def load_plan(
 ) -> Plan:
     """The plan read against its datasets, with every check that needs no file.
 
-    A proposed part, a proposed file name, a Classify step, or a formula that
-    does not parse is refused. With `proposed`, as for measuring, proposed
+    A proposed part, a proposed file name, or a formula that does not parse
+    is refused. With `proposed`, as for measuring, proposed
     parts are read as if accepted, and only the parts are read: nothing is
     refused that would only stop a run.
     """
@@ -191,8 +224,6 @@ def _load(raw: Raw, datasets: Mapping[str, Dataset], *, proposed: bool) -> Plan:
             for file in raw["outputs"]
             if file.get("proposedFile") is not None
         )
-        if any(step["tool"] == "classify" for card in raw["cards"] for step in card["steps"]):
-            problems.append(CLASSIFY_OFF)
         if problems:
             raise PlanError(*dict.fromkeys(problems))
 
@@ -260,6 +291,35 @@ def rule_problems(rule: Raw, label: str) -> list[str]:
         and not name_match["identifiers"]
     ):
         problems.append(f"{label} pairs by identifiers only, so it needs at least one identifier.")
+    depth = None if kind != "name_match" or name_match is None else name_match.get("depth")
+    fuzzy = None if depth is None else depth.get("fuzzy")
+    if fuzzy is not None and name_match is not None:
+        if name_match["identifierMode"] == "identifiers_only":
+            problems.append(
+                f"{label} pairs by identifiers only, so it cannot compare names for close ones."
+            )
+        if fuzzy.get("matchAt") is None and depth.get("ai") is None:
+            problems.append(
+                f"{label} finds close names for an AI step it does not have, "
+                "so it needs the similarity to match at."
+            )
+    ai = None if depth is None else depth.get("ai")
+    if ai is not None and name_match is not None:
+        if fuzzy is None:
+            problems.append(
+                f"{label} has an AI step, which chooses among close names, so it needs fuzzy "
+                "matching to find them."
+            )
+        if fuzzy is not None and fuzzy.get("matchAt") is not None:
+            problems.append(
+                f"{label} has an AI step, which decides every row the rules left, so its fuzzy "
+                "step only finds close names and takes no similarity to match at."
+            )
+        if ai.get("promptVersion") != AI_MATCH_PROMPT_VERSION:
+            problems.append(
+                f"{label} asks the AI with a prompt this version of Crosswalk does not know. "
+                "Choose the AI step again."
+            )
     if kind == "time_aware" and rule.get("window") is None:
         problems.append(f"{label} needs the two dates and the window between them.")
     return problems
@@ -296,6 +356,14 @@ def _static_problems(plan: Plan, datasets: Mapping[str, Dataset]) -> list[str]:
             say(f"{label} joins a card to itself.")
         for problem in rule_problems(link["rule"], label):
             say(problem)
+        name_match = link["rule"].get("nameMatch")
+        reviewed = None if name_match is None else name_match.get("reviewed")
+        if (
+            link["rule"]["kind"] == "name_match"
+            and reviewed is not None
+            and str(reviewed["cardId"]) not in plan.cards
+        ):
+            say(f"{label} takes reviewed pairs from a card that is no longer on the canvas.")
     for card in plan.cards.values():
         if card.kind == "dataset" and str(card.origin["datasetId"]) not in datasets:
             say(f"The card {card.name} is made from a dataset that is no longer on the canvas.")

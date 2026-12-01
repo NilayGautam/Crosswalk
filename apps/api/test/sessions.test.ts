@@ -659,6 +659,91 @@ describe("measuring", () => {
   });
 });
 
+describe("examples of a name match", () => {
+  const request = { runFolder: "2026-11-27-140205", stepId: "b1", kind: "both", count: 20 };
+  const written = { ok: true, fileName: "b1-both-7.csv", matches: 10, noMatches: 10, opened: true };
+
+  it("asks the command, and answers the browser the file's name and counts", async () => {
+    server = await startTestServer();
+    const { browser, command, sessionId } = await openCanvas(server);
+    const asking = browser.json(`/api/sessions/${sessionId}/examples`, "POST", request);
+    const sent = await command.nextCommand(0);
+    if (sent.type !== "examples") {
+      throw new Error(`Expected examples, got ${sent.type}.`);
+    }
+    expect(sent).toEqual({ type: "examples", examplesId: sent.examplesId, ...request });
+    expect((await command.answerExamples(sent.examplesId, written)).status).toBe(200);
+    const response = await asking;
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ answer: written });
+    // Examples are answered once, and then forgotten, and never as a measure.
+    expect((await command.answerExamples(sent.examplesId, written)).status).toBe(404);
+  });
+
+  it("passes on the command's plain sentence when it could not draw them", async () => {
+    server = await startTestServer();
+    const { browser, command, sessionId } = await openCanvas(server);
+    const asking = browser.json(`/api/sessions/${sessionId}/examples`, "POST", request);
+    const sent = await command.nextCommand(0);
+    if (sent.type !== "examples") {
+      throw new Error("Expected examples.");
+    }
+    const gone = { ok: false, error: "This run's decisions are no longer in its folder." };
+    // An answer meant for a measure does not settle examples.
+    expect((await command.answerMeasure(sent.examplesId, { ok: true, counts: [] })).status).toBe(
+      404,
+    );
+    await command.answerExamples(sent.examplesId, gone);
+    expect(await (await asking).json()).toEqual({ answer: gone });
+  });
+
+  it("is refused while the command is away, and given up on when it does not answer", async () => {
+    server = await startTestServer({ hub: { measureTimeoutMs: 50 } });
+    const { browser, command, sessionId } = await openCanvas(server);
+    const late = await browser.json(`/api/sessions/${sessionId}/examples`, "POST", request);
+    expect(late.status).toBe(504);
+    await command.disconnect();
+    await command.until(() => command.commands.length === 1);
+    const away = await browser.json(`/api/sessions/${sessionId}/examples`, "POST", request);
+    expect(away.status).toBe(409);
+    expect(((await away.json()) as { code: string }).code).toBe("disconnected");
+  });
+
+  it("is asked for only by the browser, answered only by the command, and checked", async () => {
+    server = await startTestServer();
+    const { browser, send, sessionId } = await openCanvas(server);
+    expect((await send(`/api/sessions/${sessionId}/examples`, "POST", request)).status).toBe(403);
+    expect(
+      (await browser.json(`/api/sessions/${sessionId}/examples/x`, "POST", written)).status,
+    ).toBe(403);
+    expect(
+      (await send(`/api/sessions/${sessionId}/examples/unknown`, "POST", written)).status,
+    ).toBe(404);
+    for (const body of [
+      { ...request, count: 0 },
+      { ...request, count: 501 },
+      { ...request, kind: "all" },
+      { ...request, runFolder: "../elsewhere" },
+    ]) {
+      expect((await browser.json(`/api/sessions/${sessionId}/examples`, "POST", body)).status).toBe(
+        400,
+      );
+    }
+    // An answer without the file's name is refused.
+    expect(
+      (
+        await send(`/api/sessions/${sessionId}/examples/unknown`, "POST", {
+          ok: true,
+          fileName: "",
+          matches: 1,
+          noMatches: 0,
+          opened: true,
+        })
+      ).status,
+    ).toBe(400);
+  });
+});
+
 describe("the reconnect window", () => {
   it("keeps a session whose command went away, so the command can come back to it", async () => {
     server = await startTestServer({ hub: { reconnectWindowMs: 200 } });

@@ -363,23 +363,6 @@ def test_several_files_are_made_from_their_own_cards_with_their_names_and_order(
             "canvas before running.",
         ),
         (
-            lambda raw: raw["cards"].append(
-                card(
-                    "cases",
-                    {
-                        "id": "c1",
-                        "status": "confirmed",
-                        "createdBy": "user",
-                        "tool": "classify",
-                        "name": "kind",
-                        "categories": ["a"],
-                        "columns": ["case_id"],
-                    },
-                )
-            ),
-            "Classify comes with AI steps in v3, so this plan cannot run yet.",
-        ),
-        (
             lambda raw: raw["outputs"].clear(),
             "Make an output file: nothing would be written.",
         ),
