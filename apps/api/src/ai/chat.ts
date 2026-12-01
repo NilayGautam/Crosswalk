@@ -7,6 +7,7 @@ import {
   keepRuleSchema,
   matchRuleSchema,
   OUTPUT_FORMATS,
+  type Pairing,
   type Plan,
   pairingSchema,
   SEVERAL_PARTNERS,
@@ -19,7 +20,13 @@ import {
   TEMPLATE_REQUEST_MAX,
   TEMPLATE_REQUESTS_PER_TURN,
 } from "@crosswalk/contract/ai";
-import type { MatchEvidence } from "@crosswalk/contract/folder";
+import {
+  type JoinCheck,
+  joinWarning,
+  joinWarningWords,
+  type MatchEvidence,
+  type MeasureCount,
+} from "@crosswalk/contract/folder";
 import { z } from "zod";
 import { type ChatDataset, EditRefused, type FormulaChecker, PlanEditor } from "./plan-editor";
 
@@ -38,6 +45,13 @@ export interface ChatRequest {
   checkFormula: FormulaChecker;
   /** The latest match evidence measured in the live session, counts only; none when left out. */
   evidence?: readonly MatchEvidence[];
+  /**
+   * Measures pairing options on the researcher's computer, for the join check
+   * after a link or Bring over by an identifier: the counts, in the options'
+   * order, or a sentence saying why they were not measured. Left out, as in
+   * the bench's scripted replays, nothing is measured.
+   */
+  measure?: (request: MeasureJoin) => Promise<MeasureCount[] | string>;
   /** Called with each piece of the reply as it is written. */
   onText: (delta: string) => void;
   /** Called after each change the model makes, with the plan as it now stands. */
@@ -46,6 +60,14 @@ export interface ChatRequest {
 }
 
 export type ChatResult = ChatDone;
+
+/** What the join check asks the folder's command to measure, on the plan as it was before the step it checks. */
+export interface MeasureJoin {
+  near: string;
+  far: string;
+  options: Pairing[];
+  plan: Plan;
+}
 
 /**
  * Stable on purpose: it is cached, so it must not change between requests.
@@ -187,7 +209,50 @@ const derivedRequest = z.discriminatedUnion("tool", [
   z.object({ tool: z.literal("stack"), from: z.array(cardId).min(2).max(20) }),
 ]);
 
-function tools(editor: PlanEditor, onPlan: (plan: Plan) => void, requested: string[]) {
+/**
+ * The join check as the tool answer gives it to the model: the counts, and a
+ * warning to repeat when another column pairs as well or rows have several
+ * partners nothing settles. Counts and column names only.
+ */
+export function joinCheckAnswer(
+  found: { check: JoinCheck; key: string; nameOf: (columnId: string) => string },
+  counts: readonly MeasureCount[] | string,
+  settled: boolean,
+): string {
+  if (typeof counts === "string") {
+    return `Join check: not measured yet. ${counts}`;
+  }
+  const own = counts[0];
+  if (own === undefined || own.error !== null) {
+    return `Join check: not measured. ${own?.error ?? "The command sent no counts."}`;
+  }
+  const { check, key, nameOf } = found;
+  const lines = [
+    `Join check, counted on the researcher's computer: ${nameOf(key)} pairs ${own.matchedRows} of ${own.nearRows} rows; ${own.multipleRows} have more than one partner and ${own.unmatchedRows} have none.`,
+    ...check.others.flatMap((column, index) => {
+      const count = counts[index + 1];
+      return count === undefined || count.error !== null
+        ? []
+        : [
+            `${nameOf(column)}, which looks like the same kind of key, would pair ${count.matchedRows}.`,
+          ];
+    }),
+  ];
+  const warning = joinWarning(check, counts, settled);
+  if (warning !== null) {
+    lines.push(
+      `Warning: ${joinWarningWords(warning, key, nameOf).join(" ")} Repeat this warning in your reply, with its column names and counts. If the researcher did not name the key, ask which column it is.`,
+    );
+  }
+  return lines.join("\n");
+}
+
+function tools(
+  editor: PlanEditor,
+  onPlan: (plan: Plan) => void,
+  requested: string[],
+  measure: ChatRequest["measure"],
+) {
   /** Runs an edit, reports the new plan, and turns a refusal into the tool result. */
   const apply = async (edit: () => string): Promise<string> => {
     try {
@@ -200,6 +265,29 @@ function tools(editor: PlanEditor, onPlan: (plan: Plan) => void, requested: stri
       }
       throw error;
     }
+  };
+  /**
+   * Appends the join check to a tool answer for a pairing that was proposed.
+   * It measures on the plan as it was before the proposal, so a Bring over
+   * being checked does not change the near card it is measured on.
+   */
+  const checked = async (
+    before: Plan,
+    result: string,
+    near: string,
+    far: string,
+    pairing: Pairing,
+    settled: boolean,
+  ): Promise<string> => {
+    if (measure === undefined || result.startsWith("Not done")) {
+      return result;
+    }
+    const found = editor.joinCheckFor(near, far, pairing);
+    if (found === null) {
+      return result;
+    }
+    const counts = await measure({ near, far, options: found.check.options, plan: before });
+    return `${result}\n${joinCheckAnswer(found, counts, settled)}`;
   };
   return [
     betaZodTool({
@@ -217,7 +305,22 @@ function tools(editor: PlanEditor, onPlan: (plan: Plan) => void, requested: stri
           .max(2000)
           .describe("Why this link, in a sentence the researcher can read. Empty if obvious."),
       }),
-      run: (input) => apply(() => editor.addLink(input)),
+      run: async (input) => {
+        const before = structuredClone(editor.plan);
+        return checked(
+          before,
+          await apply(() => editor.addLink(input)),
+          input.left.cardId,
+          input.right.cardId,
+          {
+            kind: "columns",
+            left: input.left.columnId,
+            right: input.right.columnId,
+            rule: input.rule,
+          },
+          false,
+        );
+      },
       eager_input_streaming: true,
     }),
     betaZodTool({
@@ -225,7 +328,13 @@ function tools(editor: PlanEditor, onPlan: (plan: Plan) => void, requested: stri
       description:
         "Propose a step on a card: Clean, Formula, Bring over, Classify, Extract, Keep, Dedupe, or Sample. It goes after the card's last step.",
       inputSchema: z.object({ cardId, step: stepRequest }),
-      run: ({ cardId: target, step }) => apply(() => editor.addStep(target, step)),
+      run: async ({ cardId: target, step }) => {
+        const before = structuredClone(editor.plan);
+        const result = await apply(() => editor.addStep(target, step));
+        return step.tool === "bring_over"
+          ? checked(before, result, target, step.far, step.pairing, step.multiple !== "first")
+          : result;
+      },
       eager_input_streaming: true,
     }),
     betaZodTool({
@@ -353,7 +462,7 @@ export async function runChat(request: ChatRequest): Promise<ChatResult> {
       betas: ["server-side-fallback-2026-07-01"],
       // On a refusal the API retries the same request on a model chosen for the refusal's category.
       fallbacks: "default",
-      tools: tools(editor, request.onPlan, requested),
+      tools: tools(editor, request.onPlan, requested, request.measure),
       messages,
       stream: true,
     },

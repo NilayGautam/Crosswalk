@@ -25,6 +25,7 @@ import {
   useWorkspace,
 } from "@/lib/workspace";
 import { NormalizeFields } from "./bring-dialog";
+import { JoinCheckWarning, useJoinCheck, withJoinCheck } from "./join-check";
 import { MatchEvidence } from "./match-evidence";
 import { NameMatchSettings } from "./name-match";
 import { Check, Choice, Counts, Input, MeasuredNote, Pick, Question, ToolPanel } from "./panel";
@@ -99,6 +100,8 @@ function LinkForm({ link }: { link: Link }) {
     right: link.right.columnId,
     rule: made,
   });
+  const own = pairingFor(rule);
+  const joinCheck = useJoinCheck(link.left.cardId, link.right.cardId, own);
   const measured = useMeasure(
     sessionId,
     plan,
@@ -106,7 +109,7 @@ function LinkForm({ link }: { link: Link }) {
     link.right.cardId,
     rule.kind === "name_match" || (rule.kind === "time_aware" && rule.window === null)
       ? null
-      : [pairingFor(rule)],
+      : withJoinCheck(own, joinCheck),
   );
   const options = (columns: typeof leftColumns) =>
     columns.map((column) => ({ value: column.id, label: columnName(column.name) }));
@@ -347,6 +350,7 @@ function LinkForm({ link }: { link: Link }) {
                 measured={measured}
                 rows={["nearRows", "matchedRows", "multipleRows", "unmatchedRows"]}
               />
+              <JoinCheckWarning found={joinCheck} measured={measured} settled={false} />
               <MeasuredNote />
             </div>
           </Question>

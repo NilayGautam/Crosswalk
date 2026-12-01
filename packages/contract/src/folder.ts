@@ -2,6 +2,7 @@ import { z } from "zod";
 import { KEY_MAX_LENGTH, WORKSPACE_ID_MAX_LENGTH } from "./ai";
 import { AUDIT_GROUPS } from "./audit";
 import { type CanvasFile, canvasChangeSchema, storedCanvasSchema } from "./canvas";
+import { liveColumns, type PlanReader, resolveColumn } from "./cards";
 import {
   CANVAS_NAME_MAX,
   type ColumnProfile,
@@ -13,13 +14,17 @@ import {
 } from "./index";
 import {
   AUDIT_KINDS,
+  type CardOrigin,
   type MatchKind,
+  type MatchRule,
   nameMatchSchema,
   normalizeSchema,
+  orientedPairing,
   type Pairing,
   type Plan,
   pairingSchema,
   planSchema,
+  startsOf,
 } from "./plan";
 
 /**
@@ -797,4 +802,192 @@ export interface MatchEvidence {
   right: string;
   kind: MatchKind;
   counts: MeasureCount[];
+}
+
+/**
+ * The join check: for an exact or normalized ID pairing, the far card's other
+ * columns that look like its key are measured too, as extra options of the
+ * same measure, so a key that pairs as well as another column is not taken
+ * for the only one. Counts only, like any measure.
+ */
+export interface JoinCheck {
+  /** The far columns measured beside the pairing's own, in the order of the options after it. */
+  others: string[];
+  /** The measure's options: the pairing's own first, then one per other column. */
+  options: Pairing[];
+}
+
+/** The kinds of match the join check measures other columns for: identifiers, not names or dates. */
+export function checksJoin(kind: MatchKind): boolean {
+  return kind === "exact" || kind === "normalized_id";
+}
+
+/**
+ * The far card's columns that look like the far key, by their profile: the
+ * same type and the same value shape. `profileOf` answers a column's profile
+ * by its id, or undefined for a column with none, such as one a step made.
+ */
+export function joinCheck(
+  pairing: { left: string; right: string; rule: MatchRule },
+  farColumns: readonly string[],
+  profileOf: (columnId: string) => KeyProfile | undefined,
+): JoinCheck {
+  const own: Pairing = { kind: "columns", ...pairing };
+  const key = profileOf(pairing.right);
+  if (!checksJoin(pairing.rule.kind) || key === undefined) {
+    return { others: [], options: [own] };
+  }
+  const others = farColumns
+    .filter((column) => column !== pairing.right)
+    .filter((column) => {
+      const profile = profileOf(column);
+      return (
+        profile !== undefined &&
+        profile.nullRate < 1 &&
+        profile.type === key.type &&
+        profile.shape === key.shape
+      );
+    })
+    .slice(0, MEASURE_OPTIONS_MAX - 1);
+  return {
+    others,
+    options: [own, ...others.map((right): Pairing => ({ ...own, right }))],
+  };
+}
+
+/** A column's profile as the join check compares it. */
+export type KeyProfile = { type: string; shape: string; nullRate: number };
+
+/**
+ * The dataset a card's rows come from, following the first source of a
+ * derived card, or null when there is none.
+ */
+export function rootDatasetId(reader: PlanReader, cardId: string): string | null {
+  const seen = new Set<string>();
+  let id: string | undefined = cardId;
+  while (id !== undefined && !seen.has(id)) {
+    seen.add(id);
+    const origin: CardOrigin | undefined = reader.card(id)?.card.origin;
+    if (origin === undefined) {
+      return null;
+    }
+    if (origin.kind === "dataset") {
+      return origin.datasetId;
+    }
+    id = startsOf(origin)[0]?.cardId;
+  }
+  return null;
+}
+
+/** A join check as a panel or the chat uses it: what to measure, the key, and how to name columns. */
+export interface JoinCheckFor {
+  check: JoinCheck;
+  /** The far key's column id. */
+  key: string;
+  nameOf: (columnId: string) => string;
+}
+
+/**
+ * The join check for pairing a near card's rows with a far card's, on the
+ * plan the reader reads: the far card's columns are profiled by their
+ * dataset's columns of the same name, as the chat's canvas JSON profiles
+ * them. Null for a pairing it does not check, such as a name match, or one
+ * whose cards, columns or link are gone.
+ */
+export function joinCheckFor(
+  reader: PlanReader,
+  near: string,
+  far: string,
+  pairing: Pairing,
+  datasetColumns: (datasetId: string) => readonly ({ name: string } & KeyProfile)[] | undefined,
+): JoinCheckFor | null {
+  if (reader.card(near) === undefined || reader.card(far) === undefined) {
+    return null;
+  }
+  const oriented = orientedPairing(reader.plan, pairing, near, far);
+  if (oriented === null || !checksJoin(oriented.rule.kind)) {
+    return null;
+  }
+  const farState = reader.final(far);
+  const left = resolveColumn(reader.final(near), oriented.left)?.id;
+  const right = resolveColumn(farState, oriented.right)?.id;
+  if (left === undefined || right === undefined) {
+    return null;
+  }
+  const root = rootDatasetId(reader, far);
+  const profiles = new Map(
+    ((root === null ? undefined : datasetColumns(root)) ?? []).map((column) => [
+      column.name,
+      column,
+    ]),
+  );
+  return {
+    check: joinCheck(
+      { left, right, rule: oriented.rule },
+      liveColumns(farState).map((column) => column.id),
+      (columnId) => profiles.get(columnId),
+    ),
+    key: right,
+    nameOf: (columnId) => resolveColumn(farState, columnId)?.name ?? columnId,
+  };
+}
+
+/** What the join check found worth a warning, from its measure's counts. */
+export interface JoinWarning {
+  /** The pairing's own counts. */
+  own: MeasureCount;
+  /** Other far columns that pair at least as many near rows, with their counts. */
+  alike: { column: string; count: MeasureCount }[];
+  /** Near rows with more than one partner, when nothing settles which to keep; 0 otherwise. */
+  several: number;
+}
+
+/**
+ * The warning a join check's counts call for, or null when there is none:
+ * another far column pairs at least as many near rows as the key, or near
+ * rows have several partners and `settled` is false, as for a link, or a
+ * Bring over that silently keeps the first.
+ */
+export function joinWarning(
+  check: JoinCheck,
+  counts: readonly MeasureCount[],
+  settled: boolean,
+): JoinWarning | null {
+  const own = counts[0];
+  if (own === undefined || own.error !== null) {
+    return null;
+  }
+  const alike = check.others.flatMap((column, index) => {
+    const count = counts[index + 1];
+    return count !== undefined &&
+      count.error === null &&
+      count.matchedRows > 0 &&
+      count.matchedRows >= own.matchedRows
+      ? [{ column, count }]
+      : [];
+  });
+  const several = settled ? 0 : own.multipleRows;
+  return alike.length === 0 && several === 0 ? null : { own, alike, several };
+}
+
+/** The warning in plain sentences, naming columns as `nameOf` says. Counts and names only. */
+export function joinWarningWords(
+  warning: JoinWarning,
+  key: string,
+  nameOf: (columnId: string) => string,
+): string[] {
+  const { own } = warning;
+  const of = (count: MeasureCount) =>
+    `${count.matchedRows} of ${count.nearRows} row${count.nearRows === 1 ? "" : "s"}`;
+  return [
+    ...warning.alike.map(
+      ({ column, count }) =>
+        `${nameOf(column)} also pairs ${of(count)}, as many as ${nameOf(key)} pairs (${of(own)}), so either could be the key.`,
+    ),
+    ...(warning.several > 0
+      ? [
+          `${warning.several} of ${own.nearRows} row${own.nearRows === 1 ? "" : "s"} ${warning.several === 1 ? "has" : "have"} more than one partner by ${nameOf(key)}.`,
+        ]
+      : []),
+  ];
 }

@@ -27,6 +27,7 @@ import {
   useReader,
   useWorkspace,
 } from "@/lib/workspace";
+import { JoinCheckWarning, useJoinCheck, withJoinCheck } from "./join-check";
 import { MatchEvidence } from "./match-evidence";
 import { MatcherChoice } from "./matcher";
 import { NameMatchSettings } from "./name-match";
@@ -197,7 +198,14 @@ export function BringDialog({
           ? null
           : { kind: "link", linkId }
         : pairingFor(rule(way));
-  const measured = useMeasure(sessionId, plan, near, far, pairing === null ? null : [pairing]);
+  const joinCheck = useJoinCheck(near, far, pairing);
+  const measured = useMeasure(
+    sessionId,
+    plan,
+    near,
+    far,
+    pairing === null ? null : withJoinCheck(pairing, joinCheck),
+  );
   // A name match that ends with an AI step, its own or its link's, chooses its matcher here.
   const paired = pairing === null ? null : orientedPairing(plan, pairing, near, far);
   const aiMatch = paired?.rule.kind === "name_match" ? paired.rule.nameMatch : null;
@@ -441,6 +449,11 @@ export function BringDialog({
             <Counts
               measured={measured}
               rows={["pairs", "matchedRows", "multipleRows", "unmatchedRows"]}
+            />
+            <JoinCheckWarning
+              found={joinCheck}
+              measured={measured}
+              settled={several !== null && several !== "first"}
             />
             <MeasuredNote />
           </div>
