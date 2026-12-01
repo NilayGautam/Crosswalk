@@ -1,5 +1,6 @@
 import {
   chmodSync,
+  mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
@@ -226,20 +227,46 @@ function legacyPlan(cases: string, firms: string): Plan {
 }
 
 /**
- * A stand-in for the desktop's opener, first on the command's path and its browser: it
- * notes each file or page it is asked to open, one a line, and opens nothing. It cannot
- * show that a desktop app then shows the file.
+ * Stand-ins for the desktop's openers, first on the command's path and its browser: the
+ * default opener (xdg-open, or open), and the text editor that plain text is tied to,
+ * found with xdg-mime and started with gio launch. Each notes what it is asked to open,
+ * one a line, as `default <path>` or `text <editor entry> <path>`, and opens nothing, so
+ * they cannot show that an app then shows the file.
  */
-function standInOpener(): { env: Record<string, string>; opened: () => string[] } {
-  const bin = mkdtempSync(join(tmpdir(), "crosswalk-opener-"));
-  const log = join(bin, "opened.log");
+function standInOpeners(): {
+  env: Record<string, string>;
+  editor: string;
+  opened: () => string[];
+} {
+  const home = mkdtempSync(join(tmpdir(), "crosswalk-opener-"));
+  const bin = join(home, "bin");
+  const applications = join(home, "share", "applications");
+  mkdirSync(bin);
+  mkdirSync(applications, { recursive: true });
+  const log = join(home, "opened.log");
   writeFileSync(log, "");
-  for (const name of ["xdg-open", "open"]) {
-    writeFileSync(join(bin, name), `#!/bin/sh\nprintf '%s\\n' "$1" >> '${log}'\n`);
+  const editor = join(applications, "crosswalk-text-editor.desktop");
+  writeFileSync(
+    editor,
+    "[Desktop Entry]\nType=Application\nName=Text editor\nExec=editor %f\nCategories=Utility;TextEditor;\n",
+  );
+  const scripts = {
+    "xdg-open": `printf 'default %s\\n' "$1" >> '${log}'`,
+    open: `printf 'default %s\\n' "$1" >> '${log}'`,
+    "xdg-mime": "echo crosswalk-text-editor.desktop",
+    gio: `[ "$1" = launch ] && printf 'text %s %s\\n' "$2" "$3" >> '${log}'`,
+  };
+  for (const [name, script] of Object.entries(scripts)) {
+    writeFileSync(join(bin, name), `#!/bin/sh\n${script}\n`);
     chmodSync(join(bin, name), 0o755);
   }
   return {
-    env: { PATH: `${bin}:${process.env.PATH ?? ""}`, BROWSER: join(bin, "xdg-open") },
+    env: {
+      PATH: `${bin}:${process.env.PATH ?? ""}`,
+      BROWSER: join(bin, "xdg-open"),
+      XDG_DATA_HOME: join(home, "share"),
+    },
+    editor,
     opened: () => readFileSync(log, "utf8").split("\n").filter(Boolean),
   };
 }
@@ -271,8 +298,8 @@ test("See sample pairs opens real pairs on the person's computer before any run"
   // A new account has no AI key: sample pairs need none.
   await signUp(page);
   const recorded = await recorder();
-  // The command starts as a person starts it, opening files with the desktop's opener.
-  const opener = standInOpener();
+  // The command starts as a person starts it, opening files with the desktop's openers.
+  const opener = standInOpeners();
   const opened = await openCanvas(
     page,
     "Firm panel",
@@ -352,13 +379,13 @@ test("See sample pairs opens real pairs on the person's computer before any run"
   // the cases C-1 to C-3 pair with all seven firms by country, 21 pairs, of which the button
   // draws 20 different ones by the rules alone. C-6, whose country the fuzzy step finds
   // close, is left for an AI step that is not asked, with no key. A firm's name begins like
-  // a spreadsheet formula, so the pairs open as text, with every value as written.
+  // a spreadsheet formula, so the pairs open as text in a text editor, every value as written.
   await page.getByRole("button", { name: /^Link 4:/ }).click();
   const named = page.getByRole("dialog", { name: "Link 4" });
   const namedFile = await draw(
     named,
     named.getByRole("status").last(),
-    /^Opened 20 pairs, of 21, in cases-firms-\d+(-\d+)?\.txt on your computer\. It is text, since some cells begin like a spreadsheet formula, so every value stays as written\.$/,
+    /^Opened 20 pairs, of 21, in cases-firms-\d+(-\d+)?\.txt in a text editor on your computer\. It is text, since some cells begin like a spreadsheet formula, so every value stays as written\.$/,
   );
   await waitForOutput(
     opened.running.output,
@@ -468,11 +495,17 @@ test("See sample pairs opens real pairs on the person's computer before any run"
     }
   }
   recorded.close();
-  // The desktop's opener was asked to open each file, exactly, as it was written.
+  // Each file was opened exactly as it was written: the text sample in the text editor,
+  // chosen by name, and the others with the default opener.
   const folder = realpathSync(samples);
-  expect(opener.opened().filter((path) => path.startsWith(folder))).toEqual(
-    files.map((file) => join(folder, file)),
+  expect(opener.opened().filter((line) => line.includes(folder))).toEqual(
+    files.map((file) =>
+      file.endsWith(".txt")
+        ? `text ${opener.editor} ${join(folder, file)}`
+        : `default ${join(folder, file)}`,
+    ),
   );
+  expect(files.filter((file) => file.endsWith(".txt"))).toEqual([namedFile]);
   // Neither AI provider was reached at all, on an account with no key.
   expect(claude.arrived).toEqual([]);
   expect(typesafe.arrived).toEqual([]);

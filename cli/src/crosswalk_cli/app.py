@@ -56,7 +56,14 @@ from crosswalk_cli.datasets import (
     shown,
 )
 from crosswalk_cli.headers import HeaderLooksLikeData
-from crosswalk_cli.runs import ExamplesWorker, MeasureWorker, PairsWorker, PlanWorker, open_file
+from crosswalk_cli.runs import (
+    ExamplesWorker,
+    MeasureWorker,
+    PairsWorker,
+    PlanWorker,
+    open_as_text,
+    open_file,
+)
 from crosswalk_cli.screen import Screen, Welcome, count, make, opening
 from crosswalk_cli.workspace import (
     CanvasFolder,
@@ -383,6 +390,7 @@ class Connection:
             lambda: None if self.canvas is None else self.canvas.path,
             say=say,
             opener=open_file if browser else None,
+            text_opener=open_as_text if browser else None,
         )
         self.backoff = Backoff(screen)
         # The client and session the command holds now, which every report goes to,

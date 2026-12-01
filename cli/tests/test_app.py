@@ -2336,6 +2336,71 @@ def test_sample_pairs_are_drawn_opened_and_answered_without_a_value(
     )
 
 
+@pytest.fixture
+def texts_opened(monkeypatch) -> list[Path]:
+    """Every file the command opened in a text editor."""
+    paths: list[Path] = []
+    monkeypatch.setattr(cli, "open_as_text", lambda path: paths.append(path) or True)
+    return paths
+
+
+@pytest.mark.parametrize("editor", [True, False])
+def test_sample_pairs_whose_cells_begin_like_formulas_open_in_a_text_editor(
+    folder: Path,
+    monkeypatch,
+    opened: list[str],
+    files_opened: list[Path],
+    texts_opened: list[Path],
+    editor: bool,
+):
+    # The captain's choice: keep exact values and open such a sample as text, never in
+    # the app its name is tied to, and leave it written when no text editor can open it.
+    link()
+    canvas = saved_canvas(folder)
+    (folder / "people.csv").write_text(PEOPLE_CSV, encoding="utf-8")
+    (folder / "companies.csv").write_text("name,code\nACME,=1+2\nBeta,F2\n", encoding="utf-8")
+    if not editor:
+
+        def no_editor(path: Path) -> bool:
+            texts_opened.append(path)
+            return False
+
+        monkeypatch.setattr(cli, "open_as_text", no_editor)
+    monkeypatch.setattr(runs.secrets, "randbelow", lambda _most: 4242)
+    request = {
+        "near": "people",
+        "far": "companies",
+        "pairing": name_match_plan()["cards"][0]["steps"][0]["pairing"],
+        "afterStep": None,
+        "count": 20,
+    }
+    server = Server([])
+    server.streams = [measuring_stream(server, READY, pairs_command(request))]
+    result = run(monkeypatch, server)
+    assert result.exit_code == 0, result.output
+    answer = {
+        "ok": True,
+        "fileName": "people-companies-4242.txt",
+        "pairs": 2,
+        "total": 2,
+        "opened": editor,
+        "asText": True,
+    }
+    assert server.measured == [("s1", "p1", answer)]
+    drawn = canvas / "sample-pairs" / "people-companies-4242.txt"
+    assert texts_opened == [drawn]
+    assert files_opened == []
+    assert "=1+2" in drawn.read_text(encoding="utf-8-sig").splitlines()[1].split(",")
+    said = " ".join(result.output.split())
+    shown = drawn.relative_to(folder).as_posix()
+    what = f"2 sample pairs of people.csv and companies.csv in {shown}, as text"
+    if editor:
+        assert f"Opened {what}" in said
+    else:
+        assert f"Wrote {what}" in said
+        assert "no text editor on this computer could open it" in said
+
+
 def test_sample_pairs_that_pair_nothing_are_answered_plainly(
     folder: Path, monkeypatch, opened: list[str], files_opened: list[Path]
 ):

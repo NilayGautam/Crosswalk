@@ -31,7 +31,7 @@ describe("what See sample pairs says once they are drawn", () => {
   });
 
   // The captain's choice: a sample with formula-like cells keeps its values and opens as text.
-  it("says the file is text when a cell begins like a spreadsheet formula", () => {
+  it("says the file is text, opened in a text editor, when a cell begins like a formula", () => {
     const result = pairsResult({
       ...answer,
       fileName: "cases-firms-7.txt",
@@ -40,7 +40,19 @@ describe("what See sample pairs says once they are drawn", () => {
     });
     expect(result?.fileName).toBe("cases-firms-7.txt");
     expect(result?.tail).toBe(
-      "on your computer. It is text, since some cells begin like a spreadsheet formula, so every value stays as written.",
+      "in a text editor on your computer. It is text, since some cells begin like a spreadsheet formula, so every value stays as written.",
+    );
+  });
+
+  it("says to open a text sample in a text editor when none could open it", () => {
+    const result = pairsResult({
+      ...answer,
+      fileName: "cases-firms-7.txt",
+      opened: false,
+      asText: true,
+    });
+    expect(result?.tail).toBe(
+      "on your computer. Open it in a text editor, not a spreadsheet, from the canvas's sample-pairs folder, since some cells begin like a spreadsheet formula.",
     );
   });
 

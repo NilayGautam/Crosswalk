@@ -596,7 +596,54 @@ def open_file(path: Path) -> bool:
         except OSError:
             return False
         return True
-    command = ["open" if sys.platform == "darwin" else "xdg-open", str(path)]
+    return _launch(["open" if sys.platform == "darwin" else "xdg-open", str(path)])
+
+
+def open_as_text(path: Path) -> bool:
+    """Opens a file in a text editor, which shows each cell as written. False when none could.
+
+    The app the file's name is tied to may be a spreadsheet, which could run a cell
+    as a formula, so the editor is chosen by name, never by the file's extension.
+    """
+    if sys.platform == "win32":
+        return _launch(["notepad.exe", str(path)])
+    if sys.platform == "darwin":
+        # -t opens the default text editor, whatever app the file is tied to.
+        return _launch(["open", "-t", str(path)])
+    entry = _text_editor()
+    return entry is not None and _launch(["gio", "launch", str(entry), str(path)])
+
+
+def _text_editor() -> Path | None:
+    """The desktop entry of the app plain text opens with on Linux, unless it is a spreadsheet."""
+    try:
+        asked = subprocess.run(
+            ["xdg-mime", "query", "default", "text/plain"],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=OPEN_SECONDS,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    name = asked.stdout.strip()
+    if asked.returncode != 0 or not name.endswith(".desktop") or "/" in name:
+        return None
+    home = os.environ.get("XDG_DATA_HOME") or str(Path.home() / ".local" / "share")
+    shared = os.environ.get("XDG_DATA_DIRS") or "/usr/local/share:/usr/share"
+    for folder in [home, *shared.split(":")]:
+        entry = Path(folder) / "applications" / name
+        if entry.is_file():
+            lines = entry.read_text(encoding="utf-8", errors="replace").splitlines()
+            categories = next(
+                (line.partition("=")[2] for line in lines if line.startswith("Categories=")), ""
+            )
+            return None if "Spreadsheet" in categories.split(";") else entry
+    return None
+
+
+def _launch(command: list[str]) -> bool:
     try:
         done = subprocess.run(
             command,
@@ -714,7 +761,9 @@ class PairsWorker:
     """Draws sample pairs before any run, each draw on a thread of its own, and opens them.
 
     `opener` opens a file and says whether it could, or is None when the
-    command was asked not to open anything, and `seed` gives each draw its seed.
+    command was asked not to open anything, `seed` gives each draw its seed, and
+    `text_opener` opens, in the same way, a sample that is text because a cell
+    begins like a spreadsheet formula.
     """
 
     def __init__(
@@ -724,11 +773,13 @@ class PairsWorker:
         say: Say = _print,
         opener: Callable[[Path], bool] | None = open_file,
         seed: Callable[[], int] = lambda: secrets.randbelow(MOST_SEED),
+        text_opener: Callable[[Path], bool] | None = open_as_text,
     ) -> None:
         self.folder = folder
         self.work = work
         self.say = say
         self.opener = opener
+        self.text_opener = text_opener
         self.seed = seed
 
     def submit(self, command: dict[str, Any], answer: Answer) -> None:
@@ -772,11 +823,18 @@ class PairsWorker:
         if drawn.as_text:
             where += ", as text, since some cells begin like a spreadsheet formula"
         what = f"{_pairs(drawn.pairs)} of {drawn.label}"
-        opened = self.opener is not None and self.opener(drawn.path)
+        opener = self.text_opener if drawn.as_text else self.opener
+        opened = opener is not None and opener(drawn.path)
         if opened:
             self.say(f"Opened {what} in {where}", kind="done")
-        elif self.opener is None:
+        elif opener is None:
             self.say(f"Wrote {what} in {where}", kind="done")
+        elif drawn.as_text:
+            self.say(
+                f"Wrote {what} in {where}, but no text editor on this computer could open it. "
+                "Open it in a text editor from the folder, not a spreadsheet.",
+                kind="problem",
+            )
         else:
             self.say(
                 f"Wrote {what} in {where}, but nothing on this computer could open it. "
