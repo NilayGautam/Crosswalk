@@ -980,7 +980,8 @@ The Lex Machina project's rules still apply to it: Crosswalk's code and tests ne
 
 - Every pull request runs Biome, Ruff, type checks, Vitest, pytest, a build, and the Playwright suite with the real CLI.
 - Deploying on merge is added in the deployment phase.
-- A tagged release publishes the CLI and the runtime.
+- Merging to main publishes a release of the CLI and the runtime by itself, when the merge changes what people download.
+  The version comes from the merged pull request's title and stays below 1.0; a pull request titled exactly `chore: release 1.0.0` declares 1.0.
 
 ## Quality bars
 

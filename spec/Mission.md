@@ -309,6 +309,8 @@ The user chooses the audit each time, on the estimate screen, with its cost show
 - The AI judge is a different model from the one that made the matches whenever possible.
 - The result is called accuracy, and the report always says which audit produced it.
 - Audit results are never fed back into the run that was audited.
+- In Crosswalk, users do not train sample matches to improve matches in the current product.
+  Labeled sample pairs (a person answering yes or no on a few pairs before the AI step) are allowed later only as a planned roadmap item, built once the captain approves its plan.
 
 ### See examples
 
