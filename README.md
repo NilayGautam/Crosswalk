@@ -3,7 +3,7 @@
 Replacing me.
 
 Crosswalk puts your datasets on a canvas so you can describe what you want done with them.
-A command line tool reads the files on your machine and sends only column names and a profile of each column.
+A command line tool reads the files on your machine. Crosswalk's server gets only column names, column profiles, and counts, and cell values go to an AI provider only for an AI step you approve.
 The constitution is in [`spec/`](spec/): [Mission](spec/Mission.md), [Tech](spec/Tech.md), and [Roadmap](spec/Roadmap.md).
 
 Version 1 is the walking skeleton: accounts, linking the command line tool, schema cards, and a canvas with draggable cards.
@@ -191,7 +191,8 @@ Leave `crosswalk` running in the folder, and press Run in the Files pane.
 
 1. Run asks the command for an estimate first, and nothing is written.
    The pane shows each file's rows and columns, how many rows each Bring over paired and left unpaired with its pairing rate, the rows left after each Keep, Dedupe, and Sample, and how long the estimate took.
-   Version 2 has no AI steps, so no data leaves your computer for a run.
+   A run with no AI steps sends no cell value to an AI provider.
+   An AI step sends only the columns you approved on the estimate screen, to the provider and model you chose.
 2. Press Write the files.
    The pane shows where each file was written.
 3. Each run writes every file into one new folder, `crosswalk/<canvas name>/runs/<date and time>/`, beside the `script.py` that made them, `run.json` with the plan and the input files' hashes, and `log.txt`.

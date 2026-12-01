@@ -27,7 +27,7 @@
  Estimate and consent          AI keys, encrypted               - compiles the Plan with templates
                                                                 - runs the script in its own Python
                                                                 - calls AI providers directly
-                                                                - files never leave here
+                                                                - files stay here; only approved AI values leave
         <-- schema cards, canvas state, changes and acks, run requests, status, results -->
 ```
 
@@ -607,7 +607,7 @@ This is the same idea as the pointer tokens in `src/lex_machina_vault`, made gen
    For Classify and Extract it says how many distinct rows the estimate found to ask about, how many have nothing to read, and their cost, from `aiSteps`, and each model it offers says what those rows would cost with it.
    An Extract column is offered as values or not at all, and only models that write their answer are offered for Extract.
    The files cannot be written until every AI step can run as chosen, and every name match with fuzzy or AI decisions and every Classify and Extract has its audit.
-   When no step of the Plan is an AI step, it says that no data leaves the computer, and the list is not shown.
+   When no step of the Plan is an AI step, it says that no cell value is sent to an AI provider, and the list is not shown.
    An estimate describes the Plan it was made from: once the Plan changes, the screen says so and only a new estimate can lead to a run.
    The user agrees.
 7. The command runs the script.
@@ -963,7 +963,7 @@ The Lex Machina project's rules still apply to it: Crosswalk's code and tests ne
 
 ## Security and privacy
 
-- The user's files never leave their machine.
+- The user's files stay on their machine. Cell values leave it only for an AI step the user approves, and only to the AI provider the user chose.
 - The server stores accounts, sign-in sessions, linked computers, and encrypted AI keys, and later credits and their usage.
 - It holds a canvas's schema cards, profiles, Plan, chat, and run status in memory only, while its command is connected and for 5 minutes after, and never writes them to its database or logs.
 - It never stores or receives a cell value.

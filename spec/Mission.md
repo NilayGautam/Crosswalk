@@ -322,8 +322,8 @@ Nothing the user sees changes the output, and there is still no review queue; an
 
 ### Confidential data
 
-The files never leave the user's machine.
-The website only ever receives file names, column names, and a profile of each column.
+The files stay on the user's machine.
+The website only ever receives file names, column names, a profile of each column, and counts.
 It holds them only while the command is running, to show the canvas and to help plan, and keeps none of it afterwards.
 
 Cell values go to exactly one place, and only when the user says so: an AI provider, during an AI step.
