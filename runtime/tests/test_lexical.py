@@ -27,10 +27,22 @@ from conftest import (
     write_csv,
 )
 from crosswalk_runtime import compile_plan, run
-from crosswalk_runtime.templates.lexical import DEFAULT_WEIGHTS
+from crosswalk_runtime.plan import rule_problems
+from crosswalk_runtime.templates.fuzzy import similarity
+from crosswalk_runtime.templates.lexical import Stage
 from crosswalk_runtime.templates.match import AiPick, name_decisions
 
 NOW = dt.datetime(2026, 12, 1, 12, 0, 0)
+
+
+# The scorers' weights as a new step gets them: DEFAULT_SCORERS in the contract's plan.ts.
+DEFAULT_WEIGHTS = {
+    "accents": 1.0,
+    "wordOrder": 1.0,
+    "initials": 0.9,
+    "nicknames": 0.95,
+    "typos": 0.92,
+}
 
 
 def lexical(kind: str = "other", off: tuple[str, ...] = (), **weights: float) -> dict[str, Any]:
@@ -201,6 +213,24 @@ def test_the_far_file_in_another_order_gives_the_same_partners() -> None:
     assert found == ["SMITH, ROBERT", "José Álvarez", "Garcia Maria"]
 
 
+def test_a_far_name_written_two_ways_is_judged_by_its_best_way_in_any_order() -> None:
+    # Both clean to SMITH ROBERT; only the comma says which word is the surname.
+    far = ["SMITH ROBERT", "Smith, Robert"]
+    for written in (far, list(reversed(far))):
+        found = decide(["Bob Smith"], written, lexical("people"))[0]
+        assert found.partnerRows == (0, 1)
+        assert found.reason == "closest name, 0.97 similar, by word order and a nickname"
+
+
+def test_every_offered_name_carries_its_real_spelling_score() -> None:
+    far = ["KESTREL AEROSPACE", "KESTREL AVIATION SERVICES"]
+    stage = Stage(lexical("organizations"), {name: [name] for name in far})
+    looked = stage.look("Kestrel Aero", "KESTREL AERO", {}, 0.6)
+    assert {item.farKey: item.spelled for item in looked} == {
+        "KESTREL AEROSPACE": similarity("KESTREL AERO", "KESTREL AEROSPACE")
+    }
+
+
 # Each kind of name, and each scorer's switch and weight.
 
 PEOPLE = ["SMITH, ROBERT", "JOHNSON, JOHN", "Joe Martinez Jr", "José Álvarez"]
@@ -271,6 +301,16 @@ def test_a_plan_without_the_stage_decides_as_before() -> None:
     found = decide(near, far, None)
     assert partners(found, far) == [None, None, "ORBITAL HOLDINGS"]
     assert found[2].reason == "closest name, 0.90 similar"
+
+
+def test_a_stage_version_this_runtime_does_not_know_is_refused() -> None:
+    settings = {**name_match(), "depth": depth({**lexical(), "version": "2"})}
+    assert rule_problems(rule("name_match", names=settings), "Link 1") == [
+        "Link 1 scores close names in a way this version of Crosswalk does not know. "
+        "Choose close names again."
+    ]
+    known = {**name_match(), "depth": depth(lexical())}
+    assert rule_problems(rule("name_match", names=known), "Link 1") == []
 
 
 def test_with_the_ai_step_the_stage_only_offers_names() -> None:

@@ -43,8 +43,7 @@ ORIGIN_LABELS = {
 # The AI matcher's prompt version: AI_MATCH_PROMPT_VERSION in plan.ts and PROMPT_VERSION
 # in ai_match.py.
 AI_MATCH_PROMPT_VERSION = "1"
-# The lexical matching stage's version: LEXICAL_VERSION in plan.ts and VERSION in
-# templates/lexical.py.
+# The lexical matching stage's version (templates/lexical.py): LEXICAL_VERSION in plan.ts.
 LEXICAL_VERSION = "1"
 # The prompt versions of Classify and Extract: CLASSIFY_PROMPT_VERSION and
 # EXTRACT_PROMPT_VERSION in plan.ts, asked by templates/ai_rows.py.

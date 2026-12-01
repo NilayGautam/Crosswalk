@@ -38,7 +38,7 @@ import re
 import unicodedata
 from collections import Counter, defaultdict
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import cache
 from itertools import pairwise
 from pathlib import Path
@@ -47,20 +47,12 @@ from typing import Any
 from anyascii import anyascii
 from rapidfuzz.distance import OSA, JaroWinkler
 
-# The version of the stage a plan names: LEXICAL_VERSION in plan.ts.
-VERSION = "1"
-KINDS = ("people", "organizations", "drugs", "places", "other")
+from crosswalk_runtime.templates.fuzzy import similarity
+
 SCORERS = ("accents", "wordOrder", "initials", "nicknames", "typos")
 
-# A scorer's credit as it is first offered. A typo of two letters, allowed only
-# in long words, earns this much less than one of one letter.
-DEFAULT_WEIGHTS = {
-    "accents": 1.0,
-    "wordOrder": 1.0,
-    "initials": 0.9,
-    "nicknames": 0.95,
-    "typos": 0.92,
-}
+# A typo of two letters, allowed only in long words, earns this much less than
+# one of one letter.
 _SECOND_TYPO = 0.04
 # How far ahead of the next name the closest must be to match on its own:
 # this much in score, or this much in today's score when the scores are close.
@@ -429,17 +421,6 @@ def standardize(raw: str, settings: Settings) -> Name | None:
     )
 
 
-def _pieces(text: str) -> frozenset[str]:
-    padded = f" {text} "
-    return frozenset(padded[at : at + 3] for at in range(len(padded) - 2))
-
-
-def dice(a: str, b: str) -> float:
-    """Today's score of two texts: the Sorensen-Dice share of their three-letter pieces."""
-    first, second = _pieces(a), _pieces(b)
-    return 2 * len(first & second) / (len(first) + len(second))
-
-
 class Rarity:
     """How rare each word is among the far names, as an inverse document frequency."""
 
@@ -638,7 +619,7 @@ class Scoring:
         else:
             score, signals = self._aligned(a, b)
         if self.settings.kind != "people" or score > 0:
-            spelled = dice(a.joined, b.joined)
+            spelled = similarity(a.joined, b.joined)
             if spelled > score:
                 return spelled, frozenset({"spelling"})
         return score, frozenset(signals)
@@ -672,28 +653,36 @@ class Found:
 class Stage:
     """The lexical stage over one far file's names, as a name match's close-name step uses it.
 
-    `far` maps each far key, the name as the step compares it, to the name as
-    the far file writes it, which the stage standardizes.
+    `far` maps each far key, the name as the step compares it, to every way the
+    far file writes it, which the stage standardizes. A key written several
+    ways is scored by its best way, so the order of the far rows never matters.
     """
 
-    def __init__(self, lexical: Mapping[str, Any], far: Mapping[str, str]):
+    def __init__(self, lexical: Mapping[str, Any], far: Mapping[str, Iterable[str]]):
         self.settings = Settings.read(lexical)
-        standardized = {key: standardize(far[key], self.settings) for key in sorted(far)}
-        self.far = {key: name for key, name in standardized.items() if name is not None}
-        self.scoring = Scoring(self.settings, Rarity(self.far.values()))
+        self.far: dict[str, tuple[Name, ...]] = {}
+        for key in sorted(far):
+            names = (standardize(written, self.settings) for written in sorted(set(far[key])))
+            kept = tuple(name for name in names if name is not None)
+            if kept:
+                self.far[key] = kept
+        self.scoring = Scoring(
+            self.settings, Rarity(name for names in self.far.values() for name in names)
+        )
         by_word: dict[str, list[str]] = defaultdict(list)
         by_initials: dict[str, list[str]] = defaultdict(list)
         people = self.settings.kind == "people" and self.settings.nicknames.on
         alike = nicknames()
-        for key, name in self.far.items():
-            texts = set(name.texts)
+        for key, names in self.far.items():
+            texts = {text for name in names for text in name.texts}
             if people:
-                texts |= {other for text in name.texts for other in alike.get(text, ())}
+                texts |= {other for text in set(texts) for other in alike.get(text, ())}
             for text in texts:
                 by_word[text].append(key)
-            if len(name.words) >= 2:
-                for initials in name.initials:
-                    by_initials[initials].append(key)
+            for initials in {
+                initials for name in names if len(name.words) >= 2 for initials in name.initials
+            }:
+                by_initials[initials].append(key)
         self.byWord = by_word
         self.byInitials = by_initials
         self.common = max(COMMON_LEAST, int(COMMON_SHARE * len(self.far)))
@@ -715,14 +704,28 @@ class Stage:
             found.update(self.byInitials.get(near.words[0].text, ()))
         return found
 
-    def look(self, written: str, spelled: Mapping[str, float], floor: float) -> list[Found]:
+    def _judge(self, near: Name, far: Name, written: str, today: float) -> Found:
+        veto = self.scoring.veto(near, far)
+        if veto is not None:
+            return Found("", 0.0, today, frozenset(), veto)
+        score, signals = self.scoring.score(near, far)
+        if acronym_of(near, far, written) and score < ACRONYM_SCORE:
+            score, signals = ACRONYM_SCORE, frozenset({"acronym"})
+        if today > score:
+            score, signals = today, frozenset({"spelling"})
+        return Found("", score, today, signals, None)
+
+    def look(
+        self, written: str, near_key: str, spelled: Mapping[str, float], floor: float
+    ) -> list[Found]:
         """The far names worth offering for a near name, best first.
 
-        `written` is the near name as its file writes it, and `spelled` today's
-        score for every far key today's step finds at least `floor` alike. A far
-        name is offered when the stage scores it over a half, or today's step
-        finds it, and no veto parts the two. Ties are broken by today's score,
-        then by the far key's text.
+        `written` is the near name as its file writes it, `near_key` as the
+        step compares it, and `spelled` today's score for every far key today's
+        step finds at least `floor` alike; any other far key's is worked out. A
+        far name is offered when the stage scores it over a half, or today's
+        step finds it, and no veto parts the two. Ties are broken by today's
+        score, then by the far key's text.
         """
         near = standardize(written, self.settings)
         if near is None:
@@ -731,22 +734,20 @@ class Stage:
         keys.update(self.candidates(near))
         found: list[Found] = []
         for key in keys:
-            far = self.far.get(key)
-            today = spelled.get(key, 0.0)
-            if far is None:
+            today = spelled[key] if key in spelled else similarity(near_key, key)
+            ways = self.far.get(key)
+            if ways is None:
                 found.append(Found(key, today, today, frozenset({"spelling"}), None))
                 continue
-            veto = self.scoring.veto(near, far)
-            if veto is not None:
-                found.append(Found(key, 0.0, today, frozenset(), veto))
+            judged = [self._judge(near, far, written, today) for far in ways]
+            kept = [item for item in judged if item.veto is None]
+            if not kept:
+                found.append(replace(judged[0], farKey=key))
                 continue
-            score, signals = self.scoring.score(near, far)
-            if acronym_of(near, far, written) and score < ACRONYM_SCORE:
-                score, signals = ACRONYM_SCORE, frozenset({"acronym"})
-            if today > score:
-                score, signals = today, frozenset({"spelling"})
-            if score > 0.5 or today >= floor:
-                found.append(Found(key, score, today, signals, None))
+            # The ways are in text order, so the first of equal scores is the same on every run.
+            best = max(kept, key=lambda item: item.score)
+            if best.score > 0.5 or today >= floor:
+                found.append(replace(best, farKey=key))
         found.sort(key=lambda item: (-item.score, -item.spelled, item.farKey))
         return found
 

@@ -43,22 +43,23 @@ def canonical(value: object) -> str:
 
 # The libraries that read the files and carry out the steps. A new release of
 # any of them can change what a step gives, so their versions are in every key.
-READERS = ("polars", "fastexcel", "pyarrow", "pandas", "pyreadstat")
+READERS = ("polars", "fastexcel", "pyarrow", "pandas", "pyreadstat", "rapidfuzz", "anyascii")
 
 
 @functools.cache
 def runtime_fingerprint() -> str:
     """What every cached result depends on besides its inputs: this code and its readers.
 
-    It is the runtime's version, the SHA-256 of every source file of the
-    runtime, the Python it runs on, whose Unicode tables Clean and the name
-    match use, and the versions of the reader libraries, so a step cached by
+    It is the runtime's version, the SHA-256 of every source and data file of
+    the runtime (the name match reads a nickname list), the Python it runs on,
+    whose Unicode tables Clean and the name match use, and the versions of the
+    libraries that read files and match names, so a step cached by
     other code is never reused, even when the version number was not bumped.
     """
     digest = hashlib.sha256(VERSION.encode("utf-8"))
     digest.update(f"python={sys.version}".encode())
     package = Path(__file__).resolve().parent
-    for source in sorted(package.rglob("*.py")):
+    for source in sorted([*package.rglob("*.py"), *package.rglob("*.csv")]):
         digest.update(source.relative_to(package).as_posix().encode("utf-8"))
         digest.update(source.read_bytes())
     for name in READERS:

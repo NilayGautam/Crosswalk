@@ -660,7 +660,10 @@ def _fuzzy_step(
     stage = (
         None
         if lexical is None
-        else Stage(lexical, {key: far_trimmed[rows[0]] or key for key, rows in far_rows.items()})
+        else Stage(
+            lexical,
+            {key: [far_trimmed[row] or key for row in rows] for key, rows in far_rows.items()},
+        )
     )
     decided = list(decisions)
     for row in open_rows:
@@ -684,7 +687,9 @@ def _fuzzy_step(
                 if rows:
                     found.append((far_key, rows, score))
         else:
-            for looked in stage.look(near_trimmed[row] or near_key, dict(closest[near_key]), floor):
+            for looked in stage.look(
+                near_trimmed[row] or near_key, near_key, dict(closest[near_key]), floor
+            ):
                 rows = pairable(looked.farKey)
                 if not rows:
                     continue

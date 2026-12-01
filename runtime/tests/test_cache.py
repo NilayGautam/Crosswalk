@@ -166,10 +166,37 @@ def test_a_step_cached_by_other_runtime_code_is_not_reused(tmp_path: Path, monke
             lambda name: "0.0.1" if name == "polars" else importlib.metadata.version(name),
         ),
         lambda monkeypatch: monkeypatch.setattr(cache_module.sys, "version", "3.99.0 (other)"),
+        # The name match's lexical stage reads these, so they decide its decisions too.
+        lambda monkeypatch: monkeypatch.setattr(
+            cache_module,
+            "version",
+            lambda name: "0.0.1" if name == "rapidfuzz" else importlib.metadata.version(name),
+        ),
+        lambda monkeypatch: monkeypatch.setattr(
+            cache_module,
+            "version",
+            lambda name: "0.0.1" if name == "anyascii" else importlib.metadata.version(name),
+        ),
+        lambda monkeypatch: monkeypatch.setattr(
+            cache_module.Path,
+            "read_bytes",
+            lambda path, read=cache_module.Path.read_bytes: (
+                b"another list" if path.name == "nicknames.csv" else read(path)
+            ),
+        ),
     ],
-    ids=["the runtime's version", "a reader library's version", "the Python version"],
+    ids=[
+        "the runtime's version",
+        "a reader library's version",
+        "the Python version",
+        "the typo library's version",
+        "the accent library's version",
+        "the nickname list",
+    ],
 )
-def test_the_fingerprint_changes_with_the_runtime_and_its_readers(monkeypatch, change) -> None:
+def test_the_fingerprint_changes_with_the_runtime_its_data_and_its_libraries(
+    monkeypatch, change
+) -> None:
     before = cache_module.runtime_fingerprint()
     change(monkeypatch)
     cache_module.runtime_fingerprint.cache_clear()
