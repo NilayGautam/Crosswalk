@@ -30,6 +30,7 @@ import {
   sameColumns,
   startsOf,
   type ValueType,
+  withNewLexical,
 } from "@crosswalk/contract";
 import {
   type JoinCheckFor,
@@ -213,6 +214,11 @@ export class PlanEditor {
     return found.id;
   }
 
+  /** A column's name as its card now has it, for a column already checked. */
+  private columnName(cardId: string, columnId: string): string {
+    return resolveColumn(this.state(cardId), columnId)?.name ?? columnId;
+  }
+
   /** The Plan's entry for a card, made for a dataset's card that has none yet. */
   private entry(cardId: string): Card {
     const listed = this.current.cards.find((card) => card.id === cardId);
@@ -305,7 +311,11 @@ export class PlanEditor {
     if (left.cardId === right.cardId) {
       throw new EditRefused("A link joins columns of two different cards.");
     }
-    const problems = ruleProblems(input.rule, "The link");
+    const rule = withNewLexical(input.rule, [
+      this.columnName(left.cardId, left.columnId),
+      this.columnName(right.cardId, right.columnId),
+    ]);
+    const problems = ruleProblems(rule, "The link");
     if (problems.length > 0) {
       throw new EditRefused(problems.join(" "));
     }
@@ -323,7 +333,7 @@ export class PlanEditor {
           ...slot,
           left,
           right,
-          rule: input.rule,
+          rule,
           note: input.note.slice(0, 2000),
         });
       },
@@ -453,6 +463,7 @@ export class PlanEditor {
       throw new EditRefused("Say which columns to bring over.");
     }
     let slot = nextMatchSlot(this.current);
+    let pairing = request.pairing;
     if (request.pairing.kind === "link") {
       const linkId = request.pairing.linkId;
       const link = this.current.links.find((item) => item.id === linkId);
@@ -463,9 +474,16 @@ export class PlanEditor {
       }
       slot = { number: link.number, color: link.color };
     } else {
-      this.column(cardId, request.pairing.left);
-      this.column(request.far, request.pairing.right);
-      const problems = ruleProblems(request.pairing.rule, "The Bring over");
+      const near = this.column(cardId, request.pairing.left);
+      const far = this.column(request.far, request.pairing.right);
+      pairing = {
+        ...request.pairing,
+        rule: withNewLexical(request.pairing.rule, [
+          this.columnName(cardId, near),
+          this.columnName(request.far, far),
+        ]),
+      };
+      const problems = ruleProblems(pairing.rule, "The Bring over");
       if (problems.length > 0) {
         throw new EditRefused(problems.join(" "));
       }
@@ -473,7 +491,7 @@ export class PlanEditor {
     const settings: BringSettings = {
       far: request.far,
       columns,
-      pairing: request.pairing,
+      pairing,
       multiple: request.multiple,
       ...slot,
     };

@@ -2,6 +2,9 @@ import {
   AI_MATCH_PROMPT_VERSION,
   DEFAULT_FUZZY,
   DEFAULT_NAME_MATCH,
+  DEFAULT_SCORERS,
+  defaultLexical,
+  LEXICAL_VERSION,
   type NameMatch,
   RULES_ONLY,
 } from "@crosswalk/contract";
@@ -12,18 +15,22 @@ import {
   fuzzyLine,
   NO_CLEANING,
   readSimilarity,
+  readWeight,
   rungOf,
   similarityText,
   withCandidates,
   withCleaning,
   withFuzzyOn,
+  withKind,
+  withLexical,
   withMatchAt,
   withRung,
+  withScorer,
 } from "./depth";
 
 const fuzzyOn = (on: "raw" | "cleaned", matchAt: number | null = 0.8): NameMatch => ({
   ...DEFAULT_NAME_MATCH,
-  depth: { fuzzy: { on, candidates: 3, matchAt }, ai: null },
+  depth: { fuzzy: { on, candidates: 3, matchAt, lexical: defaultLexical("people") }, ai: null },
 });
 
 describe("how far a name match goes, as a ladder", () => {
@@ -31,12 +38,17 @@ describe("how far a name match goes, as a ladder", () => {
 
   it("reads each rung from the contract's fields, and a plan without a depth by its cleaning", () => {
     const { depth: _none, ...before } = DEFAULT_NAME_MATCH;
-    expect(rungOf(before)).toEqual({ rung: "cleaned", note: null, fix: null });
+    expect(rungOf(before)).toEqual({ rung: "cleaned", note: null, fix: null, fixes: null });
     expect(rungOf({ ...before, expectExact: true }).rung).toBe("same");
     expect(rungOf(DEFAULT_NAME_MATCH).rung).toBe("cleaned");
-    expect(rungOf(fuzzyOn("cleaned"))).toEqual({ rung: "close", note: null, fix: null });
+    expect(rungOf(fuzzyOn("cleaned"))).toEqual({
+      rung: "close",
+      note: null,
+      fix: null,
+      fixes: null,
+    });
     const ai = withRung(DEFAULT_NAME_MATCH, "ai");
-    expect(rungOf(ai)).toEqual({ rung: "ai", note: null, fix: null });
+    expect(rungOf(ai)).toEqual({ rung: "ai", note: null, fix: null, fixes: null });
     // An AI step on raw names is an Advanced setting of its rung, so it fits.
     expect(rungOf(withFuzzyOn(ai, "raw")).note).toBeNull();
   });
@@ -66,8 +78,13 @@ describe("how far a name match goes, as a ladder", () => {
       expectExact: false,
       depth: RULES_ONLY,
     });
-    expect(withRung(exact, "close").depth).toEqual({
-      fuzzy: { on: "cleaned", candidates: 5, matchAt: 0.9 },
+    expect(withRung(exact, "close", "places").depth).toEqual({
+      fuzzy: {
+        on: "cleaned",
+        candidates: 5,
+        matchAt: 0.9,
+        lexical: { version: LEXICAL_VERSION, kind: "places", scorers: DEFAULT_SCORERS },
+      },
       ai: null,
     });
     expect(withRung(exact, "close").expectExact).toBe(false);
@@ -85,7 +102,12 @@ describe("how far a name match goes, as a ladder", () => {
     const close = { ...fuzzyOn("cleaned"), clean: some };
     expect(withRung(close, "cleaned").clean).toEqual(some);
     const ai = withRung(close, "ai");
-    expect(ai.depth?.fuzzy).toEqual({ on: "cleaned", candidates: 3, matchAt: null });
+    expect(ai.depth?.fuzzy).toEqual({
+      on: "cleaned",
+      candidates: 3,
+      matchAt: null,
+      lexical: defaultLexical("people"),
+    });
     // An AI step never keeps a similarity, and leaving it for close names gives one back.
     expect(withRung(ai, "close").depth?.fuzzy?.matchAt).toBe(0.9);
     expect(withRung(withFuzzyOn(ai, "raw"), "ai").depth?.fuzzy?.on).toBe("raw");
@@ -104,13 +126,18 @@ describe("how far a name match goes, as a ladder", () => {
 
   it("moves 'Also after cleaning' to 'Same name only' when every cleaning is taken off", () => {
     const none = withCleaning(DEFAULT_NAME_MATCH, NO_CLEANING);
-    expect(rungOf(none)).toEqual({ rung: "same", note: null, fix: null });
+    expect(rungOf(none)).toEqual({ rung: "same", note: null, fix: null, fixes: null });
     // Choosing "Also after cleaning" again cleans with every cleaning.
     expect(withRung(none, "cleaned").clean).toEqual(DEFAULT_NAME_MATCH.clean);
     // With close names or an AI step the names are still cleaned by nothing, on the same rung.
     expect(rungOf(withCleaning(fuzzyOn("cleaned"), NO_CLEANING)).rung).toBe("close");
     const ai = withRung(DEFAULT_NAME_MATCH, "ai");
-    expect(rungOf(withCleaning(ai, NO_CLEANING))).toEqual({ rung: "ai", note: null, fix: null });
+    expect(rungOf(withCleaning(ai, NO_CLEANING))).toEqual({
+      rung: "ai",
+      note: null,
+      fix: null,
+      fixes: null,
+    });
   });
 
   it("changes the AI step's names and candidates only when fuzzy matching is on", () => {
@@ -127,9 +154,55 @@ describe("how far a name match goes, as a ladder", () => {
     }
   });
 
+  // The lexical matching plan: new links score close names with the lexical
+  // stage, and a saved link keeps today's score until a note's button switches it.
+  it("keeps a saved plan's older close-name score, with a note whose button switches it", () => {
+    const { lexical: _none, ...older } = DEFAULT_FUZZY;
+    const saved: NameMatch = { ...DEFAULT_NAME_MATCH, depth: { fuzzy: older, ai: null } };
+    const place = rungOf(saved);
+    expect(place.rung).toBe("close");
+    expect(place.note).toMatch(/by spelling alone/);
+    expect(place.fixes).toBe("lexical");
+    // Moving between rungs never changes how a saved plan scores close names.
+    expect(withRung(saved, "ai").depth?.fuzzy?.lexical).toBeUndefined();
+    const switched = withLexical(saved, "organizations");
+    expect(switched.depth?.fuzzy?.lexical).toEqual(defaultLexical("organizations"));
+    expect(rungOf(switched).note).toBeNull();
+    const savedAi = { ...saved, depth: { fuzzy: { ...older, matchAt: null }, ai: null } };
+    expect(
+      rungOf({ ...savedAi, depth: { ...savedAi.depth, ai: { promptVersion: "1" } } }).fixes,
+    ).toBe("lexical");
+  });
+
+  // The lexical matching plan: the kind is asked on the settings, and each
+  // scorer has a switch and a weight.
+  it("changes the kind and one scorer at a time, only when the lexical stage scores close names", () => {
+    const settings = fuzzyOn("cleaned");
+    expect(withKind(settings, "drugs").depth?.fuzzy?.lexical?.kind).toBe("drugs");
+    const off = withScorer(settings, "nicknames", { on: false });
+    expect(off.depth?.fuzzy?.lexical?.scorers.nicknames).toEqual({ on: false, weight: 0.95 });
+    expect(off.depth?.fuzzy?.lexical?.scorers.typos).toEqual(DEFAULT_SCORERS.typos);
+    const weighed = withScorer(settings, "typos", { weight: 0.8 });
+    expect(weighed.depth?.fuzzy?.lexical?.scorers.typos).toEqual({ on: true, weight: 0.8 });
+    const { lexical: _none, ...older } = DEFAULT_FUZZY;
+    const saved: NameMatch = { ...DEFAULT_NAME_MATCH, depth: { fuzzy: older, ai: null } };
+    expect(withKind(saved, "drugs")).toEqual(saved);
+    expect(withScorer(saved, "typos", { on: false })).toEqual(saved);
+    expect(withLexical(DEFAULT_NAME_MATCH, "people")).toEqual(DEFAULT_NAME_MATCH);
+  });
+
   it("changes the similarity only when fuzzy matching is on", () => {
     expect(withMatchAt(fuzzyOn("raw"), 0.75).depth?.fuzzy?.matchAt).toBe(0.75);
     expect(withMatchAt(DEFAULT_NAME_MATCH, 0.75)).toEqual(DEFAULT_NAME_MATCH);
+  });
+});
+
+describe("a scorer's weight typed by the person", () => {
+  it("is a number from 0 to 1, or a sentence saying why not", () => {
+    expect(readWeight(" 0.85 ")).toEqual({ value: 0.85 });
+    expect(readWeight("1")).toEqual({ value: 1 });
+    expect(readWeight("1.5")).toEqual({ error: "A weight is from 0 to 1." });
+    expect(readWeight("much")).toEqual({ error: "Write a number from 0 to 1, such as 0.9." });
   });
 });
 

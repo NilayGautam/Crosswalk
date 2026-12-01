@@ -198,7 +198,7 @@ Each tool on the toolbar writes one kind of Plan part, and each kind of step is 
   A column brought over through it wears its number and colour.
 - Choosing a **name match**, for a link or a Bring over, opens the name match settings, asked in the order matching runs (see Name match settings in `Mission.md`).
   First "How far should matching go?": Same name only, Also after cleaning, Also close names, or Also ask an AI, each also doing the ones above it.
-  Then only the chosen rungs' settings: which cleanings to apply (case, punctuation, legal suffixes, extra spaces) with the match evidence; for close names, "Match the closest name when it is at least [0.90] similar" and the measured count of rows it would match at that similarity; for an AI, "Which matcher?", with the cleaning folded under Advanced, since it still decides which rows reach the AI.
+  Then only the chosen rungs' settings: which cleanings to apply (case, punctuation, legal suffixes, extra spaces) with the match evidence; for close names, "What kind of names are these?" (people, companies and organizations, drugs, places, or something else, filled in with Crosswalk's guess from the column names), "How are close names scored?" (a switch and a weight for each of Accents, Word order, Initials, Nicknames, and Typos), then "Match the closest name when it is at least [0.90] similar" and the measured count of rows it would match at that similarity; for an AI, "Which matcher?", with the cleaning folded under Advanced, since it still decides which rows reach the AI.
   A saved plan that fits no rung keeps running as saved, and the ladder shows the closest rung with a note and a button that makes the plan fit it.
   Pairing by the identifiers alone compares no names, so close names and an AI cannot be chosen with it.
   Then it asks which other identifiers in both cards confirm a match, and how the name and identifiers combine.
@@ -680,7 +680,7 @@ The runtime is a versioned Python library that ships with the CLI.
 It holds the templates, and it is where the accumulated judgment lives.
 
 - **Readers** for each file format, which keep identifiers as text so leading zeros survive.
-- **Templates**, as listed above, each with its own test set built from synthetic data.
+- **Templates**, as listed above, each with its own test set built from synthetic data; the name match is also checked against openly licensed public name lists (`runtime/tests/data/names/`).
 - **Formula evaluator** for computed columns.
 - **Cell tools** for columns that hold several values per cell, which keep every derived column aligned.
 - **AI client** with retries, bounded concurrency, results consumed in order, and a versioned cache that is saved in checkpoints so an interrupted run resumes without paying twice.
@@ -742,10 +742,30 @@ The reviewed card is read as it stands after its steps and is an input of the ma
 How deep a name match goes is its `depth`: rules only, as a plan saved before it means, or a fuzzy step on raw names (trimmed) or on names cleaned as the match cleans them.
 Reviewed pairs and the rules, exact names among them, always decide first, and the fuzzy step looks only at the rows they left with no match, so it never changes a match they made.
 It finds each such row's closest far names, up to the number of candidates set (1 to 10), leaving out a far name a "never" pair rules out and far rows the identifiers do not let pair, as the rules would.
-Similarity is the Sorensen-Dice coefficient of the two names' sets of three-letter pieces, each name padded with a space at each end, from 0 to 1.
-It was chosen because rapidfuzz is not a dependency, and a set measure lets an inverted index of pieces, ordered rarest first, block the search exactly by prefix and size filtering, so no two names are compared unless they can reach the floor of 0.6 (or the similarity to match at, when lower), and the result is what comparing every pair would give.
-On a laptop, 5,000 unmatched rows against 20,000 far names take about two seconds.
-Candidates are ordered by similarity and then by the far name's text, so they are the same on every run and in any order of the rows.
+Spelling similarity is the Sorensen-Dice coefficient of the two names' sets of three-letter pieces, each name padded with a space at each end, from 0 to 1.
+A set measure lets an inverted index of pieces, ordered rarest first, block the search exactly by prefix and size filtering, so no two names are compared unless they can reach the floor of 0.6 (or the similarity to match at, when lower), and the result is what comparing every pair would give.
+A fuzzy step saved before the lexical stage, with no `lexical`, scores close names by this spelling similarity alone and decides exactly as it did; on a laptop, 5,000 unmatched rows against 20,000 far names take about two seconds.
+
+A fuzzy step with `lexical` (`{ version: "1", kind, scorers }`, `templates/lexical.py`) scores close names with the lexical stage, which every new close-name step gets:
+
+- The `kind` is `people`, `organizations`, `drugs`, `places`, or `other`, guessed from the two columns' names (`guessNameKind` in `plan.ts`) and asked on the settings.
+  Each `scorers` entry (`accents`, `wordOrder`, `initials`, `nicknames`, `typos`) has `on` and a `weight` from 0 to 1, the credit a word earns when it agrees only that way; the defaults are 1, 1, 0.9, 0.95, and 0.92.
+- Standardize: accents and other scripts fold to plain letters (anyascii); a person's "Last, First" reads as First Last and titles and Jr. are set aside; companies spell out abbreviations (Intl, Mgmt) and drop legal forms (Inc, Corp) after the first word; drugs drop doses and salts; St and Ft are spelled out as Saint and Fort, and places treat County or City as weak.
+- Find candidates: the far names today's spelling search finds, plus those sharing one of the near name's three rarest strong words (a word on more than 2% of far names, at least 50, only when it is the rarest), a nickname for people (the Apache-2.0 list in `templates/data/`), or whose first letters a short all-capitals near name spells, so an acronym such as LFIC is offered, built with and without the legal form.
+- Score: words pair one to one in any order, each pair earning 1 for the same word or a scorer's weight for an accent, a nickname, an initial, or a typo (one letter off in a word of five letters or more, a doubled letter in one of four, or two letters off, for 0.04 less, in one of twelve or more, by rapidfuzz's OSA distance; never for drugs), and each word counts by how rare it is among the far names (IDF); the share of credit both ways is combined as a harmonic mean, times the word-order weight when the order crosses.
+  People compare surnames first, a surname earning typo credit only as any word does, so Li and Lin stay two surnames, then first names, and a conflicting middle name costs 0.05.
+  The score is never below the spelling similarity, and a far name written several ways, such as two rows that clean to the same name, is scored by its best way, so the order of the far rows never matters.
+- Vetoes: two names whose numbers, Jr. and Sr., or North and South differ are never alike, whatever their spelling.
+- Clear winner: the closest name is a match at the similarity asked for only when it is at least 0.04 ahead of the next, or 0.1 ahead by spelling; when it rests on an acronym, or in part on an initial, a middle initial included, it is offered, never matched.
+  The reason says what the score rests on, such as "closest name, 0.97 similar, by word order and a nickname", and a row left unmatched says why, such as "the closest name is not clearly ahead of the next", "the closest name agrees in part by an initial", or "the close names were ruled out: numbers differ".
+- Nothing is learned from the data but how rare each word is among the far names, and nothing is random, so the same names give the same decisions in any row order.
+  On a laptop, 5,000 unmatched rows against 20,000 far names take about six to seven seconds.
+- With an AI step the stage only finds and orders the candidates it is offered; the AI step and its prompt are unchanged.
+- A version the runtime does not know is refused with "<link> scores close names in a way this version of Crosswalk does not know. Choose close names again."; the settings show a step saved without `lexical` with a note, "This plan scores close names the older way", and a button that switches it to the stage.
+- On a set of 4,509 public names (members of Congress and candidates, companies, drugs, cities, counties, countries, universities, and federal agencies, with their right partners), the stage at 0.90 matches 2,185 rightly with 55 wrong partners and reaches 72.0% of names; spelling alone matched 991 with 9 wrong and reached 57.7%.
+  These lists are in the runtime's tests, and a test fails when a change matches fewer than 2,150 rightly, more than 70 wrongly, or reaches fewer than 70% of names.
+
+Candidates are ordered by similarity and then by the far name's text (with the lexical stage, by its score, then similarity, then text), so they are the same on every run and in any order of the rows.
 With a similarity to match at, the closest name at or above it is a match with every far row of that name, with source `fuzzy`, its score, and a reason such as "closest name, 0.93 similar", the score rounded down to two decimals.
 Two names equally close at the top make no match, with the reason "two names are equally close", and a closest name under the similarity makes none, with the reason saying how close it was.
 Without a similarity, fuzzy matching only finds candidates for an AI step, and the row stays no_match with source `none` and a reason such as "3 candidates found for the AI step"; a fuzzy step with no AI step must have a similarity, which the contract and the runtime both check.
@@ -975,7 +995,7 @@ projects/Crosswalk/
 
 Crosswalk lives at `projects/Crosswalk/` inside the Lex Machina project, because that project is where the job being replaced is done.
 It is self-contained, with its own git repository, dependencies, and tests, so the folder can be moved anywhere.
-The Lex Machina project's rules still apply to it: Crosswalk's code and tests never read `folder1/` or the `data/`, `outputs/`, and `legacy/` links, and its tests use synthetic data only.
+The Lex Machina project's rules still apply to it: Crosswalk's code and tests never read `folder1/` or the `data/`, `outputs/`, and `legacy/` links, and its tests use synthetic data, or openly licensed public data with its source and license noted beside it, such as the public name lists the name match is checked against.
 
 ## Hosting
 

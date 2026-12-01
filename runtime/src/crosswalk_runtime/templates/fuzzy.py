@@ -7,10 +7,8 @@ share over the pieces they have between them, from 0 (none shared) to 1 (the
 same pieces). "ACME HOLDINGS" and "ACME HOLDING" are 0.88 alike.
 
 Why this measure:
-- It needs no new dependency. rapidfuzz is not one of the runtime's, and a
-  pure Python edit distance or Jaro-Winkler would have to compare every pair
-  of names it is asked about, character by character, which is too slow for
-  tens of thousands of names.
+- An edit distance or Jaro-Winkler would have to compare every pair of names
+  it is asked about, which is too slow for tens of thousands of names.
 - It is a set measure, so an inverted index of pieces can block the search
   exactly. With the pieces of every name put in one order, rarest first, two
   names at least `floor` alike must share a piece among the first few of
@@ -47,7 +45,11 @@ def pieces(name: str) -> frozenset[str]:
 
 def similarity(a: str, b: str) -> float:
     """How alike two names are, from 0 to 1."""
-    first, second = pieces(a), pieces(b)
+    return overlap(pieces(a), pieces(b))
+
+
+def overlap(first: frozenset[str], second: frozenset[str]) -> float:
+    """How alike two names are, from 0 to 1, from their pieces."""
     return 2 * len(first & second) / (len(first) + len(second))
 
 

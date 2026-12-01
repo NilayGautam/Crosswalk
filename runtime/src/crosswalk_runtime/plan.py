@@ -43,6 +43,8 @@ ORIGIN_LABELS = {
 # The AI matcher's prompt version: AI_MATCH_PROMPT_VERSION in plan.ts and PROMPT_VERSION
 # in ai_match.py.
 AI_MATCH_PROMPT_VERSION = "1"
+# The lexical matching stage's version (templates/lexical.py): LEXICAL_VERSION in plan.ts.
+LEXICAL_VERSION = "1"
 # The prompt versions of Classify and Extract: CLASSIFY_PROMPT_VERSION and
 # EXTRACT_PROMPT_VERSION in plan.ts, asked by templates/ai_rows.py.
 CLASSIFY_PROMPT_VERSION = "1"
@@ -302,6 +304,12 @@ def rule_problems(rule: Raw, label: str) -> list[str]:
             problems.append(
                 f"{label} finds close names for an AI step it does not have, "
                 "so it needs the similarity to match at."
+            )
+        lexical = fuzzy.get("lexical")
+        if lexical is not None and lexical.get("version") != LEXICAL_VERSION:
+            problems.append(
+                f"{label} scores close names in a way this version of Crosswalk does not know. "
+                "Choose close names again."
             )
     ai = None if depth is None else depth.get("ai")
     if ai is not None and name_match is not None:

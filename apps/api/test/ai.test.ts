@@ -1,6 +1,12 @@
 import { randomBytes } from "node:crypto";
 import Anthropic from "@anthropic-ai/sdk";
-import { emptyPlan, type Plan } from "@crosswalk/contract";
+import {
+  DEFAULT_FUZZY,
+  DEFAULT_NAME_MATCH,
+  defaultLexical,
+  emptyPlan,
+  type Plan,
+} from "@crosswalk/contract";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { anthropicClient, needsWorkspace } from "../src/ai/anthropic";
 import { CHAT_MODEL, runChat } from "../src/ai/chat";
@@ -461,6 +467,39 @@ describe("PlanEditor", () => {
       });
     });
     expect(() => confirmed.withdraw("m1")).toThrow(/Only the researcher/);
+  });
+
+  // The lexical matching plan: new links get the lexical stage, the chat's among them.
+  it("gives a name match it proposes the lexical stage, as the settings give a new one", () => {
+    const edit = editor();
+    const { lexical: _none, ...older } = DEFAULT_FUZZY;
+    const rule = {
+      ...EXACT,
+      kind: "name_match",
+      nameMatch: { ...DEFAULT_NAME_MATCH, depth: { fuzzy: older, ai: null } },
+    } as const;
+    edit.addLink({
+      left: { cardId: "cases", columnId: "case_id" },
+      right: { cardId: "firms", columnId: "name" },
+      rule,
+      note: "",
+    });
+    expect(edit.plan.links[0]?.rule.nameMatch?.depth?.fuzzy?.lexical).toEqual(
+      defaultLexical("other"),
+    );
+    edit.addStep("cases", {
+      tool: "bring_over",
+      far: "firms",
+      columns: ["gvkey"],
+      pairing: { kind: "columns", left: "case_id", right: "name", rule },
+      multiple: "first",
+      allRows: null,
+    });
+    const step = edit.plan.cards.find((card) => card.id === "cases")?.steps[0];
+    const pairing = step?.tool === "bring_over" ? step.pairing : null;
+    expect(pairing?.kind === "columns" && pairing.rule.nameMatch?.depth?.fuzzy?.lexical).toEqual(
+      defaultLexical("other"),
+    );
   });
 
   it("refuses an exact link that cleans keys, and a duplicate link", () => {

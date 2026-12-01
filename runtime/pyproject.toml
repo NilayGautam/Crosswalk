@@ -5,12 +5,14 @@ description = "Carries out a Crosswalk Plan with tested templates: read, join, k
 requires-python = ">=3.12"
 dependencies = [
     "anthropic>=2.14",
+    "anyascii==0.3.3",
     "fastexcel>=0.12",
     "httpx>=0.27",
     "pandas>=2.2",
     "polars>=1.24",
     "pyarrow>=17",
     "pyreadstat>=1.2.8",
+    "rapidfuzz==3.14.3",
     "xlsxwriter>=3.2",
 ]
 
@@ -33,7 +35,7 @@ packages = ["src/crosswalk_runtime"]
 # and Python 3.13 ignores hidden .pth files. The cache keys make uv rebuild the
 # copy whenever the source changes.
 [tool.uv]
-cache-keys = [{ file = "pyproject.toml" }, { file = "src/**/*.py" }, { file = "src/**/*.json" }]
+cache-keys = [{ file = "pyproject.toml" }, { file = "src/**/*.py" }, { file = "src/**/*.json" }, { file = "src/**/*.csv" }]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

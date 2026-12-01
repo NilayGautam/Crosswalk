@@ -133,6 +133,129 @@ export const reviewedPairsSchema = z.object({
 export type ReviewedPairs = z.infer<typeof reviewedPairsSchema>;
 
 /**
+ * The version of the lexical matching stage, as the runtime scores it. A plan
+ * names the version it was made with, so a changed stage is never used on a
+ * plan that was measured with the old one.
+ */
+export const LEXICAL_VERSION = "1";
+
+/**
+ * What kind of names a name match compares, which says how the lexical stage
+ * standardizes them: a person's "Last, First", a company's legal form, a
+ * drug's salt and dose, a place's County. "other" uses the rules shared by all.
+ */
+export const NAME_KINDS = ["people", "organizations", "drugs", "places", "other"] as const;
+export type NameKind = (typeof NAME_KINDS)[number];
+
+/**
+ * The lexical stage's scorers a person can turn off or weigh, in the order
+ * the settings list them. Each gives credit to two words that agree only
+ * through it: an accent or another script, another word order, an initial,
+ * a nickname, or a typo.
+ */
+export const SCORERS = ["accents", "wordOrder", "initials", "nicknames", "typos"] as const;
+export type ScorerName = (typeof SCORERS)[number];
+
+/** A scorer's switch, and its weight: the credit, from 0 to 1, of two words it makes agree. */
+export const scorerSchema = z.object({
+  on: z.boolean(),
+  weight: z.number().min(0).max(1),
+});
+export type Scorer = z.infer<typeof scorerSchema>;
+
+/** The lexical matching stage of a close-name step: its version, the kind of names, and its scorers. */
+export const lexicalSchema = z.object({
+  version: z.string().min(1).max(20),
+  kind: z.enum(NAME_KINDS),
+  scorers: z.object({
+    accents: scorerSchema,
+    wordOrder: scorerSchema,
+    initials: scorerSchema,
+    nicknames: scorerSchema,
+    typos: scorerSchema,
+  }),
+});
+export type Lexical = z.infer<typeof lexicalSchema>;
+
+/**
+ * Each scorer as it is first offered, on, with the weight the stage was
+ * measured with. Accents and word order count in full; an initial, a
+ * nickname, and a typo count a little less than the same word.
+ */
+export const DEFAULT_SCORERS: Lexical["scorers"] = {
+  accents: { on: true, weight: 1 },
+  wordOrder: { on: true, weight: 1 },
+  initials: { on: true, weight: 0.9 },
+  nicknames: { on: true, weight: 0.95 },
+  typos: { on: true, weight: 0.92 },
+};
+
+/** The lexical stage as it is first offered, for names of a kind. */
+export function defaultLexical(kind: NameKind = "other"): Lexical {
+  return { version: LEXICAL_VERSION, kind, scorers: DEFAULT_SCORERS };
+}
+
+const words = (text: string): string[] => text.split(" ");
+
+/**
+ * The words of a column's name that say what kind of names it holds, by kind,
+ * in the order the kinds are tried when two say different things.
+ */
+const KIND_WORDS: [NameKind, readonly string[]][] = [
+  ["drugs", words("drug drugs generic medication medicine ingredient rxnorm substance")],
+  [
+    "places",
+    words(
+      "country countries county counties city cities place places municipality town " +
+        "region province district parish borough nation territory location",
+    ),
+  ],
+  [
+    "people",
+    words(
+      "person people member members candidate author inventor judge attorney lawyer " +
+        "senator legislator politician ceo director executive officer employee patient " +
+        "student physician doctor surname firstname lastname fullname first last given " +
+        "respondent",
+    ),
+  ],
+  [
+    "organizations",
+    words(
+      "company companies firm firms org organization organisation employer " +
+        "institution university college school agency department bank issuer assignee " +
+        "corp corporation business conm comnam lender vendor supplier hospital insurer " +
+        "fund subsidiary parent",
+    ),
+  ],
+];
+
+/**
+ * Crosswalk's guess at what kind of names two columns hold, from their names
+ * alone, never a cell: the kind whose words the names use most, the first in
+ * KIND_WORDS on a tie, or "other" when no name says.
+ */
+export function guessNameKind(columnNames: readonly string[]): NameKind {
+  const used = columnNames.flatMap((name) =>
+    name
+      .replace(/([a-z])([A-Z])/g, "$1 $2")
+      .toLowerCase()
+      .split(/[^a-z0-9]+/)
+      .filter((word) => word !== ""),
+  );
+  let best: NameKind = "other";
+  let most = 0;
+  for (const [kind, known] of KIND_WORDS) {
+    const count = used.filter((word) => known.includes(word)).length;
+    if (count > most) {
+      best = kind;
+      most = count;
+    }
+  }
+  return best;
+}
+
+/**
  * A fuzzy step: the rows the rules left with no match get the far names
  * closest to theirs, `candidates` of them, compared on raw or cleaned names.
  * With no AI step, `matchAt` must be set: the closest name at least that
@@ -144,6 +267,12 @@ export const fuzzySchema = z.object({
   on: z.enum(FUZZY_ON),
   candidates: z.number().int().min(1).max(10),
   matchAt: z.number().min(0).max(1).nullable(),
+  /**
+   * How close names are scored and found. Left out or null, as in a plan
+   * saved before it, by today's one score, the Sorensen-Dice similarity of
+   * the names' three-letter pieces, so a saved canvas keeps its decisions.
+   */
+  lexical: lexicalSchema.nullable().optional(),
 });
 export type Fuzzy = z.infer<typeof fuzzySchema>;
 
@@ -182,8 +311,17 @@ export const DEFAULT_AI_MATCH: AiMatch = { promptVersion: AI_MATCH_PROMPT_VERSIO
 /** A name match by its rules only, as a plan saved before depths means. */
 export const RULES_ONLY: Depth = { fuzzy: null, ai: null };
 
-/** A fuzzy step as it is first offered: on cleaned names, five candidates, matching at 0.9. */
-export const DEFAULT_FUZZY: Fuzzy = { on: "cleaned", candidates: 5, matchAt: 0.9 };
+/**
+ * A fuzzy step as it is first offered: on cleaned names, five candidates,
+ * matching at 0.9, and scored by the lexical stage for names of no kind in
+ * particular. The settings fill in the kind they guess from the columns.
+ */
+export const DEFAULT_FUZZY: Fuzzy = {
+  on: "cleaned",
+  candidates: 5,
+  matchAt: 0.9,
+  lexical: defaultLexical(),
+};
 
 /**
  * The versions of the fixed prompts Classify and Extract ask, as the runtime
@@ -253,6 +391,21 @@ export const matchRuleSchema = z.object({
   window: windowSchema.nullable(),
 });
 export type MatchRule = z.infer<typeof matchRuleSchema>;
+
+/**
+ * A match rule as it is newly proposed: a name match whose fuzzy step has no
+ * `lexical` gets the lexical stage, its kind guessed from the two key columns'
+ * names, as the settings give a new close-name step. Only for new rules: a
+ * saved step without `lexical` keeps scoring by spelling alone.
+ */
+export function withNewLexical(rule: MatchRule, keyNames: readonly string[]): MatchRule {
+  const depth = rule.nameMatch?.depth;
+  if (!rule.nameMatch || !depth?.fuzzy || depth.fuzzy.lexical !== undefined) {
+    return rule;
+  }
+  const fuzzy = { ...depth.fuzzy, lexical: defaultLexical(guessNameKind(keyNames)) };
+  return { ...rule, nameMatch: { ...rule.nameMatch, depth: { ...depth, fuzzy } } };
+}
 
 export const linkSchema = z.object({
   ...part,

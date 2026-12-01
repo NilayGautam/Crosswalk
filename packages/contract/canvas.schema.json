@@ -864,6 +864,142 @@
                                                             "type": "null"
                                                           }
                                                         ]
+                                                      },
+                                                      "lexical": {
+                                                        "anyOf": [
+                                                          {
+                                                            "type": "object",
+                                                            "properties": {
+                                                              "version": {
+                                                                "type": "string",
+                                                                "minLength": 1,
+                                                                "maxLength": 20
+                                                              },
+                                                              "kind": {
+                                                                "type": "string",
+                                                                "enum": [
+                                                                  "people",
+                                                                  "organizations",
+                                                                  "drugs",
+                                                                  "places",
+                                                                  "other"
+                                                                ]
+                                                              },
+                                                              "scorers": {
+                                                                "type": "object",
+                                                                "properties": {
+                                                                  "accents": {
+                                                                    "type": "object",
+                                                                    "properties": {
+                                                                      "on": {
+                                                                        "type": "boolean"
+                                                                      },
+                                                                      "weight": {
+                                                                        "type": "number",
+                                                                        "minimum": 0,
+                                                                        "maximum": 1
+                                                                      }
+                                                                    },
+                                                                    "required": [
+                                                                      "on",
+                                                                      "weight"
+                                                                    ],
+                                                                    "additionalProperties": false
+                                                                  },
+                                                                  "wordOrder": {
+                                                                    "type": "object",
+                                                                    "properties": {
+                                                                      "on": {
+                                                                        "type": "boolean"
+                                                                      },
+                                                                      "weight": {
+                                                                        "type": "number",
+                                                                        "minimum": 0,
+                                                                        "maximum": 1
+                                                                      }
+                                                                    },
+                                                                    "required": [
+                                                                      "on",
+                                                                      "weight"
+                                                                    ],
+                                                                    "additionalProperties": false
+                                                                  },
+                                                                  "initials": {
+                                                                    "type": "object",
+                                                                    "properties": {
+                                                                      "on": {
+                                                                        "type": "boolean"
+                                                                      },
+                                                                      "weight": {
+                                                                        "type": "number",
+                                                                        "minimum": 0,
+                                                                        "maximum": 1
+                                                                      }
+                                                                    },
+                                                                    "required": [
+                                                                      "on",
+                                                                      "weight"
+                                                                    ],
+                                                                    "additionalProperties": false
+                                                                  },
+                                                                  "nicknames": {
+                                                                    "type": "object",
+                                                                    "properties": {
+                                                                      "on": {
+                                                                        "type": "boolean"
+                                                                      },
+                                                                      "weight": {
+                                                                        "type": "number",
+                                                                        "minimum": 0,
+                                                                        "maximum": 1
+                                                                      }
+                                                                    },
+                                                                    "required": [
+                                                                      "on",
+                                                                      "weight"
+                                                                    ],
+                                                                    "additionalProperties": false
+                                                                  },
+                                                                  "typos": {
+                                                                    "type": "object",
+                                                                    "properties": {
+                                                                      "on": {
+                                                                        "type": "boolean"
+                                                                      },
+                                                                      "weight": {
+                                                                        "type": "number",
+                                                                        "minimum": 0,
+                                                                        "maximum": 1
+                                                                      }
+                                                                    },
+                                                                    "required": [
+                                                                      "on",
+                                                                      "weight"
+                                                                    ],
+                                                                    "additionalProperties": false
+                                                                  }
+                                                                },
+                                                                "required": [
+                                                                  "accents",
+                                                                  "wordOrder",
+                                                                  "initials",
+                                                                  "nicknames",
+                                                                  "typos"
+                                                                ],
+                                                                "additionalProperties": false
+                                                              }
+                                                            },
+                                                            "required": [
+                                                              "version",
+                                                              "kind",
+                                                              "scorers"
+                                                            ],
+                                                            "additionalProperties": false
+                                                          },
+                                                          {
+                                                            "type": "null"
+                                                          }
+                                                        ]
                                                       }
                                                     },
                                                     "required": [
@@ -1516,6 +1652,142 @@
                                                               "type": "number",
                                                               "minimum": 0,
                                                               "maximum": 1
+                                                            },
+                                                            {
+                                                              "type": "null"
+                                                            }
+                                                          ]
+                                                        },
+                                                        "lexical": {
+                                                          "anyOf": [
+                                                            {
+                                                              "type": "object",
+                                                              "properties": {
+                                                                "version": {
+                                                                  "type": "string",
+                                                                  "minLength": 1,
+                                                                  "maxLength": 20
+                                                                },
+                                                                "kind": {
+                                                                  "type": "string",
+                                                                  "enum": [
+                                                                    "people",
+                                                                    "organizations",
+                                                                    "drugs",
+                                                                    "places",
+                                                                    "other"
+                                                                  ]
+                                                                },
+                                                                "scorers": {
+                                                                  "type": "object",
+                                                                  "properties": {
+                                                                    "accents": {
+                                                                      "type": "object",
+                                                                      "properties": {
+                                                                        "on": {
+                                                                          "type": "boolean"
+                                                                        },
+                                                                        "weight": {
+                                                                          "type": "number",
+                                                                          "minimum": 0,
+                                                                          "maximum": 1
+                                                                        }
+                                                                      },
+                                                                      "required": [
+                                                                        "on",
+                                                                        "weight"
+                                                                      ],
+                                                                      "additionalProperties": false
+                                                                    },
+                                                                    "wordOrder": {
+                                                                      "type": "object",
+                                                                      "properties": {
+                                                                        "on": {
+                                                                          "type": "boolean"
+                                                                        },
+                                                                        "weight": {
+                                                                          "type": "number",
+                                                                          "minimum": 0,
+                                                                          "maximum": 1
+                                                                        }
+                                                                      },
+                                                                      "required": [
+                                                                        "on",
+                                                                        "weight"
+                                                                      ],
+                                                                      "additionalProperties": false
+                                                                    },
+                                                                    "initials": {
+                                                                      "type": "object",
+                                                                      "properties": {
+                                                                        "on": {
+                                                                          "type": "boolean"
+                                                                        },
+                                                                        "weight": {
+                                                                          "type": "number",
+                                                                          "minimum": 0,
+                                                                          "maximum": 1
+                                                                        }
+                                                                      },
+                                                                      "required": [
+                                                                        "on",
+                                                                        "weight"
+                                                                      ],
+                                                                      "additionalProperties": false
+                                                                    },
+                                                                    "nicknames": {
+                                                                      "type": "object",
+                                                                      "properties": {
+                                                                        "on": {
+                                                                          "type": "boolean"
+                                                                        },
+                                                                        "weight": {
+                                                                          "type": "number",
+                                                                          "minimum": 0,
+                                                                          "maximum": 1
+                                                                        }
+                                                                      },
+                                                                      "required": [
+                                                                        "on",
+                                                                        "weight"
+                                                                      ],
+                                                                      "additionalProperties": false
+                                                                    },
+                                                                    "typos": {
+                                                                      "type": "object",
+                                                                      "properties": {
+                                                                        "on": {
+                                                                          "type": "boolean"
+                                                                        },
+                                                                        "weight": {
+                                                                          "type": "number",
+                                                                          "minimum": 0,
+                                                                          "maximum": 1
+                                                                        }
+                                                                      },
+                                                                      "required": [
+                                                                        "on",
+                                                                        "weight"
+                                                                      ],
+                                                                      "additionalProperties": false
+                                                                    }
+                                                                  },
+                                                                  "required": [
+                                                                    "accents",
+                                                                    "wordOrder",
+                                                                    "initials",
+                                                                    "nicknames",
+                                                                    "typos"
+                                                                  ],
+                                                                  "additionalProperties": false
+                                                                }
+                                                              },
+                                                              "required": [
+                                                                "version",
+                                                                "kind",
+                                                                "scorers"
+                                                              ],
+                                                              "additionalProperties": false
                                                             },
                                                             {
                                                               "type": "null"
@@ -2412,6 +2684,142 @@
                                             "type": "number",
                                             "minimum": 0,
                                             "maximum": 1
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ]
+                                      },
+                                      "lexical": {
+                                        "anyOf": [
+                                          {
+                                            "type": "object",
+                                            "properties": {
+                                              "version": {
+                                                "type": "string",
+                                                "minLength": 1,
+                                                "maxLength": 20
+                                              },
+                                              "kind": {
+                                                "type": "string",
+                                                "enum": [
+                                                  "people",
+                                                  "organizations",
+                                                  "drugs",
+                                                  "places",
+                                                  "other"
+                                                ]
+                                              },
+                                              "scorers": {
+                                                "type": "object",
+                                                "properties": {
+                                                  "accents": {
+                                                    "type": "object",
+                                                    "properties": {
+                                                      "on": {
+                                                        "type": "boolean"
+                                                      },
+                                                      "weight": {
+                                                        "type": "number",
+                                                        "minimum": 0,
+                                                        "maximum": 1
+                                                      }
+                                                    },
+                                                    "required": [
+                                                      "on",
+                                                      "weight"
+                                                    ],
+                                                    "additionalProperties": false
+                                                  },
+                                                  "wordOrder": {
+                                                    "type": "object",
+                                                    "properties": {
+                                                      "on": {
+                                                        "type": "boolean"
+                                                      },
+                                                      "weight": {
+                                                        "type": "number",
+                                                        "minimum": 0,
+                                                        "maximum": 1
+                                                      }
+                                                    },
+                                                    "required": [
+                                                      "on",
+                                                      "weight"
+                                                    ],
+                                                    "additionalProperties": false
+                                                  },
+                                                  "initials": {
+                                                    "type": "object",
+                                                    "properties": {
+                                                      "on": {
+                                                        "type": "boolean"
+                                                      },
+                                                      "weight": {
+                                                        "type": "number",
+                                                        "minimum": 0,
+                                                        "maximum": 1
+                                                      }
+                                                    },
+                                                    "required": [
+                                                      "on",
+                                                      "weight"
+                                                    ],
+                                                    "additionalProperties": false
+                                                  },
+                                                  "nicknames": {
+                                                    "type": "object",
+                                                    "properties": {
+                                                      "on": {
+                                                        "type": "boolean"
+                                                      },
+                                                      "weight": {
+                                                        "type": "number",
+                                                        "minimum": 0,
+                                                        "maximum": 1
+                                                      }
+                                                    },
+                                                    "required": [
+                                                      "on",
+                                                      "weight"
+                                                    ],
+                                                    "additionalProperties": false
+                                                  },
+                                                  "typos": {
+                                                    "type": "object",
+                                                    "properties": {
+                                                      "on": {
+                                                        "type": "boolean"
+                                                      },
+                                                      "weight": {
+                                                        "type": "number",
+                                                        "minimum": 0,
+                                                        "maximum": 1
+                                                      }
+                                                    },
+                                                    "required": [
+                                                      "on",
+                                                      "weight"
+                                                    ],
+                                                    "additionalProperties": false
+                                                  }
+                                                },
+                                                "required": [
+                                                  "accents",
+                                                  "wordOrder",
+                                                  "initials",
+                                                  "nicknames",
+                                                  "typos"
+                                                ],
+                                                "additionalProperties": false
+                                              }
+                                            },
+                                            "required": [
+                                              "version",
+                                              "kind",
+                                              "scorers"
+                                            ],
+                                            "additionalProperties": false
                                           },
                                           {
                                             "type": "null"

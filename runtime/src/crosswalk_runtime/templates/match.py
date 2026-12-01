@@ -18,6 +18,7 @@ from typing import Any
 import polars as pl
 
 from crosswalk_runtime.templates.fuzzy import FLOOR, candidates_found, close_names, shown
+from crosswalk_runtime.templates.lexical import MARGIN, SPELLING_MARGIN, Stage, signal_words
 from crosswalk_runtime.templates.text import blank, clean_name
 from crosswalk_runtime.values import read_date
 
@@ -601,6 +602,16 @@ def fuzzy_of(settings: Raw) -> Raw | None:
     return None if depth is None else depth.get("fuzzy")
 
 
+def lexical_of(fuzzy: Raw) -> Raw | None:
+    """A close-name step's lexical stage, or None for today's one score, as older plans say."""
+    return fuzzy.get("lexical")
+
+
+# A close name the step offers: its key as compared, every far row of it that
+# may pair, and its score.
+type Offered = tuple[str, list[int], float]
+
+
 def _fuzzy_step(
     decisions: list[Decision],
     fuzzy: Raw,
@@ -612,7 +623,7 @@ def _fuzzy_step(
     far_trimmed: Sequence[str | None],
     apart: Mapping[str, set[str]],
     allowed: Callable[[int, Sequence[int]], list[int]],
-) -> tuple[list[Decision], dict[int, list[tuple[str, list[int], float]]]]:
+) -> tuple[list[Decision], dict[int, list[Offered]]]:
     """The rows the rules left with no match, given the closest far names.
 
     Names are compared as written and trimmed (`raw`) or cleaned as the
@@ -624,6 +635,11 @@ def _fuzzy_step(
     Also gives, for each row left with candidates and no match, each
     candidate's name as compared, every far row of it that may pair, and its
     score, for an AI step.
+
+    With `lexical`, the lexical stage scores the names and finds more of
+    them (`Stage.look` in lexical.py), and a match must also be clearly ahead of the
+    next name, and one resting on an acronym, or in part on an initial, is only
+    offered.
     """
     cleaned = fuzzy["on"] == "cleaned"
     near_keys = near_names if cleaned else near_trimmed
@@ -635,78 +651,115 @@ def _fuzzy_step(
         for decided in decisions
         if decided.decision == "no_match" and near_keys[decided.nearRow] is not None
     ]
-    offered: dict[int, list[tuple[str, list[int], float]]] = {}
+    offered: dict[int, list[Offered]] = {}
     if not open_rows:
         return decisions, offered
     far_rows = _index(far_keys)
     floor = FLOOR if match_at is None else min(FLOOR, float(match_at))
     closest = close_names((str(near_keys[row]) for row in open_rows), far_rows.keys(), floor)
+    lexical = lexical_of(fuzzy)
+    stage = (
+        None
+        if lexical is None
+        else Stage(
+            lexical,
+            {key: [far_trimmed[row] or key for row in rows] for key, rows in far_rows.items()},
+        )
+    )
     decided = list(decisions)
     for row in open_rows:
         earlier = decided[row]
         near_key = str(near_keys[row])
         near_name = near_names[row]
         refused = apart.get(near_name, set()) if near_name is not None else set()
-        found: list[tuple[str, list[int], float]] = []
-        for far_key, score in closest[near_key]:
-            rows = allowed(
+
+        def pairable(far_key: str, row: int = row, refused: set[str] = refused) -> list[int]:
+            return allowed(
                 row, [other for other in far_rows[far_key] if far_names[other] not in refused]
             )
-            if rows:
-                found.append((far_key, rows, score))
+
+        found: list[Offered] = []
+        signals: list[frozenset[str]] = []
+        spelled: list[float] = []
+        ruled_out: str | None = None
+        if stage is None:
+            for far_key, score in closest[near_key]:
+                rows = pairable(far_key)
+                if rows:
+                    found.append((far_key, rows, score))
+        else:
+            for looked in stage.look(
+                near_trimmed[row] or near_key, near_key, dict(closest[near_key]), floor
+            ):
+                rows = pairable(looked.farKey)
+                if not rows:
+                    continue
+                if looked.veto is not None:
+                    if ruled_out is None and looked.spelled >= floor:
+                        ruled_out = looked.veto
+                    continue
+                found.append((looked.farKey, rows, looked.score))
+                signals.append(looked.signals)
+                spelled.append(looked.spelled)
         if not found:
-            decided[row] = replace(earlier, reason=f"{earlier.reason}, and no name is close")
+            reason = (
+                f"{earlier.reason}, and no name is close"
+                if ruled_out is None
+                else f"{earlier.reason}, and the close names were ruled out: {ruled_out}"
+            )
+            decided[row] = replace(earlier, reason=reason)
             continue
         candidates = tuple((rows[0], far_raw[rows[0]], score) for _, rows, score in found[:most])
         offered[row] = found[:most]
         best_key, best_rows, best = found[0]
+        held: str | None = None
         if match_at is None:
-            decided[row] = replace(
-                earlier,
-                source=NONE,
-                reason=candidates_found(len(candidates)),
-                candidates=candidates,
-            )
+            held = candidates_found(len(candidates))
         elif best < float(match_at):
-            decided[row] = replace(
-                earlier,
-                source=NONE,
-                reason=(
-                    f"the closest name is {shown(best)} similar, under the {match_at:g} asked for"
-                ),
-                candidates=candidates,
-            )
+            held = f"the closest name is {shown(best)} similar, under the {match_at:g} asked for"
         elif len(found) > 1 and found[1][2] == best:
-            decided[row] = replace(
-                earlier,
-                source=NONE,
-                reason="two names are equally close",
-                candidates=candidates,
-            )
-        else:
-            del offered[row]
-            first = best_rows[0]
-            decided[row] = Decision(
-                nearRow=row,
-                decision="match",
-                source=FUZZY,
-                partners=len(best_rows),
-                firstPartnerRow=first,
-                partnerRows=tuple(best_rows),
-                nearValue=near_raw[row],
-                nearKey=near_key,
-                partnerValue=far_raw[first],
-                partnerKey=best_key,
-                reason=f"closest name, {shown(best)} similar",
-                score=best,
-                candidates=candidates,
-            )
+            held = "two names are equally close"
+        elif stage is not None:
+            if (
+                len(found) > 1
+                and best - found[1][2] < MARGIN
+                and spelled[0] - spelled[1] < SPELLING_MARGIN
+            ):
+                held = "the closest name is not clearly ahead of the next"
+            elif "acronym" in signals[0]:
+                held = "the closest name only shares an acronym"
+            elif "initial" in signals[0]:
+                held = "the closest name agrees in part by an initial"
+        if held is not None:
+            decided[row] = replace(earlier, source=NONE, reason=held, candidates=candidates)
+            continue
+        del offered[row]
+        first = best_rows[0]
+        reason = f"closest name, {shown(best)} similar"
+        words = signal_words(signals[0]) if stage is not None else []
+        if words:
+            reason = f"{reason}, by {_listed(words)}"
+        decided[row] = Decision(
+            nearRow=row,
+            decision="match",
+            source=FUZZY,
+            partners=len(best_rows),
+            firstPartnerRow=first,
+            partnerRows=tuple(best_rows),
+            nearValue=near_raw[row],
+            nearKey=near_key,
+            partnerValue=far_raw[first],
+            partnerKey=best_key,
+            reason=reason,
+            score=best,
+            candidates=candidates,
+        )
     return decided, offered
 
 
 def _ai_step(
     decisions: list[Decision],
-    offered: Mapping[int, Sequence[tuple[str, list[int], float]]],
+    offered: Mapping[int, Sequence[Offered]],
     ask: Ask,
     far_raw: Cells,
 ) -> list[Decision]:

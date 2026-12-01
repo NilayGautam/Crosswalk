@@ -2,9 +2,14 @@ import {
   DEFAULT_AI_MATCH,
   DEFAULT_FUZZY,
   DEFAULT_NAME_MATCH,
+  defaultLexical,
+  type Lexical,
   matchDepth,
+  type NameKind,
   type NameMatch,
   RULES_ONLY,
+  type Scorer,
+  type ScorerName,
 } from "@crosswalk/contract";
 import type { MeasureCount } from "@crosswalk/contract/folder";
 import { formatCount } from "./format";
@@ -38,7 +43,7 @@ export const RUNG_WORDS: Record<Rung, { label: string; hint: string }> = {
   },
   close: {
     label: "Also close names",
-    hint: "A row still without a partner takes the closest name when it is similar enough. This can pair names that are not the same.",
+    hint: "A row still without a partner takes the closest name when it is similar enough and clearly ahead of the next. Each match says why, such as a nickname or word order. This can pair names that are not the same.",
   },
   ai: {
     label: "Also ask an AI",
@@ -53,19 +58,35 @@ export interface RungOf {
   note: string | null;
   /** The button that makes it fit its rung, or null when it fits. */
   fix: string | null;
+  /**
+   * What the button does: set the rung again, which cleans the names, or
+   * score close names with the lexical stage, for a plan saved before it.
+   */
+  fixes: "rung" | "lexical" | null;
 }
 
 /** The rung a name match's settings stand on. */
 export function rungOf(settings: NameMatch): RungOf {
   const depth = matchDepth(settings);
-  const fits = (rung: Rung): RungOf => ({ rung, note: null, fix: null });
+  const fits = (rung: Rung): RungOf => ({ rung, note: null, fix: null, fixes: null });
   const uncleaned = (rung: Rung, before: string): RungOf => ({
     rung,
     note: `This plan compares names as written, with no cleaning, before ${before}.`,
     fix: "Clean the names first",
+    fixes: "rung",
   });
+  // A plan saved before the lexical stage keeps scoring close names by spelling alone.
+  const spellingOnly = (rung: Rung): RungOf =>
+    depth.fuzzy !== null && depth.fuzzy.lexical == null
+      ? {
+          rung,
+          note: "This plan scores close names the older way, by spelling alone, with no credit for accents, word order, initials, nicknames, or typos.",
+          fix: "Score them the new way",
+          fixes: "lexical",
+        }
+      : fits(rung);
   if (depth.ai !== null) {
-    return settings.expectExact ? uncleaned("ai", "asking the AI") : fits("ai");
+    return settings.expectExact ? uncleaned("ai", "asking the AI") : spellingOnly("ai");
   }
   if (depth.fuzzy !== null) {
     if (settings.expectExact) {
@@ -76,9 +97,10 @@ export function rungOf(settings: NameMatch): RungOf {
         rung: "close",
         note: "This plan looks for close names among the names as written, not the cleaned ones.",
         fix: "Use the cleaned names",
+        fixes: "rung",
       };
     }
-    return fits("close");
+    return spellingOnly("close");
   }
   return fits(settings.expectExact ? "same" : "cleaned");
 }
@@ -93,13 +115,14 @@ export const NO_CLEANING: NameMatch["clean"] = {
 
 /**
  * The settings on a rung, keeping the cleanings, the number of candidates,
- * and the similarity already chosen. A rung past "Same name only" cleans the
+ * the similarity, and how close names are scored, already chosen; `kind` is
+ * the kind of names a new close-name step's lexical stage is given. A rung past "Same name only" cleans the
  * names, with every cleaning when none was chosen. "Also close names" finds
  * them among cleaned names and stops at a similarity; "Also ask an AI" keeps
  * the names it finds them among, and its fuzzy step only finds candidates:
  * the AI decides every row the rules left.
  */
-export function withRung(settings: NameMatch, rung: Rung): NameMatch {
+export function withRung(settings: NameMatch, rung: Rung, kind: NameKind = "other"): NameMatch {
   if (rung === "same") {
     return { ...settings, expectExact: true, depth: RULES_ONLY };
   }
@@ -113,7 +136,9 @@ export function withRung(settings: NameMatch, rung: Rung): NameMatch {
   if (rung === "cleaned") {
     return { ...cleaned, depth: RULES_ONLY };
   }
-  const fuzzy = depth.fuzzy ?? DEFAULT_FUZZY;
+  // A new close-name step is scored by the lexical stage, for the kind guessed;
+  // one the plan already has keeps how it scores until the person changes it.
+  const fuzzy = depth.fuzzy ?? { ...DEFAULT_FUZZY, lexical: defaultLexical(kind) };
   if (rung === "ai") {
     return {
       ...cleaned,
@@ -165,17 +190,22 @@ export function withCandidates(settings: NameMatch, candidates: number): NameMat
   return { ...settings, depth: { ...depth, fuzzy: { ...depth.fuzzy, candidates: count } } };
 }
 
-/** A similarity typed by the person: a number from 0 to 1, or a plain sentence saying why not. */
-export function readSimilarity(text: string): { value: number } | { error: string } {
+/** A number from 0 to 1 typed by the person, or a plain sentence saying why it is not one. */
+function readShare(text: string, what: string): { value: number } | { error: string } {
   const trimmed = text.trim();
   const value = Number(trimmed);
   if (trimmed === "" || !Number.isFinite(value)) {
     return { error: "Write a number from 0 to 1, such as 0.9." };
   }
   if (value < 0 || value > 1) {
-    return { error: "A similarity is from 0 to 1." };
+    return { error: `A ${what} is from 0 to 1.` };
   }
   return { value };
+}
+
+/** A similarity typed by the person: a number from 0 to 1, or a plain sentence saying why not. */
+export function readSimilarity(text: string): { value: number } | { error: string } {
+  return readShare(text, "similarity");
 }
 
 /** A similarity as it is shown in its field, with two decimals. */
@@ -202,4 +232,82 @@ export function fuzzyLine(count: MeasureCount | undefined): string | null {
     return "At this similarity it would match no more rows.";
   }
   return `At this similarity it would match ${formatCount(rows)} more ${rows === 1 ? "row" : "rows"}.`;
+}
+
+/** The settings with close names scored by the lexical stage, for names of `kind`, as a new link does. */
+export function withLexical(settings: NameMatch, kind: NameKind): NameMatch {
+  const depth = matchDepth(settings);
+  if (depth.fuzzy === null) {
+    return settings;
+  }
+  return {
+    ...settings,
+    depth: { ...depth, fuzzy: { ...depth.fuzzy, lexical: defaultLexical(kind) } },
+  };
+}
+
+/** The settings with the lexical stage changed, when close names are scored by it. */
+function withStage(settings: NameMatch, change: (lexical: Lexical) => Lexical): NameMatch {
+  const depth = matchDepth(settings);
+  if (depth.fuzzy === null || depth.fuzzy.lexical == null) {
+    return settings;
+  }
+  return {
+    ...settings,
+    depth: { ...depth, fuzzy: { ...depth.fuzzy, lexical: change(depth.fuzzy.lexical) } },
+  };
+}
+
+/** The settings with the kind of names the lexical stage is told the columns hold. */
+export function withKind(settings: NameMatch, kind: NameKind): NameMatch {
+  return withStage(settings, (lexical) => ({ ...lexical, kind }));
+}
+
+/** The settings with one scorer of the lexical stage switched or weighed anew. */
+export function withScorer(
+  settings: NameMatch,
+  name: ScorerName,
+  change: Partial<Scorer>,
+): NameMatch {
+  return withStage(settings, (lexical) => ({
+    ...lexical,
+    scorers: { ...lexical.scorers, [name]: { ...lexical.scorers[name], ...change } },
+  }));
+}
+
+export const KIND_WORDS: Record<NameKind, string> = {
+  people: "People",
+  organizations: "Companies and organizations",
+  drugs: "Drugs",
+  places: "Places",
+  other: "Something else",
+};
+
+/** Each scorer of the lexical stage in plain words, with an example of two names it makes agree. */
+export const SCORER_WORDS: Record<ScorerName, { label: string; hint: string }> = {
+  accents: {
+    label: "Accents",
+    hint: "Velázquez agrees with VELAZQUEZ, and a name in another script with its Latin spelling.",
+  },
+  wordOrder: {
+    label: "Word order",
+    hint: "Garcia, Maria agrees with Maria Garcia, and Defense Department with Department of Defense.",
+  },
+  initials: {
+    label: "Initials",
+    hint: "M. agrees with Maria. A name that agrees in part by an initial never makes a match; it only offers the name to an AI step.",
+  },
+  nicknames: {
+    label: "Nicknames",
+    hint: "Mike agrees with Michael. Only for people's names.",
+  },
+  typos: {
+    label: "Typos",
+    hint: "One letter off in a word of five letters or more, such as Harbour and Harbor. Never for drugs.",
+  },
+};
+
+/** A scorer's weight typed by the person: a number from 0 to 1, or a plain sentence saying why not. */
+export function readWeight(text: string): { value: number } | { error: string } {
+  return readShare(text, "weight");
 }
