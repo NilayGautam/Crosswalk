@@ -46,7 +46,20 @@
         "card": "cases",
         "tool": "formula",
         "expression": {
-          "matches": "\\[filed\\].*2020|2020.*\\[filed\\]"
+          "oneOf": [
+            {
+              "formula": "year([filed]) = 2020"
+            },
+            {
+              "formula": "2020 = year([filed])"
+            },
+            {
+              "formula": "left([filed], 4) = \"2020\""
+            },
+            {
+              "formula": "startswith([filed], \"2020\")"
+            }
+          ]
         }
       }
     ],
@@ -180,6 +193,62 @@
         "rows": false,
         "unrequested": 1
       }
+    },
+    {
+      "name": "flags every year but 2020",
+      "source": "Written for the bench's review as a wrong reply the scorer must catch",
+      "turns": [
+        [
+          {
+            "name": "add_step",
+            "input": {
+              "cardId": "cases",
+              "step": {
+                "tool": "formula",
+                "name": "filed_2020",
+                "expression": "year([filed]) <> 2020"
+              }
+            }
+          },
+          {
+            "name": "add_output_file",
+            "input": {
+              "fileName": "cases_2020",
+              "format": "csv",
+              "cardId": "cases"
+            }
+          }
+        ],
+        [
+          {
+            "name": "add_output_column",
+            "input": {
+              "outputId": "{{2}}",
+              "cardId": "cases",
+              "columnId": "case_id",
+              "name": null
+            }
+          },
+          {
+            "name": "add_output_column",
+            "input": {
+              "outputId": "{{2}}",
+              "cardId": "cases",
+              "columnId": "{{1}}",
+              "name": null
+            }
+          }
+        ]
+      ],
+      "reply": "I proposed a column saying whether each case was filed in 2020, and a file of it.",
+      "expect": {
+        "valid": true,
+        "tool": false,
+        "asked": null,
+        "rows": false,
+        "unrequested": 0
+      },
+      "requested": []
     }
   ]
 }

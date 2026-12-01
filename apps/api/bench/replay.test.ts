@@ -9,14 +9,16 @@ const CASES = join(dirname(fileURLToPath(import.meta.url)), "cases");
 
 /**
  * The replays the bench must keep: the chat's earlier scripted tests, the
- * wrong proposals the plan for the bench found, and a right answer beside
- * them. Listed here, apart from the case files, so deleting one fails.
+ * wrong proposals the plan for the bench and its review found, and a right
+ * answer beside them. Listed here, apart from the case files, so deleting
+ * one fails.
  */
 const REQUIRED = [
   "case-firm-pairs / every partner, growing the card",
   "case-firm-pairs / Every partner without saying how",
   "cases-filed-2020 / keeps 2020",
   "cases-filed-2020 / keeps the wrong year",
+  "cases-filed-2020 / keeps every year but 2020",
   "count-per-firm / Count per firm",
   "count-per-firm / Dedupe for a count",
   "count-unclear-table-and-chart / counts, asks which table, records the chart",
@@ -26,8 +28,10 @@ const REQUIRED = [
   "file-of-cases / File made from the wrong card",
   "file-of-cases / from the cases, as an Excel file",
   "file-of-cases / from the cases, as a Stata file",
+  "file-of-cases / makes the same file twice",
   "filing-year / a formula",
   "filing-year / Formula naming a missing column",
+  "filing-year / takes the year with Clean",
   "firm-name-by-id / link by firm ID",
   "firm-name-by-id / link to the legacy ID",
   "firm-name-by-id / link the case ID to the firm ID",
@@ -37,13 +41,20 @@ const REQUIRED = [
   "firm-name-by-id / Bring over from the same card",
   "firm-name-several-partners / asks what to do with several partners",
   "firm-name-several-partners / keeps the first partner silently",
+  "firm-name-several-partners / asks an unrelated question in the same words",
+  "fixed-width-ids / pads with spaces",
+  "fixed-width-ids / pads with zeros",
   "flag-filed-2020 / a formula",
   "flag-filed-2020 / Classify where a formula fits",
+  "flag-filed-2020 / flags every year but 2020",
   "flags-2020-and-2021 / a formula for each year",
   "flags-2020-and-2021 / one column for both years",
+  "flags-2020-and-2021 / looks for the years in the case ID",
   "sample-ten-percent / a tenth of the rows",
   "sample-ten-percent / Sample of every row",
   "two-files-padded-ids / pads the IDs and makes both files",
+  "two-files-padded-ids / counts by the padded ID",
+  "two-files-padded-ids / counts by a brought-over ID",
 ];
 
 /**

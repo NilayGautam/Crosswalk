@@ -1,7 +1,14 @@
 import { CHAT_MODEL } from "../src/ai/chat";
 
-/** A server-sent event stream of one Messages API response, in the documented event order. */
-export function sse(content: object[], stopReason: string): Response {
+/**
+ * A server-sent event stream of one Messages API response, in the documented
+ * event order. `usage` sets the prompt and output token counts it reports.
+ */
+export function sse(
+  content: object[],
+  stopReason: string,
+  usage: { input: number; output: number } = { input: 10, output: 5 },
+): Response {
   const events: [string, object][] = [
     [
       "message_start",
@@ -15,7 +22,7 @@ export function sse(content: object[], stopReason: string): Response {
           content: [],
           stop_reason: null,
           stop_sequence: null,
-          usage: { input_tokens: 10, output_tokens: 0 },
+          usage: { input_tokens: usage.input, output_tokens: 0 },
         },
       },
     ],
@@ -52,7 +59,7 @@ export function sse(content: object[], stopReason: string): Response {
     {
       type: "message_delta",
       delta: { stop_reason: stopReason, stop_sequence: null },
-      usage: { output_tokens: 5 },
+      usage: { output_tokens: usage.output },
     },
   ]);
   events.push(["message_stop", { type: "message_stop" }]);

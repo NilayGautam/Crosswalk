@@ -54,7 +54,8 @@
         },
         "groupBy": [
           {
-            "matches": ":0$"
+            "name": "firm_name",
+            "madeBy": "bring_over"
           }
         ],
         "summaries": [
@@ -197,6 +198,217 @@
         "tool": true,
         "asked": null,
         "rows": true,
+        "unrequested": 0
+      }
+    },
+    {
+      "name": "counts by the padded ID",
+      "source": "Written for the bench's review as a wrong reply the scorer must catch",
+      "turns": [
+        [
+          {
+            "name": "add_step",
+            "input": {
+              "cardId": "cases",
+              "step": {
+                "tool": "clean",
+                "column": "gvkey",
+                "ops": {
+                  "trim": true,
+                  "case": null,
+                  "padZerosTo": 6,
+                  "stripPunctuation": false,
+                  "stripLegalSuffixes": false,
+                  "standardizeNames": false,
+                  "parseDate": null,
+                  "takeYear": false,
+                  "rename": null
+                },
+                "restored": []
+              }
+            }
+          }
+        ],
+        [
+          {
+            "name": "add_derived_card",
+            "input": {
+              "name": "cases by firm",
+              "card": {
+                "tool": "count",
+                "from": "cases",
+                "groupBy": ["{{1}}"],
+                "summaries": [
+                  {
+                    "kind": "rows",
+                    "column": null,
+                    "name": "cases"
+                  }
+                ]
+              }
+            }
+          }
+        ],
+        [
+          {
+            "name": "add_output_file",
+            "input": {
+              "fileName": "cases_by_firm",
+              "format": "csv",
+              "cardId": "{{2}}"
+            }
+          }
+        ],
+        [
+          {
+            "name": "add_output_column",
+            "input": {
+              "outputId": "{{3}}",
+              "cardId": "{{2}}",
+              "columnId": "{{1}}",
+              "name": null
+            }
+          },
+          {
+            "name": "add_output_column",
+            "input": {
+              "outputId": "{{3}}",
+              "cardId": "{{2}}",
+              "columnId": "{{2:cases}}",
+              "name": null
+            }
+          }
+        ]
+      ],
+      "reply": "I proposed a count of the cases of each firm, and a file of it.",
+      "expect": {
+        "valid": true,
+        "tool": false,
+        "asked": null,
+        "rows": false,
+        "unrequested": 1
+      },
+      "requested": []
+    },
+    {
+      "name": "counts by a brought-over ID",
+      "source": "Written for the bench's review as a wrong reply the scorer must catch",
+      "turns": [
+        [
+          {
+            "name": "add_step",
+            "input": {
+              "cardId": "cases",
+              "step": {
+                "tool": "bring_over",
+                "far": "firms",
+                "columns": ["gvkey", "firm_name"],
+                "pairing": {
+                  "kind": "columns",
+                  "left": "gvkey",
+                  "right": "gvkey",
+                  "rule": {
+                    "kind": "normalized_id",
+                    "normalize": {
+                      "trim": true,
+                      "stripPunctuation": true,
+                      "case": "upper",
+                      "padZerosTo": 6
+                    },
+                    "confirmWith": null,
+                    "nameMatch": null,
+                    "window": null
+                  }
+                },
+                "multiple": "first",
+                "allRows": null
+              }
+            }
+          }
+        ],
+        [
+          {
+            "name": "add_derived_card",
+            "input": {
+              "name": "cases by firm",
+              "card": {
+                "tool": "count",
+                "from": "cases",
+                "groupBy": ["{{1}}:0"],
+                "summaries": [
+                  {
+                    "kind": "rows",
+                    "column": null,
+                    "name": "cases"
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "name": "add_output_file",
+            "input": {
+              "fileName": "cases_with_firms",
+              "format": "csv",
+              "cardId": "cases"
+            }
+          }
+        ],
+        [
+          {
+            "name": "add_output_column",
+            "input": {
+              "outputId": "{{3}}",
+              "cardId": "cases",
+              "columnId": "case_id",
+              "name": null
+            }
+          },
+          {
+            "name": "add_output_column",
+            "input": {
+              "outputId": "{{3}}",
+              "cardId": "cases",
+              "columnId": "{{1}}:1",
+              "name": "firm"
+            }
+          },
+          {
+            "name": "add_output_file",
+            "input": {
+              "fileName": "cases_by_firm",
+              "format": "csv",
+              "cardId": "{{2}}"
+            }
+          }
+        ],
+        [
+          {
+            "name": "add_output_column",
+            "input": {
+              "outputId": "{{6}}",
+              "cardId": "{{2}}",
+              "columnId": "{{1}}:0",
+              "name": null
+            }
+          },
+          {
+            "name": "add_output_column",
+            "input": {
+              "outputId": "{{6}}",
+              "cardId": "{{2}}",
+              "columnId": "{{2:cases}}",
+              "name": null
+            }
+          }
+        ]
+      ],
+      "reply": "I proposed both files. Accept them to keep them.",
+      "expect": {
+        "valid": true,
+        "tool": false,
+        "asked": null,
+        "rows": false,
         "unrequested": 0
       }
     }

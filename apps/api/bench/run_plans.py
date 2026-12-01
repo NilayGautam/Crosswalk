@@ -7,7 +7,7 @@ scratch folder holding only copies of the datasets' own files, as the command
 runs it, and the answer on stdout is a JSON list of {"id", "error", "files"}:
 error is the runner's refusal in its own words, or null, and files are the
 files it wrote, each {"fileName", "columns", "rows"}, read with the runtime's
-own readers whatever their format.
+own readers whatever their format, every cell as written.
 """
 
 from __future__ import annotations
@@ -19,9 +19,11 @@ import sys
 import tempfile
 from pathlib import Path
 
+import polars as pl
+
 from crosswalk_runtime import PlanError, run
 from crosswalk_runtime.plan import Dataset
-from crosswalk_runtime.templates.read import read_dataset
+from crosswalk_runtime.templates.read import _as_text, _read
 
 
 def stage(source: Path, datasets: list[dict], folder: Path) -> None:
@@ -36,15 +38,20 @@ def stage(source: Path, datasets: list[dict], folder: Path) -> None:
 
 
 def made_file(folder: Path, path: str) -> dict:
+    """A written file's cells as text, exactly as written: the runner's own reader trims them, so
+    a value that pads with spaces would read as the same value without them."""
     file = folder / path
-    frame = read_dataset(
-        folder,
-        Dataset(id=path, name=file.name, path=path, sheet=None, format=file.suffix[1:]),
+    frame = _read(
+        file, Dataset(id=path, name=file.name, path=path, sheet=None, format=file.suffix[1:])
+    )
+    text = frame.select(
+        _as_text(pl.col(column), dtype, column, file.name).alias(column)
+        for column, dtype in frame.schema.items()
     )
     return {
         "fileName": file.stem,
-        "columns": frame.columns,
-        "rows": [["" if cell is None else cell for cell in row] for row in frame.rows()],
+        "columns": text.columns,
+        "rows": [["" if cell is None else cell for cell in row] for row in text.rows()],
     }
 
 

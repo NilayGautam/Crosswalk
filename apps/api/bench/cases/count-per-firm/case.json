@@ -47,7 +47,12 @@
         "from": {
           "cardId": "cases"
         },
-        "groupBy": ["firm_id"],
+        "groupBy": [
+          {
+            "name": "firm_id",
+            "madeBy": null
+          }
+        ],
         "summaries": [
           {
             "kind": "rows"

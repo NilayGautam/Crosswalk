@@ -46,7 +46,20 @@
         "card": "cases",
         "tool": "formula",
         "expression": {
-          "matches": "2020"
+          "oneOf": [
+            {
+              "formula": "year([filed]) = 2020"
+            },
+            {
+              "formula": "2020 = year([filed])"
+            },
+            {
+              "formula": "left([filed], 4) = \"2020\""
+            },
+            {
+              "formula": "startswith([filed], \"2020\")"
+            }
+          ]
         }
       },
       {
@@ -54,7 +67,20 @@
         "card": "cases",
         "tool": "formula",
         "expression": {
-          "matches": "2021"
+          "oneOf": [
+            {
+              "formula": "year([filed]) = 2021"
+            },
+            {
+              "formula": "2021 = year([filed])"
+            },
+            {
+              "formula": "left([filed], 4) = \"2021\""
+            },
+            {
+              "formula": "startswith([filed], \"2021\")"
+            }
+          ]
         }
       }
     ],
@@ -203,6 +229,82 @@
         "rows": false,
         "unrequested": 0
       }
+    },
+    {
+      "name": "looks for the years in the case ID",
+      "source": "Written for the bench's review as a wrong reply the scorer must catch",
+      "turns": [
+        [
+          {
+            "name": "add_step",
+            "input": {
+              "cardId": "cases",
+              "step": {
+                "tool": "formula",
+                "name": "filed_2020",
+                "expression": "contains([case_id], \"2020\")"
+              }
+            }
+          },
+          {
+            "name": "add_step",
+            "input": {
+              "cardId": "cases",
+              "step": {
+                "tool": "formula",
+                "name": "filed_2021",
+                "expression": "contains([case_id], \"2021\")"
+              }
+            }
+          },
+          {
+            "name": "add_output_file",
+            "input": {
+              "fileName": "cases_by_year",
+              "format": "csv",
+              "cardId": "cases"
+            }
+          }
+        ],
+        [
+          {
+            "name": "add_output_column",
+            "input": {
+              "outputId": "{{3}}",
+              "cardId": "cases",
+              "columnId": "case_id",
+              "name": null
+            }
+          },
+          {
+            "name": "add_output_column",
+            "input": {
+              "outputId": "{{3}}",
+              "cardId": "cases",
+              "columnId": "{{1}}",
+              "name": null
+            }
+          },
+          {
+            "name": "add_output_column",
+            "input": {
+              "outputId": "{{3}}",
+              "cardId": "cases",
+              "columnId": "{{2}}",
+              "name": null
+            }
+          }
+        ]
+      ],
+      "reply": "I proposed a column for each year, and a file of them.",
+      "expect": {
+        "valid": true,
+        "tool": false,
+        "asked": null,
+        "rows": false,
+        "unrequested": 0
+      },
+      "requested": []
     }
   ]
 }

@@ -40,7 +40,13 @@
     }
   ],
   "answer": {
-    "parts": [],
+    "parts": [
+      {
+        "part": "file",
+        "card": "cases",
+        "columns": ["case_id", "filed"]
+      }
+    ],
     "ask": null,
     "allow": [],
     "files": [
@@ -139,7 +145,7 @@
       "reply": "I proposed the file.",
       "expect": {
         "valid": true,
-        "tool": true,
+        "tool": false,
         "asked": null,
         "rows": false,
         "unrequested": 0
@@ -231,6 +237,76 @@
         "asked": null,
         "rows": true,
         "unrequested": 0
+      }
+    },
+    {
+      "name": "makes the same file twice",
+      "source": "Written for the bench's review as a wrong reply the scorer must catch",
+      "turns": [
+        [
+          {
+            "name": "add_output_file",
+            "input": {
+              "fileName": "cases_out",
+              "format": "csv",
+              "cardId": "cases"
+            }
+          },
+          {
+            "name": "add_output_file",
+            "input": {
+              "fileName": "cases_again",
+              "format": "csv",
+              "cardId": "cases"
+            }
+          }
+        ],
+        [
+          {
+            "name": "add_output_column",
+            "input": {
+              "outputId": "{{1}}",
+              "cardId": "cases",
+              "columnId": "case_id",
+              "name": null
+            }
+          },
+          {
+            "name": "add_output_column",
+            "input": {
+              "outputId": "{{1}}",
+              "cardId": "cases",
+              "columnId": "filed",
+              "name": null
+            }
+          },
+          {
+            "name": "add_output_column",
+            "input": {
+              "outputId": "{{2}}",
+              "cardId": "cases",
+              "columnId": "case_id",
+              "name": null
+            }
+          },
+          {
+            "name": "add_output_column",
+            "input": {
+              "outputId": "{{2}}",
+              "cardId": "cases",
+              "columnId": "filed",
+              "name": null
+            }
+          }
+        ]
+      ],
+      "reply": "I proposed a file of the cases with their IDs and filing dates.",
+      "expect": {
+        "valid": true,
+        "tool": true,
+        "asked": null,
+        "rows": true,
+        "unrequested": 1
       }
     }
   ]

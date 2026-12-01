@@ -48,7 +48,20 @@
         "rule": {
           "kind": "where",
           "expression": {
-            "matches": "\\[filed\\].*\\b2020\\b"
+            "oneOf": [
+              {
+                "formula": "year([filed]) = 2020"
+              },
+              {
+                "formula": "2020 = year([filed])"
+              },
+              {
+                "formula": "left([filed], 4) = \"2020\""
+              },
+              {
+                "formula": "startswith([filed], \"2020\")"
+              }
+            ]
           }
         }
       }
@@ -158,6 +171,55 @@
         "rows": false,
         "unrequested": 0
       }
+    },
+    {
+      "name": "keeps every year but 2020",
+      "source": "Written for the bench's review as a wrong reply the scorer must catch",
+      "turns": [
+        [
+          {
+            "name": "add_step",
+            "input": {
+              "cardId": "cases",
+              "step": {
+                "tool": "keep",
+                "rule": {
+                  "kind": "where",
+                  "expression": "year([filed]) <> 2020"
+                }
+              }
+            }
+          },
+          {
+            "name": "add_output_file",
+            "input": {
+              "fileName": "cases_2020",
+              "format": "csv",
+              "cardId": "cases"
+            }
+          }
+        ],
+        [
+          {
+            "name": "add_output_column",
+            "input": {
+              "outputId": "{{2}}",
+              "cardId": "cases",
+              "columnId": "case_id",
+              "name": null
+            }
+          }
+        ]
+      ],
+      "reply": "I proposed keeping the cases filed in 2020, and a file of their IDs.",
+      "expect": {
+        "valid": true,
+        "tool": false,
+        "asked": null,
+        "rows": false,
+        "unrequested": 0
+      },
+      "requested": []
     }
   ]
 }

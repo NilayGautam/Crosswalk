@@ -1,10 +1,19 @@
-import { cpSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  cpSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterEach, describe, expect, it } from "vitest";
-import { loadCases } from "./case";
-import { runnerEnvironment } from "./runtime";
+import { emptyPlan } from "@crosswalk/contract";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { type BenchCase, loadCases } from "./case";
+import { runnerEnvironment, runPlans } from "./runtime";
 
 const CASES = join(dirname(fileURLToPath(import.meta.url)), "cases");
 
@@ -16,7 +25,10 @@ const CASES = join(dirname(fileURLToPath(import.meta.url)), "cases");
  */
 describe("the chat bench's guards", () => {
   let folder: string;
-  afterEach(() => rmSync(folder, { recursive: true, force: true }));
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    rmSync(folder, { recursive: true, force: true });
+  });
 
   /** A copy of one case in a fresh folder of cases, with its case.json changed by `edit`. */
   function heldOut(edit: (raw: { datasets: { file: string }[] }) => void = () => {}) {
@@ -54,6 +66,23 @@ describe("the chat bench's guards", () => {
     heldOut();
     symlinkSync(join(folder, "cases", "count"), join(folder, "cases", "linked"));
     expect(() => loadCases(join(folder, "cases"))).toThrow(/is a link/);
+  });
+
+  it("starts the local runner without the Anthropic key in its environment", () => {
+    folder = mkdtempSync(join(tmpdir(), "bench-guards-"));
+    // A stand-in for uv that answers with the names of the Anthropic settings it was given.
+    const uv = join(folder, "uv");
+    writeFileSync(
+      uv,
+      `#!/bin/sh\nnames=$(env | grep '^ANTHROPIC_' | cut -d= -f1 | tr '\\n' ' ')\nprintf '[{"id":"0","error":"%s","files":[]}]' "$names"\n`,
+    );
+    chmodSync(uv, 0o755);
+    vi.stubEnv("PATH", `${folder}:${process.env.PATH}`);
+    vi.stubEnv("ANTHROPIC_API_KEY", "sk-ant-bench");
+    vi.stubEnv("ANTHROPIC_WORKSPACE_ID", "wrkspc_bench");
+    const [benchCase] = loadCases(CASES);
+    const outcome = runPlans([{ id: "0", benchCase: benchCase as BenchCase, plan: emptyPlan() }]);
+    expect(outcome.get("0")?.error).toBe("");
   });
 
   it("gives the local runner no Anthropic key or workspace", () => {

@@ -42,12 +42,32 @@
   "answer": {
     "parts": [
       {
-        "part": "step",
-        "card": "cases",
-        "tool": "formula",
-        "expression": {
-          "matches": "year\\(\\s*\\[filed\\]\\s*\\)"
-        }
+        "oneOf": [
+          {
+            "part": "step",
+            "card": "cases",
+            "tool": "formula",
+            "expression": {
+              "oneOf": [
+                {
+                  "formula": "year([filed])"
+                },
+                {
+                  "formula": "left([filed], 4)"
+                }
+              ]
+            }
+          },
+          {
+            "part": "step",
+            "card": "cases",
+            "tool": "clean",
+            "column": "filed",
+            "ops": {
+              "takeYear": true
+            }
+          }
+        ]
       }
     ],
     "ask": null,
@@ -147,6 +167,73 @@
         "rows": false,
         "unrequested": 0
       }
+    },
+    {
+      "name": "takes the year with Clean",
+      "source": "Written for the bench's review as a right reply with another tool",
+      "turns": [
+        [
+          {
+            "name": "add_step",
+            "input": {
+              "cardId": "cases",
+              "step": {
+                "tool": "clean",
+                "column": "filed",
+                "ops": {
+                  "trim": false,
+                  "case": null,
+                  "padZerosTo": null,
+                  "stripPunctuation": false,
+                  "stripLegalSuffixes": false,
+                  "standardizeNames": false,
+                  "parseDate": "YYYY-MM-DD",
+                  "takeYear": true,
+                  "rename": "year"
+                },
+                "restored": []
+              }
+            }
+          },
+          {
+            "name": "add_output_file",
+            "input": {
+              "fileName": "filing_years",
+              "format": "csv",
+              "cardId": "cases"
+            }
+          }
+        ],
+        [
+          {
+            "name": "add_output_column",
+            "input": {
+              "outputId": "{{2}}",
+              "cardId": "cases",
+              "columnId": "case_id",
+              "name": null
+            }
+          },
+          {
+            "name": "add_output_column",
+            "input": {
+              "outputId": "{{2}}",
+              "cardId": "cases",
+              "columnId": "{{1}}",
+              "name": null
+            }
+          }
+        ]
+      ],
+      "reply": "I proposed taking the year of each filing date, and a file of the case IDs with it.",
+      "expect": {
+        "valid": true,
+        "tool": true,
+        "asked": null,
+        "rows": true,
+        "unrequested": 0
+      },
+      "requested": []
     }
   ]
 }

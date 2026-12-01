@@ -1,11 +1,19 @@
-import type { Pairing, Plan } from "@crosswalk/contract";
+import {
+  canonical,
+  type Pairing,
+  type Plan,
+  type PlanDataset,
+  PlanReader,
+  parseFormula,
+} from "@crosswalk/contract";
 import type { Answer, FileAnswer, Score } from "./case";
 import type { MadeFile, RunOutcome } from "./runtime";
 
 /**
  * A part the chat proposed, flattened for matching: its kind ("link",
  * "mark", "file", "column", "file-name", "step:<tool>" or "card:<tool>"),
- * and its settings with ids of links followed to the columns they pair.
+ * and its settings with ids of links followed to the columns they pair and
+ * a derived card's grouping columns traced to what made them.
  */
 export type Fact = { part: string; kind: string } & Record<string, unknown>;
 
@@ -54,8 +62,29 @@ function followLink(plan: Plan, pairing: Pairing, near: string): Record<string, 
   };
 }
 
+/**
+ * A column of a card as a matcher reads it: its name, and the tool that made
+ * it, such as "bring_over" or "formula", or null for one the card started with.
+ */
+function traced(plan: Plan, reader: PlanReader, cardId: string, columnId: string) {
+  const state = reader.final(cardId);
+  const id = state.redirects.get(columnId) ?? columnId;
+  const column = state.columns.find((item) => item.id === id);
+  if (column === undefined) {
+    return { id: columnId, name: null, madeBy: null };
+  }
+  const maker =
+    column.madeBy === null
+      ? null
+      : (plan.cards.flatMap((card) => card.steps).find((step) => step.id === column.madeBy)?.tool ??
+        plan.cards.find((card) => card.id === column.madeBy)?.origin.kind ??
+        column.madeBy);
+  return { id: columnId, name: column.name, madeBy: maker };
+}
+
 /** Every part of the plan the chat proposed, flattened. */
-export function facts(plan: Plan): Fact[] {
+export function facts(plan: Plan, datasets: readonly PlanDataset[]): Fact[] {
+  const reader = new PlanReader(plan, datasets);
   const proposed = <T extends { status: string }>(items: T[]) =>
     items.filter((item) => item.status === "proposed");
   const out: Fact[] = [];
@@ -70,6 +99,14 @@ export function facts(plan: Plan): Fact[] {
         "pairing" in origin
           ? { pairing: followLink(plan, origin.pairing, origin.from.cardId) }
           : {};
+      const groupBy =
+        "groupBy" in origin && "from" in origin
+          ? {
+              groupBy: origin.groupBy.map((columnId) =>
+                traced(plan, reader, origin.from.cardId, columnId),
+              ),
+            }
+          : {};
       out.push({
         part: "card",
         kind: `card:${kind}`,
@@ -77,6 +114,7 @@ export function facts(plan: Plan): Fact[] {
         name: card.name,
         ...settings(origin),
         ...pairing,
+        ...groupBy,
       });
     }
     for (const step of proposed(card.steps)) {
@@ -97,7 +135,14 @@ export function facts(plan: Plan): Fact[] {
   for (const file of plan.outputs) {
     if (file.status === "proposed") {
       // A proposed file's columns and name are part of proposing it.
-      out.push({ part: "file", kind: "file", card: file.cardId });
+      out.push({
+        part: "file",
+        kind: "file",
+        card: file.cardId,
+        fileName: file.fileName,
+        format: file.format,
+        columns: file.columns.map((column) => column.columnId),
+      });
       continue;
     }
     for (const column of proposed(file.columns)) {
@@ -108,6 +153,15 @@ export function facts(plan: Plan): Fact[] {
     }
   }
   return out;
+}
+
+/** Whether two formulas read the same, whatever their spacing and the case of their function names. */
+function sameFormula(expected: string, written: string): boolean {
+  try {
+    return canonical(parseFormula(expected)) === canonical(parseFormula(written));
+  } catch {
+    return false;
+  }
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -122,9 +176,9 @@ function operand(matcher: unknown, key: string): unknown {
 /**
  * Whether a value fits a matcher: { oneOf: [...] } takes any of its
  * matchers, { matches: "pattern" } a string the regular expression finds a
- * match in, ignoring case, an array needs the same length with each item
- * fitting, an object needs each key it names to fit, and anything else
- * must be equal.
+ * match in, ignoring case, { formula: "source" } a formula that reads the
+ * same as that one, an array needs the same length with each item fitting,
+ * an object needs each key it names to fit, and anything else must be equal.
  */
 export function fits(matcher: unknown, value: unknown): boolean {
   const oneOf = operand(matcher, "oneOf");
@@ -134,6 +188,10 @@ export function fits(matcher: unknown, value: unknown): boolean {
   const pattern = operand(matcher, "matches");
   if (typeof pattern === "string") {
     return typeof value === "string" && new RegExp(pattern, "i").test(value);
+  }
+  const formula = operand(matcher, "formula");
+  if (typeof formula === "string") {
+    return typeof value === "string" && sameFormula(formula, value);
   }
   if (Array.isArray(matcher)) {
     return (
@@ -152,45 +210,54 @@ export function fits(matcher: unknown, value: unknown): boolean {
 
 /** The kinds of part a matcher can stand for. */
 function kindsOf(matcher: Record<string, unknown>): string[] {
+  const either = operand(matcher, "oneOf");
+  if (Array.isArray(either)) {
+    return either.flatMap((option) => (isRecord(option) ? kindsOf(option) : []));
+  }
   const options = (value: unknown) => {
     const oneOf = operand(value, "oneOf");
     return Array.isArray(oneOf) ? oneOf.map(String) : [String(value)];
   };
   return options(matcher.part).flatMap((part) =>
-    part === "link" || part === "mark"
+    ["link", "mark", "file", "column", "file-name"].includes(part)
       ? [part]
       : options(matcher.tool).map((tool) => `${part}:${tool}`),
   );
 }
 
 /**
- * Gives each requirement a candidate of its own, so one candidate never
- * answers two requirements: the candidates used, by index, or null when no
- * such assignment exists.
+ * The most requirements that can each have a candidate of its own, so one
+ * candidate never answers two: a maximum bipartite matching, found by
+ * augmenting paths over each pair's comparison, made once. The answer maps
+ * each matched requirement's index to its candidate's.
  */
-function assign<R, C>(
+export function match<R, C>(
   requirements: R[],
   candidates: C[],
   meets: (requirement: R, candidate: C) => boolean,
-): Set<number> | null {
-  const used = new Set<number>();
-  const from = (index: number): boolean => {
-    if (index === requirements.length) {
-      return true;
-    }
-    const requirement = requirements[index] as R;
-    for (const [at, candidate] of candidates.entries()) {
-      if (!used.has(at) && meets(requirement, candidate)) {
-        used.add(at);
-        if (from(index + 1)) {
-          return true;
-        }
-        used.delete(at);
+): Map<number, number> {
+  const edges = requirements.map((requirement) =>
+    candidates.flatMap((candidate, at) => (meets(requirement, candidate) ? [at] : [])),
+  );
+  const owner = new Map<number, number>();
+  const augment = (index: number, seen: Set<number>): boolean => {
+    for (const at of edges[index] ?? []) {
+      if (seen.has(at)) {
+        continue;
+      }
+      seen.add(at);
+      const held = owner.get(at);
+      if (held === undefined || augment(held, seen)) {
+        owner.set(at, index);
+        return true;
       }
     }
     return false;
   };
-  return from(0) ? used : null;
+  requirements.forEach((_, index) => {
+    augment(index, new Set());
+  });
+  return new Map([...owner].map(([at, index]) => [index, at]));
 }
 
 /**
@@ -217,10 +284,17 @@ export function sameRows(expected: FileAnswer, made: MadeFile): boolean {
       expected.rows,
       Array.from({ length: index + 1 }, (_, at) => at),
     );
+    // Two made columns with the same values in the same rows are the same choice, so only the first is tried.
+    const tried = new Set<string>();
     return madeColumns.some((values, at) => {
       if (chosen.includes(at) || values !== column) {
         return false;
       }
+      const whole = JSON.stringify(made.rows.map((row) => row[at] ?? ""));
+      if (tried.has(whole)) {
+        return false;
+      }
+      tried.add(whole);
       const next = [...chosen, at];
       return project(made.rows, next) === sofar && tryFrom(index + 1, next);
     });
@@ -251,28 +325,33 @@ export function questions(reply: string): string[] {
  * - rows: each expected file was made, row for row, by a file of its own;
  *   null when none is expected.
  * - unrequested: proposed parts no named part accounts for, other than the
- *   kinds the answer allows and one file for each expected file.
+ *   kinds the answer allows and one file for each expected file that no
+ *   named part already accounts for.
  */
-export function score(answer: Answer, turn: Turn): Score {
-  const made = facts(turn.plan);
+export function score(answer: Answer, turn: Turn, datasets: readonly PlanDataset[]): Score {
+  const made = facts(turn.plan, datasets);
   const runError = turn.run?.error ?? null;
-  const used = assign(answer.parts, made, fits);
-  // What each named part accounts for: the proposal it matched or, when the
-  // parts cannot all be matched, one proposal of its kind, which tool has
-  // already marked wrong. Every other proposal was not asked for.
-  const accounted = new Set(used ?? []);
-  if (used === null) {
-    for (const matcher of answer.parts) {
-      const free = made.map((_, index) => index).filter((index) => !accounted.has(index));
-      const take =
-        free.find((index) => fits(matcher, made[index])) ??
-        free.find((index) => kindsOf(matcher).includes(made[index]?.kind ?? ""));
-      if (take !== undefined) {
-        accounted.add(take);
-      }
+  const matched = match(answer.parts, made, fits);
+  const tool = matched.size === answer.parts.length;
+  // What each named part accounts for: the proposal it matched or, when it
+  // matched none, one proposal of its kind, which tool has already marked
+  // wrong. Every other proposal was not asked for.
+  const accounted = new Set(matched.values());
+  answer.parts.forEach((matcher, index) => {
+    if (matched.has(index)) {
+      return;
     }
-  }
-  let files = answer.files.length;
+    const take = made.findIndex(
+      (fact, at) => !accounted.has(at) && kindsOf(matcher).includes(fact.kind),
+    );
+    if (take !== -1) {
+      accounted.add(take);
+    }
+  });
+  // Each expected file allows one proposed file, less those a named part already accounts for.
+  let files =
+    answer.files.length -
+    made.filter((fact, at) => accounted.has(at) && fact.kind === "file").length;
   const leftover = made.filter((fact, index) => {
     if (accounted.has(index) || answer.allow.includes(fact.kind)) {
       return false;
@@ -291,7 +370,7 @@ export function score(answer: Answer, turn: Turn): Score {
       turn.refused === 0 &&
       turn.lost === 0 &&
       runError === null,
-    tool: used !== null,
+    tool,
     asked:
       ask === null
         ? null
@@ -308,7 +387,7 @@ export function score(answer: Answer, turn: Turn): Score {
         ? null
         : turn.run !== null &&
           runError === null &&
-          assign(answer.files, turn.run.files, sameRows) !== null,
+          match(answer.files, turn.run.files, sameRows).size === answer.files.length,
     unrequested: leftover.length,
   };
 }

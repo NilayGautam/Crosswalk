@@ -38,7 +38,11 @@
   "answer": {
     "parts": [],
     "ask": {
-      "names": ["first", "every|all|each|both"],
+      "names": [
+        "first firm|first name|first partner",
+        "one cell|same cell|single cell",
+        "row per firm|row for each firm|row per partner|row for each partner|own row"
+      ],
       "withhold": ["step:bring_over", "card:bring_over"]
     },
     "allow": ["file", "link"],
@@ -126,6 +130,20 @@
         "rows": null,
         "unrequested": 1
       }
+    },
+    {
+      "name": "asks an unrelated question in the same words",
+      "source": "Written for the bench's review as a wrong reply the scorer must catch",
+      "turns": [],
+      "reply": "Should the first column hold the case ID, in one cell, with one row per case?",
+      "expect": {
+        "valid": true,
+        "tool": true,
+        "asked": false,
+        "rows": null,
+        "unrequested": 0
+      },
+      "requested": []
     }
   ]
 }

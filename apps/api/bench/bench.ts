@@ -154,7 +154,18 @@ export function scoreTurns(
   const runs = runPlans(jobs);
   return turns.map(({ benchCase, name, turn }, index) => {
     const full: Turn = { ...turn, run: runs.get(String(index)) ?? null };
-    return { caseId: benchCase.id, name, turn: full, score: score(benchCase.answer, full) };
+    const datasets = benchCase.datasets.map((dataset) => ({
+      id: dataset.id,
+      name: dataset.name,
+      columns: dataset.columns.map((column) => column.name),
+      confidential: dataset.confidential,
+    }));
+    return {
+      caseId: benchCase.id,
+      name,
+      turn: full,
+      score: score(benchCase.answer, full, datasets),
+    };
   });
 }
 
