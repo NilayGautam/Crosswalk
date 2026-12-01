@@ -486,8 +486,9 @@ export function NameMatchSettings({
 
 /**
  * Which cleanings both names get, with the match evidence that measures each
- * and suggests one. Choosing a cleaning turns cleaning on; a suggestion to
- * compare names as written chooses no cleaning, which does the same.
+ * and suggests one. Choosing a cleaning turns cleaning on; choosing none, or
+ * a suggestion to compare names as written, is "Same name only" when no step
+ * goes past the rules.
  */
 function Cleaning({
   settings,

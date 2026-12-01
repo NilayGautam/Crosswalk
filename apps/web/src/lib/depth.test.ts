@@ -102,6 +102,17 @@ describe("how far a name match goes, as a ladder", () => {
     expect(made.clean).toEqual({ ...NO_CLEANING, case: true });
   });
 
+  it("moves 'Also after cleaning' to 'Same name only' when every cleaning is taken off", () => {
+    const none = withCleaning(DEFAULT_NAME_MATCH, NO_CLEANING);
+    expect(rungOf(none)).toEqual({ rung: "same", note: null, fix: null });
+    // Choosing "Also after cleaning" again cleans with every cleaning.
+    expect(withRung(none, "cleaned").clean).toEqual(DEFAULT_NAME_MATCH.clean);
+    // With close names or an AI step the names are still cleaned by nothing, on the same rung.
+    expect(rungOf(withCleaning(fuzzyOn("cleaned"), NO_CLEANING)).rung).toBe("close");
+    const ai = withRung(DEFAULT_NAME_MATCH, "ai");
+    expect(rungOf(withCleaning(ai, NO_CLEANING))).toEqual({ rung: "ai", note: null, fix: null });
+  });
+
   it("changes the AI step's names and candidates only when fuzzy matching is on", () => {
     const settings = withRung(DEFAULT_NAME_MATCH, "ai");
     expect(withFuzzyOn(settings, "raw").depth?.fuzzy?.on).toBe("raw");

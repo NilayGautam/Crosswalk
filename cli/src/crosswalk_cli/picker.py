@@ -486,6 +486,14 @@ class HeaderPicker:
         return lines
 
 
+@dataclass(frozen=True)
+class HeaderAnswer:
+    """The header row chosen, or None to leave the table out, and the lines the question left."""
+
+    header: Header | None
+    lines: int
+
+
 def choose_header(
     label: str,
     rows: Sequence[tuple[int, Sequence[str]]],
@@ -496,29 +504,29 @@ def choose_header(
     refuse: Callable[[Header], str | None],
     first_may_be_names: bool = True,
     noun: str = "file",
-) -> Header | None:
+) -> HeaderAnswer:
     """Ask which row of a table holds its column names, and follow the keys until one is chosen.
 
     The table's first rows are shown, each cut to the width of the terminal,
     since this terminal is on the person's own machine. They choose a row,
     that the table has no column names, or to leave it out, which gives None.
     `refuse` says why a row cannot be used, as when its names look like
-    values too; the list then stays open and says so. Raises EOFError when
-    the keys end before a choice.
+    values too; the list then stays open and says so. Gives the choice with the
+    lines the question and answer leave on screen. Raises EOFError when the
+    keys end before a choice.
     """
     chooser = HeaderPicker(rows, noun, first_may_be_names)
     state = "may be" if first_may_be_names else "looks like"
     names = f" These names in it may be values: {shown(list(suspects))}." if suspects else ""
-    console.print(
-        Text.assemble(
-            ("Which row of ", "bold"),
-            (label, "bold"),
-            (" holds the column names?", "bold"),
-            f" Its first row {state} data rather than column names.{names} Column names are "
-            f"sent, so choose the row that holds them, or say the {noun} has none.",
-        ),
-        soft_wrap=True,
+    question = Text.assemble(
+        ("Which row of ", "bold"),
+        (label, "bold"),
+        (" holds the column names?", "bold"),
+        f" Its first row {state} data rather than column names.{names} Column names are "
+        f"sent, so choose the row that holds them, or say the {noun} has none.",
     )
+    lines = _lines(console, question)
+    console.print(question, soft_wrap=True)
 
     def drawn() -> Group:
         return Group(*chooser.lines(console.size.width))
@@ -535,8 +543,15 @@ def choose_header(
             live.update(drawn(), refresh=True)
         else:
             raise EOFError("The terminal closed before the header row was chosen.")
-    console.print(_chosen(label, chooser.chosen))
-    return chooser.chosen.header
+    answer = Text(_chosen(label, chooser.chosen))
+    lines += _lines(console, answer)
+    console.print(answer)
+    return HeaderAnswer(chooser.chosen.header, lines)
+
+
+def _lines(console: Console, text: Text) -> int:
+    """How many lines the text takes at the terminal's width, wrapped at words, never fewer."""
+    return len(console.render_lines(text, console.options, pad=False))
 
 
 def decode_keys(data: bytes) -> list[str]:

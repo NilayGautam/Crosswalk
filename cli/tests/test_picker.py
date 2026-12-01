@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -152,7 +153,7 @@ def choosing(keys: list[str], console: Console | None = None, **options):
     options.setdefault("refuse", lambda header: None)
     return picker.choose_header(
         "report.csv", ROWS, ["2024-11-01"], iter(keys), console or screen(), **options
-    )
+    ).header
 
 
 def test_the_header_rows_are_chosen_with_the_arrows_and_enter():
@@ -186,6 +187,22 @@ def test_a_refused_row_says_why_and_the_list_stays_open():
     assert choosing(["down", "down", "enter", "up", "enter"], console, refuse=refuse) == Header(2)
     assert refused == [Header(3)]
     assert "Row 3 looks like data too: 001001." in console.file.getvalue()
+
+
+def test_the_header_question_counts_the_lines_it_leaves_above_the_file_list():
+    console = Console(file=io.StringIO(), width=40, height=24, force_terminal=True)
+    answer = picker.choose_header(
+        "report.csv", ROWS, ["2024-11-01"], iter(["enter"]), console, refuse=lambda header: None
+    )
+    printed = console.file.getvalue()
+    # The question is printed before the live list hides the cursor; the answer after it is erased.
+    question = re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", printed.split("\x1b[?25l", 1)[0])
+    kept = printed.rsplit("\x1b[2K", 1)[-1]
+    # The terminal wraps the soft-wrapped question at its width, a 40-column row at a time.
+    rows = -(-len(question.rstrip("\n")) // 40) + kept.count("\n")
+    assert rows > 2
+    assert answer.lines >= rows
+    assert answer.lines <= rows + 1
 
 
 def test_the_question_names_a_sheet_as_a_sheet_and_says_what_was_chosen():

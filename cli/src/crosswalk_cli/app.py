@@ -188,7 +188,7 @@ def _crosswalk(
     except (KeyboardInterrupt, EOFError):
         errors.print("Stopped. Nothing was sent.")
         raise typer.Exit(130) from None
-    # The keys are read only while a person is there to press them; the page opens again on Enter.
+    # The keys are read only while a person is there to press them; o opens the page again.
     screen = make(console, opener=lambda url: webbrowser.open(url), keys=picker.interactive())
     connection = Connection(
         store.server_url(server), folder, workspace, opened, scanned, browser=browser, screen=screen
@@ -287,7 +287,7 @@ def _shown_path(folder: Path, path: Path) -> str:
         return str(path)
 
 
-# How many lines the welcome box takes at the top, so the lists below fit what is left.
+# The lines the welcome box and header questions take at the top; the file list fits the rest.
 _reserved = 0
 
 
@@ -781,9 +781,10 @@ def _ask_header(item: Unsure) -> DatasetCard | NotRead:
             return f"Row {header.row} looks like data too: {shown(held.suspects)}."
         return None
 
+    global _reserved
     # Closed after the answer, so the terminal is put back before anything else is drawn.
     with closing(picker.terminal_keys()) as keys:
-        header = picker.choose_header(
+        answer = picker.choose_header(
             item.label,
             item.preview(),
             item.suspects,
@@ -793,7 +794,9 @@ def _ask_header(item: Unsure) -> DatasetCard | NotRead:
             first_may_be_names=item.first_may_be_names,
             noun=item.noun,
         )
-    return item.left_out() if header is None else cards[header]
+    # The question and its answer stay above the file list, which fits beneath them.
+    _reserved += answer.lines
+    return item.left_out() if answer.header is None else cards[answer.header]
 
 
 def _spaced(code: str) -> str:

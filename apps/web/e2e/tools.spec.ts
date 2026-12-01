@@ -354,10 +354,27 @@ test.describe("shaping cards with the tools", () => {
     await page.keyboard.press("ArrowDown");
     await expect(cleaned).toBeChecked();
     await expect(panel.getByRole("group", { name: "Which cleanings?" })).toBeVisible();
+    // Taking off every cleaning compares names as written, which is Same name only.
+    for (const cleaning of [
+      "Ignore upper and lower case",
+      "Strip punctuation",
+      "Strip legal suffixes such as Inc, Corp, and LLC",
+      "Collapse extra spaces",
+    ]) {
+      await panel.getByRole("checkbox", { name: cleaning }).click();
+    }
+    await expect(reach.getByRole("radio", { name: /^Same name only/ })).toBeChecked();
+    await cleaned.check();
+    await expect(panel.getByRole("checkbox", { name: "Strip punctuation" })).toBeChecked();
     // Reviewed pairs and where decisions are kept are folded under More options.
-    await expect(panel.getByText("Where should each row's match decision be kept?")).toBeHidden();
+    const kept = panel.getByText("Where should each row's match decision be kept?");
+    await expect(kept).toBeHidden();
     await panel.getByText("More options").click();
-    await expect(panel.getByText("Where should each row's match decision be kept?")).toBeVisible();
+    await expect(kept).toBeVisible();
+    // It stays open while its settings change, even back to the ones it opens closed on.
+    await panel.getByLabel("Also add the match source and reason as columns").check();
+    await panel.getByLabel("Keep each row's match decision in the run's folder").check();
+    await expect(kept).toBeVisible();
     await panel.getByRole("button", { name: "Add an identifier" }).click();
     await panel.getByLabel("In people.csv").selectOption({ label: "state" });
     await panel.getByLabel("In firms.csv").selectOption({ label: "state" });
@@ -439,6 +456,9 @@ test.describe("shaping cards with the tools", () => {
     await panel.getByText("Advanced", { exact: true }).click();
     await expect(panel.getByRole("checkbox", { name: "Strip punctuation" })).toBeChecked();
     await expect(panel.getByLabel("Find close names among")).toHaveValue("cleaned");
+    await panel.getByLabel("Find close names among").selectOption("raw");
+    await panel.getByLabel("Find close names among").selectOption("cleaned");
+    await expect(panel.getByRole("checkbox", { name: "Strip punctuation" })).toBeVisible();
     await panel.getByLabel("Find close names among").scrollIntoViewIfNeeded();
     await page.screenshot({ path: join(SCREENS, "match-ai-advanced-1440.png") });
     await question.getByLabel(/^Same name only/).check();

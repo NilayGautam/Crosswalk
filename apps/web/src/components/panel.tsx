@@ -139,8 +139,13 @@ export function Fold({
   /** Open from the start, such as when it holds a setting a saved plan changed. */
   defaultOpen?: boolean;
 }) {
+  const [open, setOpen] = useState(defaultOpen);
   return (
-    <details className="group mt-4 border-t border-hair pt-3" open={defaultOpen || undefined}>
+    <details
+      className="group mt-4 border-t border-hair pt-3"
+      open={open}
+      onToggle={(event) => setOpen(event.currentTarget.open)}
+    >
       <summary className="flex cursor-pointer list-none items-start gap-2 [&::-webkit-details-marker]:hidden">
         <svg
           viewBox="0 0 10 10"

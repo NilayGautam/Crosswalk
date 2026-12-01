@@ -129,9 +129,16 @@ export function withRung(settings: NameMatch, rung: Rung): NameMatch {
   };
 }
 
-/** The settings with new cleanings, which turns cleaning on when the names were compared as written. */
+/**
+ * The settings with new cleanings, which turns cleaning on when the names
+ * were compared as written. With no cleaning and no step past the rules, the
+ * names are compared as written, so it is "Same name only".
+ */
 export function withCleaning(settings: NameMatch, clean: NameMatch["clean"]): NameMatch {
-  return { ...settings, expectExact: false, clean };
+  const depth = matchDepth(settings);
+  const asWritten =
+    !Object.values(clean).some(Boolean) && depth.fuzzy === null && depth.ai === null;
+  return { ...settings, expectExact: asWritten, clean };
 }
 
 /** The cleanings a name match applies: none when it compares names as written. */
