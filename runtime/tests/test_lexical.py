@@ -265,8 +265,8 @@ def test_an_initial_alone_never_matches_but_is_offered() -> None:
 
 
 def test_a_name_resting_in_part_on_an_initial_is_offered_not_matched() -> None:
-    # The captain's ruling: a name whose words agree but for an initial, a
-    # middle one included, goes to an AI step among the candidates, in either order.
+    # A name whose words agree but for an initial, a middle one included, is
+    # offered to an AI step among the candidates, in either order.
     far = ["JOHN ANDREW SMITH", "MARIA CANTWELL", "ROBERT JOHNSON"]
     near = ["John A Smith", "Cantwell, M."]
     for kind in ("people", "other"):
@@ -279,7 +279,7 @@ def test_a_name_resting_in_part_on_an_initial_is_offered_not_matched() -> None:
 
 
 def test_a_short_surname_one_letter_off_is_offered_not_matched() -> None:
-    # The captain's ruling: Wei Li and Wei Lin are two people, for an AI step to tell apart.
+    # Wei Li and Wei Lin are two people, for an AI step to tell apart.
     far = ["WEI LIN", "ALICE WONG"]
     found = decide(["Wei Li"], far, lexical("people"))[0]
     assert found.partnerRows == ()
