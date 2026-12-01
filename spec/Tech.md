@@ -759,7 +759,7 @@ A fuzzy step with `lexical` (`{ version: "1", kind, scorers }`, `templates/lexic
 - Clear winner: the closest name is a match at the similarity asked for only when it is at least 0.04 ahead of the next, or 0.1 ahead by spelling; when it rests on an acronym, or in part on an initial, a middle initial included, it is offered, never matched.
   The reason says what the score rests on, such as "closest name, 0.97 similar, by word order and a nickname", and a row left unmatched says why, such as "the closest name is not clearly ahead of the next", "the closest name agrees in part by an initial", or "the close names were ruled out: numbers differ".
 - Nothing is learned from the data but how rare each word is among the far names, and nothing is random, so the same names give the same decisions in any row order.
-  On a laptop, 5,000 unmatched rows against 20,000 far names take about four to six seconds.
+  On a laptop, 5,000 unmatched rows against 20,000 far names take about six to seven seconds.
 - With an AI step the stage only finds and orders the candidates it is offered; the AI step and its prompt are unchanged.
 - A version the runtime does not know is refused with "<link> scores close names in a way this version of Crosswalk does not know. Choose close names again."; the settings show a step saved without `lexical` with a note, "This plan scores close names the older way", and a button that switches it to the stage.
 - On a set of 4,509 public names (members of Congress and candidates, companies, drugs, cities, counties, countries, universities, and federal agencies, with their right partners), the stage at 0.90 matches 2,185 rightly with 55 wrong partners and reaches 72.0% of names; spelling alone matched 991 with 9 wrong and reached 57.7%.
