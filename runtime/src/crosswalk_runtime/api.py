@@ -832,6 +832,9 @@ class SampledPairs:
     seed: int
     # The two cards as the canvas names them, such as "cases.csv and firms.csv".
     label: str
+    # True when a cell or heading begins like a spreadsheet formula: the file then holds
+    # the same CSV but is named .txt, so it opens as text and no formula is ever run.
+    as_text: bool = False
 
 
 def _slug(name: str) -> str:
@@ -872,13 +875,14 @@ def sample_pairs(
     AI step is never asked. `count` pairs are drawn with `seed` from every
     pair, so the same seed always gives the same pairs, and written in the
     near card's order to `sample-pairs/<near>-<far>-<seed>.csv` in `work`,
-    the canvas's folder, with -2, -3, ... when that name is taken. Each row
-    is one pair: its rows on each card, counting from 1, how many partners
-    the near row has, and every column of both rows. Beside the file, only
-    the estimates' cache in `work` is written, when `cache` is on, so drawing
-    pairs never changes the plan or an output. Raises
-    PlanError, in a plain sentence that quotes no cell, when there are no
-    pairs to draw.
+    the canvas's folder, with -2, -3, ... when that name is taken; named
+    .txt instead when a cell or heading begins like a spreadsheet formula,
+    so it opens as text with every value as written. Each row is one pair:
+    its rows on each card, counting from 1, how many partners the near row
+    has, and every column of both rows. Beside the file, only the estimates'
+    cache in `work` is written, when `cache` is on, so drawing pairs never
+    changes the plan or an output. Raises PlanError, in a plain sentence that
+    quotes no cell, when there are no pairs to draw.
     """
     count = int(request["count"])
     if not 1 <= count <= MOST_SAMPLE_PAIRS:
@@ -939,15 +943,39 @@ def sample_pairs(
     table = pl.DataFrame(
         [series.alias(header) for header, series in zip(headers, cells, strict=True)]
     )
-    path, handle = _new_file(work, f"{_slug(near_name)}-{_slug(far_name)}-{seed}")
+    as_text = _formula_like(table)
+    path, handle = _new_file(
+        work, f"{_slug(near_name)}-{_slug(far_name)}-{seed}", ".txt" if as_text else ".csv"
+    )
     with handle:
         # With a byte order mark, a spreadsheet opened by double-clicking reads accents as written.
         table.write_csv(handle, include_bom=True)
-    return SampledPairs(path, len(drawn), total, seed, f"{near_name} and {far_name}")
+    return SampledPairs(path, len(drawn), total, seed, f"{near_name} and {far_name}", as_text)
 
 
-def _new_file(work: Path, stem: str) -> tuple[Path, BinaryIO]:
-    """A new file `<stem>.csv` in the canvas's sample-pairs folder, with -2, -3, ... when taken.
+# A cell a spreadsheet may run as a formula: one that begins with =, +, -, @, a tab or a
+# carriage return, unless it is only a number, which a spreadsheet reads as that number.
+_FORMULA_START = re.compile(r"^[=+\-@\t\r]")
+_NUMBER = re.compile(r"^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$")
+
+
+def _formula_like(table: pl.DataFrame) -> bool:
+    """Whether any heading or cell of the sample would begin like a spreadsheet formula."""
+
+    def risky(text: str) -> bool:
+        return bool(_FORMULA_START.match(text)) and not _NUMBER.match(text)
+
+    if any(risky(header) for header in table.columns):
+        return True
+    for column in table.columns:
+        texts = table.get_column(column).cast(pl.String, strict=False)
+        if any(risky(text) for text in texts.drop_nulls().unique().to_list()):
+            return True
+    return False
+
+
+def _new_file(work: Path, stem: str, suffix: str) -> tuple[Path, BinaryIO]:
+    """A new file `<stem><suffix>` in the canvas's sample-pairs folder, -2, -3, ... when taken.
 
     The folder is opened from the canvas's own folder and held while the file
     is made in it, so it cannot be a link out of the canvas, even one put
@@ -975,7 +1003,7 @@ def _new_file(work: Path, stem: str) -> tuple[Path, BinaryIO]:
     try:
         number = 1
         while True:
-            name = f"{stem}.csv" if number == 1 else f"{stem}-{number}.csv"
+            name = f"{stem}{suffix}" if number == 1 else f"{stem}-{number}{suffix}"
             try:
                 made = os.open(
                     name,

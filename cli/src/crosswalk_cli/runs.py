@@ -769,6 +769,8 @@ class PairsWorker:
                 "files. The terminal where crosswalk is running shows the details.",
             }
         where = _shown(drawn.path, self.folder)
+        if drawn.as_text:
+            where += ", as text, since some cells begin like a spreadsheet formula"
         what = f"{_pairs(drawn.pairs)} of {drawn.label}"
         opened = self.opener is not None and self.opener(drawn.path)
         if opened:
@@ -787,6 +789,7 @@ class PairsWorker:
             "pairs": drawn.pairs,
             "total": drawn.total,
             "opened": opened,
+            "asText": drawn.as_text,
         }
 
 

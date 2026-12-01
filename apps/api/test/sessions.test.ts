@@ -753,7 +753,14 @@ describe("sample pairs before a run", () => {
     afterStep: null,
     count: 20,
   };
-  const written = { ok: true, fileName: "cases-firms-7.csv", pairs: 5, total: 5, opened: true };
+  const written = {
+    ok: true,
+    fileName: "cases-firms-7.csv",
+    pairs: 5,
+    total: 5,
+    opened: true,
+    asText: false,
+  };
 
   it("asks the command, with the canvas's datasets, and answers the file's name and counts", async () => {
     server = await startTestServer();

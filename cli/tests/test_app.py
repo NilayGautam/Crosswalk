@@ -2318,6 +2318,7 @@ def test_sample_pairs_are_drawn_opened_and_answered_without_a_value(
         "pairs": 2,
         "total": 2,
         "opened": True,
+        "asText": False,
     }
     assert server.measured == [("s1", "p1", answer)]
     sent = json.dumps(server.measured)

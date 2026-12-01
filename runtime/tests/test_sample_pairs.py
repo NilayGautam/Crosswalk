@@ -236,3 +236,52 @@ def test_a_sample_pairs_folder_that_leads_out_of_the_canvas_is_not_written_throu
     with pytest.raises(PlanError, match="leads out of the canvas"):
         sample_pairs(raw, DATASETS, root, work_of(root), request, 7)
     assert list(outside.iterdir()) == []
+
+
+def test_a_sample_with_a_formula_like_cell_keeps_it_as_written_in_a_text_file(
+    tmp_path: Path,
+) -> None:
+    # The captain's choice: keep exact values, and open a sample that holds a cell a
+    # spreadsheet could run as a formula as text.
+    write_csv(
+        tmp_path,
+        "cases.csv",
+        ["case_id", "firm_id", "amount"],
+        [["C-1", "F-1", "-12.5"], ["C-2", "F-2", "3"]],
+    )
+    write_csv(
+        tmp_path,
+        "firms.csv",
+        ["firm_id", "firm_name"],
+        [["F-1", "North"], ["F-2", '=HYPERLINK("http://example.com","South")']],
+    )
+    request = {
+        "near": "cases",
+        "far": "firms",
+        "pairing": columns_pairing("firm_id", "firm_id"),
+        "count": 20,
+    }
+    drawn = sample_pairs(plan(), DATASETS, tmp_path, work_of(tmp_path), request, 5)
+    assert drawn.as_text
+    assert drawn.path.name == "cases-firms-5.txt"
+    rows = read_sheet(drawn.path)
+    assert [row["firms.csv: firm_name"] for row in rows] == [
+        "North",
+        '=HYPERLINK("http://example.com","South")',
+    ]
+
+
+def test_a_sample_whose_cells_only_begin_with_a_minus_sign_as_numbers_stays_a_csv(
+    tmp_path: Path,
+) -> None:
+    write_csv(tmp_path, "cases.csv", ["case_id", "amount"], [["C-1", "-12.5"], ["C-2", "+3"]])
+    write_csv(tmp_path, "firms.csv", ["case_id", "firm_name"], [["C-1", "North"], ["C-2", "South"]])
+    request = {
+        "near": "cases",
+        "far": "firms",
+        "pairing": columns_pairing("case_id", "case_id"),
+        "count": 20,
+    }
+    drawn = sample_pairs(plan(), DATASETS, tmp_path, work_of(tmp_path), request, 5)
+    assert not drawn.as_text
+    assert drawn.path.name == "cases-firms-5.csv"

@@ -672,6 +672,11 @@ export const pairsAnswerSchema = z.discriminatedUnion("ok", [
     total: z.number().int().min(1),
     /** False when the command was started with --no-browser, or nothing could open the file. */
     opened: z.boolean(),
+    /**
+     * True when a cell or heading begins like a spreadsheet formula: the file is
+     * the same CSV named .txt, so it opens as text and no formula is run.
+     */
+    asText: z.boolean(),
   }),
   z.object({ ok: z.literal(false), error: z.string().min(1).max(1000) }),
 ]);
