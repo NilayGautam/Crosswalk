@@ -6,9 +6,11 @@ import {
   DEFAULT_AI_MATCH,
   DEFAULT_FUZZY,
   DEFAULT_NAME_MATCH,
+  defaultLexical,
   defaultRule,
   emptyPlan,
   flipRule,
+  guessNameKind,
   keptDecisions,
   type Link,
   matchDepth,
@@ -419,6 +421,78 @@ describe("how far a name match goes", () => {
     expect(ruleProblems(byIdentifiers, "Link 1")).toEqual([
       "Link 1 pairs by identifiers only, so it cannot compare names for close ones.",
     ]);
+  });
+
+  // The lexical matching plan: close names are scored by a lexical stage whose plan fields carry a
+  // version, a kind of names asked with Crosswalk's guess filled in, and a switch
+  // and a weight for each scorer; a plan saved before them keeps today's score.
+  describe("the lexical stage's plan fields", () => {
+    it("takes a stage with its kind and scorers, and a fuzzy step saved before it", () => {
+      const { lexical: _none, ...older } = DEFAULT_FUZZY;
+      for (const fuzzy of [
+        DEFAULT_FUZZY,
+        older,
+        { ...DEFAULT_FUZZY, lexical: null },
+        {
+          ...DEFAULT_FUZZY,
+          lexical: {
+            ...DEFAULT_FUZZY.lexical,
+            kind: "drugs",
+            scorers: { ...DEFAULT_FUZZY.lexical?.scorers, typos: { on: false, weight: 0 } },
+          },
+        },
+      ]) {
+        const rule = ruleOf({ ...DEFAULT_NAME_MATCH, depth: { fuzzy, ai: null } });
+        expect(rule.nameMatch?.depth?.fuzzy).toEqual(fuzzy);
+        expect(ruleProblems(rule, "Link 1")).toEqual([]);
+      }
+    });
+
+    it("refuses an unknown kind, a missing scorer, or a weight out of range", () => {
+      const lexical = DEFAULT_FUZZY.lexical;
+      const scorers = lexical?.scorers;
+      const { typos: _gone, ...fourScorers } = scorers ?? {};
+      for (const changed of [
+        { ...lexical, kind: "ships" },
+        { ...lexical, scorers: fourScorers },
+        { ...lexical, scorers: { ...scorers, initials: { on: true, weight: 1.2 } } },
+        { ...lexical, scorers: { ...scorers, initials: { on: true, weight: -0.1 } } },
+        { ...lexical, version: "" },
+      ]) {
+        const refused = withNameMatch({
+          ...DEFAULT_NAME_MATCH,
+          depth: { fuzzy: { ...DEFAULT_FUZZY, lexical: changed }, ai: null },
+        });
+        expect(planSchema.safeParse(refused).success).toBe(false);
+      }
+    });
+
+    it("says a stage version this Crosswalk does not know must be chosen again", () => {
+      const newer = ruleOf({
+        ...DEFAULT_NAME_MATCH,
+        depth: {
+          fuzzy: {
+            ...DEFAULT_FUZZY,
+            lexical: { ...defaultLexical(), version: "99" },
+          },
+          ai: null,
+        },
+      });
+      expect(ruleProblems(newer, "Link 1")).toEqual([
+        "Link 1 scores close names in a way this version of Crosswalk does not know. Choose close names again.",
+      ]);
+    });
+
+    it("guesses the kind of names from the two columns' names", () => {
+      expect(guessNameKind(["member_name", "candidate_name"])).toBe("people");
+      expect(guessNameKind(["firm_name", "conm"])).toBe("organizations");
+      expect(guessNameKind(["drugName", "generic"])).toBe("drugs");
+      expect(guessNameKind(["county", "NAME"])).toBe("places");
+      expect(guessNameKind(["employer", "name"])).toBe("organizations");
+      expect(guessNameKind(["name", "label"])).toBe("other");
+      // The kind more of the words say wins.
+      expect(guessNameKind(["company_city", "company"])).toBe("organizations");
+    });
   });
 });
 

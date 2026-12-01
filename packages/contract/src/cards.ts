@@ -9,6 +9,7 @@ import {
   type Card,
   type CardOrigin,
   keptDecisions,
+  LEXICAL_VERSION,
   type MatchRule,
   orientedPairing,
   type Plan,
@@ -1006,6 +1007,11 @@ export function ruleProblems(rule: MatchRule, label: string): string[] {
     if (depth.fuzzy.matchAt === null && depth.ai === null) {
       problems.push(
         `${label} finds close names for an AI step it does not have, so it needs the similarity to match at.`,
+      );
+    }
+    if (depth.fuzzy.lexical != null && depth.fuzzy.lexical.version !== LEXICAL_VERSION) {
+      problems.push(
+        `${label} scores close names in a way this version of Crosswalk does not know. Choose close names again.`,
       );
     }
   }
