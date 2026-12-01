@@ -59,7 +59,7 @@ function edited(
  * A stand-in Anthropic API as a fetch: token counts answer `prompt`, and
  * chat requests answer `reply(n)` for the nth of them.
  */
-function api(reply: (n: number) => Response, prompt = 10) {
+function api(reply: (n: number) => Response | Promise<Response>, prompt = 10) {
   const chat: Record<string, unknown>[] = [];
   const counted: Record<string, unknown>[] = [];
   const fetch: typeof globalThis.fetch = async (input, init) => {
@@ -311,22 +311,23 @@ describe("the chat bench's live runner", () => {
       /billable total could not be confirmed/,
     ],
     [
-      "the connection breaks off mid-reply",
-      () => {
+      "the connection breaks off after some of the reply's text",
+      async () => {
+        // Once text has streamed the chat does not ask again, so no later request shows the loss.
+        const whole = await done().text();
         const opened = new TextEncoder().encode(
-          `event: message_start\ndata: ${JSON.stringify({ type: "message_start", message: { model: "claude-opus-5-5", usage: { input_tokens: 10, output_tokens: 0 } } })}\n\n`,
+          whole.slice(0, whole.indexOf("event: content_block_stop")),
         );
         return new Response(
           new ReadableStream<Uint8Array>({
-            pull: (controller) => {
-              controller.enqueue(opened);
-              controller.error(new TypeError("terminated"));
-            },
+            start: (controller) => controller.enqueue(opened),
+            // Called once the opening is read: erroring with it still queued would drop it.
+            pull: (controller) => controller.error(new TypeError("terminated")),
           }),
           { status: 200, headers: { "content-type": "text/event-stream" } },
         );
       },
-      /ceiling stays counted/,
+      /stream ended before its cost was known/,
     ],
     [
       "the final usage names a fallback as its only iteration",
