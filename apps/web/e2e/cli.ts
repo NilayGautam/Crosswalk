@@ -44,6 +44,8 @@ export async function stopEveryCommand(): Promise<void> {
 export class Terminal {
   readonly home = mkdtempSync(join(tmpdir(), "crosswalk-e2e-"));
   readonly folder = join(this.home, "data");
+  /** More of the command's environment, such as a stand-in for the desktop's opener. */
+  readonly env: Record<string, string> = {};
 
   constructor(private readonly server: string) {
     mkdirSync(this.folder);
@@ -77,6 +79,7 @@ export class Terminal {
           COLUMNS: "200",
           NO_COLOR: "1",
           TERM: "dumb",
+          ...this.env,
         },
         stdio: ["ignore", "pipe", "pipe"],
         detached: true,

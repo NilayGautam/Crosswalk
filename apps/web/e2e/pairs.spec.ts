@@ -1,6 +1,14 @@
-import { readdirSync, readFileSync } from "node:fs";
+import {
+  chmodSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  writeFileSync,
+} from "node:fs";
 import { createServer, request as forward } from "node:http";
 import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   DEFAULT_AI_MATCH,
@@ -95,25 +103,28 @@ async function recorder(): Promise<{ url: string; replies: string[]; close: () =
 
 // The approved plan's sample pairs: seeded pairs a link or Bring over makes, opened on the
 // person's computer before any run, with no AI and no key; only the file's name is sent.
+// C-6's country is spelled a little differently, so a name match leaves it to the AI step.
 const CASES = [
   "case_id,firm_id,filed,country",
-  "C-1,F-1,2020-03-02,US",
-  "C-2,F-2,2021-05-10,US",
-  "C-3,F-3,2020-11-23,US",
-  "C-4,F-4,2019-07-01,US",
-  "C-5,F-1,2020-01-15,US",
+  "C-1,F-1,2020-03-02,United States",
+  "C-2,F-2,2021-05-10,United States",
+  "C-3,F-3,2020-11-23,United States",
+  "C-4,F-4,2019-07-01,United States",
+  "C-5,F-1,2020-01-15,United States",
+  "C-6,F-8,2022-02-14,United Statess",
   "",
 ].join("\n");
-// Every firm is in the US too, so pairing by country makes more pairs than are drawn.
+// Every firm is in the United States too, so pairing by country makes more pairs than are
+// drawn; the seventh firm's name begins like a spreadsheet formula.
 const FIRMS = [
   "firm_id,legacy_id,firm_name,country",
-  "F-1,F-2,North,US",
-  "F-2,F-1,South,US",
-  "F-3,F-4,East,US",
-  "F-4,F-3,West,US",
-  "F-5,F-9,Fifth,US",
-  "F-6,F-9,Sixth,US",
-  "F-7,F-9,Seventh,US",
+  "F-1,F-2,North,United States",
+  "F-2,F-1,South,United States",
+  "F-3,F-4,East,United States",
+  "F-4,F-3,West,United States",
+  "F-5,F-9,Fifth,United States",
+  "F-6,F-9,Sixth,United States",
+  "F-7,F-9,=1+2,United States",
   "",
 ].join("\n");
 /** Every cell of both files, none of which may pass through the server. */
@@ -214,6 +225,25 @@ function legacyPlan(cases: string, firms: string): Plan {
   return plan;
 }
 
+/**
+ * A stand-in for the desktop's opener, first on the command's path and its browser: it
+ * notes each file or page it is asked to open, one a line, and opens nothing. It cannot
+ * show that a desktop app then shows the file.
+ */
+function standInOpener(): { env: Record<string, string>; opened: () => string[] } {
+  const bin = mkdtempSync(join(tmpdir(), "crosswalk-opener-"));
+  const log = join(bin, "opened.log");
+  writeFileSync(log, "");
+  for (const name of ["xdg-open", "open"]) {
+    writeFileSync(join(bin, name), `#!/bin/sh\nprintf '%s\\n' "$1" >> '${log}'\n`);
+    chmodSync(join(bin, name), 0o755);
+  }
+  return {
+    env: { PATH: `${bin}:${process.env.PATH ?? ""}`, BROWSER: join(bin, "xdg-open") },
+    opened: () => readFileSync(log, "utf8").split("\n").filter(Boolean),
+  };
+}
+
 /** The rows of a file of sample pairs, each by its headers. */
 function rowsOf(path: string): Record<string, string>[] {
   const [head, ...lines] = readFileSync(path, "utf8").replace(/^﻿/, "").trim().split("\n");
@@ -241,18 +271,21 @@ test("See sample pairs opens real pairs on the person's computer before any run"
   // A new account has no AI key: sample pairs need none.
   await signUp(page);
   const recorded = await recorder();
+  // The command starts as a person starts it, opening files with the desktop's opener.
+  const opener = standInOpener();
   const opened = await openCanvas(
     page,
     "Firm panel",
     { "cases.csv": CASES, "firms.csv": FIRMS },
     recorded.url,
+    opener.env,
   );
   const cases = opened.ids["cases.csv"] ?? "";
   const firms = opened.ids["firms.csv"] ?? "";
   const canvasFolder = join(opened.terminal.folder, "crosswalk", "firm-panel");
   const samples = join(canvasFolder, "sample-pairs");
   await savePlan(page, opened.sessionId, legacyPlan(cases, firms));
-  const savedBefore = readFileSync(join(canvasFolder, "canvas.json"), "utf8");
+  const saved = () => readFileSync(join(canvasFolder, "canvas.json"), "utf8");
   const asked: string[] = [];
   const answers: string[] = [];
   page.on("request", (request) => {
@@ -265,21 +298,42 @@ test("See sample pairs opens real pairs on the person's computer before any run"
       answers.push(await response.text());
     }
   });
+  const savedPlans: Plan[] = [];
+  const files: string[] = [];
+  /**
+   * Presses See sample pairs, waits for what it says, and gives the file it names. Looking
+   * never changes the plan: the saved canvas is the same after the draw as before it.
+   */
+  async function draw(place: Locator, said: Locator, result: RegExp): Promise<string> {
+    const before = saved();
+    savedPlans.push((JSON.parse(before) as { plan: Plan }).plan);
+    await place.getByRole("button", { name: "See sample pairs" }).click();
+    await expect(said).toContainText(result);
+    expect(saved()).toBe(before);
+    const file = (await said.locator(".font-mono").textContent()) ?? "";
+    files.push(file);
+    return file;
+  }
+  const casesAndFirms = (file: string) =>
+    rowsOf(join(samples, file)).map((pair) => [
+      pair["cases.csv: case_id"],
+      pair["firms.csv: firm_name"],
+    ]);
 
   // On the proposed link, which pairs cases.csv after all its steps (C-4 and C-5 kept out):
   // case C-1 is paired with South, where its firm is North.
   await page.getByRole("button", { name: /^Link 1:/ }).click();
   const panel = page.getByRole("dialog", { name: "Link 1" });
-  await panel.getByRole("button", { name: "See sample pairs" }).click();
   const notice = panel.getByRole("status");
-  await expect(notice).toContainText(
-    /^Wrote 3 pairs, every pair there is, in cases-firms-\d+\.csv/,
+  const linkFile = await draw(
+    panel,
+    notice,
+    /^Opened 3 pairs, every pair there is, in cases-firms-\d+\.csv on your computer\.$/,
   );
-  const linkFile = (await notice.locator(".font-mono").textContent()) ?? "";
   await waitForOutput(
     opened.running.output,
     new RegExp(
-      `Wrote 3 sample pairs of cases.csv and firms.csv in crosswalk/firm-panel/sample-pairs/${linkFile}`,
+      `Opened 3 sample pairs of cases.csv and firms.csv in crosswalk/firm-panel/sample-pairs/${linkFile}`,
     ),
   );
   const linked = rowsOf(join(samples, linkFile));
@@ -295,39 +349,48 @@ test("See sample pairs opens real pairs on the person's computer before any run"
   await expect(panel).toHaveCount(0);
 
   // On the accepted link, a name match whose fuzzy step hands its candidates to an AI step:
-  // the three cases left pair with all seven firms by country, 21 pairs, of which the
-  // button draws 20 different ones by the rules alone, with no key and no AI step asked.
+  // the cases C-1 to C-3 pair with all seven firms by country, 21 pairs, of which the button
+  // draws 20 different ones by the rules alone. C-6, whose country the fuzzy step finds
+  // close, is left for an AI step that is not asked, with no key. A firm's name begins like
+  // a spreadsheet formula, so the pairs open as text, with every value as written.
   await page.getByRole("button", { name: /^Link 4:/ }).click();
   const named = page.getByRole("dialog", { name: "Link 4" });
-  await named.getByRole("button", { name: "See sample pairs" }).click();
-  const namedSaid = named.getByRole("status").last();
-  await expect(namedSaid).toContainText(/^Wrote 20 pairs, of 21, in cases-firms-\d+(-\d+)?\.csv/);
-  const namedFile = (await namedSaid.locator(".font-mono").textContent()) ?? "";
+  const namedFile = await draw(
+    named,
+    named.getByRole("status").last(),
+    /^Opened 20 pairs, of 21, in cases-firms-\d+(-\d+)?\.txt on your computer\. It is text, since some cells begin like a spreadsheet formula, so every value stays as written\.$/,
+  );
+  await waitForOutput(
+    opened.running.output,
+    new RegExp(
+      `Opened 20 sample pairs of cases.csv and firms.csv in crosswalk/firm-panel/sample-pairs/${namedFile}, as text, since some cells begin like a spreadsheet formula`,
+    ),
+  );
   const drawn = rowsOf(join(samples, namedFile));
   expect(drawn).toHaveLength(20);
   expect(
     new Set(drawn.map((pair) => `${pair["Row in cases.csv"]}-${pair["Row in firms.csv"]}`)).size,
   ).toBe(20);
   expect(new Set(drawn.map((pair) => pair.Partners))).toEqual(new Set(["7"]));
+  expect(new Set(drawn.map((pair) => pair["cases.csv: case_id"]))).toEqual(
+    new Set(["C-1", "C-2", "C-3"]),
+  );
+  expect(drawn.map((pair) => pair["firms.csv: firm_name"])).toContain("=1+2");
   await named.getByRole("button", { name: "Done" }).click();
   await expect(named).toHaveCount(0);
 
   // On the proposed Bring over step: its card as it stood just before it, after the first
   // Keep and before the second, so C-4 is still there.
-  const step = cardOf(page, "cases.csv").getByRole("region", { name: "Steps of cases.csv" });
-  await step.getByRole("button", { name: "See sample pairs" }).click();
-  const said = step.getByRole("status");
-  await expect(said).toContainText(/^Wrote 4 pairs in cases-firms-\d+(-\d+)?\.csv\.$/);
-  const stepFile = (await said.locator(".font-mono").textContent()) ?? "";
-  const stepped = rowsOf(join(samples, stepFile));
-  expect(stepped.map((pair) => [pair["cases.csv: case_id"], pair["firms.csv: firm_name"]])).toEqual(
-    [
-      ["C-1", "North"],
-      ["C-2", "South"],
-      ["C-3", "East"],
-      ["C-4", "West"],
-    ],
-  );
+  const steps = cardOf(page, "cases.csv").getByRole("region", { name: "Steps of cases.csv" });
+  const stepSaid = /^Opened 4 pairs in cases-firms-\d+(-\d+)?\.csv\.$/;
+  const atStep = [
+    ["C-1", "North"],
+    ["C-2", "South"],
+    ["C-3", "East"],
+    ["C-4", "West"],
+  ];
+  const stepFile = await draw(steps, steps.getByRole("status"), stepSaid);
+  expect(casesAndFirms(stepFile)).toEqual(atStep);
   await page.screenshot({ path: join(SCREENS, "pairs-step-1440.png") });
 
   // In the Bring over dialog, before the Bring over is made.
@@ -337,20 +400,15 @@ test("See sample pairs opens real pairs on the person's computer before any run"
   const bring = page.getByRole("dialog", { name: "Bring over from firms.csv onto cases.csv" });
   await bring.getByLabel("Through a link already drawn").check();
   await bring.getByLabel("Link 1", { exact: true }).check();
-  await bring.getByRole("button", { name: "See sample pairs" }).click();
   const brought = bring.getByRole("status").last();
-  await expect(brought).toContainText(
-    /^Wrote 3 pairs, every pair there is, in cases-firms-\d+(-\d+)?\.csv/,
+  const bringFile = await draw(
+    bring,
+    brought,
+    /^Opened 3 pairs, every pair there is, in cases-firms-\d+(-\d+)?\.csv/,
   );
   await expect(bring.getByText("3", { exact: true }).first()).toBeVisible();
-  const bringFile = (await brought.locator(".font-mono").textContent()) ?? "";
   // The dialog pairs cases.csv as it stands after all its steps, through the link.
-  expect(
-    rowsOf(join(samples, bringFile)).map((pair) => [
-      pair["cases.csv: case_id"],
-      pair["firms.csv: firm_name"],
-    ]),
-  ).toEqual([
+  expect(casesAndFirms(bringFile)).toEqual([
     ["C-1", "South"],
     ["C-2", "North"],
     ["C-3", "West"],
@@ -362,24 +420,19 @@ test("See sample pairs opens real pairs on the person's computer before any run"
   await bring.getByLabel("Exactly").check();
   await bring.getByLabel("Key in cases.csv").selectOption({ label: "firm_id" });
   await bring.getByLabel("Key in firms.csv").selectOption({ label: "firm_id" });
-  await bring.getByRole("button", { name: "See sample pairs" }).click();
-  await expect(bring.getByText(/^Wrote 3 pairs, /)).toBeVisible();
+  await draw(bring, brought, /^Opened 3 pairs, /);
   await bring.getByLabel("Key in firms.csv").selectOption({ label: "legacy_id" });
-  await expect(bring.getByText(/^Wrote \d+ pairs?, /)).toHaveCount(0);
+  await expect(bring.getByText(/^Opened \d+ pairs?, /)).toHaveCount(0);
   await bring.getByRole("button", { name: "Cancel" }).click();
 
   // On the card a Bring over made from cases.csv after its first Keep, through the link.
   const made = page.getByRole("region", { name: "How Every firm pairs its rows" });
-  await made.getByRole("button", { name: "See sample pairs" }).click();
-  const madeSaid = made.getByRole("status");
-  await expect(madeSaid).toContainText(/^Wrote 4 pairs in cases-firms-\d+(-\d+)?\.csv\.$/);
-  const madeFile = (await madeSaid.locator(".font-mono").textContent()) ?? "";
-  expect(
-    rowsOf(join(samples, madeFile)).map((pair) => [
-      pair["cases.csv: case_id"],
-      pair["firms.csv: firm_name"],
-    ]),
-  ).toEqual([
+  const madeFile = await draw(
+    made,
+    made.getByRole("status"),
+    /^Opened 4 pairs in cases-firms-\d+(-\d+)?\.csv\.$/,
+  );
+  expect(casesAndFirms(madeFile)).toEqual([
     ["C-1", "South"],
     ["C-2", "North"],
     ["C-3", "West"],
@@ -388,15 +441,24 @@ test("See sample pairs opens real pairs on the person's computer before any run"
   await made.scrollIntoViewIfNeeded();
   await page.screenshot({ path: join(SCREENS, "pairs-made-card-1440.png") });
 
-  // The browser sent the plan on screen and which pairing to draw. The command answered
-  // each with the file's name and counts, which the server passed back as they were.
-  expect(asked).toHaveLength(6);
-  const requests = asked.map((body) => {
+  // Once the Bring over step is accepted, it pairs the same rows as when it was proposed.
+  const proposedPlan = saved();
+  await steps.getByRole("button", { name: /^Accept step 2:/ }).click();
+  await expect.poll(saved).not.toBe(proposedPlan);
+  const acceptedFile = await draw(steps, steps.getByRole("status"), stepSaid);
+  expect(casesAndFirms(acceptedFile)).toEqual(atStep);
+  expect(savedPlans.at(-1)?.cards[0]?.steps[1]?.status).toBe("confirmed");
+
+  // The browser sent the plan on screen, as saved, and which pairing to draw. The command
+  // answered each with the file's name and counts, which the server passed back as they were.
+  expect(asked).toHaveLength(7);
+  const requests = asked.map((body, at) => {
     const { plan: sent, ...request } = JSON.parse(body) as { plan: Plan };
-    expect(sent).toEqual(legacyPlan(cases, firms));
+    expect(sent).toEqual(savedPlans[at]);
     return JSON.stringify(request);
   });
-  expect(recorded.replies).toHaveLength(6);
+  expect(savedPlans.slice(0, 6)).toEqual(Array(6).fill(legacyPlan(cases, firms)));
+  expect(recorded.replies).toHaveLength(7);
   expect(answers.map((text) => JSON.parse(text))).toEqual(
     recorded.replies.map((text) => ({ answer: JSON.parse(text) })),
   );
@@ -406,11 +468,15 @@ test("See sample pairs opens real pairs on the person's computer before any run"
     }
   }
   recorded.close();
-  // No AI step was asked, on an account with no key.
-  expect(claude.requests).toHaveLength(0);
-  expect(typesafe.requests).toHaveLength(0);
-  // Looking never changes the plan, and writes no run.
-  expect(readFileSync(join(canvasFolder, "canvas.json"), "utf8")).toBe(savedBefore);
+  // The desktop's opener was asked to open each file, exactly, as it was written.
+  const folder = realpathSync(samples);
+  expect(opener.opened().filter((path) => path.startsWith(folder))).toEqual(
+    files.map((file) => join(folder, file)),
+  );
+  // Neither AI provider was reached at all, on an account with no key.
+  expect(claude.arrived).toEqual([]);
+  expect(typesafe.arrived).toEqual([]);
+  // Looking writes no run, and keeps every file it wrote.
   expect(readdirSync(canvasFolder)).not.toContain("runs");
-  expect(readdirSync(samples)).toHaveLength(6);
+  expect(readdirSync(samples).sort()).toEqual([...files].sort());
 });
