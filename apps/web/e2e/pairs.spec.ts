@@ -236,6 +236,7 @@ function legacyPlan(cases: string, firms: string): Plan {
 function standInOpeners(editor = true): {
   env: Record<string, string>;
   textLine: (path: string) => string;
+  failedLine: (path: string) => string;
   opened: () => string[];
 } {
   const home = mkdtempSync(join(tmpdir(), "crosswalk-opener-"));
@@ -250,7 +251,9 @@ function standInOpeners(editor = true): {
     writeFileSync(entry, "[Desktop Entry]\nType=Application\nName=Text\nExec=editor %f\n");
   }
   // Without a text editor, a Mac's `open -a TextEdit` fails, as it does when the app is missing.
-  const text = editor ? `printf 'text %s %s\\n' "$2" "$3" >> '${log}'` : "exit 1";
+  const text = editor
+    ? `printf 'text %s %s\\n' "$2" "$3" >> '${log}'`
+    : `printf 'failed text %s %s\\n' "$2" "$3" >> '${log}'; exit 1`;
   const open = `if [ "$1" = -a ]; then ${text}; else printf 'default %s\\n' "$1" >> '${log}'; fi`;
   const scripts = {
     "xdg-open": open,
@@ -272,6 +275,8 @@ function standInOpeners(editor = true): {
     },
     // Linux names the editor's desktop entry; a Mac names the app.
     textLine: (path) => `text ${onMac ? "TextEdit" : entry} ${path}`,
+    // A Mac's TextEdit is asked and fails; Linux finds no desktop entry, so nothing is asked.
+    failedLine: (path) => `failed text TextEdit ${path}`,
     opened: () => readFileSync(log, "utf8").split("\n").filter(Boolean),
   };
 }
@@ -573,6 +578,9 @@ test("A sample opened as text with no known text editor stays saved, and the ste
     opened.running.output,
     /Wrote 2 sample pairs of cases\.csv and firms\.csv in .*, as text, since some cells begin like a spreadsheet formula, but no text editor on this computer could open it/,
   );
-  // Neither opener was given the sample.
-  expect(opener.opened().filter((line) => line.includes(samples))).toEqual([]);
+  // No opener succeeded with the sample, and only a Mac's TextEdit was asked and failed.
+  const written = join(realpathSync(samples), file);
+  expect(opener.opened().filter((line) => line.includes(realpathSync(samples)))).toEqual(
+    process.platform === "darwin" ? [opener.failedLine(written)] : [],
+  );
 });
