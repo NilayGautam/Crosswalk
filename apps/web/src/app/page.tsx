@@ -139,9 +139,11 @@ export default function HomePage() {
               <Leader short label="Column types, and counts of empty and different values">
                 sent to Crosswalk's server
               </Leader>
-              <Leader label="The values in your cells">
-                never sent to Crosswalk's server. An AI step you approve sends only the columns you
-                choose, to the AI provider you choose.
+              <Leader short label="The values in your cells">
+                never sent to Crosswalk's server
+              </Leader>
+              <Leader short label="Cell values for an AI step you approve">
+                sent to the AI provider you choose
               </Leader>
               <Leader short label="Your canvases and finished files">
                 kept in your folder
