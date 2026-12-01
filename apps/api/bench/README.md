@@ -25,14 +25,17 @@ The bench reads only plain files directly in the case's folder and never follows
   The CSV header must list the same columns; the profile the chat sees is worked out from the file.
 - `answer`: the known answer.
   - `parts`: a matcher for each part the chat should propose.
-    A part is `link`, `mark`, `file` with its card, columns and name, `step` with its `tool`, or `card` with its `tool`; any other key must match the part's setting.
-    An object matches when each key it names matches, `{ "oneOf": [...] }` matches any of its items, `{ "formula": "source" }` matches a formula that reads the same, whatever its spacing, `{ "matches": "pattern" }` matches text the regular expression finds, ignoring case, and a Bring over's link is followed to the columns it pairs.
-    A derived card's `groupBy` lists each column by its `name` and `madeBy`, the tool that made it, or `null` for one its card started with.
+    A part is `link`, `mark`, `file` with its card, columns, `fileName` and `format`, `step` with its `tool`, or `card` with its `tool`; any other key must match the part's setting.
+    A file's name and format are the ones accepting it would give, so a later proposal to rename it replaces the first.
+    An object matches when each key it names matches, `{ "oneOf": [...] }` matches any of its items, `{ "formula": "source" }` matches a formula that reads the same, whatever its spacing and the case of its function and column names, `{ "matches": "pattern" }` matches text the regular expression finds, ignoring case, and a Bring over's link is followed to the columns it pairs.
+    A derived card's `groupBy` lists each column by its `name` and `madeBy`, the tool that made it, or `null` for one its card started with, as the column stands where the derived card starts.
     Name every reading of a right answer with `oneOf`, and prefer `formula` to `matches`, which also takes wrong text that holds the right words.
   - `ask`: `null`, or the choices the question must name, with `a|b` taking either phrase, and the part kinds the reply must hold back until the researcher answers.
     Name each choice by words only a question about it would use, such as `first firm` rather than `first`.
+    A question takes in a list of choices on the lines after it, or, when its question mark closes a list's last item, the list's earlier items and the line before them.
   - `allow`: part kinds the chat may add without counting as unrequested, such as `link` before a Bring over, or `file` when a file is asked for but its rows cannot be known ahead.
   - `files`: each output file's expected columns and rows, compared by value in any row and column order, whatever the file's format, with every cell as written, spaces and all.
+    A file whose columns are so alike that the bench cannot settle their order within its limit stops the scoring with an error instead of a score.
 - `replays`: scripted chat turns, each a list of tool calls per model message and a reply, with the score it must get and any template requests it must record.
   `{{n}}` stands for the id the nth call's result named, and `{{n:column}}` for the id of the column of that name.
 
@@ -51,6 +54,8 @@ It will not start without a dollar cap of at most $5.
 Before each request it counts that request's most possible cost: every prompt token at twice the input rate, the dearest way a token can be read, and the chat's whole reply allowance.
 It counts the prompt of a new conversation with Anthropic's token count, which is free; a continued conversation sends only its new messages, so its prompt is the last reply's reported prompt and reply plus the count of what is new.
 It sends nothing that could pass the cap, and nothing whose prompt it could not count.
+It sends nothing more while an earlier reply's cost is still unknown, such as a reply whose stream broke off, and it stops if a reply reports more than its most possible cost.
+It sends only to Anthropic's own address, follows no redirect, and sends the key and workspace from the run's own settings, with no other header the environment adds.
 It takes the chat's server-side fallback off every request, since a fallback may answer again on another model at a cost no request can name ahead: a refusal the fallback would have answered scores as the model refusing.
 Once a reply's usage at its start, its final output count and its end have all been read, it counts what the reply cost instead.
 A reply without all three, or answered by a fallback, keeps its most possible cost held and stops the run; the printout says how much is held, and Anthropic's console shows what those replies cost.
@@ -58,7 +63,7 @@ Since the most possible cost of a request is far above what it usually costs, $0
 
 It prints the score table, then each turn's tokens, dollars and time.
 A turn that fails stays in the table as failed.
-A run cut short by the cap, or with a failed turn, says it is incomplete and exits with an error, and is not a baseline to compare against.
+A run cut short by the cap, with a failed turn, or with a reply whose cost is still unknown, says it is incomplete and exits with an error, and is not a baseline to compare against.
 Run fewer cases with `--case` until a run completes.
 
 Run it with the key already in the environment, for example put there by your secret manager, never typed on the command line:
