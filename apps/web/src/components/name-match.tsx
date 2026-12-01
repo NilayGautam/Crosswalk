@@ -237,8 +237,11 @@ export function NameMatchSettings({
           title="How similar is close enough?"
           hint="A similarity runs from 0 to 1. Only the rows the cleaned names left without a partner are looked at."
         >
-          <Similarity
+          <ShareInput
             value={fuzzy.matchAt}
+            read={readSimilarity}
+            before="Match the closest name when it is at least"
+            after="similar"
             onChange={(matchAt) => onChange(withMatchAt(settings, matchAt))}
           />
           {measured.status === "failed" || measured.status === "idle" ? null : (
@@ -581,63 +584,6 @@ function Cleaning({
   );
 }
 
-/** "Match the closest name when it is at least [0.90] similar", the number read as it is typed. */
-function Similarity({
-  value,
-  onChange,
-}: {
-  value: number | null;
-  onChange: (value: number) => void;
-}) {
-  const id = useId();
-  const [text, setText] = useState(similarityText(value));
-  // A value changed from outside, such as by the chat, is shown as it now is.
-  useEffect(() => {
-    setText((typed) => {
-      const read = readSimilarity(typed);
-      return "value" in read && read.value === value ? typed : similarityText(value);
-    });
-  }, [value]);
-  const read = readSimilarity(text);
-  const error = "error" in read ? read.error : null;
-  return (
-    <div className="flex flex-col gap-1">
-      <label htmlFor={id} className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-sm">
-        <span>Match the closest name when it is at least</span>
-        <input
-          id={id}
-          type="number"
-          min={0}
-          max={1}
-          step={0.01}
-          value={text}
-          onChange={(event) => {
-            setText(event.target.value);
-            const next = readSimilarity(event.target.value);
-            if ("value" in next) {
-              onChange(next.value);
-            }
-          }}
-          onBlur={() => {
-            if (error === null && value !== null) {
-              setText(similarityText(value));
-            }
-          }}
-          aria-invalid={error ? true : undefined}
-          aria-describedby={error ? `${id}-error` : undefined}
-          className={`min-h-9 w-20 border bg-leaf px-2 font-mono text-sm ${error ? "border-rubric" : "border-ink"}`}
-        />
-        <span>similar</span>
-      </label>
-      {error && (
-        <p id={`${id}-error`} className="text-xs font-medium text-rubric-deep">
-          {error}
-        </p>
-      )}
-    </div>
-  );
-}
-
 /**
  * How the lexical stage scores close names: the kind of names, filled in with
  * Crosswalk's guess from the column names, then each scorer with a switch and
@@ -679,10 +625,13 @@ function Scoring({
                 checked={scorer.on}
                 onChange={(on) => onChange((settings) => withScorer(settings, name, { on }))}
               />
-              <Weight
-                label={`Weight of ${SCORER_WORDS[name].label.toLowerCase()}`}
+              <ShareInput
                 value={scorer.weight}
+                read={readWeight}
+                before="Weight"
+                label={`Weight of ${SCORER_WORDS[name].label.toLowerCase()}`}
                 disabled={!scorer.on}
+                compact
                 onChange={(weight) =>
                   onChange((settings) => withScorer(settings, name, { weight }))
                 }
@@ -695,33 +644,53 @@ function Scoring({
   );
 }
 
-/** A scorer's weight, from 0 to 1, read as it is typed. */
-function Weight({
-  label,
+/**
+ * A number from 0 to 1 read as it is typed, such as a similarity or a
+ * scorer's weight: kept as typed while it reads, saved only when it does, and
+ * shown with two decimals once the field is left.
+ */
+function ShareInput({
   value,
-  disabled,
+  read,
+  before,
+  after,
+  label,
+  disabled = false,
+  compact = false,
   onChange,
 }: {
-  label: string;
-  value: number;
-  disabled: boolean;
+  value: number | null;
+  read: (text: string) => { value: number } | { error: string };
+  before: string;
+  after?: string;
+  label?: string;
+  disabled?: boolean;
+  /** Small and to the right, beside a switch, as a scorer's weight is. */
+  compact?: boolean;
   onChange: (value: number) => void;
 }) {
   const id = useId();
-  const [text, setText] = useState(value.toFixed(2));
+  const [text, setText] = useState(similarityText(value));
   // A value changed from outside, such as by the chat, is shown as it now is.
   useEffect(() => {
     setText((typed) => {
-      const read = readWeight(typed);
-      return "value" in read && read.value === value ? typed : value.toFixed(2);
+      const typedRead = read(typed);
+      return "value" in typedRead && typedRead.value === value ? typed : similarityText(value);
     });
-  }, [value]);
-  const read = readWeight(text);
-  const error = "error" in read ? read.error : null;
+  }, [value, read]);
+  const shown = read(text);
+  const error = "error" in shown ? shown.error : null;
   return (
-    <div className="flex shrink-0 flex-col items-end gap-1">
-      <label htmlFor={id} className="flex items-center gap-1.5 text-xs text-mute">
-        <span>Weight</span>
+    <div className={compact ? "flex shrink-0 flex-col items-end gap-1" : "flex flex-col gap-1"}>
+      <label
+        htmlFor={id}
+        className={
+          compact
+            ? "flex items-center gap-1.5 text-xs text-mute"
+            : "flex flex-wrap items-center gap-x-1.5 gap-y-1 text-sm"
+        }
+      >
+        <span>{before}</span>
         <input
           id={id}
           type="number"
@@ -733,23 +702,27 @@ function Weight({
           aria-label={label}
           onChange={(event) => {
             setText(event.target.value);
-            const next = readWeight(event.target.value);
+            const next = read(event.target.value);
             if ("value" in next) {
               onChange(next.value);
             }
           }}
           onBlur={() => {
-            if (error === null) {
-              setText(value.toFixed(2));
+            if (error === null && value !== null) {
+              setText(similarityText(value));
             }
           }}
           aria-invalid={error ? true : undefined}
           aria-describedby={error ? `${id}-error` : undefined}
           className={`min-h-9 w-20 border bg-leaf px-2 font-mono text-sm text-ink disabled:opacity-55 ${error ? "border-rubric" : "border-ink"}`}
         />
+        {after && <span>{after}</span>}
       </label>
       {error && (
-        <p id={`${id}-error`} className="max-w-40 text-right text-xs font-medium text-rubric-deep">
+        <p
+          id={`${id}-error`}
+          className={`text-xs font-medium text-rubric-deep ${compact ? "max-w-40 text-right" : ""}`}
+        >
           {error}
         </p>
       )}

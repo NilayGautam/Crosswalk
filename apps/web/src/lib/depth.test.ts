@@ -186,13 +186,9 @@ describe("how far a name match goes, as a ladder", () => {
     expect(weighed.depth?.fuzzy?.lexical?.scorers.typos).toEqual({ on: true, weight: 0.8 });
     const { lexical: _none, ...older } = DEFAULT_FUZZY;
     const saved: NameMatch = { ...DEFAULT_NAME_MATCH, depth: { fuzzy: older, ai: null } };
-    for (const change of [
-      withKind(saved, "drugs"),
-      withScorer(saved, "typos", { on: false }),
-      withLexical(DEFAULT_NAME_MATCH, "people"),
-    ]) {
-      expect([saved, DEFAULT_NAME_MATCH]).toContainEqual(change);
-    }
+    expect(withKind(saved, "drugs")).toEqual(saved);
+    expect(withScorer(saved, "typos", { on: false })).toEqual(saved);
+    expect(withLexical(DEFAULT_NAME_MATCH, "people")).toEqual(DEFAULT_NAME_MATCH);
   });
 
   it("changes the similarity only when fuzzy matching is on", () => {
