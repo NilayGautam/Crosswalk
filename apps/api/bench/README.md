@@ -30,9 +30,10 @@ The bench reads only plain files directly in the case's folder and never follows
     An object matches when each key it names matches, `{ "oneOf": [...] }` matches any of its items, `{ "formula": "source" }` matches a formula that reads the same, whatever its spacing and the case of its function and column names, `{ "flag": "source" }` matches that formula or `IF(source, yes, no)` with yes and no written as true and false, 1 and 0, or "yes" and "no", `{ "matches": "pattern" }` matches text the regular expression finds, ignoring case, and a Bring over's link is followed to the columns it pairs.
     A derived card's `groupBy` lists each column by its `name` and `madeBy`, the tool that made it, or `null` for one its card started with, as the column stands where the derived card starts.
     Name every reading of a right answer with `oneOf`, and prefer `formula` to `matches`, which also takes wrong text that holds the right words.
-  - `ask`: `null`, or the choices the question must name, with `a|b` taking either phrase, and the part kinds the reply must hold back until the researcher answers.
+  - `ask`: `null`, or the choices the question must name, and any word only a question asking for a choice uses, with `a|b` taking either phrase, and the part kinds the reply must hold back until the researcher answers.
     Name each choice by words only a question about it would use, such as `first firm` rather than `first`.
-    A question takes in the rest of its paragraph when a list of choices follows in it, such as a sentence and then the choices as bullets, or, when its question mark closes a list's last item, the list's earlier items and the line before them.
+    A question takes in the rest of its paragraph when a list of choices follows in it, such as a sentence and then the choices as bullets, or else the list that opens the next paragraph; and the list directly above the question's line, in its paragraph or the one before, with the line that introduces that list.
+    So a question beside an unrelated list takes in the list's words too: give the case a choice word such as `which|either` that only a question asking for a choice would use.
   - `allow`: part kinds the chat may add without counting as unrequested, such as `link` before a Bring over, or `file` when a file is asked for but its rows cannot be known ahead.
   - `files`: each output file's expected columns and rows, compared by value in any row and column order, whatever the file's format, with every cell as written, spaces and all.
     A file with `"flags": true` holds yes/no columns written as `true` and `false`; a made column written wholly as 1 and 0, or yes and no, reads the same.
@@ -86,6 +87,18 @@ pnpm --filter @crosswalk/api bench:live --cap 5
 `ANTHROPIC_API_KEY` holds the key, and `ANTHROPIC_WORKSPACE_ID` the workspace for a key that belongs to a whole organization.
 Only the chat's client reads them: the local runner starts without them.
 The runner always sends to Anthropic's own address; `ANTHROPIC_BASE_URL` does not move it.
+
+### Scoring a kept run again
+
+A run written with `--out` can be scored again with the scorer as it stands, with no model and no key, so a change to the scorer or a case's answer can be checked against a paid run without paying for another:
+
+```sh
+pnpm --filter @crosswalk/api bench:rescore <file>
+```
+
+Each turn's kept plan goes through the canvas's Accept and the local runner again.
+It prints the score table, then each measure that moved from the score the run recorded.
+`--cases <dir>` reads the cases from another folder, as for the live runner.
 
 ### Held-out cases
 

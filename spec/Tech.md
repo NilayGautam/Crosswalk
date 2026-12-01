@@ -358,6 +358,7 @@ The planning models in the first two AI rows are paid for with the user's own An
   It turns off the chat's server-side fallback, whose cost cannot be bounded ahead, so a refusal the fallback would have answered scores as a refusal.
   A request whose reply's cost is not confirmed in full keeps its ceiling counted, and nothing more is sent; a reply that reports more than its ceiling also stops the run.
   A run with a failed or unrun turn, a reply whose cost is still unknown, or turns that could not be scored says it is incomplete, and still records what it spent.
+  A run it wrote to a file can be scored again with the current scorer, with no model, from each turn's kept reply and plan.
 - The cases in the project are for development; held-out cases are kept outside it and scored with the same frozen scorer.
   `apps/api/bench/README.md` says how.
 

@@ -10,7 +10,8 @@
     "test": "vitest run",
     "db:generate": "drizzle-kit generate",
     "reset-password": "tsx scripts/reset-password.ts",
-    "bench:live": "tsx bench/live.ts"
+    "bench:live": "tsx bench/live.ts",
+    "bench:rescore": "tsx bench/rescore.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.14.0",

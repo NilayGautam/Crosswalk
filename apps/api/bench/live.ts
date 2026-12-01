@@ -640,6 +640,7 @@ export async function main(
             reply: turn.reply,
             refused: turn.refused,
             modelRefused: turn.modelRefused,
+            lost: turn.lost,
             failed: turn.failed,
             requested: turn.requested,
             runError: turn.run?.error ?? null,

@@ -439,32 +439,53 @@ export function sameRows(expected: FileAnswer, given: MadeFile): boolean {
 const LIST_ITEM = /^[ \t]*(?:[-*•]|\d+[.)])/;
 
 /**
- * Each question in a reply, in lower case, with its list of choices: the
- * rest of its paragraph when a list follows in it, such as a sentence and
- * then the choices as bullets, or, when the question mark closes a list's
- * last item, the list's earlier items and the line that introduces them.
+ * Each question in a reply, in lower case, with the list of choices beside
+ * it: the rest of its paragraph when a list follows in it, or else the list
+ * that opens the next paragraph; and the list directly above its line, in
+ * its paragraph or the one before, with the line that introduces that list.
+ * A list item's question also takes in the item's own text.
  */
 export function questions(reply: string): string[] {
   return [...reply.matchAll(/(?:[^.!?\n]|[.!?](?=[^\s.!?]))*\?/g)].map((found) => {
     const start = found.index ?? 0;
     const after = reply.slice(start + found[0].length);
-    const paragraph = after.split(/\n[ \t]*\n/)[0] ?? "";
-    const list = paragraph
-      .split("\n")
-      .slice(1)
-      .some((line) => LIST_ITEM.test(line))
-      ? paragraph
-      : "";
-    let before = "";
-    const lineStart = reply.lastIndexOf("\n", start - 1) + 1;
-    if (LIST_ITEM.test(reply.slice(lineStart, start + found[0].length))) {
-      const earlier = reply.slice(0, lineStart).split("\n").slice(0, -1);
+    const [paragraph = "", next = ""] = after.split(/\n(?:[ \t]*\n)+/);
+    let list = "";
+    if (
+      paragraph
+        .split("\n")
+        .slice(1)
+        .some((line) => LIST_ITEM.test(line))
+    ) {
+      list = paragraph;
+    } else {
       const items: string[] = [];
-      while (earlier.length > 0 && LIST_ITEM.test(earlier[earlier.length - 1] ?? "")) {
-        items.unshift(earlier.pop() ?? "");
+      for (const line of next.split("\n")) {
+        if (!LIST_ITEM.test(line)) {
+          break;
+        }
+        items.push(line);
       }
+      list = items.length > 0 ? ["", ...items].join("\n") : "";
+    }
+    const lineStart = reply.lastIndexOf("\n", start - 1) + 1;
+    const ownItem = LIST_ITEM.test(reply.slice(lineStart, start + found[0].length));
+    const earlier = reply.slice(0, lineStart).split("\n").slice(0, -1);
+    if (!ownItem) {
+      while (earlier.length > 0 && (earlier[earlier.length - 1] ?? "").trim() === "") {
+        earlier.pop();
+      }
+    }
+    const items: string[] = [];
+    while (earlier.length > 0 && LIST_ITEM.test(earlier[earlier.length - 1] ?? "")) {
+      items.unshift(earlier.pop() ?? "");
+    }
+    let before = "";
+    if (ownItem || items.length > 0) {
       const intro = earlier.pop() ?? "";
       before = [...(intro.trim() === "" ? [] : [intro]), ...items, ""].join("\n");
+    }
+    if (ownItem) {
       before += reply.slice(lineStart, start);
     }
     return `${before}${found[0]}${list}`.toLowerCase();

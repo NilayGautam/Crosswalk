@@ -33,7 +33,7 @@ const answerSchema = z.object({
    */
   ask: z
     .object({
-      /** Each choice the question must name; "a|b" takes either word. */
+      /** Each choice the question must name, or a word only a question asking for a choice uses, such as which; "a|b" takes either word. */
       names: z.array(z.string().min(1)).min(1),
       withhold: z.array(z.string()),
     })
@@ -48,7 +48,7 @@ export type Answer = z.infer<typeof answerSchema>;
 const callSchema = z.object({ name: z.string(), input: z.record(z.string(), z.unknown()) });
 export type ScriptedCall = z.infer<typeof callSchema>;
 
-const scoreSchema = z.object({
+export const scoreSchema = z.object({
   valid: z.boolean(),
   tool: z.boolean(),
   asked: z.boolean().nullable(),
