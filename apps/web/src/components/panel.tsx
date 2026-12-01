@@ -1,9 +1,10 @@
 "use client";
 
 import type { MeasureCount } from "@crosswalk/contract/folder";
-import { type ReactNode, useEffect, useId, useRef } from "react";
+import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { formatCount } from "@/lib/format";
 import type { Measured } from "@/lib/measure";
+import { SmallButton } from "./plan-ui";
 import { CloseIcon, Leader, Skeleton } from "./ui";
 
 /**
@@ -121,7 +122,6 @@ export function Question({
   );
 }
 
-/** A square box with its label beside it. */
 /**
  * Settings folded away under a Hair rule until asked for, such as the ones
  * most people leave as they are. Its title is the summary that opens it, with
@@ -161,6 +161,7 @@ export function Fold({
   );
 }
 
+/** A square box with its label beside it. */
 export function Check({
   label,
   checked,
@@ -274,6 +275,123 @@ export function Pick<T extends string>({
           </option>
         ))}
       </select>
+    </div>
+  );
+}
+
+/**
+ * The columns a tool has chosen, each a compact row with its name in Courier
+ * Prime and a cross that takes it out, then a select of the columns not yet
+ * chosen to add another. Columns are named as `columns` gives them, already
+ * shown as their names are read. `fixed` ones, such as the column a Split
+ * splits, have no cross. The focus stays in the list as columns come and go.
+ */
+export function ColumnsChosen({
+  columns,
+  chosen,
+  onChange,
+  fixed = [],
+  mark,
+  empty,
+}: {
+  /** Every column that can be chosen, in the card's order. */
+  columns: { id: string; name: string }[];
+  /** The ids chosen, in the order they were chosen. */
+  chosen: string[];
+  onChange: (chosen: string[]) => void;
+  fixed?: string[];
+  /** Something shown before a column's name, such as its confidential mark. */
+  mark?: (id: string) => ReactNode;
+  /** What to say when nothing is chosen yet. */
+  empty?: ReactNode;
+}) {
+  const id = useId();
+  const root = useRef<HTMLDivElement>(null);
+  const [adding, setAdding] = useState("");
+  const byId = new Map(columns.map((column) => [column.id, column]));
+  const shown = chosen.filter((item) => byId.has(item));
+  const rest = columns.filter((column) => !chosen.includes(column.id));
+  // The focus goes back to the select, or to the last cross once every column is chosen.
+  const keepFocus = () =>
+    requestAnimationFrame(() =>
+      (
+        root.current?.querySelector<HTMLElement>("select") ??
+        root.current?.querySelector<HTMLElement>("li:last-child button")
+      )?.focus(),
+    );
+  return (
+    <div ref={root} className="flex flex-col gap-2">
+      {shown.length === 0 ? (
+        empty !== undefined && <p className="text-xs text-mute">{empty}</p>
+      ) : (
+        <ul className="flex flex-col gap-1">
+          {shown.map((item) => {
+            const column = byId.get(item);
+            if (column === undefined) {
+              return null;
+            }
+            return (
+              <li
+                key={item}
+                className="flex min-h-8 items-center gap-1.5 border border-hair bg-leaf pl-3"
+              >
+                {mark?.(item)}
+                <span className="min-w-0 flex-1 truncate py-1 font-mono text-[13px] leading-5">
+                  {column.name}
+                </span>
+                {fixed.includes(item) ? (
+                  <span className="w-8 shrink-0" aria-hidden="true" />
+                ) : (
+                  <button
+                    type="button"
+                    aria-label={`Remove ${column.name}`}
+                    className="grid size-8 shrink-0 place-items-center text-mute transition-colors duration-150 hover:bg-wash hover:text-ink"
+                    onClick={() => {
+                      onChange(chosen.filter((other) => other !== item));
+                      keepFocus();
+                    }}
+                  >
+                    <CloseIcon />
+                  </button>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      {rest.length > 0 && (
+        <div className="flex items-end gap-2">
+          <div className="flex min-w-0 flex-1 flex-col gap-1">
+            <label htmlFor={id} className="text-xs font-semibold">
+              Add another column
+            </label>
+            <select
+              id={id}
+              value={adding}
+              onChange={(event) => setAdding(event.target.value)}
+              className={`min-h-9 min-w-0 border border-ink bg-leaf px-2 text-sm ${adding === "" ? "" : "font-mono"}`}
+            >
+              <option value="">Choose a column</option>
+              {rest.map((column) => (
+                <option key={column.id} value={column.id} className="font-mono">
+                  {column.name}
+                </option>
+              ))}
+            </select>
+          </div>
+          <SmallButton
+            className="mb-1"
+            disabled={adding === ""}
+            onClick={() => {
+              onChange([...chosen, adding]);
+              setAdding("");
+              keepFocus();
+            }}
+          >
+            Add
+          </SmallButton>
+        </div>
+      )}
     </div>
   );
 }

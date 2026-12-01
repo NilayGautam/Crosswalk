@@ -519,6 +519,8 @@ Escape closes any of them.
 - **Choices** are full-width boxes ruled in Hair, turning Ink when chosen, with a 14px Ink ring that takes a 6px Ink dot, and their own settings opening inside them.
   They are radios: one per question can be chosen, and the arrow keys move between them.
   Check boxes, where several can be chosen, are a 14px square with a drawn Ink tick, so the two never read alike.
+- **Chosen columns:** a tool that takes several columns of its card (Dedupe, Count, Split, Classify, Extract) lists only the ones chosen, each a compact row ruled in Hair with its name in Courier Prime and a drawn cross labelled "Remove" and the name, then an "Add another column" select of the rest with a small Add button.
+  The column a Split splits has no cross.
 - **Counts** are leader rows in Caption: the figure set right, measured by the folder's command, with "Measured on your computer by the crosswalk command. Only these counts left it." under them, a Hair bar while they are measured, and a Rubric Deep sentence when they cannot be.
 
 ### Bring over dialog

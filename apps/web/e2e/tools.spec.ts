@@ -215,6 +215,9 @@ test.describe("shaping cards with the tools", () => {
     // Count makes a new card beside the source, joined by a derivation line.
     await page.keyboard.press("g");
     await row(page, "Dataset cases.csv", "gvkey").click();
+    const groupBy = dialog(page).getByRole("group", { name: "Group by" });
+    await expect(groupBy.getByRole("listitem")).toHaveText(["gvkey"]);
+    await expect(groupBy.getByRole("checkbox")).toHaveCount(0);
     await dialog(page).getByRole("button", { name: "Make the card" }).click();
     const counted = card(page, "Card cases.csv by gvkey");
     await expect(counted).toBeVisible();
@@ -405,11 +408,11 @@ test.describe("shaping cards with the tools", () => {
     const close = panel.getByRole("group", { name: "How similar is close enough?" });
     const similarity = close.getByLabel(/Match the closest name when it is at least/);
     await expect(similarity).toHaveValue("0.90");
+    // The cleaning is asked before the similarity, in the order matching runs.
+    await expect(panel.getByRole("group", { name: "Which cleanings?" })).toBeVisible();
     // Only the near misspelling is at least 0.9 alike; at 0.8 the second one is too.
     await expect(close).toContainText("At this similarity it would match 1 more row.");
     await similarity.fill("0.8");
-    // The cleaning is asked before the similarity, in the order matching runs.
-    await expect(panel.getByRole("group", { name: "Which cleanings?" })).toBeVisible();
     await expect(close).toContainText("At this similarity it would match 2 more rows.");
     await similarity.fill("2");
     await expect(close).toContainText("A similarity is from 0 to 1.");
@@ -430,9 +433,6 @@ test.describe("shaping cards with the tools", () => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await question.getByLabel(/^Also ask an AI/).check();
     await expect(similarity).toHaveCount(0);
-  });
-
-  test("a link's panel shows the match evidence and applies the suggested cleaning in one click", async ({
     await expect(panel.getByRole("checkbox", { name: "Strip punctuation" })).toBeHidden();
     await panel.getByText("More options", { exact: true }).scrollIntoViewIfNeeded();
     await page.screenshot({ path: join(SCREENS, "match-ai-folded-1440.png") });
@@ -443,6 +443,9 @@ test.describe("shaping cards with the tools", () => {
     await page.screenshot({ path: join(SCREENS, "match-ai-advanced-1440.png") });
     await question.getByLabel(/^Same name only/).check();
     await expect(panel.getByRole("checkbox", { name: "Strip punctuation" })).toHaveCount(0);
+  });
+
+  test("a link's panel shows the match evidence and applies the suggested cleaning in one click", async ({
     page,
   }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
@@ -494,7 +497,25 @@ test.describe("shaping cards with the tools", () => {
 
     await page.keyboard.press("d");
     await row(page, "Dataset cases.csv", "gvkey").click();
-    await dialog(page).getByRole("button", { name: "Remove the repeats" }).click();
+    // Only the chosen columns are listed, each with a cross; the rest wait in a select.
+    const dedupe = dialog(page);
+    await expect(dedupe.getByRole("listitem")).toHaveText(["gvkey"]);
+    await expect(dedupe.getByRole("checkbox")).toHaveCount(0);
+    const add = dedupe.getByLabel("Add another column");
+    await expect(add.getByRole("option")).toHaveText(["Choose a column", "case_id", "filed_year"]);
+    await add.selectOption({ label: "filed_year" });
+    await dedupe.getByRole("button", { name: "Add", exact: true }).click();
+    await expect(dedupe.getByRole("listitem")).toHaveText(["gvkey", "filed_year"]);
+    await expect(add.getByRole("option")).toHaveText(["Choose a column", "case_id"]);
+    await page.screenshot({ path: join(SCREENS, "columns-chosen-1440.png") });
+    await expectNoAccessibilityViolations(page);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.screenshot({ path: join(SCREENS, "columns-chosen-390.png") });
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await dedupe.getByRole("button", { name: "Remove filed_year" }).click();
+    await expect(dedupe.getByRole("listitem")).toHaveText(["gvkey"]);
+    await expect(add).toBeFocused();
+    await dedupe.getByRole("button", { name: "Remove the repeats" }).click();
     await page.keyboard.press("r");
     await card(page, "Dataset cases.csv").locator("header button").first().click();
     await dialog(page).getByLabel("Seed").fill("7");
@@ -505,6 +526,15 @@ test.describe("shaping cards with the tools", () => {
     await dialog(page).getByRole("button", { name: "Draw the sample" }).click();
     await page.keyboard.press("s");
     await row(page, "Dataset more.csv", "case_id").click();
+    // The column split is listed as chosen, with no cross, and others can be added to it.
+    const split = dialog(page).getByRole("group", { name: "Columns to split" });
+    await expect(split.getByRole("listitem")).toHaveText(["case_id"]);
+    await expect(split.getByRole("button", { name: "Remove case_id" })).toHaveCount(0);
+    await expect(split.getByLabel("Add another column").getByRole("option")).toHaveText([
+      "Choose a column",
+      "gvkey",
+      "filed_year",
+    ]);
     await dialog(page).getByLabel("A comma").check();
     await dialog(page).getByRole("button", { name: "Make the card" }).click();
     const steps = card(page, "Dataset cases.csv").getByRole("region", {
