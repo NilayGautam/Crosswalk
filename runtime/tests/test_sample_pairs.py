@@ -95,13 +95,16 @@ def test_the_same_seed_draws_the_same_pairs_in_the_cards_order(tmp_path: Path) -
         assert (drawn.pairs, drawn.total) == (3, 5)
         return [row["cases.csv: case_id"] for row in read_sheet(drawn.path)]
 
-    first = cases_drawn(11)
-    assert cases_drawn(11) == first
-    assert first == sorted(first)
+    # Of the five pairs, seed 11 draws the 2nd, 4th and 5th, and seed 12 the 3rd, 4th
+    # and 5th, as Python's random.sample picks 3 of 5 with each seed.
+    assert cases_drawn(11) == ["C-2", "C-4", "C-5"]
+    assert cases_drawn(11) == ["C-2", "C-4", "C-5"]
+    assert cases_drawn(12) == ["C-3", "C-4", "C-5"]
     # A second draw with the same seed is written beside the first, not over it.
     assert sorted(path.name for path in (work_of(root) / "sample-pairs").iterdir()) == [
         "cases-firms-11-2.csv",
         "cases-firms-11.csv",
+        "cases-firms-12.csv",
     ]
 
 
@@ -171,6 +174,33 @@ def test_a_later_step_that_cannot_be_worked_out_does_not_stop_pairs_made_before_
     }
     drawn = sample_pairs(raw, DATASETS, root, work_of(root), request, 1)
     assert (drawn.pairs, drawn.total) == (5, 5)
+
+
+def test_a_formula_that_does_not_parse_stops_only_pairs_drawn_after_its_step(
+    tmp_path: Path,
+) -> None:
+    # Review of the approved plan's sample pairs: a Bring over step pairs on what comes before it.
+    root = firm_files(tmp_path)
+    raw = plan(
+        cards=[
+            card(
+                "cases",
+                bring("b1", "firms", ["firm_name"], columns_pairing("firm_id", "firm_id")),
+                where("k1", '[case_id] <> "C-1" and'),
+            )
+        ]
+    )
+    request = {
+        "near": "cases",
+        "far": "firms",
+        "pairing": columns_pairing("firm_id", "firm_id"),
+        "afterStep": None,
+        "count": 20,
+    }
+    drawn = sample_pairs(raw, DATASETS, root, work_of(root), request, 1)
+    assert (drawn.pairs, drawn.total) == (5, 5)
+    with pytest.raises(PlanError, match=r"^Step 2 on cases\.csv"):
+        sample_pairs(raw, DATASETS, root, work_of(root), {**request, "afterStep": "k1"}, 1)
 
 
 def test_twenty_pairs_are_drawn_when_there_are_more(tmp_path: Path) -> None:

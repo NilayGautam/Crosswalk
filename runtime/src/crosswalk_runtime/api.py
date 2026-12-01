@@ -949,21 +949,43 @@ def sample_pairs(
 def _new_file(work: Path, stem: str) -> tuple[Path, BinaryIO]:
     """A new file `<stem>.csv` in the canvas's sample-pairs folder, with -2, -3, ... when taken.
 
-    The folder must be the canvas's own, not a link out of it. Each name is
-    made only if nothing has it, not even a link, so two draws at once each
-    get a file and neither writes over the other's.
+    The folder is opened from the canvas's own folder and held while the file
+    is made in it, so it cannot be a link out of the canvas, even one put
+    there meanwhile. Each name is made only if nothing has it, not even a
+    link, so two draws at once each get a file and neither writes over the
+    other's.
     """
     canvas = work.resolve()
-    folder = canvas / SAMPLE_PAIRS
-    folder.mkdir(parents=True, exist_ok=True)
-    if folder.resolve() != folder:
-        raise PlanError(
-            f"The canvas's {SAMPLE_PAIRS} folder leads out of the canvas, so no pairs were written."
-        )
-    number = 1
-    while True:
-        path = folder / (f"{stem}.csv" if number == 1 else f"{stem}-{number}.csv")
+    canvas.mkdir(parents=True, exist_ok=True)
+    held = os.open(canvas, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        with contextlib.suppress(FileExistsError):
+            os.mkdir(SAMPLE_PAIRS, dir_fd=held)
         try:
-            return path, path.open("xb")
-        except FileExistsError:
-            number += 1
+            folder = os.open(
+                SAMPLE_PAIRS, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=held
+            )
+        except OSError:
+            raise PlanError(
+                f"The canvas's {SAMPLE_PAIRS} folder leads out of the canvas, "
+                "so no pairs were written."
+            ) from None
+    finally:
+        os.close(held)
+    try:
+        number = 1
+        while True:
+            name = f"{stem}.csv" if number == 1 else f"{stem}-{number}.csv"
+            try:
+                made = os.open(
+                    name,
+                    os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
+                    0o666,
+                    dir_fd=folder,
+                )
+            except FileExistsError:
+                number += 1
+                continue
+            return canvas / SAMPLE_PAIRS / name, os.fdopen(made, "wb")
+    finally:
+        os.close(folder)

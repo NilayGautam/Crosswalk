@@ -126,8 +126,10 @@ export async function openCanvas(
   files: Record<string, string> = Object.fromEntries(
     Object.entries(DEFAULT_FILES).map(([file, columns]) => [file, csv(columns)]),
   ),
+  /** Where the command reaches the server, such as a recorder in front of it. */
+  server = SERVER_URL,
 ) {
-  const terminal = new Terminal(SERVER_URL);
+  const terminal = new Terminal(server);
   for (const [file, content] of Object.entries(files)) {
     terminal.write(file, content);
   }

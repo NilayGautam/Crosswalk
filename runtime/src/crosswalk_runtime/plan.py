@@ -126,6 +126,9 @@ class Plan:
     raw: Raw
     # Every formula of the plan, parsed once, by its text.
     formulas: dict[str, Formula] = field(default_factory=dict)
+    # Read with `proposed`: each formula that does not parse, by its text, with why, so it
+    # stops only what works out the step it is on.
+    broken: dict[str, str] = field(default_factory=dict)
 
     def card(self, card_id: str) -> Card | None:
         return self.cards.get(card_id)
@@ -135,6 +138,8 @@ class Plan:
         return "a removed card" if found is None else found.name
 
     def formula(self, text: str) -> Formula:
+        if text in self.broken:
+            raise PlanError(self.broken[text])
         return self.formulas[text]
 
 
@@ -182,7 +187,8 @@ def load_plan(
     A proposed part, a proposed file name, or a formula that does not parse
     is refused. With `proposed`, as for measuring, proposed
     parts are read as if accepted, and only the parts are read: nothing is
-    refused that would only stop a run.
+    refused that would only stop a run, and a formula that does not parse
+    is refused only when its step is worked out.
     """
     try:
         return _load(raw, datasets, proposed=proposed)
@@ -243,6 +249,7 @@ def _load(raw: Raw, datasets: Mapping[str, Dataset], *, proposed: bool) -> Plan:
             )
 
     formulas: dict[str, Formula] = {}
+    broken: dict[str, str] = {}
     for card in cards.values():
         for position, step in enumerate(card.steps, start=1):
             text = None
@@ -250,11 +257,13 @@ def _load(raw: Raw, datasets: Mapping[str, Dataset], *, proposed: bool) -> Plan:
                 text = str(step["expression"])
             elif step["tool"] == "keep" and step["rule"]["kind"] == "where":
                 text = str(step["rule"]["expression"])
-            if text is not None and text not in formulas:
+            if text is not None and text not in formulas and text not in broken:
                 try:
                     formulas[text] = parse_formula(text)
                 except PlanError as error:
-                    raise PlanError(f"{card.label(position)}: {error}") from None
+                    if not proposed:
+                        raise PlanError(f"{card.label(position)}: {error}") from None
+                    broken[text] = f"{card.label(position)}: {error}"
 
     plan = Plan(
         cards=cards,
@@ -262,6 +271,7 @@ def _load(raw: Raw, datasets: Mapping[str, Dataset], *, proposed: bool) -> Plan:
         outputs=tuple(raw["outputs"]),
         raw=raw,
         formulas=formulas,
+        broken=broken,
     )
     problems = [] if proposed else _static_problems(plan, datasets)
     if problems:
