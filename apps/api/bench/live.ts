@@ -3,7 +3,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import type Anthropic from "@anthropic-ai/sdk";
-import { anthropicClient } from "../src/ai/anthropic";
+import { type AnthropicCredentials, anthropicClient, WORKSPACE_HEADER } from "../src/ai/anthropic";
 import { CHAT_MODEL } from "../src/ai/chat";
 import { chatTurn, type Scored, scoreTurns, table, watchRequests } from "./bench";
 import { type BenchCase, loadCases } from "./case";
@@ -78,6 +78,14 @@ export class CapReached extends Error {}
 /** Request fields the token count reads; the rest do not add to the prompt. */
 const COUNTED = ["model", "system", "tools", "messages", "thinking", "tool_choice"];
 
+/**
+ * The request headers the meter passes on from the SDK: the API version, its
+ * betas and the body's type. The key and workspace headers it sets itself
+ * from the run's own credentials. Everything else is dropped, such as
+ * headers the SDK adds from the ANTHROPIC_CUSTOM_HEADERS setting.
+ */
+const PASSED_HEADERS = ["accept", "anthropic-beta", "anthropic-version", "content-type"];
+
 /** The beta the SDK's tool runner adds to keep a conversation on the server, which a count has no use for. */
 const THREADS_BETA = /^message-threads-/;
 
@@ -97,6 +105,12 @@ const THREADS_BETA = /^message-threads-/;
  * request, because a fallback may answer again on a model and at a cost
  * the request cannot name ahead; a refusal it would have retried scores as
  * the model refusing.
+ *
+ * The meter sends only to `origin`, follows no redirect, and sends only
+ * `credentials` and the headers in PASSED_HEADERS. It sends nothing while
+ * an earlier request's cost is unresolved, whether its stream is still
+ * open, broke off or was cancelled, and stops when a reply reports more
+ * than its ceiling.
  */
 export class Meter {
   known = 0;
@@ -108,10 +122,16 @@ export class Meter {
    * CapReached itself does not reach the caller.
    */
   capped: string | null = null;
+  /** How many sent requests have not yet had their cost confirmed or found uncertain. */
+  unresolved = 0;
   /** The confirmed prompt and output of the chat turn's last reply, which a continuation builds on. */
   private last: { prompt: number; output: number } | null = null;
 
-  constructor(readonly cap: number) {}
+  constructor(
+    readonly cap: number,
+    readonly origin: string,
+    private readonly credentials: AnthropicCredentials,
+  ) {}
 
   /** Everything counted against the cap: the known cost and every ceiling still held. */
   get spent(): number {
@@ -121,6 +141,17 @@ export class Meter {
   /** Starts a chat turn, which starts a new conversation on the server. */
   newTurn(): void {
     this.last = null;
+  }
+
+  /**
+   * Stops the run when a request's cost is still unresolved after its turn:
+   * a stream that broke off or was cancelled never reaches the reader's end.
+   */
+  settle(): void {
+    if (this.unresolved > 0 && this.capped === null) {
+      this.capped =
+        "Stopped: a reply's stream ended before its cost was known, so its ceiling stays counted.";
+    }
   }
 
   private stop(reason: string): never {
@@ -156,6 +187,7 @@ export class Meter {
     try {
       const response = await fetch(target, {
         method: "POST",
+        redirect: "error",
         headers: counting,
         body: JSON.stringify(
           Object.fromEntries(COUNTED.filter((key) => key in body).map((key) => [key, body[key]])),
@@ -173,8 +205,16 @@ export class Meter {
       if (this.capped !== null) {
         this.stop(this.capped);
       }
+      if (this.unresolved > 0) {
+        this.stop(
+          "Stopped: an earlier reply's cost was never confirmed, so its ceiling stays counted and nothing more was sent.",
+        );
+      }
       const unbounded = "Stopped: a request's cost could not be bounded, so it was not sent.";
       const url = input instanceof Request ? input.url : String(input);
+      if (new URL(url).origin !== this.origin) {
+        this.stop(`Stopped: a request was addressed outside ${this.origin}, so it was not sent.`);
+      }
       let body: Record<string, unknown> | null = null;
       try {
         body = typeof init?.body === "string" ? JSON.parse(init.body) : null;
@@ -187,8 +227,19 @@ export class Meter {
       const model = body.model as string;
       const maxTokens = body.max_tokens as number;
       delete body.fallbacks;
-      const headers = new Headers(init?.headers);
-      headers.delete("content-length");
+      const given = new Headers(init?.headers);
+      const headers = new Headers();
+      for (const name of PASSED_HEADERS) {
+        const value = given.get(name);
+        if (value !== null) {
+          headers.set(name, value);
+        }
+      }
+      // The key goes as the SDK sends one: a bearer token.
+      headers.set("authorization", `Bearer ${this.credentials.apiKey}`);
+      if (this.credentials.workspaceId !== null) {
+        headers.set(WORKSPACE_HEADER, this.credentials.workspaceId);
+      }
       const thread = body.thread as { type?: unknown } | undefined;
       let prompt: number | null;
       if (thread?.type === "continue") {
@@ -211,13 +262,20 @@ export class Meter {
         );
       }
       this.held += most;
+      this.unresolved += 1;
       this.last = null;
       const uncertain = (why: string) => {
         this.capped = `Stopped: ${why}, so its $${most.toFixed(2)} ceiling stays counted.`;
       };
       let response: Response;
       try {
-        response = await fetch(url, { ...init, headers, body: JSON.stringify(body) });
+        response = await fetch(url, {
+          method: init?.method ?? "POST",
+          signal: init?.signal ?? null,
+          redirect: "error",
+          headers,
+          body: JSON.stringify(body),
+        });
       } catch (error) {
         uncertain("a request failed before its cost was known");
         throw error;
@@ -270,7 +328,17 @@ export class Meter {
         return;
       }
       const counts = event.type === "message_start" ? event.message?.usage : event.usage;
-      if (Array.isArray(counts?.iterations) && counts.iterations.length > 1) {
+      // More than one iteration, or one that names a fallback, means a fallback served the reply.
+      if (
+        Array.isArray(counts?.iterations) &&
+        (counts.iterations.length > 1 ||
+          counts.iterations.some(
+            (iteration: unknown) =>
+              typeof iteration === "object" &&
+              iteration !== null &&
+              (iteration as { type?: unknown }).type === "fallback_message",
+          ))
+      ) {
         fallback = true;
       }
       if (event.type === "content_block_start" && event.content_block?.type === "fallback") {
@@ -308,6 +376,7 @@ export class Meter {
       },
       flush: () => {
         read(pending);
+        this.unresolved -= 1;
         if (fallback) {
           uncertain("a reply came from a fallback, whose cost is not reported in full");
           return;
@@ -318,7 +387,11 @@ export class Meter {
         }
         this.held -= most;
         // A model the price list does not name, such as a dated id, is charged at the dearest rates.
-        this.known += dollars(model ?? "", usage);
+        const cost = dollars(model ?? "", usage);
+        this.known += cost;
+        if (cost > most) {
+          this.capped = `Stopped: a reply cost $${cost.toFixed(4)}, more than the $${most.toFixed(2)} ceiling held for it, so the bound cannot be trusted.`;
+        }
         this.last = {
           prompt: usage.input + usage.cacheWrite + usage.cacheRead,
           output: usage.output,
@@ -335,6 +408,10 @@ export interface LiveOptions {
   cases: BenchCase[];
   cap: number;
   runs: number;
+  /** The one address requests may go to, such as https://api.anthropic.com. */
+  origin: string;
+  /** The key and workspace every request carries, whatever headers the client adds. */
+  credentials: AnthropicCredentials;
   /** Makes the client for the metered fetch. */
   client: (fetch: typeof globalThis.fetch) => Anthropic;
   /** What reaches Anthropic under the meter; the network unless a test stands in. */
@@ -360,6 +437,8 @@ export interface LiveRun {
   results: LiveResult[];
   known: number;
   held: number;
+  /** How many sent requests never had their cost resolved; a run with any is incomplete. */
+  unresolved: number;
   /** How many of the turns asked for never ran or were cut off by the meter. */
   notRun: number;
 }
@@ -370,7 +449,7 @@ export interface LiveRun {
  * it, and the run is incomplete.
  */
 export async function runLive(options: LiveOptions): Promise<LiveRun> {
-  const meter = new Meter(options.cap);
+  const meter = new Meter(options.cap, new URL(options.origin).origin, options.credentials);
   const { fetch, seen } = watchRequests(meter.wrap(options.fetch ?? globalThis.fetch));
   const client = options.client(fetch);
   const done: { benchCase: BenchCase; name: string; turn: Omit<Turn, "run"> }[] = [];
@@ -381,6 +460,7 @@ export async function runLive(options: LiveOptions): Promise<LiveRun> {
     results,
     known: meter.known,
     held: meter.held,
+    unresolved: meter.unresolved,
     notRun,
   });
   for (let run = 1; run <= options.runs; run++) {
@@ -389,6 +469,7 @@ export async function runLive(options: LiveOptions): Promise<LiveRun> {
       const started = performance.now();
       meter.newTurn();
       const turn = await chatTurn(benchCase, client, seen);
+      meter.settle();
       const cut = meter.capped !== null;
       if (!cut) {
         done.push({ benchCase, name: `run ${run}`, turn });
@@ -491,14 +572,16 @@ export async function main(
   }
   const workspaceId = env.ANTHROPIC_WORKSPACE_ID || null;
   const cases = selectCases(options);
-  const { scored, results, known, held, notRun } = await runLive({
+  const { scored, results, known, held, unresolved, notRun } = await runLive({
     cases,
     cap: options.cap,
     runs: options.runs,
+    origin: destination,
+    credentials: { apiKey, workspaceId },
     client: (fetch) => anthropicClient({ apiKey, workspaceId }, { baseURL: destination, fetch }),
   });
   const failed = results.filter((result) => result.stopped !== null).length;
-  const complete = notRun === 0 && failed === 0;
+  const complete = notRun === 0 && failed === 0 && unresolved === 0;
   print(table(scored));
   for (const result of results) {
     print(
@@ -527,6 +610,7 @@ export async function main(
           cap: options.cap,
           known,
           held,
+          unresolved,
           complete,
           notRun,
           results,

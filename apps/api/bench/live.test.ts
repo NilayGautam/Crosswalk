@@ -1,15 +1,21 @@
 import { spawn } from "node:child_process";
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { createServer, type Server } from "node:http";
+import {
+  createServer,
+  type IncomingHttpHeaders,
+  type Server,
+  type ServerResponse,
+} from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import Anthropic from "@anthropic-ai/sdk";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { sse } from "../test/anthropic";
 import { loadCases } from "./case";
-import { main, readOptions, runLive } from "./live";
+import { ANTHROPIC_API, CapReached, Meter, main, readOptions, runLive } from "./live";
+import { replayFetch } from "./replay";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const CASES = join(HERE, "cases");
@@ -24,8 +30,13 @@ const CASES = join(HERE, "cases");
 /** The chat's whole reply allowance at Opus 5.5's $20 per million output tokens. */
 const REPLY_CEILING = (32_000 * 20) / 1_000_000;
 
-/** A stream of one reply with `insert` added before its final usage, and `drop` events left out. */
-function edited(reply: Response, insert: string, drop: string[] = []): Response {
+/** A stream of one reply with `drop` events left out, then `insert` added before its `before` event. */
+function edited(
+  reply: Response,
+  insert: string,
+  drop: string[] = [],
+  before = "message_delta",
+): Response {
   return new Response(
     reply.body?.pipeThrough(
       new TransformStream<Uint8Array, Uint8Array>({
@@ -35,9 +46,7 @@ function edited(reply: Response, insert: string, drop: string[] = []): Response 
             text = text.replace(new RegExp(`event: ${name}\\ndata: .*\\n\\n`), "");
           }
           controller.enqueue(
-            new TextEncoder().encode(
-              text.replace("event: message_delta", `${insert}event: message_delta`),
-            ),
+            new TextEncoder().encode(text.replace(`event: ${before}`, `${insert}event: ${before}`)),
           );
         },
       }),
@@ -67,8 +76,14 @@ function api(reply: (n: number) => Response, prompt = 10) {
 
 const done = () => sse([{ type: "text", text: "Done." }], "end_turn");
 
+const KEY = { apiKey: "sk-ant-bench", workspaceId: null };
+
 const client = (fetch: typeof globalThis.fetch) =>
   new Anthropic({ apiKey: "sk-ant-bench", maxRetries: 0, fetch });
+
+/** The live runner over `cases`, at Anthropic's own address, where the stand-in client sends. */
+const live = (options: Omit<Parameters<typeof runLive>[0], "origin" | "client" | "credentials">) =>
+  runLive({ origin: ANTHROPIC_API, client, credentials: KEY, ...options });
 
 const twoCases = () => loadCases(CASES).slice(0, 2);
 const oneCase = () => loadCases(CASES).slice(0, 1);
@@ -89,12 +104,11 @@ describe("the chat bench's live runner", () => {
 
   it("charges each finished reply what its usage says, and sends no fallback", async () => {
     const { chat, fetch } = api(done);
-    const { known, held, notRun, scored } = await runLive({
+    const { known, held, notRun, scored } = await live({
       cases: twoCases(),
       cap: 5,
       runs: 1,
       fetch,
-      client,
     });
     expect(chat).toHaveLength(2);
     expect(chat.map((body) => "fallbacks" in body)).toEqual([false, false]);
@@ -107,12 +121,11 @@ describe("the chat bench's live runner", () => {
 
   it("never sends a request whose reply alone could pass the cap", async () => {
     const { chat, fetch } = api(done);
-    const { known, held, notRun, results } = await runLive({
+    const { known, held, notRun, results } = await live({
       cases: twoCases(),
       cap: REPLY_CEILING - 0.01,
       runs: 1,
       fetch,
-      client,
     });
     expect(chat).toHaveLength(0);
     expect(known + held).toBe(0);
@@ -124,9 +137,10 @@ describe("the chat bench's live runner", () => {
     // 100,000 prompt tokens at twice the $4 input rate add $0.80 to the reply's ceiling.
     const run = (cap: number) => {
       const stand = api(done, 100_000);
-      return runLive({ cases: oneCase(), cap, runs: 1, fetch: stand.fetch, client }).then(
-        (result) => ({ result, stand }),
-      );
+      return live({ cases: oneCase(), cap, runs: 1, fetch: stand.fetch }).then((result) => ({
+        result,
+        stand,
+      }));
     };
     const under = await run(REPLY_CEILING + 0.79);
     expect(under.stand.counted).toHaveLength(1);
@@ -151,17 +165,109 @@ describe("the chat bench's live runner", () => {
     );
     // The first request's ceiling is $0.64; the reply costs $0.40; the continuation's ceiling,
     // over 100,005 tokens of earlier conversation, is $1.44: together $1.84.
-    const { known, held, results } = await runLive({
+    const { known, held, results } = await live({
       cases: oneCase(),
       cap: 1.8,
       runs: 1,
       fetch: stand.fetch,
-      client,
     });
     expect(stand.chat).toHaveLength(1);
     expect(known).toBeCloseTo(0.4001, 8);
     expect(held).toBe(0);
     expect(results[0]?.stopped).toMatch(/could cost up to \$1\.44/);
+  });
+
+  it("bounds a continued conversation by the size of the tool results it adds", async () => {
+    const chat: Record<string, unknown>[] = [];
+    const fetch: typeof globalThis.fetch = async (input, init) => {
+      const body = JSON.parse(String(init?.body));
+      if (String(input).includes("count_tokens")) {
+        // The continuation's new messages arrive as one text message; the stand-in counts them large.
+        const added = JSON.stringify(body.messages).includes("tool_result");
+        return Response.json({ input_tokens: added ? 100_000 : 10 });
+      }
+      chat.push(body);
+      return chat.length === 1
+        ? sse(
+            [{ type: "tool_use", id: "toolu_1", name: "withdraw", input: { partId: "none" } }],
+            "tool_use",
+          )
+        : done();
+    };
+    // The continuation's ceiling over 100,015 tokens is $1.44; with the first reply's $0.00014
+    // it passes a $1.40 cap. Without its tool results counted it would be $0.64 and be sent.
+    const { known, held, results } = await live({ cases: oneCase(), cap: 1.4, runs: 1, fetch });
+    expect(chat).toHaveLength(1);
+    expect(known).toBeCloseTo(0.00014, 8);
+    expect(held).toBe(0);
+    expect(results[0]?.stopped).toMatch(/could cost up to \$1\.44/);
+  });
+
+  it("stops when a reply reports more than the ceiling held for it", async () => {
+    // The count says 10 prompt tokens; the reply reports 1,000,000, which cost $4 at $4 per million.
+    const { chat, fetch } = api(() =>
+      sse([{ type: "text", text: "Done." }], "end_turn", { input: 1_000_000, output: 5 }),
+    );
+    const { known, held, notRun, results } = await live({
+      cases: twoCases(),
+      cap: 5,
+      runs: 1,
+      fetch,
+    });
+    expect(chat).toHaveLength(1);
+    expect(known).toBeCloseTo(4.0001, 8);
+    expect(held).toBe(0);
+    expect(notRun).toBe(2);
+    expect(results[0]?.stopped).toMatch(/more than the \$0\.64 ceiling held for it/);
+  });
+
+  it("sends nothing to an address other than its own", async () => {
+    const { chat, counted, fetch } = api(done);
+    const { results } = await runLive({
+      cases: oneCase(),
+      cap: 5,
+      runs: 1,
+      origin: ANTHROPIC_API,
+      credentials: KEY,
+      fetch,
+      client: (metered) =>
+        new Anthropic({
+          apiKey: "sk-ant-bench",
+          maxRetries: 0,
+          baseURL: "https://elsewhere.example",
+          fetch: metered,
+        }),
+    });
+    expect(counted).toHaveLength(0);
+    expect(chat).toHaveLength(0);
+    expect(results[0]?.stopped).toMatch(/addressed outside https:\/\/api\.anthropic\.com/);
+  });
+
+  it("sends nothing more while a cancelled reply's cost is unresolved", async () => {
+    // A reply that opens and then waits, so its end, and its final usage, never arrive.
+    const opened = (await done().text()).split("event: content_block_start")[0] as string;
+    const meter = new Meter(5, ANTHROPIC_API, KEY);
+    const { chat, fetch } = api(
+      () =>
+        new Response(
+          new ReadableStream<Uint8Array>({
+            start: (controller) => controller.enqueue(new TextEncoder().encode(opened)),
+          }),
+        ),
+    );
+    const metered = meter.wrap(fetch);
+    const request = {
+      method: "POST",
+      body: JSON.stringify({ model: "claude-opus-5-5", max_tokens: 32_000, messages: [] }),
+    };
+    const reply = await metered(`${ANTHROPIC_API}/v1/messages`, request);
+    const reader = (reply.body as ReadableStream<Uint8Array>).getReader();
+    await reader.read();
+    await reader.cancel();
+    await expect(metered(`${ANTHROPIC_API}/v1/messages`, request)).rejects.toThrow(CapReached);
+    expect(chat).toHaveLength(1);
+    expect(meter.unresolved).toBe(1);
+    expect(meter.held).toBeCloseTo(REPLY_CEILING + (10 * 8) / 1_000_000, 8);
   });
 
   it("sends nothing when the prompt cannot be counted", async () => {
@@ -173,12 +279,11 @@ describe("the chat bench's live runner", () => {
       chat.push(input);
       return done();
     };
-    const { known, held, results } = await runLive({
+    const { known, held, results } = await live({
       cases: oneCase(),
       cap: 5,
       runs: 1,
       fetch,
-      client,
     });
     expect(chat).toHaveLength(0);
     expect(known + held).toBe(0);
@@ -206,12 +311,42 @@ describe("the chat bench's live runner", () => {
       /billable total could not be confirmed/,
     ],
     [
+      "the connection breaks off mid-reply",
+      () => {
+        const opened = new TextEncoder().encode(
+          `event: message_start\ndata: ${JSON.stringify({ type: "message_start", message: { model: "claude-opus-5-5", usage: { input_tokens: 10, output_tokens: 0 } } })}\n\n`,
+        );
+        return new Response(
+          new ReadableStream<Uint8Array>({
+            pull: (controller) => {
+              controller.enqueue(opened);
+              controller.error(new TypeError("terminated"));
+            },
+          }),
+          { status: 200, headers: { "content-type": "text/event-stream" } },
+        );
+      },
+      /ceiling stays counted/,
+    ],
+    [
+      "the final usage names a fallback as its only iteration",
+      () =>
+        edited(
+          done(),
+          `event: message_delta\ndata: ${JSON.stringify({ type: "message_delta", delta: { stop_reason: "end_turn" }, usage: { output_tokens: 5, iterations: [{ type: "fallback_message", input_tokens: 10, output_tokens: 5 }] } })}\n\n`,
+          ["message_delta"],
+          "message_stop",
+        ),
+      /from a fallback/,
+    ],
+    [
       "the final usage has no output count",
       () =>
         edited(
           done(),
           `event: message_delta\ndata: ${JSON.stringify({ type: "message_delta", delta: { stop_reason: "end_turn" }, usage: {} })}\n\n`,
           ["message_delta"],
+          "message_stop",
         ),
       /billable total could not be confirmed/,
     ],
@@ -231,12 +366,11 @@ describe("the chat bench's live runner", () => {
     ],
   ])("keeps the ceiling held and stops when %s", async (_, reply, reason) => {
     const { chat, fetch } = api(reply);
-    const { known, held, notRun, results } = await runLive({
+    const { known, held, notRun, results } = await live({
       cases: twoCases(),
       cap: 5,
       runs: 1,
       fetch,
-      client,
     });
     expect(chat).toHaveLength(1);
     expect(known).toBe(0);
@@ -250,7 +384,6 @@ describe("the chat bench's live runner", () => {
 describe("the live command", () => {
   const servers: Server[] = [];
   let folder: string | null = null;
-  const decoy = process.env.ANTHROPIC_BASE_URL;
   afterEach(() => {
     for (const server of servers.splice(0)) {
       server.close();
@@ -259,30 +392,40 @@ describe("the live command", () => {
       rmSync(folder, { recursive: true, force: true });
       folder = null;
     }
-    if (decoy === undefined) {
-      delete process.env.ANTHROPIC_BASE_URL;
-    } else {
-      process.env.ANTHROPIC_BASE_URL = decoy;
-    }
+    vi.unstubAllEnvs();
   });
 
-  /** A stand-in Anthropic API on this computer, answering every chat request with one text reply. */
-  async function standIn(): Promise<{ url: string; requests: string[] }> {
+  /**
+   * A stand-in Anthropic API on this computer. Token counts answer 10; chat
+   * requests get `answer`'s reply, by default one text reply. It keeps each
+   * request's method, path and headers.
+   */
+  async function standIn(
+    answer: (body: string, response: ServerResponse) => Promise<void> = async (_, response) => {
+      response.writeHead(200, { "content-type": "text/event-stream" });
+      response.end(await done().text());
+    },
+  ): Promise<{ url: string; requests: string[]; headers: IncomingHttpHeaders[] }> {
     const requests: string[] = [];
+    const headers: IncomingHttpHeaders[] = [];
     const server = createServer(async (request, response) => {
       requests.push(`${request.method} ${request.url}`);
+      headers.push(request.headers);
+      let body = "";
+      for await (const chunk of request) {
+        body += chunk;
+      }
       if (request.url?.startsWith("/v1/messages/count_tokens")) {
         response.writeHead(200, { "content-type": "application/json" });
         response.end(JSON.stringify({ input_tokens: 10 }));
         return;
       }
-      response.writeHead(200, { "content-type": "text/event-stream" });
-      response.end(await done().text());
+      await answer(body, response);
     });
     servers.push(server);
     await new Promise<void>((ready) => server.listen(0, "127.0.0.1", ready));
     const { port } = server.address() as AddressInfo;
-    return { url: `http://127.0.0.1:${port}`, requests };
+    return { url: `http://127.0.0.1:${port}`, requests, headers };
   }
 
   /** The command as a person runs it, with no Anthropic setting but those in `env`. */
@@ -349,11 +492,23 @@ describe("the live command", () => {
   });
 
   it("scores a case folder kept outside the project, at the fixed destination only", async () => {
-    const api = await standIn();
-    const elsewhere = await standIn();
-    process.env.ANTHROPIC_BASE_URL = elsewhere.url;
     folder = mkdtempSync(join(tmpdir(), "bench-held-out-"));
     cpSync(join(CASES, "count-per-firm"), join(folder, "held-out-count"), { recursive: true });
+    // The stand-in proposes what the case's own replay does: a count per firm and its file.
+    const proposal = loadCases(folder)[0]?.replays[0];
+    if (proposal === undefined) {
+      throw new Error("The held-out case lost its replay.");
+    }
+    const answer = replayFetch(proposal);
+    const api = await standIn(async (body, response) => {
+      const reply = await answer(`${ANTHROPIC_API}/v1/messages`, { method: "POST", body });
+      response.writeHead(200, { "content-type": "text/event-stream" });
+      response.end(await reply.text());
+    });
+    const elsewhere = await standIn();
+    vi.stubEnv("ANTHROPIC_BASE_URL", elsewhere.url);
+    vi.stubEnv("ANTHROPIC_CUSTOM_HEADERS", "x-bench-extra: sent");
+    vi.stubEnv("ANTHROPIC_AUTH_TOKEN", "bench-token");
     const out = join(folder, "run.json");
     const printed: string[] = [];
     const code = await main(
@@ -364,16 +519,87 @@ describe("the live command", () => {
     );
     expect(printed.join("\n")).toMatch(/held-out-count \/ run 1/);
     expect(code).toBe(0);
-    expect(api.requests).toEqual(["POST /v1/messages/count_tokens", "POST /v1/messages"]);
+    // Three turns of tool calls and the reply, each counted before it is sent.
+    expect(api.requests).toEqual(
+      Array.from({ length: 4 }, () => [
+        "POST /v1/messages/count_tokens",
+        "POST /v1/messages",
+      ]).flat(),
+    );
     expect(elsewhere.requests).toEqual([]);
+    for (const sent of api.headers) {
+      expect(sent.authorization).toBe("Bearer sk-ant-bench");
+      expect(sent["x-bench-extra"]).toBeUndefined();
+    }
     const written = JSON.parse(readFileSync(out, "utf8"));
-    expect(written.complete).toBe(true);
+    expect(written).toMatchObject({ complete: true, held: 0, unresolved: 0 });
+    // Rows right means the file the plan made held the case's typed rows: F-1 with 2 cases, the rest 1.
     expect(written.scored).toEqual([
       expect.objectContaining({
         caseId: "held-out-count",
-        // A reply that proposes nothing: no count, so tool and rows are wrong.
-        score: { valid: true, tool: false, asked: null, rows: false, unrequested: 0 },
+        score: { valid: true, tool: true, asked: null, rows: true, unrequested: 0 },
+        runError: null,
       }),
     ]);
+  });
+
+  it.each([
+    ["a token count", "/v1/messages/count_tokens", /could not be bounded/, 0],
+    ["a chat request", "/v1/messages", /failed before its cost was known/, 0.64008],
+  ])("follows no redirect from %s, and stops", async (_, from, reason, heldDollars) => {
+    const elsewhere = await standIn();
+    const server = createServer((request, response) => {
+      if (request.url === from) {
+        response.writeHead(307, { location: `${elsewhere.url}${from}` });
+        response.end();
+        return;
+      }
+      response.writeHead(200, { "content-type": "application/json" });
+      response.end(JSON.stringify({ input_tokens: 10 }));
+    });
+    servers.push(server);
+    await new Promise<void>((ready) => server.listen(0, "127.0.0.1", ready));
+    const { port } = server.address() as AddressInfo;
+    folder = mkdtempSync(join(tmpdir(), "bench-held-out-"));
+    cpSync(join(CASES, "count-per-firm"), join(folder, "held-out-count"), { recursive: true });
+    const out = join(folder, "run.json");
+    const code = await main(
+      ["--cap", "5", "--cases", folder, "--out", out],
+      { ANTHROPIC_API_KEY: "sk-ant-bench" },
+      `http://127.0.0.1:${port}`,
+      () => {},
+    );
+    expect(code).toBe(1);
+    expect(elsewhere.requests).toEqual([]);
+    const written = JSON.parse(readFileSync(out, "utf8"));
+    expect(written.complete).toBe(false);
+    expect(written.held).toBeCloseTo(heldDollars, 8);
+    expect(written.results[0].stopped).toMatch(reason);
+  });
+
+  it("keeps the ceiling and reports the run incomplete when the connection breaks mid-reply", async () => {
+    const api = await standIn(async (_, response) => {
+      const reply = await done().text();
+      response.writeHead(200, { "content-type": "text/event-stream" });
+      response.write(reply.slice(0, reply.indexOf("event: message_delta")));
+      response.destroy();
+    });
+    folder = mkdtempSync(join(tmpdir(), "bench-held-out-"));
+    cpSync(join(CASES, "count-per-firm"), join(folder, "held-out-count"), { recursive: true });
+    cpSync(join(CASES, "count-per-firm"), join(folder, "held-out-again"), { recursive: true });
+    const out = join(folder, "run.json");
+    const code = await main(
+      ["--cap", "5", "--cases", folder, "--out", out],
+      { ANTHROPIC_API_KEY: "sk-ant-bench" },
+      api.url,
+      () => {},
+    );
+    expect(code).toBe(1);
+    // The second case never sends: the first reply's cost was never resolved.
+    expect(api.requests).toEqual(["POST /v1/messages/count_tokens", "POST /v1/messages"]);
+    const written = JSON.parse(readFileSync(out, "utf8"));
+    expect(written).toMatchObject({ complete: false, known: 0, notRun: 2, scored: [] });
+    expect(written.held).toBeCloseTo(0.64008, 8);
+    expect(written.results[0].stopped).toMatch(/ceiling stays counted/);
   });
 });

@@ -41,13 +41,13 @@ function fill(value: unknown, results: Map<number, string>): unknown {
 }
 
 /**
- * An Anthropic client that answers the chat with a scripted reply and never
- * reaches the network: each request gets the next turn's tool calls, filled
- * in from the results the chat sent back, and the last gets the reply text.
- * Requests are counted here, not read from the body, because the SDK's tool
- * runner keeps the conversation in a thread and sends only what is new.
+ * A fetch that answers the chat's requests with a scripted reply: each
+ * request gets the next turn's tool calls, filled in from the results the
+ * chat sent back, and the last gets the reply text. Requests are counted
+ * here, not read from the body, because the SDK's tool runner keeps the
+ * conversation in a thread and sends only what is new.
  */
-export function replayClient(replay: Replay) {
+export function replayFetch(replay: Replay): typeof globalThis.fetch {
   let turn = 0;
   const results = new Map<number, string>();
   const answer: typeof globalThis.fetch = async (_url, init) => {
@@ -70,6 +70,11 @@ export function replayClient(replay: Replay) {
       "tool_use",
     );
   };
-  const { fetch, seen } = watchRequests(answer);
+  return answer;
+}
+
+/** An Anthropic client that answers the chat with a scripted reply and never reaches the network. */
+export function replayClient(replay: Replay) {
+  const { fetch, seen } = watchRequests(replayFetch(replay));
   return { client: new Anthropic({ apiKey: "sk-ant-bench", maxRetries: 0, fetch }), seen };
 }
