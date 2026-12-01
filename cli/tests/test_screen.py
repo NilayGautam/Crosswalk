@@ -129,6 +129,8 @@ def test_the_welcome_box_names_the_folder_its_datasets_and_the_version():
     text = printed(shown.console)
     assert "─ Crosswalk ─" in text
     assert screen.WELCOME in text
+    assert screen.WELCOME_SHARING in text
+    assert screen.WELCOME_AI in text
     assert "survey data" in text
     assert "firms.csv" in text and "1 row" in text and "2 columns" in text
     assert "crosswalk 9.9.9" in text

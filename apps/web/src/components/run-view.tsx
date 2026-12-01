@@ -152,8 +152,8 @@ export function RunView({
             />
           ) : (
             <p className="mt-5 text-sm">
-              This run has no AI steps, so no data leaves your computer. The files are written in
-              your folder by the crosswalk command, together in one run folder.
+              This run has no AI steps, so no cell value is sent to an AI provider. The files are
+              written in your folder by the crosswalk command, together in one run folder.
             </p>
           )}
           <AuditList

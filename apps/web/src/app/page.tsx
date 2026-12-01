@@ -51,8 +51,10 @@ export default function HomePage() {
             </h1>
             <p className="mt-6 max-w-[44ch] text-lg leading-relaxed text-mute">
               Put your files on a canvas, link the columns that mean the same thing, and get the
-              finished file back. It joins datasets, brings columns across, and builds new tables,
-              and your data never leaves your computer.
+              finished file back. It joins datasets, brings columns across, and builds new tables.
+              Your files are read on your computer. Crosswalk's server sees only names, column
+              profiles, and counts, and cell values go to an AI provider only for an AI step you
+              approve.
             </p>
             {/* Hidden, keeping its place, until it is known whether someone is signed in. */}
             <div
@@ -132,13 +134,14 @@ export default function HomePage() {
             </div>
             <dl className="flex max-w-xl flex-col gap-3 text-base">
               <Leader short label="File and column names">
-                sent while it runs
+                sent to Crosswalk's server while it runs
               </Leader>
               <Leader short label="Column types, and counts of empty and different values">
-                sent
+                sent to Crosswalk's server
               </Leader>
-              <Leader short label="The values in your cells">
-                never sent
+              <Leader label="The values in your cells">
+                never sent to Crosswalk's server. An AI step you approve sends only the columns you
+                choose, to the AI provider you choose.
               </Leader>
               <Leader short label="Your canvases and finished files">
                 kept in your folder

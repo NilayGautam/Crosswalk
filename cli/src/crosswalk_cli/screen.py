@@ -45,7 +45,10 @@ Kind = Literal["info", "done", "problem"]
 State = Literal["starting", "linking", "connected", "reconnecting", "stopped"]
 Part = str | tuple[str, str]
 
-WELCOME = "Welcome! Your files stay on this computer, and no cell value is ever sent."
+WELCOME = "Welcome! Your files are read on this computer."
+# What leaves the computer, in two plain lines of the welcome box.
+WELCOME_SHARING = "Only names, profiles, and counts go to Crosswalk's server."
+WELCOME_AI = "A cell value goes to an AI provider only for an AI step you approve."
 # The mark at the start of each line of the log, and its colour.
 MARKS: dict[str, tuple[str, str]] = {
     "done": ("✓", "green"),
@@ -406,7 +409,7 @@ def opening(console: Console, folder: str, version: str) -> int:
     facts.add_column(overflow="fold")
     facts.add_row("Folder", Text(folder))
     box_ = Panel(
-        Group(Text(WELCOME), Text(""), facts),
+        Group(Text(WELCOME), Text(WELCOME_SHARING), Text(WELCOME_AI), Text(""), facts),
         box=box.ROUNDED,
         title=Text("Crosswalk", style="bold"),
         title_align="left",
@@ -449,7 +452,7 @@ def _welcome_box(welcome: Welcome) -> Panel:
     elif welcome.unticked == 0:
         facts.add_row("Datasets", Text(f"{NO_DATASETS} {FORMATS}"))
     return Panel(
-        Group(Text(WELCOME), Text(""), facts),
+        Group(Text(WELCOME), Text(WELCOME_SHARING), Text(WELCOME_AI), Text(""), facts),
         box=box.ROUNDED,
         title=Text("Crosswalk", style="bold"),
         title_align="left",

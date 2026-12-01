@@ -283,7 +283,8 @@ function DatasetRow({
             Confidential
           </label>{" "}
           <span id={hintId} className="text-mute">
-            No value from this dataset is ever sent to an AI model.
+            Its cell values are never sent to an AI model. A step can send a token for each value
+            instead, if you choose that.
           </span>
         </p>
       </div>

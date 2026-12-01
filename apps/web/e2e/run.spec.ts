@@ -217,7 +217,7 @@ test.describe("running the plan", () => {
     await expect(kept).toContainText("cases.csv: Step 2, Keep");
     await expect(kept.getByRole("definition")).toHaveText("3");
     await expect(files(page)).toContainText(
-      "This run has no AI steps, so no data leaves your computer.",
+      "This run has no AI steps, so no cell value is sent to an AI provider.",
     );
     await expect(button(page, "Run")).toHaveCount(0);
     await expect(button(page, "Write the files")).toBeEnabled();
