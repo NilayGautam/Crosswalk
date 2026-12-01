@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import bisect
 import contextlib
 import dataclasses
 import datetime as dt
 import fcntl
+import itertools
 import json
 import os
 import random
@@ -15,7 +17,8 @@ import sys
 import time
 from collections.abc import Iterator, Mapping, Sequence
 from pathlib import Path
-from typing import Any
+from types import EllipsisType
+from typing import Any, BinaryIO
 
 import polars as pl
 
@@ -36,7 +39,6 @@ from crosswalk_runtime.engine import (
     reviewed_card,
 )
 from crosswalk_runtime.errors import PlanError, Stopped
-from crosswalk_runtime.examples import free_path
 from crosswalk_runtime.plan import Dataset, Plan, header_row, load_datasets, load_plan
 from crosswalk_runtime.progress import Progress
 from crosswalk_runtime.synthetic import synthetic_frame
@@ -670,13 +672,18 @@ def _paired_engine(
     far_id: str,
     options: Sequence[Mapping[str, Any]],
     *,
+    after_step: str | EllipsisType | None = ...,
     cache: bool = True,
-) -> tuple[Plan, Engine]:
-    """The plan, with its proposed parts read as if accepted, and an engine for two cards.
+) -> tuple[Plan, Engine, int]:
+    """The plan, with its proposed parts read as if accepted, an engine for two cards,
+    and how many of the near card's steps it pairs after.
 
     Only the two cards, and the cards of any reviewed pairs the options take,
-    are worked out, as if each were a file of the plan, on the real files in
-    `folder`, reusing the estimates' cache in `work`.
+    are worked out, on the real files in `folder`, reusing the estimates'
+    cache in `work`. The near card is worked out after the step `after_step`
+    (before any with None), or after all its steps when it is left out; its
+    later steps are neither checked nor worked out, so one that cannot be
+    worked out does not stop pairing before it.
     """
     loaded = load_datasets(datasets)
     raw_plan = load_plan(plan, loaded, proposed=True)
@@ -685,21 +692,25 @@ def _paired_engine(
             raise PlanError("A card to measure is no longer on the canvas.")
     if near_id == far_id:
         raise PlanError("A card cannot be paired with itself.")
+    near_card = raw_plan.card(near_id)
+    assert near_card is not None
+    near_count = len(near_card.steps) if after_step is ... else near_card.step_index(after_step)
+    if near_count is None:
+        raise PlanError(f"That step is no longer on {raw_plan.name(near_id)}.")
     reviewed_cards = [
         card_id
         for card_id in (reviewed_card(raw_plan, option) for option in options)
         if card_id is not None and raw_plan.card(card_id) is not None
     ]
-    measured_plan = dataclasses.replace(
-        raw_plan,
-        outputs=tuple(
-            {"cardId": card_id} for card_id in dict.fromkeys((near_id, far_id, *reviewed_cards))
-        ),
-    )
-    prepared = prepare(measured_plan, loaded)
+    finals = [
+        (card_id, len(raw_plan.cards[card_id].steps))
+        for card_id in dict.fromkeys((far_id, *reviewed_cards))
+    ]
+    prepared = prepare(raw_plan, loaded, [(near_id, near_count), *finals])
     files = _Files(folder)
     kept = _estimate_cache(work) if cache else None
-    return raw_plan, Engine(prepared, files.read, RunLog(), files.work(None, kept))
+    engine = Engine(prepared, files.read, RunLog(), files.work(None, kept))
+    return raw_plan, engine, near_count
 
 
 def _partners_of(
@@ -761,7 +772,7 @@ def measure(
     be worked out at all.
     """
     near_id, far_id = str(request["near"]), str(request["far"])
-    raw_plan, engine = _paired_engine(
+    raw_plan, engine, _near_count = _paired_engine(
         plan, datasets, folder, work, near_id, far_id, request["options"], cache=cache
     )
     near = engine.final(near_id).state
@@ -853,7 +864,7 @@ def sample_pairs(
 ) -> SampledPairs:
     """Draws seeded pairs of rows a pairing makes, before any run, into a file for the person.
 
-    `request` is samplePairsRequestSchema in folder.ts: the near and far
+    `request` is pairsRequestSchema in folder.ts: the near and far
     cards, the pairing, where on the near card to pair (after the step
     `afterStep`, before any with null, or after all its steps when left out),
     and how many pairs. Both cards are worked out on the real files in
@@ -863,8 +874,9 @@ def sample_pairs(
     near card's order to `sample-pairs/<near>-<far>-<seed>.csv` in `work`,
     the canvas's folder, with -2, -3, ... when that name is taken. Each row
     is one pair: its rows on each card, counting from 1, how many partners
-    the near row has, and every column of both rows. Nothing else is
-    written, so drawing pairs never changes the plan or an output. Raises
+    the near row has, and every column of both rows. Beside the file, only
+    the estimates' cache in `work` is written, when `cache` is on, so drawing
+    pairs never changes the plan or an output. Raises
     PlanError, in a plain sentence that quotes no cell, when there are no
     pairs to draw.
     """
@@ -873,32 +885,39 @@ def sample_pairs(
         raise PlanError(f"Ask for between 1 and {MOST_SAMPLE_PAIRS} pairs.")
     near_id, far_id = str(request["near"]), str(request["far"])
     option = request["pairing"]
-    raw_plan, engine = _paired_engine(
-        plan, datasets, folder, work, near_id, far_id, [option], cache=cache
+    raw_plan, engine, near_count = _paired_engine(
+        plan,
+        datasets,
+        folder,
+        work,
+        near_id,
+        far_id,
+        [option],
+        after_step=request.get("afterStep", ...),
+        cache=cache,
     )
-    if "afterStep" in request:
-        card = raw_plan.card(near_id)
-        assert card is not None
-        position = card.step_index(request["afterStep"])
-        if position is None:
-            raise PlanError(f"That step is no longer on {raw_plan.name(near_id)}.")
-        near = engine.at(near_id, position).state
-    else:
-        near = engine.final(near_id).state
+    near = engine.at(near_id, near_count).state
     far = engine.final(far_id).state
     found, _decided, _left, _right = _partners_of(
         raw_plan, engine, option, near_id, far_id, near, far, "This pairing"
     )
-    every = [(row, partner) for row, partners in enumerate(found) for partner in partners]
+    # Pairs are drawn by their place among every pair, so a key with many partners
+    # never makes a list of every pair.
+    ends = list(itertools.accumulate(len(partners) for partners in found))
+    total = ends[-1] if ends else 0
     near_name, far_name = raw_plan.name(near_id), raw_plan.name(far_id)
-    if not every:
+    if total == 0:
         raise PlanError(
             f"No row of {near_name} pairs with a row of {far_name} this way, "
             "so there are no pairs to see."
         )
-    drawn = sorted(random.Random(seed).sample(every, min(count, len(every))))
-    near_rows = [row for row, _ in drawn]
-    far_rows = [partner for _, partner in drawn]
+    places = sorted(random.Random(seed).sample(range(total), min(count, total)))
+    near_rows = [bisect.bisect_right(ends, place) for place in places]
+    far_rows = [
+        found[row][place - (ends[row] - len(found[row]))]
+        for row, place in zip(near_rows, places, strict=True)
+    ]
+    drawn = places
     headers = _headers(
         [
             "Pair",
@@ -920,9 +939,31 @@ def sample_pairs(
     table = pl.DataFrame(
         [series.alias(header) for header, series in zip(headers, cells, strict=True)]
     )
-    stem = f"{_slug(near_name)}-{_slug(far_name)}-{seed}"
-    path = free_path(work.resolve() / SAMPLE_PAIRS / f"{stem}.csv")
-    path.parent.mkdir(parents=True, exist_ok=True)
-    # With a byte order mark, a spreadsheet opened by double-clicking reads accents as written.
-    table.write_csv(path, include_bom=True)
-    return SampledPairs(path, len(drawn), len(every), seed, f"{near_name} and {far_name}")
+    path, handle = _new_file(work, f"{_slug(near_name)}-{_slug(far_name)}-{seed}")
+    with handle:
+        # With a byte order mark, a spreadsheet opened by double-clicking reads accents as written.
+        table.write_csv(handle, include_bom=True)
+    return SampledPairs(path, len(drawn), total, seed, f"{near_name} and {far_name}")
+
+
+def _new_file(work: Path, stem: str) -> tuple[Path, BinaryIO]:
+    """A new file `<stem>.csv` in the canvas's sample-pairs folder, with -2, -3, ... when taken.
+
+    The folder must be the canvas's own, not a link out of it. Each name is
+    made only if nothing has it, not even a link, so two draws at once each
+    get a file and neither writes over the other's.
+    """
+    canvas = work.resolve()
+    folder = canvas / SAMPLE_PAIRS
+    folder.mkdir(parents=True, exist_ok=True)
+    if folder.resolve() != folder:
+        raise PlanError(
+            f"The canvas's {SAMPLE_PAIRS} folder leads out of the canvas, so no pairs were written."
+        )
+    number = 1
+    while True:
+        path = folder / (f"{stem}.csv" if number == 1 else f"{stem}-{number}.csv")
+        try:
+            return path, path.open("xb")
+        except FileExistsError:
+            number += 1

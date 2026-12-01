@@ -2,7 +2,7 @@
 
 import type { Pairing } from "@crosswalk/contract";
 import { type PairsAnswer, SAMPLE_PAIRS_DEFAULT } from "@crosswalk/contract/folder";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { api } from "@/lib/api";
 import { pairsResult } from "@/lib/pairs";
 import { usePlan, useWorkspace } from "@/lib/workspace";
@@ -38,13 +38,30 @@ export function SamplePairs({
   const { sessionId } = useWorkspace();
   const plan = usePlan((state) => state.plan);
   const connected = usePlan((state) => state.writable);
-  const [asked, setAsked] = useState<Asked>({ status: "idle" });
+  // What was asked about: an answer is shown only while the pairing and the plan are
+  // still the ones it was drawn from, so an older file is never taken for this one.
+  const inputs = JSON.stringify({ near, far, pairing, afterStep });
+  const [drawn, setDrawn] = useState<{ asked: Asked; inputs: string; plan: typeof plan }>({
+    asked: { status: "idle" },
+    inputs,
+    plan,
+  });
+  const latest = useRef(0);
+  const asked: Asked =
+    drawn.inputs === inputs && drawn.plan === plan ? drawn.asked : { status: "idle" };
 
   const draw = () => {
     if (pairing === null) {
       return;
     }
-    setAsked({ status: "drawing" });
+    const request = latest.current + 1;
+    latest.current = request;
+    const answered = (next: Asked) => {
+      if (latest.current === request) {
+        setDrawn({ asked: next, inputs, plan });
+      }
+    };
+    answered({ status: "drawing" });
     api
       .pairs(sessionId, {
         plan,
@@ -55,9 +72,9 @@ export function SamplePairs({
         count: SAMPLE_PAIRS_DEFAULT,
       })
       .then(
-        (answer) => setAsked({ status: "done", answer }),
+        (answer) => answered({ status: "done", answer }),
         (error: unknown) =>
-          setAsked({
+          answered({
             status: "failed",
             error: error instanceof Error ? error.message : "The sample pairs could not be drawn.",
           }),
@@ -122,8 +139,8 @@ export function SamplePairs({
           See sample pairs
         </Button>
         <p className="text-xs text-mute">
-          {SAMPLE_PAIRS_DEFAULT} pairs drawn at random, opened on your computer. Nothing is sent
-          anywhere, and the plan does not change.
+          Up to {SAMPLE_PAIRS_DEFAULT} pairs drawn at random from your files and opened on your
+          computer. Their values stay on your computer, and the plan does not change.
         </p>
       </div>
       <div aria-live="polite">{said}</div>

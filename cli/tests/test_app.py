@@ -2299,7 +2299,7 @@ def test_sample_pairs_are_drawn_opened_and_answered_without_a_value(
     (folder / "people.csv").write_text(PEOPLE_CSV, encoding="utf-8")
     (folder / "companies.csv").write_text(COMPANIES_CSV, encoding="utf-8")
     plan = name_match_plan()
-    before = json.dumps(plan)
+    saved = (canvas / "canvas.json").read_bytes()
     monkeypatch.setattr(runs.secrets, "randbelow", lambda _most: 4242)
     request = {
         "near": "people",
@@ -2328,7 +2328,7 @@ def test_sample_pairs_are_drawn_opened_and_answered_without_a_value(
     assert "Acme, Inc." in drawn.read_text(encoding="utf-8-sig")
     # Looking writes no run and changes no plan.
     assert not (canvas / "runs").exists()
-    assert json.dumps(plan) == before
+    assert (canvas / "canvas.json").read_bytes() == saved
     shown = drawn.relative_to(folder).as_posix()
     assert f"Opened 2 sample pairs of people.csv and companies.csv in {shown}" in " ".join(
         result.output.split()

@@ -153,3 +153,56 @@ def test_a_pairing_with_no_pairs_says_so_and_writes_no_file(tmp_path: Path) -> N
         "No row of cases.csv pairs with a row of firms.csv this way, so there are no pairs to see."
     )
     assert not (work_of(root) / "sample-pairs").exists()
+
+
+def test_a_later_step_that_cannot_be_worked_out_does_not_stop_pairs_made_before_it(
+    tmp_path: Path,
+) -> None:
+    # Review of the approved plan's sample pairs: a card a Bring over made from cases.csv
+    # before its first step pairs on that point alone, whatever comes after it.
+    root = firm_files(tmp_path)
+    raw = plan(cards=[card("cases", where("k1", "[no_such_column] = 1"))])
+    request = {
+        "near": "cases",
+        "far": "firms",
+        "pairing": columns_pairing("firm_id", "firm_id"),
+        "afterStep": None,
+        "count": 20,
+    }
+    drawn = sample_pairs(raw, DATASETS, root, work_of(root), request, 1)
+    assert (drawn.pairs, drawn.total) == (5, 5)
+
+
+def test_twenty_pairs_are_drawn_when_there_are_more(tmp_path: Path) -> None:
+    # The approved plan's default is 20 pairs, even when the pairing makes more.
+    write_csv(tmp_path, "cases.csv", ["case_id", "region"], [[f"C-{n}", "R"] for n in range(30)])
+    write_csv(tmp_path, "firms.csv", ["firm_id", "region"], [["F-1", "R"], ["F-2", "R"]])
+    request = {
+        "near": "cases",
+        "far": "firms",
+        "pairing": columns_pairing("region", "region"),
+        "count": 20,
+    }
+    drawn = sample_pairs(plan(), DATASETS, tmp_path, work_of(tmp_path), request, 3)
+    assert (drawn.pairs, drawn.total) == (20, 60)
+    rows = read_sheet(drawn.path)
+    assert len(rows) == 20
+    places = [(int(row["Row in cases.csv"]), int(row["Row in firms.csv"])) for row in rows]
+    assert places == sorted(places)
+    assert len(set(places)) == 20
+    assert {row["Partners"] for row in rows} == {"2"}
+
+
+def test_a_sample_pairs_folder_that_leads_out_of_the_canvas_is_not_written_through(
+    tmp_path: Path,
+) -> None:
+    root = firm_files(tmp_path)
+    outside = tmp_path / "elsewhere"
+    outside.mkdir()
+    work_of(root).mkdir(parents=True)
+    (work_of(root) / "sample-pairs").symlink_to(outside, target_is_directory=True)
+    request = {"near": "cases", "far": "firms", "pairing": through("l1"), "count": 20}
+    raw = plan(links=[link(1, ("cases", "firm_id"), ("firms", "legacy_id"))])
+    with pytest.raises(PlanError, match="leads out of the canvas"):
+        sample_pairs(raw, DATASETS, root, work_of(root), request, 7)
+    assert list(outside.iterdir()) == []

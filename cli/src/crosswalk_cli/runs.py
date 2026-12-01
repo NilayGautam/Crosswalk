@@ -730,18 +730,11 @@ class PairsWorker:
         self.say = say
         self.opener = opener
         self.seed = seed
-        self._threads: list[threading.Thread] = []
 
     def submit(self, command: dict[str, Any], answer: Answer) -> None:
-        thread = threading.Thread(
+        threading.Thread(
             target=self._draw, args=(command, answer), name="crosswalk-pairs", daemon=True
-        )
-        self._threads = [*(item for item in self._threads if item.is_alive()), thread]
-        thread.start()
-
-    def join(self, timeout: float | None = None) -> None:
-        for thread in list(self._threads):
-            thread.join(timeout)
+        ).start()
 
     def _draw(self, command: dict[str, Any], answer: Answer) -> None:
         body = self._answer(command)

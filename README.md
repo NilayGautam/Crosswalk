@@ -187,8 +187,9 @@ Pick up the Output tool and click a column, or press New file in the pane.
 
 ## Run the plan
 
-Before a run, See sample pairs on a link, a Bring over step, a card a Bring over made, or in the Bring over dialog has `crosswalk` write 20 pairs those rows would make, drawn at random from your files, to `sample-pairs/` in the canvas's folder and open the file on your computer.
-It needs no AI key, nothing leaves your computer but the file's name and counts, and the plan does not change.
+Before a run, See sample pairs on a link, a Bring over step, a card a Bring over made, or in the Bring over dialog has `crosswalk` write up to 20 pairs those rows would make, drawn at random from your files, to `sample-pairs/` in the canvas's folder and open the file on your computer.
+It needs no AI key, and the plan does not change.
+The browser sends the plan and which pairing to draw, the same as when it counts how rows pair; the pairs' values stay on your computer, and only the file's name and counts come back.
 
 Leave `crosswalk` running in the folder, and press Run in the Files pane.
 

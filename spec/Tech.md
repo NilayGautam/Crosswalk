@@ -930,8 +930,9 @@ It is `runtime/src/crosswalk_runtime/audit.py`, and its choices and costs are `p
 - The browser sends the plan on screen and `{near, far, pairing, afterStep, count}`, which the server passes on to the command as the `pairs` command, like a measure.
   `count` is 20, the most is 500. `afterStep` says where on the near card the pairing is made: after that step, before any with null, or after all its steps when left out, so a Bring over step's pairs come from its card as it stood just before it.
 - The command works out both cards on the real files as a measure does, proposed parts read as accepted, and pairs them by the rules alone, never asking an AI step.
-  It draws `count` of every pair with a seed it chooses, so the same seed gives the same pairs, in the near card's order.
-- It writes them to `sample-pairs/<near>-<far>-<seed>.csv` in the canvas's folder, one row per pair: the pair's number, its row on each card counting from 1, how many partners the near row has, then every column of the near row and of the far row, each headed with its card's name.
+  It works out the near card only up to that point, so a later step that cannot be worked out never stops the draw.
+  It draws `count` of every pair, or every pair when there are fewer, with a seed it chooses, so the same seed gives the same pairs, in the near card's order.
+- It writes them to a new `sample-pairs/<near>-<far>-<seed>.csv` in the canvas's folder, never over another file and never through a link out of the canvas, one row per pair: the pair's number, its row on each card counting from 1, how many partners the near row has, then every column of the near row and of the far row, each headed with its card's name.
 - It opens the file as See examples does, and answers the server with the file's name, how many pairs it holds, how many the pairing makes, and whether it opened it; no pair passes through the server.
 - A pairing that pairs no rows, or a command that is not connected, gets a plain sentence instead.
 
