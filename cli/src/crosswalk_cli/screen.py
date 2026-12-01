@@ -56,9 +56,9 @@ MARKS: dict[str, tuple[str, str]] = {
 MOST_LISTED = 8
 # The widest the bar of steps done is drawn, in cells.
 BAR_WIDTH = 20
-# How often the status box is redrawn, and how often the key reader checks it should stop.
 # How long a second press of o waits before it opens the same page again.
 OPEN_AGAIN_AFTER = 3.0
+# How often the status box is redrawn, and how often the key reader checks it should stop.
 REDRAWS_PER_SECOND = 4
 KEY_POLL_SECONDS = 0.1
 # How long closing waits for the key reader to put the terminal back.

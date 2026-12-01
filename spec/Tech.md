@@ -196,13 +196,14 @@ Each tool on the toolbar writes one kind of Plan part, and each kind of step is 
   The old name is struck through in grey and the new column wears a "New" tag, in a final form set in the design pass, and one click restores the old one.
 - A **link** is a match line between two cards, always drawn, in its own colour with its number.
   A column brought over through it wears its number and colour.
-- Choosing a **name match**, for a link or a Bring over, opens the name match settings: whether exact matches are expected, which cleanings to apply first (case, punctuation, legal suffixes, extra spaces), which other identifiers in both cards confirm a match, and how the name and identifiers combine.
+- Choosing a **name match**, for a link or a Bring over, opens the name match settings, asked in the order matching runs (see Name match settings in `Mission.md`).
+  First "How far should matching go?": Same name only, Also after cleaning, Also close names, or Also ask an AI, each also doing the ones above it.
+  Then only the chosen rungs' settings: which cleanings to apply (case, punctuation, legal suffixes, extra spaces) with the match evidence; for close names, "Match the closest name when it is at least [0.90] similar" and the measured count of rows it would match at that similarity; for an AI, "Which matcher?", with the cleaning folded under Advanced, since it still decides which rows reach the AI.
+  A saved plan that fits no rung keeps running as saved, and the ladder shows the closest rung with a note and a button that makes the plan fit it.
+  Pairing by the identifiers alone compares no names, so close names and an AI cannot be chosen with it.
+  Then it asks which other identifiers in both cards confirm a match, and how the name and identifiers combine.
   Each way of combining shows measured counts of pairs found, rows with several partners, and rows with none.
-  It can take a card of pairs the person has already checked, under "Pairs you have already checked": the card, its column of names like each side's, and an optional verdict column, with plain words saying these pairs are applied first and that a "never" pair stops a match.
-  Then it asks "How far should matching go?": rules only (exact and cleaned names), the default, also fuzzy matching on raw names, also fuzzy matching on cleaned names, or then an AI step, whose settings are under the AI matcher below.
-  Choosing fuzzy matching shows "Match the closest name when it is at least [0.90] similar" and the measured count of rows it would match at that similarity.
-  Pairing by the identifiers alone compares no names, so it switches fuzzy matching off.
-  Last, it asks where each row's match decision is kept: in the run's folder only, the default, or also as two columns on the card, the match source and the match reason, which can then go into an output file like any column.
+  Folded under "More options": a card of pairs the person has already checked, under "Pairs you have already checked", with its column of names like each side's and an optional verdict column, with plain words saying these pairs are applied first and that a "never" pair stops a match; and where each row's match decision is kept: in the run's folder only, the default, or also as two columns on the card, the match source and the match reason, which can then go into an output file like any column.
 - When a Bring over keeps every partner, its dialog asks whether to make a new card or grow the card in place, with measured counts and a small before-and-after picture for each, and a warning on growing in place that later steps and outputs will count one row per pair.
   Clicking a name match's line opens the same settings.
 - A Bring over that counts partners writes a blank, never 0, for a row with no partner.
@@ -386,11 +387,14 @@ How this is built so far:
 - One installer command sets up `uv` and installs the `crosswalk` command.
   `uv` downloads its own Python, so the user needs neither Python nor an editor.
 - The user opens a terminal in the folder with their files and runs `crosswalk`.
+- In an interactive terminal, and without `--show`, the command first clears the screen and draws the welcome box with the folder's name.
+  The canvas list, reading progress, header questions, and file list are drawn beneath it, so the whole session reads as one screen.
 - If `crosswalk/` holds saved canvases, the command first lists them by name, most recent first and chosen, with "Start a new canvas" at the end.
   The arrow keys move through the list as in the file list, and Enter resumes the chosen canvas, so Enter at once resumes the most recent.
   When the terminal is not interactive, the command resumes the most recent canvas, or starts a new one when there is none.
   `--new` starts a new canvas without asking.
 - The command lists every file it found, readable or not, and the user chooses which to send:
+  - The list has File, Sheet, and Size headings; a workbook's file name is written once, above its sheets, and a CSV or similar file has no sheet.
   - The arrow keys move through the list, Space ticks or unticks a file, and Enter sends the ticked files.
   - Every readable file starts ticked, so pressing Enter at once sends them all.
   - A file that cannot be sent (an unreadable format, a link, a held-back header, an Office lock file) is shown with its reason and cannot be ticked.
@@ -399,11 +403,12 @@ How this is built so far:
   - For a resumed canvas, files that changed or vanished since it was saved are marked.
   - Choosing the canvas, this, and saying which row of a file holds its column names when the header check finds its first row may be data, are the only choices made in the terminal; everything else happens in the browser.
   - With `--all`, or when the terminal is not interactive (its input or output is not a terminal), the choice is skipped and every readable file is sent.
-  - The list is drawn one row per line, each cut to the terminal's width, and scrolls when it is longer than the terminal; the reasons cut short there are printed in full once the choice is made.
+  - The list is drawn one row per line, each cut to the terminal's width, and scrolls when it is longer than the height left beneath the welcome box and any header questions; the reasons cut short there are printed in full once the choice is made.
   - The keys are read from the terminal with Python's standard library and the list is drawn with Rich, so the choice needs no further library.
 - If the computer is not linked yet, the command opens the browser on a page that links it.
   The token is stored in the operating system's keychain.
 - The command then opens the browser on its session and stays running.
+  Its live screen opens the page again only on `o`, and a second press within 3 seconds opens no second tab; Enter does nothing there, and keys typed before the live screen starts are flushed.
 - Stopping the command, or closing the terminal, disconnects the session.
   The canvas shows whether the command is connected, and is read-only while it is not.
 - If the server stops knowing the computer's token, the command clears it and links the computer through the browser again.
