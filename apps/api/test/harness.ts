@@ -19,6 +19,7 @@ import { drizzle } from "drizzle-orm/pglite";
 import { migrate } from "drizzle-orm/pglite/migrator";
 import { anthropicClient } from "../src/ai/anthropic";
 import { KeySealer, KeyStore } from "../src/ai/keys";
+import type { OpenRouterFetch } from "../src/ai/openrouter";
 import { createApp } from "../src/app";
 import { createAuth } from "../src/auth";
 import { type Database, openDatabase } from "../src/db/client";
@@ -47,6 +48,10 @@ export type AnthropicFetch = (url: string, init: RequestInit) => Promise<Respons
 
 const noAnthropic: AnthropicFetch = async () => {
   throw new Error("This test did not expect a call to Anthropic.");
+};
+
+const noOpenRouter: OpenRouterFetch = async () => {
+  throw new Error("This test did not expect a call to OpenRouter.");
 };
 
 /** Keeps each email instead of sending it. */
@@ -88,6 +93,7 @@ function migratedTemplate(): Promise<PGlite> {
 export async function startTestServer(
   options: {
     anthropicFetch?: AnthropicFetch;
+    openrouterFetch?: OpenRouterFetch;
     hub?: Partial<HubOptions>;
     /** Whether a new account must confirm its email, as on the hosted site. Off, as on a laptop, by default. */
     emailVerification?: boolean;
@@ -119,6 +125,7 @@ export async function startTestServer(
         fetch: (url, init) => anthropicFetch(String(url), init ?? {}),
       });
     },
+    openrouter: options.openrouterFetch ?? noOpenRouter,
     trustedOrigins: settings.trustedOrigins,
     googleSignIn: false,
     emailVerification,

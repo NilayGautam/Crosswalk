@@ -257,8 +257,13 @@ The assistant sees card names, column names, and column profiles, never a cell v
 It cannot change or remove anything you confirmed, and a proposal that would leave the plan with a new problem is refused.
 When a reply ends, the server sends it to the command, which saves the conversation in the canvas's `canvas.json`, so closing the tab never loses a reply and the server keeps none of it.
 
-Keys for OpenAI and TypeSafe can be added too, for the AI steps of later versions.
-They are checked the first time Crosswalk uses them.
+An OpenRouter key is used by AI name matching through Perplexity's Decider V1.3, which is free on OpenRouter for up to 50 requests a day.
+It is checked when you save it, by reading the key's own details from OpenRouter, which costs nothing.
+OpenRouter passes the values a name match sends on to Perplexity, which makes the model.
+A match bigger than the day's free requests stops at the limit; pressing Run the next day asks only the names still unanswered.
+
+A key for OpenAI can be added too, for the AI steps of later versions.
+It is checked the first time Crosswalk uses it.
 
 ## Develop
 

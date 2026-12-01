@@ -224,9 +224,9 @@ function JudgeChooser({
   onChoose,
 }: {
   step: AuditedStep;
-  judge: { provider: "anthropic" | "openai" | "typesafe"; model: string } | null;
+  judge: { provider: "anthropic" | "openai" | "openrouter"; model: string } | null;
   registry: ModelRegistry | null;
-  onChoose: (judge: { provider: "anthropic" | "openai" | "typesafe"; model: string }) => void;
+  onChoose: (judge: { provider: "anthropic" | "openai" | "openrouter"; model: string }) => void;
 }) {
   if (registry === null) {
     return <p className="mt-2 text-xs text-mute">Reading the models you have keys for.</p>;

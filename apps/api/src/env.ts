@@ -41,6 +41,11 @@ export interface Config {
    * end-to-end tests set it, to point the server at a stand-in.
    */
   anthropicBaseUrl: string | null;
+  /**
+   * Where OpenRouter's key details are read, when not at its usual address.
+   * Only the end-to-end tests set it, to point the server at a stand-in.
+   */
+  openrouterKeyUrl: string | null;
   /** The built web app to serve, or null when the web dev server runs separately. */
   webDist: string | null;
 }
@@ -112,6 +117,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       ? resolve(env.CROSSWALK_MAIL_OUTBOX.trim())
       : null,
     anthropicBaseUrl: env.CROSSWALK_ANTHROPIC_BASE_URL?.trim() || null,
+    openrouterKeyUrl: env.CROSSWALK_OPENROUTER_KEY_URL?.trim() || null,
     webDist: webDist !== null && existsSync(webDist) ? webDist : null,
   };
 }

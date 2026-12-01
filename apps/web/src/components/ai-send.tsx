@@ -9,6 +9,7 @@ import {
   askedLine,
   modelGroups,
   modelLabel,
+  passedOn,
   rowsAskedLine,
   SEND_LABELS,
   type SendChoice,
@@ -104,6 +105,9 @@ export function AiSendList({
                 <p className="text-xs text-mute">
                   {modelLabel(registry, step.provider, step.model)}
                 </p>
+              )}
+              {passedOn(registry, step.provider, step.model) !== null && (
+                <p className="text-xs text-mute">{passedOn(registry, step.provider, step.model)}</p>
               )}
               {step.asked !== null && <p className="mt-1 text-sm">{step.asked}</p>}
               <ModelChooser

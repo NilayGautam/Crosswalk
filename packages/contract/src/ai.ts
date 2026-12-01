@@ -10,7 +10,7 @@ import type { Plan } from "./plan";
  */
 
 /** Providers a user can add a key for. */
-export const AI_PROVIDERS = ["anthropic", "openai", "typesafe"] as const;
+export const AI_PROVIDERS = ["anthropic", "openai", "openrouter"] as const;
 export type AiProvider = (typeof AI_PROVIDERS)[number];
 
 export function isProvider(value: string): value is AiProvider {

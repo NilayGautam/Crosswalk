@@ -32,9 +32,9 @@ const PROVIDERS: Record<AiProvider, { name: string; use: string }> = {
     name: "OpenAI",
     use: "Not used in this version. Later versions use it for AI steps such as matching names.",
   },
-  typesafe: {
-    name: "TypeSafe",
-    use: "Not used in this version. Later versions use it for AI steps such as matching names.",
+  openrouter: {
+    name: "OpenRouter",
+    use: "Used by AI name matching through Perplexity's Decider.",
   },
 };
 

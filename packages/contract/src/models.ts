@@ -30,19 +30,19 @@ export {
  */
 
 /** Providers the registry has models for. Their keys are the ones a run hands to the command. */
-export const MODEL_PROVIDERS = ["anthropic", "typesafe"] as const satisfies readonly AiProvider[];
+export const MODEL_PROVIDERS = ["anthropic", "openrouter"] as const satisfies readonly AiProvider[];
 export type ModelProvider = (typeof MODEL_PROVIDERS)[number];
 
 /**
- * The three kinds of matcher the estimate screen offers: TypeSafe's System
- * One, cheaper LLMs, and more expensive LLMs, which describe each decision in full.
+ * The three kinds of matcher the estimate screen offers: System 1 models,
+ * which only choose, such as Perplexity's Decider, cheaper LLMs, and more expensive LLMs, which describe each decision in full.
  */
 export const MODEL_TIERS = ["system1", "cheaper", "expensive"] as const;
 export type ModelTier = (typeof MODEL_TIERS)[number];
 
 /**
  * What a model costs. An LLM is priced per million input and output tokens;
- * TypeSafe's System One per request. A price of null is one Crosswalk has not
+ * a model may instead be priced per request. A price of null is one Crosswalk has not
  * confirmed, which the estimate screen says rather than guessing.
  */
 export type ModelPrice =
@@ -59,9 +59,19 @@ export interface RunModel {
   explains: boolean;
   /**
    * Whether it can write an answer of its own, as Extract needs, and not only
-   * choose among the answers a question offers, as System One does.
+   * choose among the answers a question offers, as a System 1 model does.
    */
   writesText: boolean;
+  /**
+   * For a free model, how many requests it allows a day. A match that needs
+   * more stops at the limit and asks the rest on a later run.
+   */
+  freeRequestsPerDay?: number;
+  /**
+   * Who makes a model reached through OpenRouter, which passes what a step
+   * sends on to them. Absent for a model its provider makes itself.
+   */
+  maker?: string;
   /** In US dollars. */
   price: ModelPrice;
   /**

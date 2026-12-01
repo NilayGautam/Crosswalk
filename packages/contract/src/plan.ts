@@ -687,7 +687,26 @@ export const SEND_AS = ["value", "tokens"] as const;
 export type SendAs = (typeof SEND_AS)[number];
 
 /** Providers a run-time AI step can use; the same list the AI keys page takes keys for. */
-export const RUN_PROVIDERS = ["anthropic", "openai", "typesafe"] as const;
+export const RUN_PROVIDERS = ["anthropic", "openai", "openrouter"] as const;
+
+/**
+ * TypeSafe, a provider Crosswalk called before OpenRouter took its place. A
+ * plan saved then may still name it, for an AI step's model or an audit's
+ * judge. Such a choice reads as not made yet, so the estimate screen asks
+ * for it again, and the saved files' JSON Schema still accepts it, so the
+ * command opens a canvas saved then.
+ */
+const RETIRED_PROVIDER = "typesafe";
+const runProviderSchema = z.enum(RUN_PROVIDERS);
+
+function namesRetiredProvider(raw: unknown): raw is { provider: string } {
+  return (
+    typeof raw === "object" &&
+    raw !== null &&
+    "provider" in raw &&
+    raw.provider === RETIRED_PROVIDER
+  );
+}
 
 export const aiColumnChoiceSchema = z.object({ columnId, send: z.enum(SEND_AS) });
 export type AiColumnChoice = z.infer<typeof aiColumnChoiceSchema>;
@@ -696,11 +715,14 @@ export type AiColumnChoice = z.infer<typeof aiColumnChoiceSchema>;
  * What the person chose for one AI step on the estimate screen: its provider
  * and model, null until they are chosen, and how each column it reads is sent.
  */
-export const aiStepChoiceSchema = z.object({
-  provider: z.enum(RUN_PROVIDERS).nullable(),
-  model: z.string().min(1).max(200).nullable(),
-  columns: z.array(aiColumnChoiceSchema).max(500),
-});
+export const aiStepChoiceSchema = z.preprocess(
+  (raw) => (namesRetiredProvider(raw) ? { ...raw, provider: null, model: null } : raw),
+  z.object({
+    provider: runProviderSchema.nullable(),
+    model: z.string().min(1).max(200).nullable(),
+    columns: z.array(aiColumnChoiceSchema).max(500),
+  }),
+);
 export type AiStepChoice = z.infer<typeof aiStepChoiceSchema>;
 
 /**
@@ -721,7 +743,7 @@ export const AUDIT_SEED_MAX = 2_147_483_647;
 
 /** The model that judges an audit's sample: never the model that made the decisions. */
 export const judgeSchema = z.object({
-  provider: z.enum(RUN_PROVIDERS),
+  provider: runProviderSchema,
   model: z.string().min(1).max(200),
 });
 export type Judge = z.infer<typeof judgeSchema>;
@@ -734,7 +756,7 @@ export type Judge = z.infer<typeof judgeSchema>;
  */
 export const auditChoiceSchema = z.object({
   kind: z.enum(AUDIT_KINDS),
-  judge: judgeSchema.nullable(),
+  judge: z.preprocess((raw) => (namesRetiredProvider(raw) ? null : raw), judgeSchema.nullable()),
   perGroup: z.number().int().min(1).max(AUDIT_PER_GROUP_MAX).optional(),
   seed: z.number().int().min(0).max(AUDIT_SEED_MAX),
 });
@@ -772,7 +794,23 @@ export type Plan = z.infer<typeof planSchema>;
  * plan.schema.json is written from this by `pnpm --filter @crosswalk/contract schema`.
  */
 export function planJsonSchema(): Record<string, unknown> {
-  return z.toJSONSchema(planSchema.meta({ title: "Crosswalk Plan" }));
+  return z.toJSONSchema(planSchema.meta({ title: "Crosswalk Plan" }), {
+    override: acceptsRetiredProvider,
+  });
+}
+
+/**
+ * For z.toJSONSchema: lets a saved file name the retired provider wherever
+ * a provider is chosen, as the Zod schemas above read it. The schemas'
+ * output leaves it out, so without this the JSON Schema would refuse it.
+ */
+export function acceptsRetiredProvider(context: {
+  zodSchema: unknown;
+  jsonSchema: { enum?: unknown[] };
+}): void {
+  if (context.zodSchema === runProviderSchema) {
+    context.jsonSchema.enum = [...RUN_PROVIDERS, RETIRED_PROVIDER];
+  }
 }
 
 export function emptyPlan(): Plan {

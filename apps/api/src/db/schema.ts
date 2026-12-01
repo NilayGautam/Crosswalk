@@ -94,7 +94,7 @@ export const aiKey = pgTable(
     userId: text("user_id")
       .notNull()
       .references(() => user.id, { onDelete: "cascade" }),
-    provider: text("provider").$type<"anthropic" | "openai" | "typesafe">().notNull(),
+    provider: text("provider").$type<"anthropic" | "openai" | "openrouter">().notNull(),
     sealed: text("sealed").notNull(),
     last4: text("last4").notNull(),
     /** The Anthropic workspace an organization-wide key is used in. Not a secret, so kept plain. */

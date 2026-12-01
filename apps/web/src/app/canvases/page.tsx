@@ -11,7 +11,7 @@ import { type Device, onlineApi } from "@/lib/api-online";
 import { plural } from "@/lib/format";
 import { useAccount } from "@/lib/session";
 
-const PROVIDERS = { anthropic: "Anthropic", openai: "OpenAI", typesafe: "TypeSafe" } as const;
+const PROVIDERS = { anthropic: "Anthropic", openai: "OpenAI", openrouter: "OpenRouter" } as const;
 
 /** One part of the account, while it is read, once read, or why it could not be. */
 type Part<T> =

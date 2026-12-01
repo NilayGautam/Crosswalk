@@ -197,7 +197,7 @@ class Judge:
 
 
 class Clients:
-    """The run's client factory: System One matches, and Claude judges."""
+    """The run's client factory: the Decider matches, and Claude judges."""
 
     def __init__(self, matcher_answer=None) -> None:
         self.matchers: list[FakeMatcher] = []
@@ -219,7 +219,7 @@ class Clients:
 
 
 def both_keys() -> AiKeys:
-    return AiKeys({"typesafe": ProviderKey(KEY), "anthropic": ProviderKey(ANTHROPIC_KEY)})
+    return AiKeys({"openrouter": ProviderKey(KEY), "anthropic": ProviderKey(ANTHROPIC_KEY)})
 
 
 def wide(seed: int = 11) -> dict[str, Any]:
@@ -229,7 +229,14 @@ def wide(seed: int = 11) -> dict[str, Any]:
 def leaves_initech(row: dict[str, Any]) -> Answer:
     """The matcher picks candidate 1, but leaves Initech with no match."""
     near = row.get("near: firm")
-    return Answer("none" if near == "Initech Systemz" else "1", 0.8, None, "jev-latest", 10, 1)
+    return Answer(
+        "none" if near == "Initech Systemz" else "1",
+        0.8,
+        None,
+        "perplexity/pplx-decider-v1.3:free",
+        10,
+        1,
+    )
 
 
 def test_a_wide_audit_judges_every_group_and_records_its_accuracy(tmp_path: Path) -> None:
@@ -327,7 +334,11 @@ def test_the_judge_sees_the_same_gated_payload_and_confidential_names_stay_token
 def test_the_judge_is_refused_when_it_is_the_matcher(tmp_path: Path) -> None:
     folder = folder_of(tmp_path)
     same = ai_plan(
-        audit={"kind": "deep", "judge": {"provider": "typesafe", "model": "jev-latest"}, "seed": 1}
+        audit={
+            "kind": "deep",
+            "judge": {"provider": "openrouter", "model": "perplexity/pplx-decider-v1.3:free"},
+            "seed": 1,
+        }
     )
     clients = Clients()
     with pytest.raises(PlanError) as refused:
@@ -341,7 +352,8 @@ def test_the_judge_is_refused_when_it_is_the_matcher(tmp_path: Path) -> None:
             ai_clients=clients,
         )
     assert str(refused.value) == (
-        "Bring over 1 would be judged by TypeSafe System One, the model that made its matches. "
+        "Bring over 1 would be judged by Perplexity Decider V1.3 (free), "
+        "the model that made its matches. "
         "A model cannot check its own answers, so choose a different judge."
     )
     assert clients.matchers == [] and not (folder / "crosswalk" / "panel" / "runs").exists()
@@ -374,8 +386,8 @@ def test_an_estimate_with_an_audit_chosen_asks_neither_the_matcher_nor_the_judge
 
 
 def test_the_judges_provider_is_among_the_keys_a_run_needs() -> None:
-    assert providers_needed(ai_plan(audit=wide())) == {"typesafe", "anthropic"}
-    assert providers_needed(ai_plan()) == {"typesafe"}
+    assert providers_needed(ai_plan(audit=wide())) == {"openrouter", "anthropic"}
+    assert providers_needed(ai_plan()) == {"openrouter"}
 
 
 # By hand.

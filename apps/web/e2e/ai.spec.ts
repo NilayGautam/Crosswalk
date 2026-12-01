@@ -44,7 +44,7 @@ test.describe("AI keys", () => {
       .getByRole("link", { name: "AI keys" })
       .click();
     await expect(page.getByRole("heading", { name: "AI keys", level: 1 })).toBeVisible();
-    for (const provider of ["Anthropic", "OpenAI", "TypeSafe"]) {
+    for (const provider of ["Anthropic", "OpenAI", "OpenRouter"]) {
       await expect(row(page, provider)).toContainText("Not added");
     }
     await expect(row(page, "Anthropic")).toContainText("Used by the chat on the canvas");

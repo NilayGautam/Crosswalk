@@ -57,4 +57,26 @@ describe("migrations", () => {
       await client.close();
     }
   });
+
+  it("deletes saved TypeSafe keys, which nothing calls since OpenRouter took its place", async () => {
+    const client = new PGlite();
+    const db = drizzle(client, { schema });
+    try {
+      await migrate(db, { migrationsFolder: migrationsBefore("0007_forget_typesafe_keys") });
+      await db.insert(schema.user).values({ id: "u1", name: "Ada", email: "ada@example.com" });
+      const sealed = { userId: "u1", sealed: "sealed-elsewhere", last4: "1234" };
+      await db.insert(schema.aiKey).values([
+        { ...sealed, provider: "anthropic" },
+        // Saved before OpenRouter replaced TypeSafe; the column's type no longer names it.
+        { ...sealed, provider: "typesafe" as "openrouter" },
+      ]);
+
+      await migrate(db, { migrationsFolder: MIGRATIONS });
+
+      const kept = await db.select({ provider: schema.aiKey.provider }).from(schema.aiKey);
+      expect(kept).toEqual([{ provider: "anthropic" }]);
+    } finally {
+      await client.close();
+    }
+  });
 });

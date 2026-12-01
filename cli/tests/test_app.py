@@ -2442,10 +2442,10 @@ def test_sample_pairs_that_pair_nothing_are_answered_plainly(
 # The AI keys a run is handed. Every key here is made up.
 
 ANTHROPIC_KEY = "sk-ant-made-up-cli-key-5c1e8a2f9d7b3e4a"
-TYPESAFE_KEY = "ts-made-up-cli-key-7a3d9e1c5b8f2a6d"
+OPENROUTER_KEY = "sk-or-v1-made-up-cli-key-7a3d9e1c5b8f2a6d"
 HANDED = {
     "anthropic": {"apiKey": ANTHROPIC_KEY, "workspaceId": None},
-    "typesafe": {"apiKey": TYPESAFE_KEY},
+    "openrouter": {"apiKey": OPENROUTER_KEY},
 }
 
 
@@ -2455,7 +2455,7 @@ def keyed_run(run_id: str, plan: dict | None = None, keys: dict | None = HANDED)
 
 
 def no_key_in(text: str) -> bool:
-    return ANTHROPIC_KEY not in text and TYPESAFE_KEY not in text
+    return ANTHROPIC_KEY not in text and OPENROUTER_KEY not in text
 
 
 def files_under(root: Path) -> str:
@@ -2466,7 +2466,7 @@ def files_under(root: Path) -> str:
     )
 
 
-def plan_classifying(provider: str = "typesafe") -> dict:
+def plan_classifying(provider: str = "openrouter") -> dict:
     """A plan whose Classify step uses this provider, audited by hand."""
     by = {"status": "confirmed", "createdBy": "user"}
     plan = plan_keeping()
@@ -2493,7 +2493,7 @@ def plan_classifying(provider: str = "typesafe") -> dict:
             ],
         }
     ]
-    model = "jev-latest" if provider == "typesafe" else "claude-haiku-5-5"
+    model = "perplexity/pplx-decider-v1.3:free" if provider == "openrouter" else "claude-haiku-5-5"
     plan["runChoices"] = {
         "aiSteps": {
             "c1": {
@@ -2545,7 +2545,7 @@ def test_what_a_run_is_handed_reaches_the_runtime_with_its_keys_hidden(
     assert final["state"] == "failed"
     # The traceback was printed, and it holds no key, though the runtime was handed them.
     assert "RuntimeError: failed with" in result.output
-    assert "ai_keys': AiKeys(anthropic, typesafe)" in result.output
+    assert "ai_keys': AiKeys(anthropic, openrouter)" in result.output
     assert no_key_in(result.output)
     assert no_key_in(json.dumps(server.reports))
 
@@ -2564,7 +2564,7 @@ def test_a_run_whose_ai_steps_need_a_key_it_was_not_handed_asks_for_it_again(
     final = server.reports[-1][1]
     assert final["state"] == "failed"
     assert final["error"] == (
-        "This run's AI steps use TypeSafe, and Crosswalk did not hand this computer the key. "
+        "This run's AI steps use OpenRouter, and Crosswalk did not hand this computer the key. "
         "Check it on the AI keys page, then press Run again."
     )
     assert no_key_in(json.dumps(server.reports))
@@ -2576,7 +2576,7 @@ def test_damaged_keys_on_a_run_are_refused_without_quoting_them(
     link()
     (folder / "cases.csv").write_text(CASES_CSV, encoding="utf-8")
     saved_canvas(folder)
-    damaged = {"typesafe": TYPESAFE_KEY}
+    damaged = {"openrouter": OPENROUTER_KEY}
     command = keyed_run("run-k5", plan_classifying(), damaged)
     server = Server([stream(READY, ("command", json.dumps(command)), STOP)])
     result = run(monkeypatch, server)
@@ -2599,7 +2599,7 @@ def test_a_job_keeps_its_command_without_keys_and_lets_them_go_when_it_ends(
         # The runtime is handed the job's own keys, for this run only.
         assert named["ai_keys"] is job._keys
         seen.append(job._keys)
-        assert job._keys.get("typesafe").reveal() == TYPESAFE_KEY
+        assert job._keys.get("openrouter").reveal() == OPENROUTER_KEY
         return {"files": [], "bringOvers": [], "rowsAfter": [], "seconds": 0.0, "folder": None}
 
     monkeypatch.setattr(runs, "run", fake_run)
@@ -2614,7 +2614,7 @@ def test_a_job_keeps_its_command_without_keys_and_lets_them_go_when_it_ends(
     job.carry_out()
     assert reports[-1]["state"] == "succeeded", reports
     assert seen and not job._keys
-    assert job._keys.get("typesafe") is None
+    assert job._keys.get("openrouter") is None
     assert no_key_in(json.dumps(job.carried())) and no_key_in(json.dumps(reports))
 
 
@@ -2684,7 +2684,7 @@ def profiled_file(dataset_id: str, columns: list[str]) -> dict:
 
 
 def plan_matching_by_ai() -> dict:
-    """People with each firm's code, paired by a name match whose AI step uses System One."""
+    """People with each firm's code, paired by a name match whose AI step uses the Decider."""
     by = {"status": "confirmed", "createdBy": "user"}
     name_match = {
         "expectExact": False,
@@ -2743,8 +2743,8 @@ def plan_matching_by_ai() -> dict:
         "runChoices": {
             "aiSteps": {
                 "b1": {
-                    "provider": "typesafe",
-                    "model": "jev-latest",
+                    "provider": "openrouter",
+                    "model": "perplexity/pplx-decider-v1.3:free",
                     "columns": [
                         {"columnId": "near:firm", "send": "value"},
                         {"columnId": "far:name", "send": "value"},
@@ -2766,8 +2766,8 @@ def test_a_run_hands_its_keys_to_the_ai_matcher_and_nowhere_else(
     handed: list[str] = []
 
     class Matcher:
-        provider = "typesafe"
-        model = "jev-latest"
+        provider = "openrouter"
+        model = "perplexity/pplx-decider-v1.3:free"
 
         def decide(self, prompt, payload):
             return Answer(choice="1", confidence=0.9, reason=None, model=self.model)
@@ -2786,14 +2786,14 @@ def test_a_run_hands_its_keys_to_the_ai_matcher_and_nowhere_else(
             profiled_file("firms", ["name", "code"]),
         ],
         "resume": None,
-        "aiKeys": {"typesafe": HANDED["typesafe"]},
+        "aiKeys": {"openrouter": HANDED["openrouter"]},
     }
     server = Server([stream(READY, ("command", json.dumps(body)), STOP)])
     result = run(monkeypatch, server)
     assert result.exit_code == 0, result.output
     final = server.reports[-1][1]
     assert final["state"] == "succeeded", server.reports
-    assert handed == [TYPESAFE_KEY]
+    assert handed == [OPENROUTER_KEY]
     assert final["result"]["decisions"][0]["bySource"]["ai"] == 1
     assert final["result"]["aiMatches"][0]["asked"] == 1
     written = (folder / final["result"]["files"][0]["path"]).read_text(encoding="utf-8")

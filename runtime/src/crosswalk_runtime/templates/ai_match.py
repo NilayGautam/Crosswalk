@@ -59,7 +59,7 @@ INSTRUCTIONS = (
     "when no candidate is. Never choose a number that has no candidate in the row."
 )
 NOTE_INTRO = "The person who set up this match noted:"
-# How a reason names System One when it gives none of its own.
+# How a reason names a System 1 model, which gives none of its own.
 SYSTEM_ONE = "System 1"
 
 
@@ -121,9 +121,9 @@ class AiRun:
 
 def who_chose(provider: str, model: str) -> str:
     """Who chose, as a reason names them when the model gave none."""
-    if provider == "typesafe":
-        return SYSTEM_ONE
     found = registry().find(provider, model)
+    if found is not None and found.tier == "system1":
+        return SYSTEM_ONE
     return "the model" if found is None else found.name
 
 

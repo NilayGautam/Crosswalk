@@ -109,7 +109,7 @@ There are three parts.
 ### AI keys
 
 - A user adds one key per AI provider in their account settings.
-  Providers supported first: Anthropic, OpenAI, and TypeSafe.
+  Providers supported first: Anthropic, OpenAI, and OpenRouter.
 - Keys are encrypted at rest with a key that is not stored in the database.
   The sealing key lives in the server's data folder, and each sealed key is bound to its user and provider.
 - A key is never sent to a browser after it is saved, and never logged.
@@ -118,11 +118,13 @@ There are three parts.
   The ID is not a secret, so the page shows it, and every call made with the key sends it in the `anthropic-workspace-id` header.
 - A key is trimmed and checked for its form before it is kept.
   An Anthropic key is also checked with the cheapest call the API has, listing one model, and refused in a plain sentence if Anthropic rejects it.
-  Keys for the other providers are checked on first use.
+  An OpenRouter key is checked by reading its own details, `GET https://openrouter.ai/api/v1/key`, which spends no credits, and refused in a plain sentence if OpenRouter rejects it.
+  An OpenAI key is checked on first use.
+- A migration deleted the TypeSafe keys saved before OpenRouter replaced TypeSafe, since nothing calls TypeSafe any more.
 - Keys are managed only from a browser; the linked CLI is refused.
 - For a run, the server hands the needed key to the user's own linked CLI over its authenticated connection.
   The CLI holds it in memory for that run and never writes it to disk.
-- When the browser starts a run whose plan has AI steps, the server unseals the user's keys for exactly the providers those steps and their audits' judges use and puts them on that one `run` command as `aiKeys: { anthropic?: { apiKey, workspaceId }, typesafe?: { apiKey } }`.
+- When the browser starts a run whose plan has AI steps, the server unseals the user's keys for exactly the providers those steps and their audits' judges use and puts them on that one `run` command as `aiKeys: { anthropic?: { apiKey, workspaceId }, openrouter?: { apiKey } }`.
   The contract takes `aiKeys` on the run command only: any other command, and the browser's request to start a run, loses it.
 - The server keeps no copy: the run it holds for the canvas has the plan and never the keys, nothing logs them, and no command is ever sent again.
   Every run, a resumed one too, unseals the keys afresh, so a key replaced or removed since the last run is never used.
@@ -375,15 +377,18 @@ How this is built so far:
 
 - `MODEL_REGISTRY` in `packages/contract/src/model-registry.ts`, with `MODEL_REGISTRY_VERSION`, is the one file.
   `pnpm --filter @crosswalk/contract schema` writes the runtime's copy, `runtime/src/crosswalk_runtime/ai/models.json`, and a contract test checks the two are the same.
-- Its providers are Anthropic and TypeSafe.
+- Its providers are Anthropic and OpenRouter.
   Each model has its provider, id, display name, tier, whether it explains its decisions in full, its price, and the requests a name match usually makes per 1,000 rows.
-- The tiers are the estimate screen's three kinds of matcher: `system1` for TypeSafe's System One (`jev-latest`), `cheaper` for Claude Haiku 5.5 and Claude Sonnet 5.5, and `expensive` for Claude Opus 5.5, the one that describes each decision in full.
-- An LLM is priced per million input and output tokens, and System One per request.
+- The tiers are the estimate screen's three kinds of matcher: `system1` for Perplexity's Decider V1.3 through OpenRouter (`perplexity/pplx-decider-v1.3:free`), `cheaper` for Claude Haiku 5.5 and Claude Sonnet 5.5, and `expensive` for Claude Opus 5.5, the one that describes each decision in full.
+- A model is priced per million input and output tokens, or per request, and a price of null is one not confirmed, which the estimate screen says rather than guessing.
   The prices are kept in one place in `model-registry.ts`, with where they came from: Anthropic's standard rates as its model table listed them on 2026-11-03, still to be checked against its pricing page before a release.
-  TypeSafe's price per request is null until it is confirmed, and the estimate screen says so rather than guessing.
+  The Decider is free, $0 for input and output, as OpenRouter's list of decision models showed on 2026-12-01.
+- A free model also says how many requests it allows a day (`freeRequestsPerDay`): OpenRouter allows 50, or 1,000 once $10 of credits were bought, and the registry names 50.
+  The "Which matcher?" panel says the match is free, names the daily limit, and says how many days of pressing Run a bigger match takes.
+- A model reached through OpenRouter names its `maker`, Perplexity for the Decider, so the estimate screen can say who else receives what a step sends.
 - A name match usually makes one request per distinct name the rules left without a partner, so every model says 1,000 requests per 1,000 rows.
 - Speed and tested templates are still to come.
-- `MODEL_REGISTRY_VERSION` is 3: the registry also holds `matchPrompt`, what one AI match question holds in tokens.
+- `MODEL_REGISTRY_VERSION` is 4: the registry also holds `matchPrompt`, what one AI match question holds in tokens.
   The fixed prompt is about 400 tokens, each candidate it may choose adds a line of about 15, every name or identifier sent adds about 12, and the answer is about 300 tokens from a model that describes its decision in full and about 60 from one that gives a sentence.
   The figures come from the runtime's prompt at four characters a token, and a runtime test checks they still fit it.
 - `estimateMatch` in `models.ts` is the pure estimate of an AI name match, and `estimate_match` in the runtime's `registry.py` does the same arithmetic on counted questions:
@@ -393,7 +398,7 @@ How this is built so far:
   cost = requests x the price per request, or (input x the input price + output x the output price) / 1,000,000, and null while a price is not confirmed.
 - It also holds `rowPrompt`, what one Classify or Extract question holds in tokens: about 350 for the fixed prompt, 15 for each category offered, 40 for each column sent, and the same answers as a match question.
   `estimateRows` in `models.ts` and `estimate_rows` in `registry.py` price a step's distinct rows with it: one request a row, input tokens a request = 350 + categories x 15 + columns x 40, and the cost as above.
-- Each model says whether it writes an answer of its own (`writesText`), as Extract needs: the Claude models do, and System One only chooses among the answers it is offered, so Extract is never offered it and its client refuses a prompt that asks for text.
+- Each model says whether it writes an answer of its own (`writesText`), as Extract needs: the Claude models do, and the Decider only chooses among the answers it is offered, so Extract is never offered it and its client refuses a prompt that asks for text.
 - On the estimate screen, each AI step chooses its model among the registry the browser was given, grouped by tier, each with its provider, price, and requests per 1,000 rows.
   Choosing one sets the step's provider and model in the plan's run choices and keeps what its columns send.
   With no key at all, the step says to add one on the AI keys page.
@@ -577,6 +582,7 @@ The server holds all of this in memory for the live session only, and keeps none
 ### Confidential data and AI steps
 
 Cell values leave the machine only for an AI step, and only to the AI provider.
+OpenRouter is a provider that passes them on to the model's maker, Perplexity for the Decider, and the estimate screen says so beside a step that uses it.
 
 - Before a run, the estimate screen lists each AI step with exactly the columns it would send, and the run cannot start until the user agrees to each.
 - `confidential` means a column's cell values never leave the machine: the CLI's outbound gate refuses them, whatever the Plan says.
@@ -709,19 +715,22 @@ Each gates every question before it sends any, then asks `decide_all` about the 
   A model that explains its decisions is asked for a full description, and the others for one short sentence.
   It sends the workspace in the `anthropic-workspace-id` header when the key has one.
   A refusal or an answer cut short is an error that names the model, never the row.
-- `TypeSafeClient` posts to `https://api.typesafe.ai/v1/systemone` with httpx, exactly as the research pipeline's `call_jev` does.
-  The body is `{ model, state: { task, rows, prompt_version }, questions: { <name>: { type: "choice", instructions, criteria } } }`, the key goes in `Authorization: Bearer`, and the host is reached over IPv4 only.
-  The answer is `answers.<name>.choice`, with its confidence, or the choice's probability when there is none; System One gives no reason.
+- `OpenRouterClient` posts to OpenRouter's decisions address, `https://openrouter.ai/api/alpha/decisions`, with httpx; OpenRouter marks it alpha, so the address is one constant in `ai/openrouter.py`.
+  The body is `{ model, state: { task, rows, prompt_version }, questions: { <name>: { type: "choice", instructions, criteria } } }`, and the key goes in `Authorization: Bearer`.
+  The answer is `answers.<name>`, of type `choice`, with its choice and confidence, or the choice's probability when there is none; a decision model gives no reason.
+  An answer of type `refusal`, or none at all, is `Unreadable`, so the AI matcher reads it as no match. Tokens are read from `usage`.
+  402 says the OpenRouter account has no credits left. A 429 for the free daily limit, which OpenRouter names `free-models-per-day` in its message or marks with an `X-RateLimit-Reset` more than ten minutes off, stops the run at once with "OpenRouter's free limit for today is used up. Press Run again tomorrow; names already answered are not asked again."; any other 429 is the per-minute limit and is tried again.
   Columns sent as tokens are named in `state.columns_sent_as_tokens`, and Claude is told the same.
 - Both try again with a growing wait, up to 30 seconds, or as long as the provider asks, on 408, 409, 429, 500, 502, 503, 504, and 529, a dropped connection, and a timeout, eight tries in all.
   The SDK's own retries are off, so both providers are tried again the same way.
   A refused key, 401 or 403, is never tried again and ends with "<Provider> did not accept your key. Add it again on the AI keys page, then press Run again."
   Any other error ends the call at once.
 - An answer that is not one of the prompt's choices, or that does not read, is `Unreadable`, an `AiError` a step may take as no decision, as the AI matcher does.
-- `CROSSWALK_TYPESAFE_URL` points the TypeSafe client at a stand-in, for tests that run the real command, and `CROSSWALK_ANTHROPIC_URL` does the same for the Anthropic client; each is taken only for an address on this machine, so a key is never sent anywhere else.
+- `CROSSWALK_OPENROUTER_URL` points the OpenRouter client at a stand-in, for tests that run the real command, and `CROSSWALK_ANTHROPIC_URL` does the same for the Anthropic client; each is taken only for an address on this machine, so a key is never sent anywhere else.
 - A `Prompt` can be `brief`, as the judge's is, which asks even a model that explains its decisions for one short sentence; only a brief prompt says so in its cache key, so every other prompt's answers stay cached.
 - Every error is an `AiError`, a `PlanError` whose sentence is written in the client and never holds a key, a value, or the provider's own text, and it is raised with the provider's error left out of its traceback.
-- `decide_all` asks about many payloads with at most four calls going at once and no more than eight waiting, and gives the answers back in the payloads' order, as the research pipeline's `_iter_jev_responses` does, so a failure still keeps every answer before it.
+- `decide_all` asks about many payloads with at most four calls going at once and no more than eight waiting, and gives the answers back in the payloads' order, as the research pipeline does, so a failure still keeps every answer before it.
+  When the work stops, any later answer that already came back is kept too, so a run stopped at OpenRouter's daily limit asks none of them again on the next Run.
 - `AnswerCache` keeps the answers in `crosswalk/<canvas-name>/ai-cache/<provider>-<model>.json`, under the SHA-256 of the provider, the model, the prompt's version, the template's version, and the exact data the request sends, prompt text included.
   The file carries `CACHE_SCHEMA_VERSION`, and one of another version is read as empty.
   It is written whole and renamed into place every 100 new answers and whenever the work stops, so an interrupted run resumes from its last checkpoint without paying twice.
@@ -809,7 +818,7 @@ An AI step at the end of a name match chooses among the close names the fuzzy st
 How it is shown:
 
 - "Also ask an AI" in "How far should matching go?" opens "Which matcher?", with an Advanced fold under it holding the cleaning, which names the fuzzy step compares, and how many close names it offers for each row.
-- "Which matcher?" offers three kinds from the whole registry: "System 1 matches" (TypeSafe's System One, fast and cheap, answering with a choice and a confidence), "Cheaper models that explain each decision", and "More expensive models that explain each decision".
+- "Which matcher?" offers three kinds from the whole registry: "System 1 matches" (Perplexity's Decider V1.3 through OpenRouter, free, answering with a choice and a confidence), "Cheaper models that explain each decision", and "More expensive models that explain each decision".
   Each model shows its provider, about how many requests this match takes, from the distinct names the measure found without a partner, and its estimated cost from `estimateMatch`; a model whose provider the person has no key for says so and cannot be chosen.
 - The Bring over dialog keeps the choice for the Bring over it makes, and a link's panel writes it for every Bring over that pairs through the link.
   A confidential name starts as tokens, the one way it can go, which the estimate screen still shows and lets the person change.
@@ -827,7 +836,7 @@ They are `templates/ai_rows.py` in the runtime, and their prompts and new column
 - Each row goes alone through `gate`, every row is gated before anything is sent, and rows that would send exactly the same thing are asked once.
   A row whose columns are all blank is not asked, and stays blank with the reason that there was nothing to read.
 - Every answer is kept in the AI cache, so a run asked again, or resumed after it stopped, asks only what it has not.
-- Each row gets a confidence, and a reason: a model that explains its decisions gives its own, and System One, which gives none, gets one written for it, such as "System 1 chose company."
+- Each row gets a confidence, and a reason: a model that explains its decisions gives its own, and a System 1 model, which gives none, gets one written for it, such as "System 1 chose company."
 - An answer that is not one of the categories, a number or a date that does not read as one, or an answer that does not read at all, leaves the row blank with its reason, so the step never invents a category or a value.
   A category answered in another case or with other spaces is read as that category; a number may have thousands separators in their usual places, and nothing else.
 - Extract needs the text of its columns, so the gate refuses a column of it sent as tokens and any confidential column, and the step refuses a model that does not write its answer; Classify may send a confidential column as tokens, like any AI step.
@@ -1026,7 +1035,7 @@ The Lex Machina project's rules still apply to it: Crosswalk's code and tests ne
 
 ## Security and privacy
 
-- The user's files stay on their machine. Cell values leave it only for an AI step the user approves, and only to the AI provider the user chose.
+- The user's files stay on their machine. Cell values leave it only for an AI step the user approves, and only to the AI provider the user chose, which for OpenRouter passes them on to the model's maker.
 - The server stores accounts, sign-in sessions, linked computers, and encrypted AI keys, and later credits and their usage.
 - It holds a canvas's schema cards, profiles, Plan, chat, and run status in memory only, while its command is connected and for 5 minutes after, and never writes them to its database or logs.
 - It never stores or receives a cell value.

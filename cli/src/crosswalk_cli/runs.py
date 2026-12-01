@@ -209,7 +209,7 @@ def _fitted(result: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-PROVIDER_NAMES = {"anthropic": "Anthropic", "typesafe": "TypeSafe"}
+PROVIDER_NAMES = {"anthropic": "Anthropic", "openrouter": "OpenRouter"}
 
 
 def take_keys(command: dict[str, Any]) -> tuple[AiKeys, str | None]:

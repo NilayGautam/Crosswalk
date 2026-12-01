@@ -237,6 +237,28 @@ def test_a_canvas_that_does_not_follow_the_contract_is_never_read_or_written(tmp
     folder.release()
 
 
+def test_a_canvas_saved_with_typesafe_as_its_matcher_still_opens(tmp_path: Path):
+    # OpenRouter replaced TypeSafe; the server reads such a choice as not made and asks again.
+    folder = Workspace(tmp_path).create(canvas())
+    choice = {"provider": "typesafe", "model": "jev-latest", "columns": []}
+    judge = {"kind": "wide", "judge": {"provider": "typesafe", "model": "jev-latest"}, "seed": 1}
+    saved = {
+        **canvas(),
+        "plan": {
+            **empty_plan(),
+            "runChoices": {"aiSteps": {"b1": choice}, "audits": {"b1": judge}},
+        },
+    }
+    (folder.path / "canvas.json").write_text(json.dumps(saved), encoding="utf-8")
+    folder.release()
+    assert read_canvas(folder.path)["plan"]["runChoices"]["aiSteps"]["b1"] == choice
+    with pytest.raises(Damaged, match="runChoices"):
+        unknown = {**choice, "provider": "made-up"}
+        folder.save(
+            {**saved, "plan": {**saved["plan"], "runChoices": {"aiSteps": {"b1": unknown}}}}
+        )
+
+
 def test_canvas_json_is_replaced_whole_and_nothing_is_left_beside_it(tmp_path: Path):
     folder = Workspace(tmp_path).create(canvas())
     answer = folder.apply({"kind": "chat", "entries": [{"role": "user", "text": "hello"}]})

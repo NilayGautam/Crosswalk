@@ -6,6 +6,7 @@ import { and, desc, eq, like } from "drizzle-orm";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import type { KeyStore } from "./ai/keys";
+import type { OpenRouterFetch } from "./ai/openrouter";
 import type { Auth } from "./auth";
 import type { Database } from "./db/client";
 import { session as sessionTable } from "./db/schema";
@@ -26,6 +27,10 @@ export interface AppDeps {
   keys: KeyStore;
   /** Makes the client the chat and the key check call Anthropic with. */
   anthropic: AnthropicFactory;
+  /** Calls OpenRouter for the key check. */
+  openrouter: OpenRouterFetch;
+  /** Where OpenRouter's key details are read, when not at its usual address. */
+  openrouterKeyUrl?: string;
   trustedOrigins: string[];
   googleSignIn: boolean;
   /** Whether a new account must confirm its email before it can log in. */
@@ -145,7 +150,17 @@ export function createApp(deps: AppDeps) {
     return c.json({ ok: true });
   });
 
-  api.route("/", aiRoutes({ db, hub, keys: deps.keys, anthropic: deps.anthropic }));
+  api.route(
+    "/",
+    aiRoutes({
+      db,
+      hub,
+      keys: deps.keys,
+      anthropic: deps.anthropic,
+      openrouter: deps.openrouter,
+      openrouterKeyUrl: deps.openrouterKeyUrl,
+    }),
+  );
 
   app.route("/api", api);
   app.all("/api/*", (c) => c.json({ error: "There is nothing at this address." }, 404));

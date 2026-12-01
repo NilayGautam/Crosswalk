@@ -1,6 +1,7 @@
 import { type DatasetCard, emptyPlan, type Plan, type StoredPlan } from "@crosswalk/contract";
 import type { AiKeySummary, ChatDone, ChatEntry, PutKeyResponse } from "@crosswalk/contract/ai";
 import { afterEach, describe, expect, it } from "vitest";
+import type { OpenRouterFetch } from "../src/ai/openrouter";
 import { sse } from "./anthropic";
 import {
   type AnthropicFetch,
@@ -213,15 +214,83 @@ describe("AI keys", () => {
     expect(((await openai.json()) as PutKeyResponse).note).toBe(
       "Saved. OpenAI keys are checked the first time Crosswalk uses them.",
     );
-    const typesafe = await browser.json("/api/ai-keys/typesafe", "PUT", {
-      key: "ts_made_up_typesafe_key_5678",
-    });
-    expect(typesafe.status).toBe(200);
     expect((await listKeys(browser)).map((key) => [key.provider, key.last4])).toEqual([
       ["openai", "1234"],
-      ["typesafe", "5678"],
     ]);
     expect(server.anthropicKeys).toEqual([]);
+  });
+
+  describe("an OpenRouter key", () => {
+    const OPENROUTER_KEY = "sk-or-v1-made-up-openrouter-key-5678";
+    /** A stand-in for OpenRouter's GET /api/v1/key, answering with `status` and its body shape. */
+    const openrouter = (status: number) => {
+      const calls: { url: string; method: string; key: string | null }[] = [];
+      const fetch: OpenRouterFetch = async (url, init) => {
+        const header = new Headers(init.headers).get("authorization");
+        calls.push({
+          url,
+          method: init.method ?? "GET",
+          key: header?.replace(/^Bearer /, "") ?? null,
+        });
+        const body =
+          status === 200
+            ? { data: { label: "sk-or-v1-mad...678", is_free_tier: true, usage: 0 } }
+            : { error: { code: status, message: "No auth credentials found" } };
+        return new Response(JSON.stringify(body), {
+          status,
+          headers: { "content-type": "application/json" },
+        });
+      };
+      return { calls, fetch };
+    };
+
+    it("is checked by reading the key's own details, which spends nothing, then saved", async () => {
+      const fake = openrouter(200);
+      server = await startTestServer({ openrouterFetch: fake.fetch });
+      const browser = await signedIn();
+      const response = await browser.json("/api/ai-keys/openrouter", "PUT", {
+        key: OPENROUTER_KEY,
+      });
+      expect(response.status).toBe(200);
+      expect(((await response.json()) as PutKeyResponse).note).toBeNull();
+      expect(fake.calls).toEqual([
+        { url: "https://openrouter.ai/api/v1/key", method: "GET", key: OPENROUTER_KEY },
+      ]);
+      expect((await listKeys(browser)).map((key) => [key.provider, key.last4])).toEqual([
+        ["openrouter", "5678"],
+      ]);
+    });
+
+    it("is refused in plain words when OpenRouter rejects it, and nothing is stored", async () => {
+      const fake = openrouter(401);
+      server = await startTestServer({ openrouterFetch: fake.fetch });
+      const browser = await signedIn();
+      const response = await browser.json("/api/ai-keys/openrouter", "PUT", {
+        key: OPENROUTER_KEY,
+      });
+      expect(response.status).toBe(400);
+      expect(((await response.json()) as { error: string }).error).toBe(
+        "OpenRouter did not accept this key. Check that you copied all of it and that it has not been turned off.",
+      );
+      expect(await listKeys(browser)).toEqual([]);
+    });
+
+    it("says so when OpenRouter cannot check it, and nothing is stored", async () => {
+      server = await startTestServer({
+        openrouterFetch: async () => {
+          throw new TypeError("fetch failed");
+        },
+      });
+      const browser = await signedIn();
+      const response = await browser.json("/api/ai-keys/openrouter", "PUT", {
+        key: OPENROUTER_KEY,
+      });
+      expect(response.status).toBe(502);
+      expect(((await response.json()) as { error: string }).error).toBe(
+        "OpenRouter could not check the key just now. Try again in a moment.",
+      );
+      expect(await listKeys(browser)).toEqual([]);
+    });
   });
 
   it("refuses what cannot be a key, in plain words", async () => {

@@ -15,7 +15,7 @@ from collections.abc import Iterator, Mapping, MutableMapping
 from typing import Any, NoReturn
 
 # The providers the server hands keys for, as runKeysSchema names them.
-KEY_PROVIDERS = ("anthropic", "typesafe")
+KEY_PROVIDERS = ("anthropic", "openrouter")
 # The field of the run command that carries them.
 FIELD = "aiKeys"
 _MOST = 500

@@ -2,10 +2,12 @@
 
 `decide_all` asks a client about each payload, with at most `workers` calls
 going at once and no more than twice that many waiting, and gives the
-answers back in the order the payloads came, as `_iter_jev_responses` does
-in the research pipeline. A payload whose answer is in the cache is not
-asked again. A failure stops the work at that payload, after every earlier
-answer has been kept, and the cache is written whenever the work stops.
+answers back in the order the payloads came, as the research pipeline this
+grew from does. A payload whose answer is in the cache is not asked again.
+A failure stops the work at that payload, after every earlier answer has
+been kept, and the cache is written whenever the work stops, with any later
+answer that had already come back, so a run stopped at a provider's daily
+limit asks none of them again.
 
 The AI steps ask through it: Classify and Extract, which read one card, in
 templates/ai_rows.py, and the AI matcher, which reads two, in
@@ -31,7 +33,7 @@ from crosswalk_runtime.ai.base import (
 from crosswalk_runtime.ai.cache import AnswerCache
 from crosswalk_runtime.ai.claude import AnthropicClient
 from crosswalk_runtime.ai.keys import AiKeys
-from crosswalk_runtime.ai.typesafe import TypeSafeClient
+from crosswalk_runtime.ai.openrouter import OpenRouterClient
 from crosswalk_runtime.outbound import Outbound
 
 WORKERS = 4
@@ -113,6 +115,9 @@ def decide_all(
             yield answer
     finally:
         pool.shutdown(wait=True, cancel_futures=True)
+        for key, item in window:
+            if isinstance(item, Future) and not item.cancelled() and item.exception() is None:
+                cache.put(key, item.result())
         cache.save()
 
 
@@ -130,6 +135,6 @@ def make_client(provider: str, model: str, keys: AiKeys) -> AiClient:
         )
     if provider == "anthropic":
         return AnthropicClient(key, model)
-    if provider == "typesafe":
-        return TypeSafeClient(key, model)
+    if provider == "openrouter":
+        return OpenRouterClient(key, model)
     raise AiError("The step chose a provider Crosswalk does not call.")

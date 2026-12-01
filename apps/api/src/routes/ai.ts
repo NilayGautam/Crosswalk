@@ -29,6 +29,7 @@ import { streamSSE } from "hono/streaming";
 import { type AnthropicCredentials, needsWorkspace } from "../ai/anthropic";
 import { type MeasureJoin, runChat } from "../ai/chat";
 import type { KeyStore } from "../ai/keys";
+import { checkOpenRouterKey, type OpenRouterFetch } from "../ai/openrouter";
 import type { ChatDataset, FormulaCard, FormulaChecker } from "../ai/plan-editor";
 import type { Database } from "../db/client";
 import { type AppEnv, firstIssue, logError, readJson } from "../http";
@@ -44,12 +45,16 @@ export interface AiRouteDeps {
   hub: SessionHub;
   keys: KeyStore;
   anthropic: AnthropicFactory;
+  /** Calls OpenRouter to check a key being saved. */
+  openrouter: OpenRouterFetch;
+  /** Where OpenRouter's key details are read, when not at its usual address. */
+  openrouterKeyUrl?: string;
 }
 
 const PROVIDER_NAMES: Record<AiProvider, string> = {
   anthropic: "Anthropic",
   openai: "OpenAI",
-  typesafe: "TypeSafe",
+  openrouter: "OpenRouter",
 };
 
 const NO_KEY = "The chat uses your own Anthropic key. Add one on the AI keys page to start.";
@@ -265,6 +270,15 @@ export function aiRoutes(deps: AiRouteDeps) {
       }
     } else if (credentials.workspaceId !== null) {
       return c.json({ error: "Only an Anthropic key is used in a workspace." }, 400);
+    } else if (provider === "openrouter") {
+      const problem = await checkOpenRouterKey(
+        credentials.apiKey,
+        deps.openrouter,
+        deps.openrouterKeyUrl,
+      );
+      if (problem !== null) {
+        return c.json({ error: problem.error }, problem.status);
+      }
     } else {
       note = `Saved. ${PROVIDER_NAMES[provider]} keys are checked the first time Crosswalk uses them.`;
     }

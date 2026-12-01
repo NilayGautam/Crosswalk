@@ -24,7 +24,7 @@ from typing import Any, Protocol
 from crosswalk_runtime.errors import PlanError
 from crosswalk_runtime.outbound import SEND_TOKENS, Outbound
 
-PROVIDER_NAMES = {"anthropic": "Anthropic", "typesafe": "TypeSafe"}
+PROVIDER_NAMES = {"anthropic": "Anthropic", "openrouter": "OpenRouter"}
 
 # How many times a call is tried when the provider is busy or fails on its side.
 ATTEMPTS = 8

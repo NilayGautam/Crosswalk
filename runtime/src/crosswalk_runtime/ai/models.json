@@ -1,5 +1,5 @@
 {
-  "version": 3,
+  "version": 4,
   "matchPrompt": {
     "baseTokens": 400,
     "tokensPerCandidate": 15,
@@ -20,16 +20,19 @@
   },
   "models": [
     {
-      "provider": "typesafe",
-      "id": "jev-latest",
-      "name": "TypeSafe System One",
+      "provider": "openrouter",
+      "id": "perplexity/pplx-decider-v1.3:free",
+      "name": "Perplexity Decider V1.3 (free)",
       "tier": "system1",
       "explains": false,
       "writesText": false,
       "price": {
-        "per": "request",
-        "perRequest": null
+        "per": "tokens",
+        "inputPerMillion": 0,
+        "outputPerMillion": 0
       },
+      "freeRequestsPerDay": 50,
+      "maker": "Perplexity",
       "requestsPer1000Rows": 1000
     },
     {

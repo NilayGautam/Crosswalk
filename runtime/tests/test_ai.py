@@ -1,6 +1,6 @@
 """The AI client, the keys a run is handed, and the answers kept, with fake providers only.
 
-No test reaches a real provider: TypeSafe is answered by an httpx mock
+No test reaches a real provider: OpenRouter is answered by an httpx mock
 transport and Anthropic by an httpx2 one under the real SDK, so the SDK's own
 errors are what the client sees. Every key and value here is made up, and
 the leak tests check that none reaches an error, the cache, or a repr.
@@ -31,19 +31,20 @@ from crosswalk_runtime.ai import (
     AnswerCache,
     AnthropicClient,
     KeyRefused,
+    OpenRouterClient,
     Prompt,
     ProviderKey,
-    TypeSafeClient,
     decide_all,
     make_client,
     providers_needed,
     registry,
 )
-from crosswalk_runtime.ai.base import with_retries
+from crosswalk_runtime.ai.base import Unreadable, with_retries
+from crosswalk_runtime.ai.openrouter import DailyLimit, is_daily_limit
 from crosswalk_runtime.outbound import AiStep, CardRows, Outbound, StepChoice, TokenKey, gate
 from crosswalk_runtime.table import State
 
-TYPESAFE_KEY = "ts-made-up-key-9f3c2a7d1e5b4c8a"
+OPENROUTER_KEY = "sk-or-v1-made-up-key-9f3c2a7d1e5b4c8a"
 ANTHROPIC_KEY = "sk-ant-made-up-key-4b7e1d9c2f6a8e3b"
 SECRET = "Quillfeather Zantovic"
 TOKEN_KEY = TokenKey(bytes(range(32)))
@@ -68,7 +69,11 @@ def choices(provider: str, model: str, **columns: str) -> dict[str, StepChoice]:
     return {"ai1": StepChoice(provider, model, columns or {"firm": "value"})}
 
 
-def outbound(provider: str = "typesafe", model: str = "jev-latest", name: str = SECRET) -> Outbound:
+def outbound(
+    provider: str = "openrouter",
+    model: str = "perplexity/pplx-decider-v1.3:free",
+    name: str = SECRET,
+) -> Outbound:
     return gate(STEP, ["firm"], card(name), None, choices(provider, model), TOKEN_KEY)
 
 
@@ -82,7 +87,7 @@ def told(error: BaseException) -> str:
 
 
 def assert_hidden(text: str) -> None:
-    assert TYPESAFE_KEY not in text
+    assert OPENROUTER_KEY not in text
     assert ANTHROPIC_KEY not in text
     assert SECRET not in text
 
@@ -93,15 +98,15 @@ def assert_hidden(text: str) -> None:
 def test_the_registry_is_the_one_the_contract_writes() -> None:
     models = registry()
     assert models.version >= 1
-    assert models.find("typesafe", "jev-latest").tier == "system1"
+    assert models.find("openrouter", "perplexity/pplx-decider-v1.3:free").tier == "system1"
     assert models.find("anthropic", "claude-haiku-5-5").tier == "cheaper"
     opus = models.find("anthropic", "claude-opus-5-5")
     assert opus.tier == "expensive" and opus.explains
     assert opus.cost(1_000_000, 1_000_000, 1) == pytest.approx(
         opus.input_per_million + opus.output_per_million
     )
-    # TypeSafe's price is not confirmed, so its cost is unknown rather than guessed.
-    assert models.find("typesafe", "jev-latest").cost(0, 0, 10) is None
+    # The free Decider costs nothing, however many it is asked.
+    assert models.find("openrouter", "perplexity/pplx-decider-v1.3:free").cost(500, 0, 10) == 0
     assert models.find("openai", "claude-opus-5-5") is None
 
 
@@ -116,23 +121,23 @@ def test_keys_are_taken_off_the_run_command_and_never_shown() -> None:
     command = run_command(
         aiKeys={
             "anthropic": {"apiKey": ANTHROPIC_KEY, "workspaceId": "wrkspc_abc"},
-            "typesafe": {"apiKey": TYPESAFE_KEY},
+            "openrouter": {"apiKey": OPENROUTER_KEY},
         }
     )
     keys = AiKeys.take(command)
     assert "aiKeys" not in command
-    assert keys.providers == {"anthropic", "typesafe"}
+    assert keys.providers == {"anthropic", "openrouter"}
     assert keys.get("anthropic").reveal() == ANTHROPIC_KEY
     assert keys.get("anthropic").workspace_id == "wrkspc_abc"
-    for shown in (repr(keys), str(keys), repr(keys.get("typesafe")), f"{keys.get('anthropic')}"):
+    for shown in (repr(keys), str(keys), repr(keys.get("openrouter")), f"{keys.get('anthropic')}"):
         assert_hidden(shown)
     for attempt in (pickle.dumps, copy.copy, copy.deepcopy):
         with pytest.raises(TypeError):
             attempt(keys)
         with pytest.raises(TypeError):
-            attempt(keys.get("typesafe"))
+            attempt(keys.get("openrouter"))
     with pytest.raises(TypeError):
-        keys.get("typesafe")._secret = "changed"  # type: ignore[misc]
+        keys.get("openrouter")._secret = "changed"  # type: ignore[misc]
     keys.forget()
     assert not keys
     assert keys.get("anthropic") is None
@@ -141,9 +146,9 @@ def test_keys_are_taken_off_the_run_command_and_never_shown() -> None:
 def test_a_run_command_without_keys_has_none_and_a_damaged_one_is_refused_plainly() -> None:
     assert not AiKeys.take(run_command())
     for damaged in (
-        {"openai": {"apiKey": TYPESAFE_KEY}},
-        {"typesafe": TYPESAFE_KEY},
-        {"typesafe": {"apiKey": ""}},
+        {"openai": {"apiKey": OPENROUTER_KEY}},
+        {"openrouter": OPENROUTER_KEY},
+        {"openrouter": {"apiKey": ""}},
         {"anthropic": {"apiKey": ANTHROPIC_KEY, "workspaceId": 3}},
     ):
         command = run_command(aiKeys=damaged)
@@ -158,34 +163,49 @@ def test_the_providers_a_plan_needs_are_those_of_its_ai_steps() -> None:
         "cards": [{"steps": [{"id": "c1", "tool": "classify"}, {"id": "k1", "tool": "keep"}]}],
         "runChoices": {
             "aiSteps": {
-                "c1": {"provider": "typesafe", "model": "jev-latest", "columns": []},
+                "c1": {
+                    "provider": "openrouter",
+                    "model": "perplexity/pplx-decider-v1.3:free",
+                    "columns": [],
+                },
                 "gone": {"provider": "anthropic", "model": "claude-opus-5-5", "columns": []},
                 "k1": {"provider": None, "model": None, "columns": []},
             }
         },
     }
-    assert providers_needed(plan) == {"typesafe"}
+    assert providers_needed(plan) == {"openrouter"}
     assert providers_needed({"cards": []}) == frozenset()
 
 
 def test_a_client_is_made_only_with_the_key_the_run_was_handed() -> None:
-    keys = AiKeys({"typesafe": ProviderKey(TYPESAFE_KEY)})
-    assert isinstance(make_client("typesafe", "jev-latest", keys), TypeSafeClient)
+    keys = AiKeys({"openrouter": ProviderKey(OPENROUTER_KEY)})
+    assert isinstance(
+        make_client("openrouter", "perplexity/pplx-decider-v1.3:free", keys), OpenRouterClient
+    )
     with pytest.raises(AiError, match="not handed your Anthropic key"):
         make_client("anthropic", "claude-opus-5-5", keys)
     with pytest.raises(AiError, match="does not offer"):
         AnthropicClient(ProviderKey(ANTHROPIC_KEY), "claude-made-up")
 
 
-# TypeSafe's System One
+# Decision models through OpenRouter
 
 
-def typesafe_reply(choice: str = "bank", **answer: Any) -> httpx.Response:
+def openrouter_reply(choice: str = "bank", **answer: Any) -> httpx.Response:
+    """A reply in the shape OpenRouter's API reference gives for POST /api/alpha/decisions."""
     body = {
-        "model": "jev-2026-11",
+        "id": "gen-dec-1789738314-made-up",
+        "model": "perplexity/pplx-decider-v1.3-20261101",
+        "provider": "Perplexity",
         "answers": {
-            "kind": {"choice": choice, "probabilities": {"bank": 0.9, "other": 0.1}, **answer}
+            "kind": {
+                "type": "choice",
+                "choice": choice,
+                "probabilities": {"bank": 0.9, "other": 0.1},
+                **answer,
+            }
         },
+        "usage": {"cost": 0, "input_tokens": 476, "output_tokens": 0},
     }
     return httpx.Response(200, json=body)
 
@@ -202,24 +222,24 @@ class Recorder:
         return self.answers.pop(0)()
 
 
-def typesafe(recorder: Recorder, waits: list[float] | None = None) -> TypeSafeClient:
-    return TypeSafeClient(
-        ProviderKey(TYPESAFE_KEY),
+def openrouter(recorder: Recorder, waits: list[float] | None = None) -> OpenRouterClient:
+    return OpenRouterClient(
+        ProviderKey(OPENROUTER_KEY),
         transport=httpx.MockTransport(recorder),
         sleep=no_sleep([] if waits is None else waits),
     )
 
 
-def test_typesafe_is_sent_the_system_one_request_with_the_key_as_a_bearer_token() -> None:
-    recorder = Recorder(typesafe_reply)
-    answer = typesafe(recorder).decide(PROMPT, outbound())
+def test_openrouter_is_sent_the_decision_request_with_the_key_as_a_bearer_token() -> None:
+    recorder = Recorder(openrouter_reply)
+    answer = openrouter(recorder).decide(PROMPT, outbound())
     [request] = recorder.requests
     assert request.method == "POST"
-    assert str(request.url) == "https://api.typesafe.ai/v1/systemone"
-    assert request.headers["authorization"] == f"Bearer {TYPESAFE_KEY}"
+    assert str(request.url) == "https://openrouter.ai/api/alpha/decisions"
+    assert request.headers["authorization"] == f"Bearer {OPENROUTER_KEY}"
     assert request.headers["content-type"] == "application/json"
     assert json.loads(request.content) == {
-        "model": "jev-latest",
+        "model": "perplexity/pplx-decider-v1.3:free",
         "state": {
             "task": PROMPT.task,
             "rows": [{"firm": SECRET}],
@@ -238,22 +258,110 @@ def test_typesafe_is_sent_the_system_one_request_with_the_key_as_a_bearer_token(
         choice="bank",
         confidence=0.9,
         reason=None,
-        model="jev-2026-11",
+        model="perplexity/pplx-decider-v1.3-20261101",
+        input_tokens=476,
+        output_tokens=0,
         probabilities={"bank": 0.9, "other": 0.1},
     )
 
 
-def test_typesafe_is_told_which_columns_are_tokens() -> None:
-    recorder = Recorder(typesafe_reply)
+def test_a_question_the_model_refuses_reads_as_no_decision() -> None:
+    # OpenRouter's reference: an answer of type "refusal" is a question the model would not decide.
+    refused = httpx.Response(
+        200,
+        json={
+            "model": "perplexity/pplx-decider-v1.3",
+            "answers": {"kind": {"type": "refusal"}},
+            "usage": {"input_tokens": 476, "output_tokens": 0},
+        },
+    )
+    recorder = Recorder(lambda: refused)
+    with pytest.raises(Unreadable):
+        openrouter(recorder).decide(PROMPT, outbound())
+    assert len(recorder.requests) == 1
+
+
+def daily_limit(**headers: str) -> httpx.Response:
+    """OpenRouter's 429 when a free model's daily requests are used up."""
+    body = {
+        "error": {
+            "code": 429,
+            "message": "Rate limit exceeded: free-models-per-day. Add 10 credits to unlock 1000 "
+            "free model requests per day",
+            "metadata": {"headers": headers},
+        }
+    }
+    return httpx.Response(429, json=body, headers=headers)
+
+
+def test_the_free_daily_limit_stops_the_run_at_once_in_plain_words() -> None:
+    waits: list[float] = []
+    recorder = Recorder(lambda: daily_limit(**{"X-RateLimit-Limit": "50"}))
+    with pytest.raises(DailyLimit) as error:
+        openrouter(recorder, waits).decide(PROMPT, outbound())
+    assert str(error.value) == (
+        "OpenRouter's free limit for today is used up. Press Run again tomorrow; names already "
+        "answered are not asked again."
+    )
+    assert len(recorder.requests) == 1 and waits == []
+
+
+def test_a_rate_limit_is_daily_by_its_message_or_a_reset_far_off_and_otherwise_per_minute() -> None:
+    now = 1_796_083_200.0
+    tomorrow_ms = str(int((now + 8 * 3600) * 1000))
+    next_minute_ms = str(int((now + 40) * 1000))
+    per_minute = {"error": {"code": 429, "message": "Rate limit exceeded: free-models-per-min."}}
+    assert is_daily_limit(daily_limit(), now)
+    assert is_daily_limit(
+        httpx.Response(
+            429,
+            json={"error": {"code": 429, "message": "Rate limit exceeded"}},
+            headers={"X-RateLimit-Reset": tomorrow_ms},
+        ),
+        now,
+    )
+    assert not is_daily_limit(
+        httpx.Response(429, json=per_minute, headers={"X-RateLimit-Reset": next_minute_ms}), now
+    )
+    assert not is_daily_limit(httpx.Response(429, text="busy"), now)
+
+
+def test_the_per_minute_limit_is_waited_out_and_tried_again() -> None:
+    waits: list[float] = []
+    per_minute = httpx.Response(
+        429,
+        json={"error": {"code": 429, "message": "Rate limit exceeded: free-models-per-min."}},
+        headers={"retry-after": "3"},
+    )
+    recorder = Recorder(lambda: per_minute, openrouter_reply)
+    assert openrouter(recorder, waits).decide(PROMPT, outbound()).choice == "bank"
+    assert waits == [3]
+
+
+def test_credits_running_out_says_so_and_is_not_tried_again() -> None:
+    waits: list[float] = []
+    recorder = Recorder(
+        lambda: httpx.Response(
+            402, json={"error": {"code": 402, "message": "Insufficient credits"}}
+        )
+    )
+    with pytest.raises(AiError, match="no credits left") as error:
+        openrouter(recorder, waits).decide(PROMPT, outbound())
+    assert len(recorder.requests) == 1 and waits == []
+    assert_hidden(told(error.value))
+
+
+def test_openrouter_is_told_which_columns_are_tokens() -> None:
+    recorder = Recorder(openrouter_reply)
     payload = gate(
         STEP,
         ["firm"],
         card(SECRET),
         None,
-        choices("typesafe", "jev-latest", firm="tokens"),
+        choices("openrouter", "perplexity/pplx-decider-v1.3:free", firm="tokens"),
         TOKEN_KEY,
     )
-    typesafe(recorder).decide(PROMPT, payload)
+    openrouter(recorder).decide(PROMPT, payload)
     state = json.loads(recorder.requests[0].content)["state"]
     assert state["columns_sent_as_tokens"] == ["firm"]
     assert state["rows"] == [{"firm": TOKEN_KEY.token(SECRET)}]
@@ -261,15 +369,15 @@ def test_typesafe_is_told_which_columns_are_tokens() -> None:
 
 
 @pytest.mark.parametrize("status", [429, 500, 502, 503, 529])
-def test_typesafe_is_tried_again_when_busy_or_failing_on_its_side(status: int) -> None:
+def test_openrouter_is_tried_again_when_busy_or_failing_on_its_side(status: int) -> None:
     waits: list[float] = []
-    recorder = Recorder(lambda: httpx.Response(status, text="busy"), typesafe_reply)
-    assert typesafe(recorder, waits).decide(PROMPT, outbound()).choice == "bank"
+    recorder = Recorder(lambda: httpx.Response(status, text="busy"), openrouter_reply)
+    assert openrouter(recorder, waits).decide(PROMPT, outbound()).choice == "bank"
     assert len(recorder.requests) == 2
     assert len(waits) == 1 and 0 < waits[0] <= 30
 
 
-def test_typesafe_waits_as_long_as_it_asks_and_retries_a_dropped_connection() -> None:
+def test_openrouter_waits_as_long_as_it_asks_and_retries_a_dropped_connection() -> None:
     waits: list[float] = []
 
     def dropped() -> httpx.Response:
@@ -279,28 +387,31 @@ def test_typesafe_waits_as_long_as_it_asks_and_retries_a_dropped_connection() ->
         lambda: httpx.Response(429, headers={"retry-after": "7"}),
         dropped,
         lambda: httpx.Response(200, text="not json"),
-        typesafe_reply,
+        openrouter_reply,
     )
-    assert typesafe(recorder, waits).decide(PROMPT, outbound()).choice == "bank"
+    assert openrouter(recorder, waits).decide(PROMPT, outbound()).choice == "bank"
     assert len(recorder.requests) == 4
     assert waits[0] == 7
 
 
 @pytest.mark.parametrize("status", [401, 403])
-def test_typesafe_refusing_the_key_is_not_tried_again_and_says_to_add_it(status: int) -> None:
+def test_openrouter_refusing_the_key_is_not_tried_again_and_says_to_add_it(status: int) -> None:
     waits: list[float] = []
-    recorder = Recorder(lambda: httpx.Response(status, text=f"bad key {TYPESAFE_KEY} for {SECRET}"))
+    recorder = Recorder(
+        lambda: httpx.Response(status, text=f"bad key {OPENROUTER_KEY} for {SECRET}")
+    )
     with pytest.raises(KeyRefused) as error:
-        typesafe(recorder, waits).decide(PROMPT, outbound())
+        openrouter(recorder, waits).decide(PROMPT, outbound())
     assert str(error.value) == (
-        "TypeSafe did not accept your key. Add it again on the AI keys page, then press Run again."
+        "OpenRouter did not accept your key. "
+        "Add it again on the AI keys page, then press Run again."
     )
     assert len(recorder.requests) == 1 and waits == []
     assert_hidden(told(error.value))
 
 
-def test_typesafe_failing_never_shows_the_key_or_a_value() -> None:
-    echo = f"Unprocessable: {SECRET} with key {TYPESAFE_KEY}"
+def test_openrouter_failing_never_shows_the_key_or_a_value() -> None:
+    echo = f"Unprocessable: {SECRET} with key {OPENROUTER_KEY}"
     cases: list[Callable[[], Any]] = [
         lambda: httpx.Response(422, text=echo),
         lambda: httpx.Response(200, json={"answers": {"kind": {"choice": SECRET}}}),
@@ -308,19 +419,19 @@ def test_typesafe_failing_never_shows_the_key_or_a_value() -> None:
     ]
     for case in cases:
         with pytest.raises(AiError) as error:
-            typesafe(Recorder(case)).decide(PROMPT, outbound())
+            openrouter(Recorder(case)).decide(PROMPT, outbound())
         assert_hidden(told(error.value))
         assert_hidden(told(error.value))
     always_busy = Recorder(*[lambda: httpx.Response(503, text=echo)] * 8)
     with pytest.raises(AiError, match="could not be reached after 8 tries") as error:
-        typesafe(always_busy).decide(PROMPT, outbound())
+        openrouter(always_busy).decide(PROMPT, outbound())
     assert_hidden(told(error.value))
     assert len(always_busy.requests) == 8
-    assert_hidden(repr(typesafe(Recorder())))
+    assert_hidden(repr(openrouter(Recorder())))
 
 
 def test_a_client_sends_only_what_the_gate_approved_for_its_model() -> None:
-    client = typesafe(Recorder())
+    client = openrouter(Recorder())
     with pytest.raises(TypeError, match="only what the outbound gate approved"):
         client.decide(PROMPT, {"firm": SECRET})  # type: ignore[arg-type]
     with pytest.raises(AiError, match="does not call"):
@@ -490,7 +601,7 @@ def test_retries_stop_at_once_on_anything_but_a_retry() -> None:
         raise KeyRefused("refused")
 
     with pytest.raises(KeyRefused):
-        with_retries(refuse, provider="typesafe", sleep=no_sleep([]))
+        with_retries(refuse, provider="openrouter", sleep=no_sleep([]))
     assert calls == [1]
 
 
@@ -500,8 +611,8 @@ def test_retries_stop_at_once_on_anything_but_a_retry() -> None:
 class FakeClient:
     """A provider that answers by the firm's name, after a wait, counting calls at once."""
 
-    provider = "typesafe"
-    model = "jev-latest"
+    provider = "openrouter"
+    model = "perplexity/pplx-decider-v1.3:free"
 
     def __init__(
         self, wait: Callable[[str], float] = lambda _name: 0.0, fail_on: str | None = None
@@ -539,7 +650,7 @@ def payloads(names: list[str] = NAMES) -> list[Outbound]:
 def test_many_questions_go_at_most_workers_at_once_and_come_back_in_order(tmp_path: Path) -> None:
     # Earlier firms take longer, so answers finish out of order.
     client = FakeClient(wait=lambda name: (20 - int(name[-2:])) * 0.002)
-    cache = AnswerCache(tmp_path, "typesafe", "jev-latest")
+    cache = AnswerCache(tmp_path, "openrouter", "perplexity/pplx-decider-v1.3:free")
     answers = list(decide_all(client, PROMPT, payloads(), cache, workers=3))
     assert [answer.reason for answer in answers] == [f"about {name}" for name in NAMES]
     assert 1 < client.most <= 3
@@ -548,7 +659,7 @@ def test_many_questions_go_at_most_workers_at_once_and_come_back_in_order(tmp_pa
 
 def test_one_worker_asks_one_question_at_a_time(tmp_path: Path) -> None:
     client = FakeClient(wait=lambda _name: 0.001)
-    cache = AnswerCache(tmp_path, "typesafe", "jev-latest")
+    cache = AnswerCache(tmp_path, "openrouter", "perplexity/pplx-decider-v1.3:free")
     assert len(list(decide_all(client, PROMPT, payloads(NAMES[:6]), cache, workers=1))) == 6
     assert client.most == 1
 
@@ -560,7 +671,7 @@ def test_an_interrupted_run_resumes_from_its_checkpoint_without_asking_again(
     tmp_path: Path,
 ) -> None:
     first = FakeClient(fail_on="Firm 12")
-    cache = AnswerCache(tmp_path, "typesafe", "jev-latest", every=5)
+    cache = AnswerCache(tmp_path, "openrouter", "perplexity/pplx-decider-v1.3:free", every=5)
     got: list[Answer] = []
     with pytest.raises(AiError):
         for answer in decide_all(first, PROMPT, payloads(), cache, workers=2):
@@ -575,7 +686,12 @@ def test_an_interrupted_run_resumes_from_its_checkpoint_without_asking_again(
 
     again = FakeClient()
     resumed = list(
-        decide_all(again, PROMPT, payloads(), AnswerCache(tmp_path, "typesafe", "jev-latest"))
+        decide_all(
+            again,
+            PROMPT,
+            payloads(),
+            AnswerCache(tmp_path, "openrouter", "perplexity/pplx-decider-v1.3:free"),
+        )
     )
     assert [answer.reason for answer in resumed] == [f"about {name}" for name in NAMES]
     assert "Firm 11" not in again.calls
@@ -583,7 +699,14 @@ def test_an_interrupted_run_resumes_from_its_checkpoint_without_asking_again(
     assert len(again.calls) <= 8
 
     third = FakeClient()
-    list(decide_all(third, PROMPT, payloads(), AnswerCache(tmp_path, "typesafe", "jev-latest")))
+    list(
+        decide_all(
+            third,
+            PROMPT,
+            payloads(),
+            AnswerCache(tmp_path, "openrouter", "perplexity/pplx-decider-v1.3:free"),
+        )
+    )
     assert third.calls == []
 
 
@@ -595,13 +718,13 @@ def test_a_new_cache_version_or_prompt_version_asks_again(
             FakeClient(),
             PROMPT,
             payloads(NAMES[:4]),
-            AnswerCache(tmp_path, "typesafe", "jev-latest"),
+            AnswerCache(tmp_path, "openrouter", "perplexity/pplx-decider-v1.3:free"),
         )
     )
 
     bumped_prompt = Prompt(**{**PROMPT.__dict__, "prompt_version": "1.0.1"})
     asked = FakeClient()
-    cache = AnswerCache(tmp_path, "typesafe", "jev-latest")
+    cache = AnswerCache(tmp_path, "openrouter", "perplexity/pplx-decider-v1.3:free")
     list(decide_all(asked, bumped_prompt, payloads(NAMES[:4]), cache))
     assert len(asked.calls) == 4
 
@@ -612,13 +735,13 @@ def test_a_new_cache_version_or_prompt_version_asks_again(
             asked,
             bumped_template,
             payloads(NAMES[:4]),
-            AnswerCache(tmp_path, "typesafe", "jev-latest"),
+            AnswerCache(tmp_path, "openrouter", "perplexity/pplx-decider-v1.3:free"),
         )
     )
     assert len(asked.calls) == 4
 
     monkeypatch.setattr(ai_cache, "CACHE_SCHEMA_VERSION", ai_cache.CACHE_SCHEMA_VERSION + 1)
-    bumped = AnswerCache(tmp_path, "typesafe", "jev-latest")
+    bumped = AnswerCache(tmp_path, "openrouter", "perplexity/pplx-decider-v1.3:free")
     assert len(bumped) == 0
     asked = FakeClient()
     list(decide_all(asked, PROMPT, payloads(NAMES[:4]), bumped))
@@ -626,7 +749,7 @@ def test_a_new_cache_version_or_prompt_version_asks_again(
 
 
 def test_a_damaged_cache_file_is_read_as_empty(tmp_path: Path) -> None:
-    cache = AnswerCache(tmp_path, "typesafe", "jev-latest")
+    cache = AnswerCache(tmp_path, "openrouter", "perplexity/pplx-decider-v1.3:free")
     cache.path.parent.mkdir(parents=True)
     cache.path.write_text("{not json", encoding="utf-8")
-    assert len(AnswerCache(tmp_path, "typesafe", "jev-latest")) == 0
+    assert len(AnswerCache(tmp_path, "openrouter", "perplexity/pplx-decider-v1.3:free")) == 0
