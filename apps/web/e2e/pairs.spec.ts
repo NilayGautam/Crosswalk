@@ -75,6 +75,12 @@ function legacyPlan(cases: string, firms: string): Plan {
         color: 1,
         restored: [],
       },
+      {
+        id: "k2",
+        ...by,
+        tool: "keep",
+        rule: { kind: "where", expression: '[case_id] <> "C-4"' },
+      },
     ],
   });
   return plan;
@@ -120,20 +126,20 @@ test("See sample pairs opens real pairs on the person's computer before any run"
     }
   });
 
-  // On the proposed link, which pairs cases.csv after all its steps (C-5 kept out):
+  // On the proposed link, which pairs cases.csv after all its steps (C-4 and C-5 kept out):
   // case C-1 is paired with South, where its firm is North.
   await page.getByRole("button", { name: /^Link 1:/ }).click();
   const panel = page.getByRole("dialog", { name: "Link 1" });
   await panel.getByRole("button", { name: "See sample pairs" }).click();
   const notice = panel.getByRole("status");
   await expect(notice).toContainText(
-    /^Wrote 4 pairs, every pair there is, in cases-firms-\d+\.csv/,
+    /^Wrote 3 pairs, every pair there is, in cases-firms-\d+\.csv/,
   );
   const linkFile = (await notice.locator(".font-mono").textContent()) ?? "";
   await waitForOutput(
     opened.running.output,
     new RegExp(
-      `Wrote 4 sample pairs of cases.csv and firms.csv in crosswalk/firm-panel/sample-pairs/${linkFile}`,
+      `Wrote 3 sample pairs of cases.csv and firms.csv in crosswalk/firm-panel/sample-pairs/${linkFile}`,
     ),
   );
   const linked = rowsOf(join(samples, linkFile));
@@ -141,14 +147,15 @@ test("See sample pairs opens real pairs on the person's computer before any run"
     linked.find((pair) => pair["cases.csv: case_id"] === "C-1")?.["firms.csv: firm_name"],
   ).toBe("South");
   // The pictures wait for the measured counts beside the button.
-  await expect(panel.getByText("4", { exact: true }).first()).toBeVisible();
+  await expect(panel.getByText("3", { exact: true }).first()).toBeVisible();
   await notice.scrollIntoViewIfNeeded();
   await page.screenshot({ path: join(SCREENS, "pairs-link-1440.png") });
   await expectNoAccessibilityViolations(page);
   await panel.getByRole("button", { name: "Done" }).click();
   await expect(panel).toHaveCount(0);
 
-  // On the proposed Bring over step: its card as it stood just before it, after the Keep.
+  // On the proposed Bring over step: its card as it stood just before it, after the first
+  // Keep and before the second, so C-4 is still there.
   const step = cardOf(page, "cases.csv").getByRole("region", { name: "Steps of cases.csv" });
   await step.getByRole("button", { name: "See sample pairs" }).click();
   const said = step.getByRole("status");
@@ -173,7 +180,7 @@ test("See sample pairs opens real pairs on the person's computer before any run"
   await bring.getByLabel("Through a link already drawn").check();
   await bring.getByRole("button", { name: "See sample pairs" }).click();
   await expect(bring.getByRole("status").last()).toContainText(/^Wrote \d+ pairs?, /);
-  await expect(bring.getByText("4", { exact: true }).first()).toBeVisible();
+  await expect(bring.getByText("3", { exact: true }).first()).toBeVisible();
   await bring.getByRole("status").last().scrollIntoViewIfNeeded();
   await page.screenshot({ path: join(SCREENS, "pairs-bring-1440.png") });
   await expectNoAccessibilityViolations(page);
