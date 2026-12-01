@@ -144,7 +144,7 @@ wheels = [
 
 [[package]]
 name = "crosswalk-cli"
-version = "0.2.0"
+version = "0.3.0"
 source = { editable = "." }
 dependencies = [
     { name = "crosswalk-runtime" },
@@ -193,7 +193,7 @@ dev = [
 
 [[package]]
 name = "crosswalk-runtime"
-version = "0.2.0"
+version = "0.3.0"
 source = { directory = "../runtime" }
 dependencies = [
     { name = "anthropic" },
