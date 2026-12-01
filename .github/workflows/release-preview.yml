@@ -1,0 +1,27 @@
+name: Release preview
+
+# Shows which version merging a pull request would publish, and fails a title
+# not in "type: summary" form, because the title decides that version. The
+# publish job in ci.yml applies the same rule from scripts/release_version.py.
+
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened]
+
+permissions:
+  contents: read
+
+jobs:
+  preview:
+    name: Release version
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Check the title and name the version
+        env:
+          TITLE: ${{ github.event.pull_request.title }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: python3 scripts/release_version.py --base "$BASE" --head "$HEAD" --title "$TITLE"

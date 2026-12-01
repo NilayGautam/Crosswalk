@@ -272,8 +272,12 @@ The web app forwards `/api` to the API, so the browser sees one origin.
 | `pnpm reset-password <email>` | Sets a new password without email. Stop the server first.                         |
 
 After changing the command line tool, run `pnpm install-cli` again to update the installed `crosswalk` command.
-To release the command, set the same version in `cli/pyproject.toml`, `cli/src/crosswalk_cli/__init__.py`, and `runtime/pyproject.toml` (the command requires that exact runtime), merge it, and push a tag such as `v0.2.0`.
-The Release workflow builds both wheels, checks they install and run, and publishes them with the installer.
+Merging to main releases the command by itself.
+Once the checks pass on the merge, the CI workflow publishes a GitHub release with both wheels and the installer, but only when the merge changed what people download: `cli/src`, `runtime/src`, either `pyproject.toml`, or `apps/web/public/install.sh`.
+`scripts/release_version.py` picks the version from the merged pull request's title, stepping from the last `vX.Y.Z` tag: `feat:` or a breaking change (`feat!:`, or a `BREAKING CHANGE:` footer) steps the middle number while Crosswalk stays below 1.0, and any other title is a patch.
+A pull request titled exactly `chore: release 1.0.0` publishes the version it names.
+Each pull request's Release preview check names the version its merge would publish, and fails a title not in `type: summary` form.
+The source always says `0.0.0.dev0`; the release writes the real version into both packages while building them, and the command requires that exact runtime.
 After changing the database schema in `apps/api/src/db/schema.ts`, run `pnpm --filter @crosswalk/api db:generate`.
 
 ## Settings
