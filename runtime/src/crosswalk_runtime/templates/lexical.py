@@ -45,7 +45,7 @@ from pathlib import Path
 from typing import Any
 
 from anyascii import anyascii
-from rapidfuzz.distance import OSA, JaroWinkler
+from rapidfuzz.distance import OSA
 
 from crosswalk_runtime.templates.fuzzy import similarity
 
@@ -64,8 +64,6 @@ ACRONYM_SCORE = 0.7
 # candidates by, unless it is the near name's rarest word.
 COMMON_SHARE = 0.02
 COMMON_LEAST = 50
-# A surname this alike by Jaro-Winkler counts as the same surname with a typo.
-SURNAME_TYPO = 0.9
 # The credit for a first name missing on one side, or replaced by a middle name.
 MISSING_FIRST = 0.8
 MIDDLE_FOR_FIRST = 0.8
@@ -478,29 +476,36 @@ class Scoring:
             and a[0] == b[0]
         ):
             return settings.initials.weight, "initial"
+        typo = self._typo(a, b)
+        return (typo, "typo") if typo > 0 else (0.0, "")
+
+    def _typo(self, a: str, b: str) -> float:
+        """The credit two different spellings earn as one word with a typo, or 0."""
+        settings = self.settings
         if (
-            settings.typos.on
-            and kind != "drugs"
-            and a not in CONTRASTS
-            and b not in CONTRASTS
+            not settings.typos.on
+            or settings.kind == "drugs"
+            or a in CONTRASTS
+            or b in CONTRASTS
             # Two words both spelled as some far name spells them are two words, not a typo.
-            and not (self.rarity.known(a) and self.rarity.known(b))
+            or (self.rarity.known(a) and self.rarity.known(b))
         ):
-            shortest = min(len(a), len(b))
-            weight = settings.typos.weight
-            if (
-                shortest == 4
-                and abs(len(a) - len(b)) == 1
-                and _REPEATS.sub(r"\1", a) == _REPEATS.sub(r"\1", b)
-            ):
-                return weight, "typo"
-            if shortest >= 5 and not any(char.isdigit() for char in a + b):
-                apart = OSA.distance(a, b, score_cutoff=2)
-                if apart <= 1:
-                    return weight, "typo"
-                if apart == 2 and shortest >= 12:
-                    return max(0.0, weight - _SECOND_TYPO), "typo"
-        return 0.0, ""
+            return 0.0
+        shortest = min(len(a), len(b))
+        weight = settings.typos.weight
+        if (
+            shortest == 4
+            and abs(len(a) - len(b)) == 1
+            and _REPEATS.sub(r"\1", a) == _REPEATS.sub(r"\1", b)
+        ):
+            return weight
+        if shortest >= 5 and not any(char.isdigit() for char in a + b):
+            apart = OSA.distance(a, b, score_cutoff=2)
+            if apart <= 1:
+                return weight
+            if apart == 2 and shortest >= 12:
+                return max(0.0, weight - _SECOND_TYPO)
+        return 0.0
 
     def _aligned(self, a: Name, b: Name) -> tuple[float, set[str]]:
         """The rarity-weighted share of words that agree both ways, each word paired once."""
@@ -564,10 +569,9 @@ class Scoring:
             # One side's double surname holds the other's.
             surname = settings.typos.weight if settings.typos.on else MISSING_FIRST
             signals.add("typo")
-        elif (
-            settings.typos.on and JaroWinkler.similarity(near_surname, far_surname) >= SURNAME_TYPO
-        ):
-            surname = settings.typos.weight
+        elif (typo := self._typo(near_surname.replace(" ", ""), far_surname.replace(" ", ""))) > 0:
+            # A surname earns typo credit only as any word does, so Li and Lin are two surnames.
+            surname = typo
             signals.add("typo")
         else:
             return 0.0, set()
@@ -593,9 +597,14 @@ class Scoring:
             return 0.0, set()
         if signal != "same":
             signals.add(signal)
-        conflicts = sum(
-            1 for x, y in zip(a.given[1:], b.given[1:], strict=False) if self.word(x, y)[0] == 0
-        )
+        conflicts = 0
+        for x, y in zip(a.given[1:], b.given[1:], strict=False):
+            credit, middle = self.word(x, y)
+            if credit == 0:
+                conflicts += 1
+            elif middle != "same":
+                # A middle initial counts, so John A Smith rests in part on an initial.
+                signals.add(middle)
         return max(0.0, surname * (0.5 + 0.5 * first) - MIDDLE_CONFLICT * conflicts), signals
 
     def veto(self, a: Name, b: Name) -> str | None:

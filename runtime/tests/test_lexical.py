@@ -260,8 +260,30 @@ def test_people_match_by_nickname_word_order_and_accents() -> None:
 def test_an_initial_alone_never_matches_but_is_offered() -> None:
     found = decide(["J Johnson"], PEOPLE, lexical("people"))[0]
     assert found.partnerRows == ()
-    assert found.reason == "the closest name agrees only by an initial"
+    assert found.reason == "the closest name agrees in part by an initial"
     assert [candidate[0] for candidate in found.candidates] == [1]
+
+
+def test_a_name_resting_in_part_on_an_initial_is_offered_not_matched() -> None:
+    # The captain's ruling: a name whose words agree but for an initial, a
+    # middle one included, goes to an AI step among the candidates, in either order.
+    far = ["JOHN ANDREW SMITH", "MARIA CANTWELL", "ROBERT JOHNSON"]
+    near = ["John A Smith", "Cantwell, M."]
+    for kind in ("people", "other"):
+        found = decide(near, far, lexical(kind))
+        assert [item.partnerRows for item in found] == [(), ()], kind
+        assert {item.reason for item in found} == {
+            "the closest name agrees in part by an initial"
+        }, kind
+        assert [item.candidates[0][0] for item in found] == [0, 1], kind
+
+
+def test_a_short_surname_one_letter_off_is_offered_not_matched() -> None:
+    # The captain's ruling: Wei Li and Wei Lin are two people, for an AI step to tell apart.
+    far = ["WEI LIN", "ALICE WONG"]
+    found = decide(["Wei Li"], far, lexical("people"))[0]
+    assert found.partnerRows == ()
+    assert [candidate[0] for candidate in found.candidates][:1] == [0]
 
 
 def test_a_scorer_switched_off_gives_no_credit() -> None:

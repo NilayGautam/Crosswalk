@@ -228,7 +228,7 @@ Using a name match, in Bring over or as a Link's kind, opens a settings panel th
 - **What kind of names are these?** and **How are close names scored?** for close names.
   The kind, people, companies and organizations, drugs, places, or something else, is filled in with Crosswalk's guess from the column names, and decides the rules each kind needs, such as reading Last, First for people or setting Inc aside for companies.
   Each way two names can agree, by accents, word order, initials, nicknames, or typos, has a switch and a weight; rarer words count for more, and names whose numbers, Jr. and Sr., or North and South differ never match.
-  An initial alone or an acronym alone never makes a match: it only offers the name, to an AI step or to you in the examples.
+  A name that agrees only by an acronym, or in part by an initial, never makes a match: it only offers the name, to an AI step or to you in the examples.
 - **How similar is close enough?** for close names, or **Which matcher?** for an AI.
   A close name matches only when it is clearly ahead of the next one, and its reason says what the score rests on, such as a nickname and word order.
 - **Are there other identifiers in both datasets that can confirm a match?**

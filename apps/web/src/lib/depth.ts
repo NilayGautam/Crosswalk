@@ -295,7 +295,7 @@ export const SCORER_WORDS: Record<ScorerName, { label: string; hint: string }> =
   },
   initials: {
     label: "Initials",
-    hint: "M. agrees with Maria. An initial alone never makes a match; it only offers the name to an AI step.",
+    hint: "M. agrees with Maria. A name that agrees in part by an initial never makes a match; it only offers the name to an AI step.",
   },
   nicknames: {
     label: "Nicknames",

@@ -638,7 +638,8 @@ def _fuzzy_step(
 
     With `lexical`, the lexical stage scores the names and finds more of
     them (`Stage.look` in lexical.py), and a match must also be clearly ahead of the
-    next name and rest on more than an acronym or an initial.
+    next name, and one resting on an acronym, or in part on an initial, is only
+    offered.
     """
     cleaned = fuzzy["on"] == "cleaned"
     near_keys = near_names if cleaned else near_trimmed
@@ -728,15 +729,16 @@ def _fuzzy_step(
             elif "acronym" in signals[0]:
                 held = "the closest name only shares an acronym"
             elif "initial" in signals[0]:
-                held = "the closest name agrees only by an initial"
+                held = "the closest name agrees in part by an initial"
         if held is not None:
             decided[row] = replace(earlier, source=NONE, reason=held, candidates=candidates)
             continue
         del offered[row]
         first = best_rows[0]
         reason = f"closest name, {shown(best)} similar"
-        if stage is not None:
-            reason = f"{reason}, by {_listed(signal_words(signals[0]))}"
+        words = signal_words(signals[0]) if stage is not None else []
+        if words:
+            reason = f"{reason}, by {_listed(words)}"
         decided[row] = Decision(
             nearRow=row,
             decision="match",
