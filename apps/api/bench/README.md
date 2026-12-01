@@ -106,3 +106,31 @@ It prints the score table, then each measure that moved from the score the run r
 To tell whether a change to the chat generalises, keep a second set of cases outside this project, where whoever changes the chat cannot read them.
 Run them with `--cases <dir>` and pass back only the score table, never the cases or replies.
 The scorer and the case format are frozen while such a comparison runs: change them in a change of their own, and score the old and the new chat again.
+
+### Keep or revert a change to the chat
+
+A change to the chat's wording is kept only when it beats today's chat on held-out cases.
+Run today's chat and the changed chat on the same held-out cases, 3 times each since the model does not answer alike each time, each with `--out`, then compare them:
+
+```sh
+pnpm --filter @crosswalk/api bench:compare --cases <dir> --old <file> --new <file>
+```
+
+Give `--old` or `--new` more than once when a side took several runs, such as runs kept under the $5 cap each.
+It scores every turn of both sides again with the scorer as it stands, so a scorer change between the runs cannot move the verdict, and it refuses a run that is incomplete or two sides that ran different cases.
+It prints each measure's old and new share, the gain, and the noise range, then the verdict, and nothing about any single case, so its output is what goes back to whoever changed the chat.
+
+Each case's turns are averaged first and the gain is taken case by case, since a case is as hard for both chats.
+The noise range is half the 95% range of the mean gain, from how much the gain varies between cases.
+The verdict is keep only when all of these hold:
+
+- right, the share of turns with the right tool and settings and no question missed, rises by more than its noise range;
+- the comparison covers at least 20 cases, below which the noise range itself cannot be trusted;
+- right final rows do not drop;
+- unrequested parts per turn do not rise.
+
+Anything else is revert.
+A change describes a behavior and never names a case's columns, subjects or files.
+A change whose development scores rise while its held-out verdict is revert has learned the development cases, not the job.
+Compare on the held-out cases once per change: trying candidate after candidate against them would teach the chat those cases too.
+A held-out case that whoever changes the chat comes to see moves to `cases/` and is replaced.

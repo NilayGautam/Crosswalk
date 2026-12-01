@@ -11,7 +11,8 @@
     "db:generate": "drizzle-kit generate",
     "reset-password": "tsx scripts/reset-password.ts",
     "bench:live": "tsx bench/live.ts",
-    "bench:rescore": "tsx bench/rescore.ts"
+    "bench:rescore": "tsx bench/rescore.ts",
+    "bench:compare": "tsx bench/compare.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.14.0",
