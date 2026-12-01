@@ -252,6 +252,8 @@ Decided with the user on 2026-12-01:
 - The Claude models stay matcher choices beside it.
 - A match bigger than the free daily limit stops at the limit; pressing Run the next day asks only the names still unanswered.
 - No Sonar and no web search for name matching.
+- Each person adds their own OpenRouter key and judges for themselves whether a provider's data policy suits their data; the send screen names everyone who receives the values, OpenRouter and Perplexity for the Decider.
+- OpenRouter is the only System 1 provider for now; TypeSafe's API and other providers may be offered beside it later.
 - See examples comes first, for rule matches, and asks how many matches, unmatched rows, or both to show, on the person's own machine.
 
 - [x] Name match template: clean, match exactly, retrieve candidates, AI picks only from candidates.
