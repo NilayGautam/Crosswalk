@@ -519,6 +519,8 @@ Escape closes any of them.
 - **Choices** are full-width boxes ruled in Hair, turning Ink when chosen, with a 14px Ink ring that takes a 6px Ink dot, and their own settings opening inside them.
   They are radios: one per question can be chosen, and the arrow keys move between them.
   Check boxes, where several can be chosen, are a 14px square with a drawn Ink tick, so the two never read alike.
+- **Chosen columns:** a tool that takes several columns of its card (Dedupe, Count, Split, Classify, Extract) lists only the ones chosen, each a compact row ruled in Hair with its name in Courier Prime and a drawn cross labelled "Remove" and the name, then an "Add another column" select of the rest with a small Add button.
+  The column a Split splits has no cross.
 - **Counts** are leader rows in Caption: the figure set right, measured by the folder's command, with "Measured on your computer by the crosswalk command. Only these counts left it." under them, a Hair bar while they are measured, and a Rubric Deep sentence when they cannot be.
 
 ### Bring over dialog
@@ -536,7 +538,14 @@ When every partner is kept it asks where the extra rows go, a new card or the ca
 
 ### Name match settings
 
-Four questions in plain words: whether exact matches are expected; which cleanings to apply (case, punctuation, legal suffixes such as Inc, Corp, and LLC, and extra spaces), turned off when exact matches are expected; which identifiers in both cards confirm a match, each a pair of column pickers in Courier Prime with Remove; and how the name and the identifiers combine.
+The questions follow the order matching runs in.
+First, how far matching goes: a ladder of four choices, Same name only, Also after cleaning, Also close names, and Also ask an AI, each also doing the ones above it.
+Then the settings of the rungs chosen: which cleanings to apply (case, punctuation, legal suffixes such as Inc, Corp, and LLC, and extra spaces) with the match evidence, the similarity for close names with what it would add, and the matcher for an AI.
+With an AI the cleaning stays on and folds under Advanced, with the names close ones are found among and how many are offered.
+A saved plan that fits no rung shows the closest one with a note and a small button that makes it fit.
+Then which identifiers in both cards confirm a match, each a pair of column pickers in Courier Prime with Remove, and how the name and the identifiers combine.
+Reviewed pairs and where each row's decision is kept fold under More options.
+A fold is a summary in bold Label type with a drawn chevron and a Mute line, above a Hair rule.
 The four ways of combining are choices, the default first, each with its pairs found, rows with several partners, and rows with none.
 With no identifier there is one count box instead.
 The same settings open in the Bring over dialog and in a link's panel, opened from its line.

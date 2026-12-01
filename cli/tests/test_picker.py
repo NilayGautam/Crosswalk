@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -98,9 +99,10 @@ def test_a_long_list_scrolls_and_no_line_is_wider_than_the_terminal():
     lines = chooser.lines(width=40, height=12)
     assert len(lines) == 12
     assert all(cell_len(line.plain) <= 40 for line in lines)
-    # The header and keys, a line for what is above, seven rows, one for what is below, the count.
+    # The header, keys, and column headings, a line for what is above, six rows, one for what is
+    # below, and the count.
     assert lines[-1].plain == "200 of 200 ticked."
-    assert lines[-2].plain.strip() == "193 more below"
+    assert lines[-2].plain.strip() == "194 more below"
 
     rows = chooser.view(12)
     for _ in range(150):
@@ -108,11 +110,11 @@ def test_a_long_list_scrolls_and_no_line_is_wider_than_the_terminal():
     lines = chooser.lines(width=40, height=12)
     shown = [line.plain for line in lines]
     assert any(line.startswith("> [x] wave 150/") for line in shown)
-    assert shown[2].strip() == "144 more above"
+    assert shown[3].strip() == "145 more above"
     chooser.press("page down", rows)
     chooser.press("space", rows)
     assert len(chooser.chosen()) == 199
-    assert chooser.cursor == 157
+    assert chooser.cursor == 156
 
 
 def test_the_terminal_keys_are_read_from_what_it_sends():
@@ -151,7 +153,7 @@ def choosing(keys: list[str], console: Console | None = None, **options):
     options.setdefault("refuse", lambda header: None)
     return picker.choose_header(
         "report.csv", ROWS, ["2024-11-01"], iter(keys), console or screen(), **options
-    )
+    ).header
 
 
 def test_the_header_rows_are_chosen_with_the_arrows_and_enter():
@@ -185,6 +187,22 @@ def test_a_refused_row_says_why_and_the_list_stays_open():
     assert choosing(["down", "down", "enter", "up", "enter"], console, refuse=refuse) == Header(2)
     assert refused == [Header(3)]
     assert "Row 3 looks like data too: 001001." in console.file.getvalue()
+
+
+def test_the_header_question_counts_the_lines_it_leaves_above_the_file_list():
+    console = Console(file=io.StringIO(), width=40, height=24, force_terminal=True)
+    answer = picker.choose_header(
+        "report.csv", ROWS, ["2024-11-01"], iter(["enter"]), console, refuse=lambda header: None
+    )
+    printed = console.file.getvalue()
+    # The question is printed before the live list hides the cursor; the answer after it is erased.
+    question = re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", printed.split("\x1b[?25l", 1)[0])
+    kept = printed.rsplit("\x1b[2K", 1)[-1]
+    # The terminal wraps the soft-wrapped question at its width, a 40-column row at a time.
+    rows = -(-len(question.rstrip("\n")) // 40) + kept.count("\n")
+    assert rows > 2
+    assert answer.lines >= rows
+    assert answer.lines <= rows + 1
 
 
 def test_the_question_names_a_sheet_as_a_sheet_and_says_what_was_chosen():
@@ -416,9 +434,9 @@ def test_the_canvas_is_chosen_in_the_terminal_and_its_changed_files_are_marked(
     seen: list[list[picker.Choice]] = []
     choose = picker.choose
 
-    def watched(choices, keys, console):
+    def watched(choices, keys, console, **options):
         seen.append(list(choices))
-        return choose(choices, keys, console)
+        return choose(choices, keys, console, **options)
 
     monkeypatch.setattr(picker, "choose", watched)
     # Enter on the canvas list resumes the most recent; Enter on the file list sends them all.
@@ -432,3 +450,36 @@ def test_the_canvas_is_chosen_in_the_terminal_and_its_changed_files_are_marked(
     [sent] = server.scans
     assert sent["canvas"]["name"] == "Older"
     assert (sent["changedKeys"], sent["missingKeys"]) == (["firms.csv"], ["judges.csv"])
+
+
+def sheet(path: str, name: str, rows: int = 3) -> DatasetCard:
+    column = ColumnProfile("id", "text", 0.0, 1, 1.0, "text, 2 characters")
+    return DatasetCard(f"{path}#{name}", name, path, name, "xlsx", rows, rows, [column])
+
+
+def test_the_list_names_its_file_and_sheet_columns_and_writes_a_workbook_once():
+    cards = [
+        sheet("firms.xlsx", "Firms"),
+        sheet("firms.xlsx", "Notes", rows=9),
+        card("cases.csv", rows=100),
+    ]
+    lines = [line.plain for line in picker.Picker(picker.file_choices(cards, [])).lines(80, 24)]
+    headings, rows = lines[2], lines[3:6]
+    assert headings.split() == ["File", "Sheet", "Size"]
+    # Sorted by file: the csv first, then the workbook's name once, above both of its sheets.
+    assert rows[0].split()[2:4] == ["cases.csv", "100"]
+    assert rows[1].split()[1:3] == ["firms.xlsx", "Firms"]
+    assert rows[2].split()[1:3] == ["Notes", "9"]
+
+
+def test_the_opening_screen_is_drawn_only_on_a_terminal():
+    from crosswalk_cli.screen import opening
+
+    plain = Console(file=io.StringIO(), width=80, height=24)
+    assert opening(plain, "data", "0.2.0") == 0
+    assert plain.file.getvalue() == ""
+    terminal = screen()
+    used = opening(terminal, "data", "0.2.0")
+    shown = terminal.file.getvalue()
+    assert used > 0
+    assert "Welcome!" in shown and "data" in shown

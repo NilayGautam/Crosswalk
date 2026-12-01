@@ -1,7 +1,7 @@
 import {
   DEFAULT_AI_MATCH,
   DEFAULT_FUZZY,
-  type Depth,
+  DEFAULT_NAME_MATCH,
   matchDepth,
   type NameMatch,
   RULES_ONLY,
@@ -9,56 +9,141 @@ import {
 import type { MeasureCount } from "@crosswalk/contract/folder";
 import { formatCount } from "./format";
 
-/** How far a name match goes, as the settings ask it. */
-export const DEPTH_CHOICES = ["rules", "fuzzy_raw", "fuzzy_cleaned", "ai"] as const;
-export type DepthChoice = (typeof DEPTH_CHOICES)[number];
+/**
+ * How far a name match goes, as the settings ask it: a ladder in pipeline
+ * order, each rung also doing the ones above it. Each stage only sees the
+ * rows the stages before it left without a partner.
+ *
+ * On the contract's fields:
+ * - "same": `expectExact` true, `depth` rules only (or left out).
+ * - "cleaned": `expectExact` false, `depth` rules only.
+ * - "close": `expectExact` false, a fuzzy step on cleaned names with a `matchAt`, no AI step.
+ * - "ai": `expectExact` false, a fuzzy step that only finds candidates (`matchAt`
+ *   null), on cleaned or raw names, and an AI step.
+ *
+ * A saved plan the ladder cannot say exactly, such as fuzzy matching on raw
+ * names with no AI step, stands on the closest rung with a note (`rungOf`).
+ */
+export const RUNGS = ["same", "cleaned", "close", "ai"] as const;
+export type Rung = (typeof RUNGS)[number];
 
-export const DEPTH_WORDS: Record<DepthChoice, string> = {
-  rules: "Rules only (exact and cleaned names)",
-  fuzzy_raw: "Also fuzzy matching on raw names",
-  fuzzy_cleaned: "Also fuzzy matching on cleaned names",
-  ai: "Then an AI step",
+export const RUNG_WORDS: Record<Rung, { label: string; hint: string }> = {
+  same: {
+    label: "Same name only",
+    hint: "Names are compared as written, only trimmed.",
+  },
+  cleaned: {
+    label: "Also after cleaning",
+    hint: "Names that are the same once cleaned also match.",
+  },
+  close: {
+    label: "Also close names",
+    hint: "A row still without a partner takes the closest name when it is similar enough. This can pair names that are not the same.",
+  },
+  ai: {
+    label: "Also ask an AI",
+    hint: "An AI chooses among the closest names for each row still without a partner.",
+  },
 };
 
-/** Which choice a name match's depth is. */
-export function depthChoice(settings: NameMatch): DepthChoice {
-  const depth = matchDepth(settings);
-  if (depth.ai !== null) {
-    return "ai";
-  }
-  if (depth.fuzzy === null) {
-    return "rules";
-  }
-  return depth.fuzzy.on === "raw" ? "fuzzy_raw" : "fuzzy_cleaned";
+/** Where a name match stands on the ladder, and, when it does not fit a rung exactly, why and how to make it fit. */
+export interface RungOf {
+  rung: Rung;
+  /** What the plan does that its rung does not, or null when it fits. */
+  note: string | null;
+  /** The button that makes it fit its rung, or null when it fits. */
+  fix: string | null;
 }
 
-/**
- * The depth a choice makes, keeping the names compared and the number of
- * candidates already chosen. An AI step has fuzzy matching on the names
- * already chosen, or cleaned ones, only find candidates: the AI decides every
- * row the rules left. Fuzzy matching with no AI step always stops at a
- * similarity.
- */
-export function withDepthChoice(settings: NameMatch, choice: DepthChoice): Depth {
+/** The rung a name match's settings stand on. */
+export function rungOf(settings: NameMatch): RungOf {
   const depth = matchDepth(settings);
-  if (choice === "rules") {
-    return RULES_ONLY;
+  const fits = (rung: Rung): RungOf => ({ rung, note: null, fix: null });
+  const uncleaned = (rung: Rung, before: string): RungOf => ({
+    rung,
+    note: `This plan compares names as written, with no cleaning, before ${before}.`,
+    fix: "Clean the names first",
+  });
+  if (depth.ai !== null) {
+    return settings.expectExact ? uncleaned("ai", "asking the AI") : fits("ai");
+  }
+  if (depth.fuzzy !== null) {
+    if (settings.expectExact) {
+      return uncleaned("close", "looking for close names");
+    }
+    if (depth.fuzzy.on === "raw") {
+      return {
+        rung: "close",
+        note: "This plan looks for close names among the names as written, not the cleaned ones.",
+        fix: "Use the cleaned names",
+      };
+    }
+    return fits("close");
+  }
+  return fits(settings.expectExact ? "same" : "cleaned");
+}
+
+/** No cleaning at all, which compares names as written and trimmed, as expecting exact matches does. */
+export const NO_CLEANING: NameMatch["clean"] = {
+  case: false,
+  punctuation: false,
+  legalSuffixes: false,
+  spaces: false,
+};
+
+/**
+ * The settings on a rung, keeping the cleanings, the number of candidates,
+ * and the similarity already chosen. A rung past "Same name only" cleans the
+ * names, with every cleaning when none was chosen. "Also close names" finds
+ * them among cleaned names and stops at a similarity; "Also ask an AI" keeps
+ * the names it finds them among, and its fuzzy step only finds candidates:
+ * the AI decides every row the rules left.
+ */
+export function withRung(settings: NameMatch, rung: Rung): NameMatch {
+  if (rung === "same") {
+    return { ...settings, expectExact: true, depth: RULES_ONLY };
+  }
+  const depth = matchDepth(settings);
+  const anyCleaning = Object.values(settings.clean).some(Boolean);
+  const cleaned: NameMatch = {
+    ...settings,
+    expectExact: false,
+    clean: anyCleaning ? settings.clean : DEFAULT_NAME_MATCH.clean,
+  };
+  if (rung === "cleaned") {
+    return { ...cleaned, depth: RULES_ONLY };
   }
   const fuzzy = depth.fuzzy ?? DEFAULT_FUZZY;
-  if (choice === "ai") {
+  if (rung === "ai") {
     return {
-      fuzzy: { ...fuzzy, matchAt: null },
-      ai: depth.ai ?? DEFAULT_AI_MATCH,
+      ...cleaned,
+      depth: { fuzzy: { ...fuzzy, matchAt: null }, ai: depth.ai ?? DEFAULT_AI_MATCH },
     };
   }
   return {
-    fuzzy: {
-      ...fuzzy,
-      on: choice === "fuzzy_raw" ? "raw" : "cleaned",
-      matchAt: fuzzy.matchAt ?? DEFAULT_FUZZY.matchAt,
+    ...cleaned,
+    depth: {
+      fuzzy: { ...fuzzy, on: "cleaned", matchAt: fuzzy.matchAt ?? DEFAULT_FUZZY.matchAt },
+      ai: null,
     },
-    ai: null,
   };
+}
+
+/**
+ * The settings with new cleanings, which turns cleaning on when the names
+ * were compared as written. With no cleaning and no step past the rules, the
+ * names are compared as written, so it is "Same name only".
+ */
+export function withCleaning(settings: NameMatch, clean: NameMatch["clean"]): NameMatch {
+  const depth = matchDepth(settings);
+  const asWritten =
+    !Object.values(clean).some(Boolean) && depth.fuzzy === null && depth.ai === null;
+  return { ...settings, expectExact: asWritten, clean };
+}
+
+/** The cleanings a name match applies: none when it compares names as written. */
+export function cleaningOf(settings: NameMatch): NameMatch["clean"] {
+  return settings.expectExact ? NO_CLEANING : settings.clean;
 }
 
 /** The settings with the fuzzy step's names, raw or cleaned, kept with its AI step. */

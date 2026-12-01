@@ -57,7 +57,7 @@ from crosswalk_cli.datasets import (
 )
 from crosswalk_cli.headers import HeaderLooksLikeData
 from crosswalk_cli.runs import ExamplesWorker, MeasureWorker, PlanWorker, open_file
-from crosswalk_cli.screen import Screen, Welcome, count, make
+from crosswalk_cli.screen import Screen, Welcome, count, make, opening
 from crosswalk_cli.workspace import (
     CanvasFolder,
     Damaged,
@@ -144,6 +144,10 @@ def crosswalk(
     folder = Path.cwd()
     workspace = Workspace(folder)
     workspace.check()
+    global _reserved
+    if picker.interactive() and not show:
+        # The whole session reads as one screen, from choosing the canvas to staying connected.
+        _reserved = opening(console, _folder_name(folder), __version__)
     try:
         opened = _choose_canvas(workspace, new=new, ask=picker.interactive())
     except (KeyboardInterrupt, EOFError):
@@ -184,7 +188,7 @@ def _crosswalk(
     except (KeyboardInterrupt, EOFError):
         errors.print("Stopped. Nothing was sent.")
         raise typer.Exit(130) from None
-    # The keys are read only while a person is there to press them; the page opens again on Enter.
+    # The keys are read only while a person is there to press them; o opens the page again.
     screen = make(console, opener=lambda url: webbrowser.open(url), keys=picker.interactive())
     connection = Connection(
         store.server_url(server), folder, workspace, opened, scanned, browser=browser, screen=screen
@@ -281,6 +285,10 @@ def _shown_path(folder: Path, path: Path) -> str:
         return path.resolve().relative_to(folder.resolve()).as_posix()
     except ValueError:
         return str(path)
+
+
+# The lines the welcome box and header questions take at the top; the file list fits the rest.
+_reserved = 0
 
 
 def _choose_canvas(workspace: Workspace, *, new: bool, ask: bool) -> CanvasFolder | None:
@@ -730,6 +738,7 @@ def _scan_folder(
                 ),
                 keys,
                 console,
+                reserved=_reserved,
             )
     return Scanned(limits.fit(chosen, not_read), sent, len(sendable) - len(chosen))
 
@@ -772,9 +781,10 @@ def _ask_header(item: Unsure) -> DatasetCard | NotRead:
             return f"Row {header.row} looks like data too: {shown(held.suspects)}."
         return None
 
+    global _reserved
     # Closed after the answer, so the terminal is put back before anything else is drawn.
     with closing(picker.terminal_keys()) as keys:
-        header = picker.choose_header(
+        answer = picker.choose_header(
             item.label,
             item.preview(),
             item.suspects,
@@ -784,7 +794,9 @@ def _ask_header(item: Unsure) -> DatasetCard | NotRead:
             first_may_be_names=item.first_may_be_names,
             noun=item.noun,
         )
-    return item.left_out() if header is None else cards[header]
+    # The question and its answer stay above the file list, which fits beneath them.
+    _reserved += answer.lines
+    return item.left_out() if answer.header is None else cards[answer.header]
 
 
 def _spaced(code: str) -> str:

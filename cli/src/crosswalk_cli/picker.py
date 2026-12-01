@@ -44,10 +44,14 @@ HEADER_KEYS = "Up and Down move, Enter chooses."
 # The widest a cell is shown when choosing a table's header row.
 HEADER_CELL_WIDTH = 16
 
-HEADER = "Choose the files to send."
-KEYS = "Up and Down move, Space ticks or unticks, Enter sends the ticked files."
+HEADER = "Choose the files and sheets to send."
+KEYS = "Up and Down move, Space ticks or unticks, Enter sends the ticked ones."
+# The headings over the list's columns. A workbook's name is written once, above its sheets.
+FILE_HEADING = "File"
+SHEET_HEADING = "Sheet"
+SIZE_HEADING = "Size"
 # Lines that are not rows: the header, the keys, and the count of ticked files.
-FRAME_LINES = 3
+FRAME_LINES = 4
 # How long to wait for the rest of a key that arrives in pieces, in seconds.
 KEY_PIECE_SECONDS = 0.05
 
@@ -90,6 +94,9 @@ class Choice:
     label: str
     note: str
     card: DatasetCard | None
+    # The file's path in the folder, and the sheet for a workbook, shown in their own columns.
+    file: str = ""
+    sheet: str | None = None
 
     @property
     def can_tick(self) -> bool:
@@ -102,6 +109,12 @@ def _hidden(path: str) -> bool:
 
 def _rows(count: int, noun: str) -> str:
     return f"{count:,} {noun}" if count == 1 else f"{count:,} {noun}s"
+
+
+def _split(label: str) -> tuple[str, str | None]:
+    """A label's file and sheet, as "path / sheet" names a sheet of a workbook."""
+    file, separator, sheet = label.partition(" / ")
+    return (file, sheet) if separator else (label, None)
 
 
 def file_choices(
@@ -124,11 +137,13 @@ def file_choices(
             ("" if card.key not in marked else f"{CHANGED} ")
             + f"{_rows(card.row_count, 'row')}, {_rows(len(card.columns), 'column')}",
             card,
+            card.path,
+            card.sheet,
         )
         for card in cards
     ]
-    choices += [Choice(item.path, item.detail, None) for item in not_read]
-    choices += [Choice(label, MISSING, None) for label in missing]
+    choices += [Choice(item.path, item.detail, None, *_split(item.path)) for item in not_read]
+    choices += [Choice(label, MISSING, None, *_split(label)) for label in missing]
     return sorted(choices, key=lambda choice: (_hidden(choice.label), choice.label))
 
 
@@ -182,14 +197,12 @@ class Picker:
         """The list as it is drawn, each line at most `width` cells wide."""
         rows = self.view(height)
         scrolls = len(self.choices) > rows
-        label_width = min(
-            max(cell_len(choice.label) for choice in self.choices), max(width // 2, 8)
-        )
-        lines = [Text(HEADER, style="bold"), Text(KEYS, style="dim")]
+        widths = self._widths(width)
+        lines = [Text(HEADER, style="bold"), Text(KEYS, style="dim"), self._headings(widths)]
         if scrolls:
             lines.append(Text(f"  {self.top:,} more above" if self.top else "", style="dim"))
         for index in range(self.top, min(self.top + rows, len(self.choices))):
-            lines.append(self._line(index, label_width))
+            lines.append(self._line(index, widths))
         if scrolls:
             below = len(self.choices) - self.top - rows
             lines.append(Text(f"  {below:,} more below" if below else "", style="dim"))
@@ -201,32 +214,67 @@ class Picker:
             line.truncate(width, overflow="ellipsis")
         return lines
 
-    def _line(self, index: int, label_width: int) -> Text:
+    def _widths(self, width: int) -> tuple[int, int]:
+        """How wide the File and Sheet columns are drawn, leaving room for the size."""
+        files = max([cell_len(FILE_HEADING), *(cell_len(c.file) for c in self.choices)])
+        sheets = max([0, *(cell_len(c.sheet or "") for c in self.choices)])
+        sheet_width = min(max(sheets, cell_len(SHEET_HEADING)), max(width // 4, 8)) if sheets else 0
+        file_width = min(files, max(width // 2 - sheet_width, 8))
+        return file_width, sheet_width
+
+    def _headings(self, widths: tuple[int, int]) -> Text:
+        file_width, sheet_width = widths
+        cells = [_cell_text(FILE_HEADING, file_width)]
+        if sheet_width:
+            cells += ["  ", _cell_text(SHEET_HEADING, sheet_width)]
+        return Text.assemble(" " * (len(LEFT_MARGIN)), *cells, "  ", SIZE_HEADING, style="dim")
+
+    def _line(self, index: int, widths: tuple[int, int]) -> Text:
         choice = self.choices[index]
+        file_width, sheet_width = widths
         pointer = ">" if index == self.cursor else " "
         ticked = "[x]" if index in self.ticked else "[ ]"
         box = ticked if choice.can_tick else " - "
-        label = Text(choice.label)
-        label.truncate(label_width, overflow="ellipsis", pad=True)
-        line = Text.assemble(f"{pointer} {box} ", label, "  ", (choice.note, "dim"))
+        # A workbook's name is written on its first sheet only, so its sheets read as one group.
+        repeated = index > 0 and self.choices[index - 1].file == choice.file and choice.sheet
+        file = _cell_text("" if repeated else choice.file, file_width)
+        cells: list[Text | str] = [f"{pointer} {box} ", file]
+        if sheet_width:
+            cells += ["  ", _cell_text(choice.sheet or "", sheet_width)]
+        line = Text.assemble(*cells, "  ", (choice.note, "dim"))
         if index == self.cursor:
             line.stylize("reverse")
         return line
 
 
-def choose(choices: Sequence[Choice], keys: Iterable[str], console: Console) -> list[DatasetCard]:
+LEFT_MARGIN = "> [x] "
+
+
+def _cell_text(text: str, width: int) -> Text:
+    cell = Text(text)
+    cell.truncate(width, overflow="ellipsis", pad=True)
+    return cell
+
+
+def choose(
+    choices: Sequence[Choice], keys: Iterable[str], console: Console, *, reserved: int = 0
+) -> list[DatasetCard]:
     """Show the list on the console and follow the keys until Enter. Gives the ticked datasets.
 
     Raises EOFError when the keys end before Enter, as when the terminal closes.
     """
     picker = Picker(choices)
 
+    def height() -> int:
+        # The lines above the list, such as the welcome box, stay where they are.
+        return max(console.size.height - reserved, FRAME_LINES + 1)
+
     def drawn() -> Group:
-        return Group(*picker.lines(console.size.width, console.size.height))
+        return Group(*picker.lines(console.size.width, height()))
 
     with Live(drawn(), console=console, auto_refresh=False, transient=True) as live:
         for key in keys:
-            if picker.press(key, picker.view(console.size.height)):
+            if picker.press(key, picker.view(height())):
                 return picker.chosen()
             live.update(drawn(), refresh=True)
     raise EOFError("The terminal closed before the files were chosen.")
@@ -438,6 +486,14 @@ class HeaderPicker:
         return lines
 
 
+@dataclass(frozen=True)
+class HeaderAnswer:
+    """The header row chosen, or None to leave the table out, and the lines the question left."""
+
+    header: Header | None
+    lines: int
+
+
 def choose_header(
     label: str,
     rows: Sequence[tuple[int, Sequence[str]]],
@@ -448,29 +504,29 @@ def choose_header(
     refuse: Callable[[Header], str | None],
     first_may_be_names: bool = True,
     noun: str = "file",
-) -> Header | None:
+) -> HeaderAnswer:
     """Ask which row of a table holds its column names, and follow the keys until one is chosen.
 
     The table's first rows are shown, each cut to the width of the terminal,
     since this terminal is on the person's own machine. They choose a row,
     that the table has no column names, or to leave it out, which gives None.
     `refuse` says why a row cannot be used, as when its names look like
-    values too; the list then stays open and says so. Raises EOFError when
-    the keys end before a choice.
+    values too; the list then stays open and says so. Gives the choice with the
+    lines the question and answer leave on screen. Raises EOFError when the
+    keys end before a choice.
     """
     chooser = HeaderPicker(rows, noun, first_may_be_names)
     state = "may be" if first_may_be_names else "looks like"
     names = f" These names in it may be values: {shown(list(suspects))}." if suspects else ""
-    console.print(
-        Text.assemble(
-            ("Which row of ", "bold"),
-            (label, "bold"),
-            (" holds the column names?", "bold"),
-            f" Its first row {state} data rather than column names.{names} Column names are "
-            f"sent, so choose the row that holds them, or say the {noun} has none.",
-        ),
-        soft_wrap=True,
+    question = Text.assemble(
+        ("Which row of ", "bold"),
+        (label, "bold"),
+        (" holds the column names?", "bold"),
+        f" Its first row {state} data rather than column names.{names} Column names are "
+        f"sent, so choose the row that holds them, or say the {noun} has none.",
     )
+    lines = _lines(console, question)
+    console.print(question, soft_wrap=True)
 
     def drawn() -> Group:
         return Group(*chooser.lines(console.size.width))
@@ -487,8 +543,15 @@ def choose_header(
             live.update(drawn(), refresh=True)
         else:
             raise EOFError("The terminal closed before the header row was chosen.")
-    console.print(_chosen(label, chooser.chosen))
-    return chooser.chosen.header
+    answer = Text(_chosen(label, chooser.chosen))
+    lines += _lines(console, answer)
+    console.print(answer)
+    return HeaderAnswer(chooser.chosen.header, lines)
+
+
+def _lines(console: Console, text: Text) -> int:
+    """How many lines the text takes at the terminal's width, wrapped at words, never fewer."""
+    return len(console.render_lines(text, console.options, pad=False))
 
 
 def decode_keys(data: bytes) -> list[str]:

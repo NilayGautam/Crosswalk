@@ -20,7 +20,7 @@ import { aiStepWaiting, readCategories } from "@/lib/ai-step";
 import { plural } from "@/lib/format";
 import { addStep, type StepDraft } from "@/lib/plan-edit";
 import { columnName, useCanvasUi, usePlanChange, useReader } from "@/lib/workspace";
-import { Check, Choice, Input, Pick, Question, ToolPanel } from "./panel";
+import { Check, Choice, ColumnsChosen, Input, Pick, Question, ToolPanel } from "./panel";
 import { ToolIcon } from "./tool-icons";
 import { Button } from "./ui";
 
@@ -111,12 +111,6 @@ export function AiStepPanel({
     allowUnsure,
     allowOther,
   });
-  const toggle = (id: string) =>
-    useCanvasUi.getState().openPanel({
-      kind: tool,
-      cardId,
-      columns: chosen.includes(id) ? chosen.filter((item) => item !== id) : [...chosen, id],
-    });
 
   return (
     <ToolPanel
@@ -149,20 +143,20 @@ export function AiStepPanel({
         title={`It reads ${plural(picked.length, "column")}`}
         hint="Their values go to the AI provider you choose on the estimate screen, and only once you agree there."
       >
-        {live.map((item) => (
-          <Check
-            key={item.id}
-            label={
-              <span className="inline-flex items-center gap-1.5">
-                {item.confidential && <ToolIcon tool="confidential" size={12} />}
-                <span className="font-mono">{columnName(item.name)}</span>
-                {item.confidential && <span className="sr-only">, confidential</span>}
-              </span>
-            }
-            checked={picked.some((found) => found.id === item.id)}
-            onChange={() => toggle(item.id)}
-          />
-        ))}
+        <ColumnsChosen
+          columns={live.map((item) => ({ id: item.id, name: columnName(item.name) }))}
+          chosen={picked.map((item) => item.id)}
+          onChange={(columns) => useCanvasUi.getState().openPanel({ kind: tool, cardId, columns })}
+          mark={(id) =>
+            live.find((item) => item.id === id)?.confidential === true && (
+              <>
+                <ToolIcon tool="confidential" size={12} />
+                <span className="sr-only">Confidential:</span>
+              </>
+            )
+          }
+          empty="No columns yet. Click columns on the card, or add one here."
+        />
       </Question>
 
       {tool === "classify" ? (

@@ -217,16 +217,21 @@ The same kinds are the ways Bring over can pair rows.
 
 ### Name match settings
 
-Using a name match, in Bring over or as a Link's kind, opens a settings panel that asks in plain words:
+Using a name match, in Bring over or as a Link's kind, opens a settings panel that asks in plain words, in the order matching runs:
 
-- **Do you expect exact matches?**
-- **Clean the names first?**
-  If so, which cleanings: case, punctuation, legal suffixes such as Inc, Corp, and LLC, and extra spaces.
+- **How far should matching go?**
+  A ladder where each choice also does the ones above it: same name only; also after cleaning; also close names; also ask an AI.
+  Each step only sees the rows the steps before it left without a partner.
+- **Which cleanings?**
+  For a match that cleans: case, punctuation, legal suffixes such as Inc, Corp, and LLC, and extra spaces.
+  With an AI, cleaning stays on and is folded under Advanced, since it still decides which rows reach the AI and which close names it is offered.
+- **How similar is close enough?** for close names, or **Which matcher?** for an AI.
 - **Are there other identifiers in both datasets that can confirm a match?**
   For example state, ticker, or CUSIP, with the columns picked on each side.
 - **How should the name and the identifiers combine?**
   The name and the identifiers must all agree; or the name or any identifier agrees; or the name must agree and the identifiers must not disagree, with the most agreeing identifiers breaking ties, which is the default; or the identifiers alone, with no name match.
   A blank identifier never disagrees.
+- Folded under **More options**: pairs the user has already checked, and where each row's match decision is kept.
 
 Each option shows counts the command measured on the user's machine, so the user can compare them before choosing: the pairs found, the rows with several partners, and the rows with none.
 In v2 the name match is rules only: rows are paired by the names cleaned as asked and the identifiers combined as chosen.

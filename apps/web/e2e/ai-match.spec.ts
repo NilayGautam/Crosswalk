@@ -89,7 +89,7 @@ async function bringByTheMatcher(page: Page) {
   await bring.getByLabel("Key in people.csv").selectOption({ label: "employer" });
   await bring.getByLabel("Key in firms.csv").selectOption({ label: "firm_name" });
   const depth = bring.getByRole("group", { name: "How far should matching go?" });
-  await depth.getByLabel(/^Then an AI step/).check();
+  await depth.getByLabel(/^Also ask an AI/).check();
   const matcher = bring.getByRole("region", { name: "Which matcher?" });
   await matcher.getByRole("radio", { name: /^TypeSafe System One, TypeSafe/ }).check();
   await bring.getByLabel("Take the first").check();
@@ -127,7 +127,7 @@ test.describe("the AI matcher", () => {
     await bring.getByLabel("Key in people.csv").selectOption({ label: "employer" });
     await bring.getByLabel("Key in firms.csv").selectOption({ label: "firm_name" });
     const depth = bring.getByRole("group", { name: "How far should matching go?" });
-    await depth.getByLabel(/^Then an AI step/).check();
+    await depth.getByLabel(/^Also ask an AI/).check();
 
     // The deeper panel: three kinds of matcher, each model with its requests and cost.
     const matcher = bring.getByRole("region", { name: "Which matcher?" });
@@ -150,12 +150,12 @@ test.describe("the AI matcher", () => {
     );
     await systemOne.check();
     // With an AI step, fuzzy matching only finds candidates: there is no similarity to match at.
-    await expect(depth.getByLabel(/Match the closest name when it is at least/)).toHaveCount(0);
+    await expect(bring.getByLabel(/Match the closest name when it is at least/)).toHaveCount(0);
     await matcher.scrollIntoViewIfNeeded();
     await page.screenshot({ path: join(SCREENS, "ai-matcher-1440.png") });
     await expectNoAccessibilityViolations(page);
     await page.setViewportSize({ width: 390, height: 844 });
-    await depth.getByLabel(/^Then an AI step/).scrollIntoViewIfNeeded();
+    await depth.getByLabel(/^Also ask an AI/).scrollIntoViewIfNeeded();
     await page.screenshot({ path: join(SCREENS, "ai-step-390.png") });
     await matcher.scrollIntoViewIfNeeded();
     await page.screenshot({ path: join(SCREENS, "ai-matcher-390.png") });

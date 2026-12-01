@@ -91,8 +91,25 @@ test.describe("Classify", () => {
       .click();
     await row(page, "Dataset parties.csv", "party").click();
     const panel = page.getByRole("dialog", { name: "Classify on parties.csv" });
-    await expect(panel.getByRole("checkbox", { name: "party" })).toBeChecked();
-    await expect(panel.getByRole("checkbox", { name: "role" })).not.toBeChecked();
+    // Only the chosen column is listed; the others wait in the select to be added.
+    const reads = panel.getByRole("group", { name: /^It reads/ });
+    await expect(reads).toHaveAccessibleName("It reads 1 column");
+    await expect(reads.getByRole("listitem")).toHaveText(["party"]);
+    await expect(reads.getByRole("checkbox")).toHaveCount(0);
+    const add = panel.getByLabel("Add another column");
+    await expect(add.getByRole("option")).toHaveText(["Choose a column", "role"]);
+    // The keyboard adds one and takes it out again, the focus kept in the list.
+    await add.focus();
+    await add.selectOption({ label: "role" });
+    await page.keyboard.press("Tab");
+    await page.keyboard.press("Enter");
+    await expect(reads).toHaveAccessibleName("It reads 2 columns");
+    // With every column chosen there is nothing to add, so the focus moves to the last cross.
+    await expect(add).toHaveCount(0);
+    await expect(panel.getByRole("button", { name: "Remove role" })).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(reads.getByRole("listitem")).toHaveText(["party"]);
+    await expect(add).toBeFocused();
     await expect(panel.getByRole("button", { name: "Add the step" })).toBeDisabled();
     await panel.getByLabel("Categories, one a line").fill("company\nperson");
     await panel.getByLabel("Your note").fill("A trust counts as a company.");

@@ -215,6 +215,9 @@ test.describe("shaping cards with the tools", () => {
     // Count makes a new card beside the source, joined by a derivation line.
     await page.keyboard.press("g");
     await row(page, "Dataset cases.csv", "gvkey").click();
+    const groupBy = dialog(page).getByRole("group", { name: "Group by" });
+    await expect(groupBy.getByRole("listitem")).toHaveText(["gvkey"]);
+    await expect(groupBy.getByRole("checkbox")).toHaveCount(0);
     await dialog(page).getByRole("button", { name: "Make the card" }).click();
     const counted = card(page, "Card cases.csv by gvkey");
     await expect(counted).toBeVisible();
@@ -338,16 +341,40 @@ test.describe("shaping cards with the tools", () => {
       await expect(card(page, `Dataset ${name}`)).toBeInViewport({ ratio: 1 });
     }
     await panel.getByLabel("Name match").check();
-    // Its single choices are radios, and Yes or No moves with the arrow keys.
-    const no = panel.getByRole("radio", { name: "No, clean them first" });
-    await expect(no).toBeChecked();
-    await no.focus();
+    // It first asks how far matching goes, as a ladder of radios the arrow keys move along.
+    const reach = panel.getByRole("group", { name: "How far should matching go?" });
+    const cleaned = reach.getByRole("radio", { name: /^Also after cleaning/ });
+    await expect(cleaned).toBeChecked();
+    await expect(panel.getByRole("checkbox", { name: "Strip punctuation" })).toBeChecked();
+    await cleaned.focus();
     await page.keyboard.press("ArrowUp");
-    await expect(panel.getByRole("radio", { name: /^Yes, the names are written/ })).toBeChecked();
-    await expect(panel.getByRole("checkbox", { name: "Strip punctuation" })).toBeDisabled();
+    await expect(reach.getByRole("radio", { name: /^Same name only/ })).toBeChecked();
+    // Same name only cleans nothing, so the cleanings are not asked.
+    await expect(panel.getByRole("checkbox", { name: "Strip punctuation" })).toHaveCount(0);
     await page.keyboard.press("ArrowDown");
-    await expect(no).toBeChecked();
-    await expect(panel).toContainText("Do you expect exact matches?");
+    await expect(cleaned).toBeChecked();
+    await expect(panel.getByRole("group", { name: "Which cleanings?" })).toBeVisible();
+    // Taking off every cleaning compares names as written, which is Same name only.
+    for (const cleaning of [
+      "Ignore upper and lower case",
+      "Strip punctuation",
+      "Strip legal suffixes such as Inc, Corp, and LLC",
+      "Collapse extra spaces",
+    ]) {
+      await panel.getByRole("checkbox", { name: cleaning }).click();
+    }
+    await expect(reach.getByRole("radio", { name: /^Same name only/ })).toBeChecked();
+    await cleaned.check();
+    await expect(panel.getByRole("checkbox", { name: "Strip punctuation" })).toBeChecked();
+    // Reviewed pairs and where decisions are kept are folded under More options.
+    const kept = panel.getByText("Where should each row's match decision be kept?");
+    await expect(kept).toBeHidden();
+    await panel.getByText("More options").click();
+    await expect(kept).toBeVisible();
+    // It stays open while its settings change, even back to the ones it opens closed on.
+    await panel.getByLabel("Also add the match source and reason as columns").check();
+    await panel.getByLabel("Keep each row's match decision in the run's folder").check();
+    await expect(kept).toBeVisible();
     await panel.getByRole("button", { name: "Add an identifier" }).click();
     await panel.getByLabel("In people.csv").selectOption({ label: "state" });
     await panel.getByLabel("In firms.csv").selectOption({ label: "state" });
@@ -374,7 +401,7 @@ test.describe("shaping cards with the tools", () => {
 
     // Clicking the line's number opens the same settings again.
     await page.locator("[data-link-id]").first().click();
-    await expect(dialog(page)).toContainText("Do you expect exact matches?");
+    await expect(dialog(page)).toContainText("How far should matching go?");
     await page.setViewportSize({ width: 390, height: 844 });
     await page.screenshot({ path: join(SCREENS, "name-match-390.png") });
   });
@@ -392,30 +419,50 @@ test.describe("shaping cards with the tools", () => {
     const panel = dialog(page);
     await panel.getByLabel("Name match").check();
     const question = panel.getByRole("group", { name: "How far should matching go?" });
-    await expect(question.getByLabel("Rules only (exact and cleaned names)")).toBeChecked();
-    await expect(question.getByLabel(/^Then an AI step/)).toBeEnabled();
-    await question.getByLabel(/^Also fuzzy matching on cleaned names/).check();
-    const similarity = question.getByLabel(/Match the closest name when it is at least/);
+    await expect(question.getByLabel(/^Also after cleaning/)).toBeChecked();
+    await expect(question.getByLabel(/^Also ask an AI/)).toBeEnabled();
+    await question.getByLabel(/^Also close names/).check();
+    const close = panel.getByRole("group", { name: "How similar is close enough?" });
+    const similarity = close.getByLabel(/Match the closest name when it is at least/);
     await expect(similarity).toHaveValue("0.90");
+    // The cleaning is asked before the similarity, in the order matching runs.
+    await expect(panel.getByRole("group", { name: "Which cleanings?" })).toBeVisible();
     // Only the near misspelling is at least 0.9 alike; at 0.8 the second one is too.
-    await expect(question).toContainText("At this similarity it would match 1 more row.");
+    await expect(close).toContainText("At this similarity it would match 1 more row.");
     await similarity.fill("0.8");
-    await expect(question).toContainText("At this similarity it would match 2 more rows.");
+    await expect(close).toContainText("At this similarity it would match 2 more rows.");
     await similarity.fill("2");
-    await expect(question).toContainText("A similarity is from 0 to 1.");
+    await expect(close).toContainText("A similarity is from 0 to 1.");
     await similarity.fill("0.8");
-    await question.scrollIntoViewIfNeeded();
+    await close.scrollIntoViewIfNeeded();
     await page.screenshot({ path: join(SCREENS, "match-depth-1440.png") });
     await expectNoAccessibilityViolations(page);
-    await question.getByLabel(/^Also fuzzy matching on raw names/).check();
-    // Raw names keep their case, so neither misspelling is close to the firms' names now.
+    // Ignoring case no longer, the misspellings are further from the firms' names.
+    await panel.getByRole("checkbox", { name: "Ignore upper and lower case" }).uncheck();
     await expect(similarity).toHaveValue("0.80");
-    await expect(question).toContainText(/At this similarity it would match/);
+    await expect(close).toContainText(/At this similarity it would match/);
     await page.setViewportSize({ width: 390, height: 844 });
     await question.scrollIntoViewIfNeeded();
     await page.screenshot({ path: join(SCREENS, "match-depth-390.png") });
-    await question.getByLabel("Rules only (exact and cleaned names)").check();
+    await close.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: join(SCREENS, "match-depth-close-390.png") });
+    // Asking an AI keeps the cleaning on, folded under Advanced with where close names are found.
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await question.getByLabel(/^Also ask an AI/).check();
     await expect(similarity).toHaveCount(0);
+    await expect(panel.getByRole("checkbox", { name: "Strip punctuation" })).toBeHidden();
+    await panel.getByText("More options", { exact: true }).scrollIntoViewIfNeeded();
+    await page.screenshot({ path: join(SCREENS, "match-ai-folded-1440.png") });
+    await panel.getByText("Advanced", { exact: true }).click();
+    await expect(panel.getByRole("checkbox", { name: "Strip punctuation" })).toBeChecked();
+    await expect(panel.getByLabel("Find close names among")).toHaveValue("cleaned");
+    await panel.getByLabel("Find close names among").selectOption("raw");
+    await panel.getByLabel("Find close names among").selectOption("cleaned");
+    await expect(panel.getByRole("checkbox", { name: "Strip punctuation" })).toBeVisible();
+    await panel.getByLabel("Find close names among").scrollIntoViewIfNeeded();
+    await page.screenshot({ path: join(SCREENS, "match-ai-advanced-1440.png") });
+    await question.getByLabel(/^Same name only/).check();
+    await expect(panel.getByRole("checkbox", { name: "Strip punctuation" })).toHaveCount(0);
   });
 
   test("a link's panel shows the match evidence and applies the suggested cleaning in one click", async ({
@@ -470,7 +517,25 @@ test.describe("shaping cards with the tools", () => {
 
     await page.keyboard.press("d");
     await row(page, "Dataset cases.csv", "gvkey").click();
-    await dialog(page).getByRole("button", { name: "Remove the repeats" }).click();
+    // Only the chosen columns are listed, each with a cross; the rest wait in a select.
+    const dedupe = dialog(page);
+    await expect(dedupe.getByRole("listitem")).toHaveText(["gvkey"]);
+    await expect(dedupe.getByRole("checkbox")).toHaveCount(0);
+    const add = dedupe.getByLabel("Add another column");
+    await expect(add.getByRole("option")).toHaveText(["Choose a column", "case_id", "filed_year"]);
+    await add.selectOption({ label: "filed_year" });
+    await dedupe.getByRole("button", { name: "Add", exact: true }).click();
+    await expect(dedupe.getByRole("listitem")).toHaveText(["gvkey", "filed_year"]);
+    await expect(add.getByRole("option")).toHaveText(["Choose a column", "case_id"]);
+    await page.screenshot({ path: join(SCREENS, "columns-chosen-1440.png") });
+    await expectNoAccessibilityViolations(page);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.screenshot({ path: join(SCREENS, "columns-chosen-390.png") });
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await dedupe.getByRole("button", { name: "Remove filed_year" }).click();
+    await expect(dedupe.getByRole("listitem")).toHaveText(["gvkey"]);
+    await expect(add).toBeFocused();
+    await dedupe.getByRole("button", { name: "Remove the repeats" }).click();
     await page.keyboard.press("r");
     await card(page, "Dataset cases.csv").locator("header button").first().click();
     await dialog(page).getByLabel("Seed").fill("7");
@@ -481,6 +546,15 @@ test.describe("shaping cards with the tools", () => {
     await dialog(page).getByRole("button", { name: "Draw the sample" }).click();
     await page.keyboard.press("s");
     await row(page, "Dataset more.csv", "case_id").click();
+    // The column split is listed as chosen, with no cross, and others can be added to it.
+    const split = dialog(page).getByRole("group", { name: "Columns to split" });
+    await expect(split.getByRole("listitem")).toHaveText(["case_id"]);
+    await expect(split.getByRole("button", { name: "Remove case_id" })).toHaveCount(0);
+    await expect(split.getByLabel("Add another column").getByRole("option")).toHaveText([
+      "Choose a column",
+      "gvkey",
+      "filed_year",
+    ]);
     await dialog(page).getByLabel("A comma").check();
     await dialog(page).getByRole("button", { name: "Make the card" }).click();
     const steps = card(page, "Dataset cases.csv").getByRole("region", {

@@ -24,7 +24,7 @@ import {
   useWorkspace,
 } from "@/lib/workspace";
 import { AiStepPanel } from "./ai-step-panel";
-import { Check, Choice, Input, Pick, Question, ToolPanel } from "./panel";
+import { Check, Choice, ColumnsChosen, Input, Pick, Question, ToolPanel } from "./panel";
 import { SmallButton } from "./plan-ui";
 import { Button } from "./ui";
 
@@ -72,6 +72,10 @@ function useCard(cardId: string) {
 
 const columnOptions = (columns: CardColumn[]) =>
   columns.map((column) => ({ value: column.id, label: columnName(column.name) }));
+
+/** A card's columns as ColumnsChosen lists them, each by the name it is shown with. */
+export const namedColumns = (columns: CardColumn[]) =>
+  columns.map((column) => ({ id: column.id, name: columnName(column.name) }));
 
 /** The panel the open tool has, or nothing. */
 export function ToolPanels({ panel }: { panel: Panel | null }) {
@@ -339,23 +343,15 @@ function SplitPanel({ cardId, columnId }: { cardId: string; columnId: string }) 
         )}
       </Question>
       <Question
-        title="Split these columns with it"
-        hint="Columns that hold one value per value of this one stay aligned with it. The rest repeat on every new row."
+        title="Columns to split"
+        hint="The column you clicked, and any that hold one value per value of it, which stay aligned with it. The rest repeat on every new row."
       >
-        {columns
-          .filter((item) => item.id !== column.id)
-          .map((item) => (
-            <Check
-              key={item.id}
-              label={<Named name={item.name} />}
-              checked={along.includes(item.id)}
-              onChange={(checked) =>
-                setAlong((list) =>
-                  checked ? [...list, item.id] : list.filter((id) => id !== item.id),
-                )
-              }
-            />
-          ))}
+        <ColumnsChosen
+          columns={namedColumns(columns)}
+          chosen={[column.id, ...along]}
+          fixed={[column.id]}
+          onChange={(ids) => setAlong(ids.filter((id) => id !== column.id))}
+        />
       </Question>
     </ToolPanel>
   );
@@ -657,23 +653,13 @@ function CountPanel({ cardId, groupBy }: { cardId: string; groupBy: string[] }) 
           groups.length === 0 ? "No columns yet, so the card will have one row in all." : undefined
         }
       >
-        {groups.map((item) => (
-          <p key={item.id} className="flex items-baseline text-sm">
-            <Named name={item.name} />
-            <span className="leader" aria-hidden="true" />
-            <SmallButton
-              onClick={() =>
-                useCanvasUi.getState().openPanel({
-                  kind: "count",
-                  cardId,
-                  groupBy: groupBy.filter((id) => id !== item.id),
-                })
-              }
-            >
-              Remove
-            </SmallButton>
-          </p>
-        ))}
+        <ColumnsChosen
+          columns={namedColumns(columns)}
+          chosen={groups.map((item) => item.id)}
+          onChange={(ids) =>
+            useCanvasUi.getState().openPanel({ kind: "count", cardId, groupBy: ids })
+          }
+        />
       </Question>
       <Question title="Summaries" hint="Each is one column of the new card.">
         {summaries.map((summary, index) => (
@@ -877,22 +863,14 @@ function DedupePanel({ cardId, columns: chosen }: { cardId: string; columns: str
             : undefined
         }
       >
-        {columns.map((item) => (
-          <Check
-            key={item.id}
-            label={<Named name={item.name} />}
-            checked={picked.some((column) => column.id === item.id)}
-            onChange={() =>
-              useCanvasUi.getState().openPanel({
-                kind: "dedupe",
-                cardId,
-                columns: chosen.includes(item.id)
-                  ? chosen.filter((id) => id !== item.id)
-                  : [...chosen, item.id],
-              })
-            }
-          />
-        ))}
+        <ColumnsChosen
+          columns={namedColumns(columns)}
+          chosen={picked.map((item) => item.id)}
+          onChange={(ids) =>
+            useCanvasUi.getState().openPanel({ kind: "dedupe", cardId, columns: ids })
+          }
+          empty="No columns yet. Click columns on the card, or add one here."
+        />
       </Question>
     </ToolPanel>
   );

@@ -23,6 +23,7 @@ import select
 import signal
 import sys
 import threading
+import time
 from collections.abc import Callable, Generator, Iterator
 from contextlib import closing, contextmanager
 from dataclasses import dataclass, replace
@@ -55,6 +56,8 @@ MARKS: dict[str, tuple[str, str]] = {
 MOST_LISTED = 8
 # The widest the bar of steps done is drawn, in cells.
 BAR_WIDTH = 20
+# How long a second press of o waits before it opens the same page again.
+OPEN_AGAIN_AFTER = 3.0
 # How often the status box is redrawn, and how often the key reader checks it should stop.
 REDRAWS_PER_SECOND = 4
 KEY_POLL_SECONDS = 0.1
@@ -128,7 +131,7 @@ class Status:
 
     state: State = "starting"
     canvas: str | None = None
-    # The page Enter opens: the code's page while linking, then the canvas.
+    # The page o opens: the code's page while linking, then the canvas.
     url: str | None = None
     # The code to confirm in the browser, while linking.
     code: str | None = None
@@ -227,6 +230,8 @@ class LiveScreen(Screen):
     ) -> None:
         super().__init__(console)
         self.opener = opener
+        # The page last opened with o, and when, so a quick second press opens no second tab.
+        self._last_opened: tuple[str | None, float | None] = (None, None)
         self.keys = keys
         self.interrupt = interrupt_main if interrupt is None else interrupt
         self._live: Live | None = None
@@ -255,10 +260,17 @@ class LiveScreen(Screen):
         self._work = None
 
     def press(self, key: str) -> None:
-        if key in ("enter", "open"):
+        # Only o opens the page: Enter is pressed too often in a terminal, and each press was a tab.
+        if key == "open":
             url = self.status.url
             if url is None or self._closed:
                 return
+            # A key held down, or pressed twice, still opens one tab for the same page.
+            now = time.monotonic()
+            last_url, last_time = self._last_opened
+            if last_url == url and last_time is not None and now - last_time < OPEN_AGAIN_AFTER:
+                return
+            self._last_opened = (url, now)
             try:
                 self.opener(url)
             except Exception as error:
@@ -348,7 +360,7 @@ class LiveScreen(Screen):
             Panel(Group(*lines), box=box.ROUNDED, border_style="dim", padding=(0, 1))
         ]
         if self.keys is not None and not self._closed:
-            hints = ["q stop"] if status.url is None else ["↵ open in browser", "q stop"]
+            hints = ["q stop"] if status.url is None else ["o open in browser", "q stop"]
             hint = Text("  " + "   ".join(hints), style="dim", no_wrap=True)
             hint.truncate(width, overflow="ellipsis")
             drawn.append(hint)
@@ -376,6 +388,36 @@ def _state(status: Status) -> tuple[str, str, str]:
     if status.state == "stopped":
         return "○", "Stopped", "dim"
     return "○", "Connecting to Crosswalk", "dim"
+
+
+def opening(console: Console, folder: str, version: str) -> int:
+    """Start a person's session on a clear screen with the welcome box, before anything is chosen.
+
+    The canvas and file lists are then drawn under it, and once the files are
+    sent the live screen takes over. Gives how many lines the box takes, so the
+    lists below can fit what is left. Off a terminal it draws nothing.
+    """
+    if not console.is_terminal:
+        return 0
+    console.file.write("\n" * console.size.height + "\x1b[H\x1b[J")
+    console.file.flush()
+    facts = Table.grid(padding=(0, 2))
+    facts.add_column(style="dim", no_wrap=True)
+    facts.add_column(overflow="fold")
+    facts.add_row("Folder", Text(folder))
+    box_ = Panel(
+        Group(Text(WELCOME), Text(""), facts),
+        box=box.ROUNDED,
+        title=Text("Crosswalk", style="bold"),
+        title_align="left",
+        subtitle=Text(f"crosswalk {version}", style="dim"),
+        subtitle_align="right",
+        border_style="dim",
+        padding=(1, 2),
+    )
+    lines = console.render_lines(box_, console.options, pad=False)
+    console.print(box_)
+    return len(lines)
 
 
 def _welcome_box(welcome: Welcome) -> Panel:
@@ -443,6 +485,8 @@ class TerminalKeys:
         with self._lock:
             self._saved = termios.tcgetattr(descriptor)
             tty.setcbreak(descriptor)
+            # Keys typed before the screen was up, such as an extra Enter, are not acted on.
+            termios.tcflush(descriptor, termios.TCIFLUSH)
         try:
             while not stop.is_set():
                 if not select.select([descriptor], [], [], KEY_POLL_SECONDS)[0]:
