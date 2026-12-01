@@ -34,6 +34,7 @@ from crosswalk_runtime.ai.cache import AnswerCache
 from crosswalk_runtime.ai.claude import AnthropicClient
 from crosswalk_runtime.ai.keys import AiKeys
 from crosswalk_runtime.ai.openrouter import OpenRouterClient
+from crosswalk_runtime.ai.registry import RunModel
 from crosswalk_runtime.outbound import Outbound
 
 WORKERS = 4
@@ -57,6 +58,10 @@ class Counted:
         self.asked = 0
         self.input_tokens = 0
         self.output_tokens = 0
+        # Answers whose provider said what they cost, and the tokens of the rest, which the
+        # registry prices.
+        self._reported = 0.0
+        self._unpriced = [0, 0, 0]
 
     def decide(self, prompt: Prompt, payload: Outbound) -> Answer:
         try:
@@ -67,7 +72,22 @@ class Counted:
             self.asked += 1
             self.input_tokens += answer.input_tokens
             self.output_tokens += answer.output_tokens
+            if answer.cost is None:
+                self._unpriced[0] += 1
+                self._unpriced[1] += answer.input_tokens
+                self._unpriced[2] += answer.output_tokens
+            else:
+                self._reported += answer.cost
         return answer
+
+    def cost(self, model: RunModel | None) -> float | None:
+        """What the questions really asked cost: the provider's own figure where it gave one,
+        and the registry's price for the rest. None when some answer has no price."""
+        asked, input_tokens, output_tokens = self._unpriced
+        if asked == 0:
+            return self._reported
+        rest = None if model is None else model.cost(input_tokens, output_tokens, asked)
+        return None if rest is None else self._reported + rest
 
     def close(self) -> None:
         close = getattr(self._client, "close", None)

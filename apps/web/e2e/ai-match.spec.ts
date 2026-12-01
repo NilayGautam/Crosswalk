@@ -158,6 +158,9 @@ test.describe("the AI matcher", () => {
     // The rules leave all three names without a partner: about one request each.
     await expect(matcher).toContainText("About 3 requests for this match");
     await expect(matcher).toContainText("About 3 requests for this match, free; 50 a day.");
+    await expect(matcher).toContainText(
+      "A crosswalk command installed before OpenRouter was added cannot run it; install the command again to update it.",
+    );
     await expect(
       matcher.getByRole("radio", { name: /^Claude Haiku 5\.5, Anthropic/ }),
     ).toBeDisabled();
@@ -210,11 +213,26 @@ test.describe("the AI matcher", () => {
     await expect(button(page, "Write the files")).toBeEnabled();
     expect(fake.requests).toEqual([]);
 
+    // The free daily limit is met after one answer: the run stops and says what to do.
+    fake.answersLeftToday = 1;
+    await button(page, "Write the files").click();
+    await expect(files(page)).toContainText(
+      "OpenRouter's free limit for today is used up. Try again tomorrow; questions already answered are not asked again.",
+    );
+    expect(fake.requests).toHaveLength(1);
+    expect(fake.limited).toBe(1);
+    await page.screenshot({ path: join(SCREENS, "ai-match-daily-limit-1440.png") });
+
+    // The next day Try again asks only the name still unanswered.
+    fake.answersLeftToday = null;
+    await button(page, "Try again").click();
+    await expect(files(page).getByRole("heading", { name: "The estimate" })).toBeVisible();
     // The run asks the stand-in once for each name, and the matches it chose are written.
     await button(page, "Write the files").click();
     await expect(files(page).getByRole("heading", { name: "The files are written" })).toBeVisible();
     await expect(files(page)).toContainText("2 by the AI");
     expect(fake.requests).toHaveLength(2);
+    expect(fake.limited).toBe(1);
     for (const request of fake.requests) {
       expect(request.key).toBe(OPENROUTER_KEY);
       expect(request.body.model).toBe("perplexity/pplx-decider-v1.3:free");

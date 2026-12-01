@@ -9,7 +9,8 @@ The contract, as OpenRouter's API reference describes POST /api/alpha/decisions:
   maps each answer's name to `{"type": "choice", "instructions": ...,
   "criteria": {choice: what it means}}`.
 - The reply is `{"answers": {name: answer}, "model": ..., "usage":
-  {"input_tokens": ..., "output_tokens": ...}}`. A choice answer is
+  {"input_tokens": ..., "output_tokens": ..., "cost": ...}}`, the cost in
+  dollars, which the run reports in place of the registry's price. A choice answer is
   `{"type": "choice", "choice": ..., "confidence": ..., "probabilities":
   {choice: p}}`, where the confidence may be missing and is then the
   probability of the choice. A question the model would not answer comes
@@ -19,6 +20,9 @@ The contract, as OpenRouter's API reference describes POST /api/alpha/decisions:
   to 30 seconds, as are a dropped connection, a timeout, and a reply that is
   not JSON, except a 429 for a free model's daily limit, which no wait
   within the run would clear.
+- Once a key meets the daily limit, no request with that key is sent again
+  in the run: the questions still waiting, the ones waiting to be tried
+  again, and every later step or audit of the run stop at once.
 
 A decision model gives a choice and its probabilities but no reason, so an
 answer from it has none. It only chooses, so it cannot answer a prompt that
@@ -66,8 +70,9 @@ TIMEOUT_SECONDS = 60.0
 # A free model's per-minute limit resets within a minute; a reset further off is the daily one.
 _DAILY_RESET_SECONDS = 600
 
+# The button on a stopped run reads "Try again".
 DAILY_LIMIT = (
-    "OpenRouter's free limit for today is used up. Press Run again tomorrow; names already "
+    "OpenRouter's free limit for today is used up. Try again tomorrow; questions already "
     "answered are not asked again."
 )
 
@@ -148,7 +153,15 @@ def answer_of(response: object, prompt: Prompt, model: str) -> Answer:
         input_tokens=_count(usage, "input_tokens"),
         output_tokens=_count(usage, "output_tokens"),
         probabilities=probabilities,
+        cost=_spent_dollars(usage),
     )
+
+
+def _spent_dollars(usage: object) -> float | None:
+    value = usage.get("cost") if isinstance(usage, dict) else None
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or value < 0:
+        return None
+    return float(value)
 
 
 def is_daily_limit(response: httpx.Response, now: float | None = None) -> bool:
@@ -223,6 +236,9 @@ class OpenRouterClient:
         return with_retries(lambda: self._once(prompt, body), provider=PROVIDER, sleep=self._sleep)
 
     def _once(self, prompt: Prompt, body: str) -> Answer:
+        # The matcher, Classify, and each audit make their own client with the run's key.
+        if self._key.spent.is_set():
+            raise DailyLimit(DAILY_LIMIT)
         try:
             response = self._http.post(
                 self._url,
@@ -245,6 +261,7 @@ class OpenRouterClient:
                 "OpenRouter, or choose a free model, then press Run again."
             )
         if status == 429 and is_daily_limit(response):
+            self._key.spent.set()
             raise DailyLimit(DAILY_LIMIT)
         if status in RETRY_STATUSES or status >= 500:
             raise Retry(f"it answered {status}", retry_after_of(response.headers))

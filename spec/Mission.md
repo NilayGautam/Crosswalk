@@ -334,6 +334,7 @@ The website only ever receives file names, column names, a profile of each colum
 It holds them only while the command is running, to show the canvas and to help plan, and keeps none of it afterwards.
 
 Cell values go to exactly one place, and only when the user says so: an AI provider, during an AI step.
+OpenRouter, a provider that reaches other makers' models, passes them on to the model's maker, and Crosswalk names that maker before anything is sent.
 Before any AI step runs, Crosswalk shows exactly which columns it would send and asks.
 
 - **Confidential** is about cell values: a confidential column's values never leave the user's machine, for any AI step.

@@ -15,6 +15,7 @@ import {
 import type { RunResult } from "@crosswalk/contract/folder";
 import type { MatchShape, ModelRegistry, RowShape } from "@crosswalk/contract/models";
 import { useMemo, useState } from "react";
+import { passedOn } from "@/lib/ai-send";
 import { auditOptions, choiceFor, judgeName, withAuditChoice } from "@/lib/audit";
 import { readWhole } from "@/lib/format";
 import { OFFLINE } from "@/lib/mode";
@@ -270,6 +271,11 @@ function JudgeChooser({
         {step.matcher === null ? "not chosen yet" : judgeName(step.matcher, registry)}, cannot judge
         its own answers.
       </p>
+      {judge !== null && passedOn(registry, judge.provider, judge.model, "the sampled rows") && (
+        <p className="mt-1 text-xs text-mute">
+          {passedOn(registry, judge.provider, judge.model, "the sampled rows")}
+        </p>
+      )}
     </div>
   );
 }

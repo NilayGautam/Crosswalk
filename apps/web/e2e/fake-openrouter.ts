@@ -25,6 +25,10 @@ export class FakeOpenRouter {
   /** Every request that reached it, as its method and path, before any key is checked. */
   readonly arrived: string[] = [];
   answer: (request: DecisionRequest) => string = () => "1";
+  /** How many more decisions it answers before its free daily limit is used up; null for no limit. */
+  answersLeftToday: number | null = null;
+  /** Decision requests refused for the daily limit. */
+  limited = 0;
   private readonly server = createServer((request, response) => {
     void this.handle(request, response);
   });
@@ -61,6 +65,20 @@ export class FakeOpenRouter {
     }
     if (request.method !== "POST" || request.url !== "/api/alpha/decisions") {
       return json(response, 404, { error: { code: 404, message: "Not found" } });
+    }
+    if (request.method === "POST" && this.answersLeftToday !== null) {
+      if (this.answersLeftToday === 0) {
+        this.limited += 1;
+        // OpenRouter's answer once a free model's daily requests are used up.
+        return json(response, 429, {
+          error: {
+            code: 429,
+            message:
+              "Rate limit exceeded: free-models-per-day. Add 10 credits to unlock 1000 free model requests per day",
+          },
+        });
+      }
+      this.answersLeftToday -= 1;
     }
     const received: DecisionRequest = {
       key,

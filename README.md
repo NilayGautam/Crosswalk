@@ -3,7 +3,7 @@
 Replacing me.
 
 Crosswalk puts your datasets on a canvas so you can describe what you want done with them.
-A command line tool reads the files on your machine. Crosswalk's server gets only column names, column profiles, and counts, and cell values go to an AI provider only for an AI step you approve.
+A command line tool reads the files on your machine. Crosswalk's server gets only column names, column profiles, and counts, and cell values go to an AI provider only for an AI step you approve; OpenRouter passes them on to the maker of the model you chose.
 The constitution is in [`spec/`](spec/): [Mission](spec/Mission.md), [Tech](spec/Tech.md), and [Roadmap](spec/Roadmap.md).
 
 Version 1 is the walking skeleton: accounts, linking the command line tool, schema cards, and a canvas with draggable cards.
@@ -260,7 +260,8 @@ When a reply ends, the server sends it to the command, which saves the conversat
 An OpenRouter key is used by AI name matching through Perplexity's Decider V1.3, which is free on OpenRouter for up to 50 requests a day.
 It is checked when you save it, by reading the key's own details from OpenRouter, which costs nothing.
 OpenRouter passes the values a name match sends on to Perplexity, which makes the model.
-A match bigger than the day's free requests stops at the limit; pressing Run the next day asks only the names still unanswered.
+A match bigger than the day's free requests stops at the limit; pressing Try again the next day asks only the names still unanswered.
+A `crosswalk` command installed before OpenRouter was added cannot run it; install the command again to update it.
 
 A key for OpenAI can be added too, for the AI steps of later versions.
 It is checked the first time Crosswalk uses it.

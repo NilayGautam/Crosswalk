@@ -40,6 +40,7 @@ from crosswalk_runtime.ai import (
     registry,
 )
 from crosswalk_runtime.ai.base import Unreadable, with_retries
+from crosswalk_runtime.ai.decide import Counted
 from crosswalk_runtime.ai.openrouter import DailyLimit, is_daily_limit
 from crosswalk_runtime.outbound import AiStep, CardRows, Outbound, StepChoice, TokenKey, gate
 from crosswalk_runtime.table import State
@@ -222,9 +223,11 @@ class Recorder:
         return self.answers.pop(0)()
 
 
-def openrouter(recorder: Recorder, waits: list[float] | None = None) -> OpenRouterClient:
+def openrouter(
+    recorder: Recorder, waits: list[float] | None = None, key: ProviderKey | None = None
+) -> OpenRouterClient:
     return OpenRouterClient(
-        ProviderKey(OPENROUTER_KEY),
+        ProviderKey(OPENROUTER_KEY) if key is None else key,
         transport=httpx.MockTransport(recorder),
         sleep=no_sleep([] if waits is None else waits),
     )
@@ -262,6 +265,7 @@ def test_openrouter_is_sent_the_decision_request_with_the_key_as_a_bearer_token(
         input_tokens=476,
         output_tokens=0,
         probabilities={"bank": 0.9, "other": 0.1},
+        cost=0.0,
     )
 
 
@@ -300,10 +304,60 @@ def test_the_free_daily_limit_stops_the_run_at_once_in_plain_words() -> None:
     with pytest.raises(DailyLimit) as error:
         openrouter(recorder, waits).decide(PROMPT, outbound())
     assert str(error.value) == (
-        "OpenRouter's free limit for today is used up. Press Run again tomorrow; names already "
+        "OpenRouter's free limit for today is used up. Try again tomorrow; questions already "
         "answered are not asked again."
     )
     assert len(recorder.requests) == 1 and waits == []
+
+
+def test_after_the_daily_limit_the_questions_still_waiting_send_nothing(tmp_path: Path) -> None:
+    # The captain's choice: stop at the limit, and the next day ask only what is unanswered.
+    # One worker asks in order, so the second question meets the limit and four wait behind it.
+    recorder = Recorder(openrouter_reply, daily_limit, *[openrouter_reply] * 4)
+    cache = AnswerCache(tmp_path, "openrouter", "perplexity/pplx-decider-v1.3:free")
+    got: list[Answer] = []
+    with pytest.raises(DailyLimit):
+        for answer in decide_all(
+            openrouter(recorder), PROMPT, payloads(NAMES[:6]), cache, workers=1
+        ):
+            got.append(answer)
+    assert len(got) == 1
+    assert len(recorder.requests) == 2
+    assert len(json.loads(cache.path.read_text(encoding="utf-8"))["entries"]) == 1
+
+
+def test_a_run_reports_what_openrouter_says_its_answers_cost_and_nothing_for_kept_ones(
+    tmp_path: Path,
+) -> None:
+    # The approved plan: tokens and cost come from OpenRouter's usage, not the registry's $0.
+    def charged() -> httpx.Response:
+        body = openrouter_reply().json()
+        body["usage"]["cost"] = 0.0021
+        return httpx.Response(200, json=body)
+
+    decider = registry().find("openrouter", "perplexity/pplx-decider-v1.3:free")
+    cache = AnswerCache(tmp_path, "openrouter", "perplexity/pplx-decider-v1.3:free")
+    first = Counted(openrouter(Recorder(charged, charged)))
+    assert len(list(decide_all(first, PROMPT, payloads(NAMES[:2]), cache, workers=1))) == 2
+    assert first.cost(decider) == pytest.approx(0.0042)
+    again = Counted(openrouter(Recorder()))
+    assert len(list(decide_all(again, PROMPT, payloads(NAMES[:2]), cache, workers=1))) == 2
+    assert again.cost(decider) == 0
+
+
+def test_after_the_daily_limit_a_later_step_of_the_run_sends_nothing() -> None:
+    # The matcher, Classify, and each audit make their own client with the run's key.
+    key = ProviderKey(OPENROUTER_KEY)
+    with pytest.raises(DailyLimit):
+        openrouter(Recorder(daily_limit), key=key).decide(PROMPT, outbound())
+    later = Recorder(openrouter_reply)
+    with pytest.raises(DailyLimit):
+        openrouter(later, key=key).decide(PROMPT, outbound())
+    assert later.requests == []
+    # Pressing Try again starts a run that is handed the key afresh, and it asks again.
+    next_run = Recorder(openrouter_reply)
+    assert openrouter(next_run, key=ProviderKey(OPENROUTER_KEY)).decide(PROMPT, outbound())
+    assert len(next_run.requests) == 1
 
 
 def test_a_rate_limit_is_daily_by_its_message_or_a_reset_far_off_and_otherwise_per_minute() -> None:

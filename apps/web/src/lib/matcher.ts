@@ -25,7 +25,7 @@ import { formatCount } from "./format";
 export const MATCHER_KINDS: Record<ModelTier, { title: string; hint: string }> = {
   system1: {
     title: "System 1 matches",
-    hint: "Perplexity's Decider V1.3. Free: it answers each name with a choice and a confidence, and gives no written reason.",
+    hint: "Perplexity's Decider V1.3. Free: it answers each name with a choice and a confidence, and gives no written reason. A crosswalk command installed before OpenRouter was added cannot run it; install the command again to update it.",
   },
   cheaper: {
     title: "Cheaper models that explain each decision",

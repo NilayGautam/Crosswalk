@@ -224,13 +224,14 @@ describe("AI keys", () => {
     const OPENROUTER_KEY = "sk-or-v1-made-up-openrouter-key-5678";
     /** A stand-in for OpenRouter's GET /api/v1/key, answering with `status` and its body shape. */
     const openrouter = (status: number) => {
-      const calls: { url: string; method: string; key: string | null }[] = [];
+      const calls: { url: string; method: string; key: string | null; redirect?: string }[] = [];
       const fetch: OpenRouterFetch = async (url, init) => {
         const header = new Headers(init.headers).get("authorization");
         calls.push({
           url,
           method: init.method ?? "GET",
           key: header?.replace(/^Bearer /, "") ?? null,
+          redirect: init.redirect,
         });
         const body =
           status === 200
@@ -254,7 +255,12 @@ describe("AI keys", () => {
       expect(response.status).toBe(200);
       expect(((await response.json()) as PutKeyResponse).note).toBeNull();
       expect(fake.calls).toEqual([
-        { url: "https://openrouter.ai/api/v1/key", method: "GET", key: OPENROUTER_KEY },
+        {
+          url: "https://openrouter.ai/api/v1/key",
+          method: "GET",
+          key: OPENROUTER_KEY,
+          redirect: "manual",
+        },
       ]);
       expect((await listKeys(browser)).map((key) => [key.provider, key.last4])).toEqual([
         ["openrouter", "5678"],
@@ -264,6 +270,41 @@ describe("AI keys", () => {
     it("is refused in plain words when OpenRouter rejects it, and nothing is stored", async () => {
       const fake = openrouter(401);
       server = await startTestServer({ openrouterFetch: fake.fetch });
+      const browser = await signedIn();
+      const response = await browser.json("/api/ai-keys/openrouter", "PUT", {
+        key: OPENROUTER_KEY,
+      });
+      expect(response.status).toBe(400);
+      expect(((await response.json()) as { error: string }).error).toBe(
+        "OpenRouter did not accept this key. Check that you copied all of it and that it has not been turned off.",
+      );
+      expect(await listKeys(browser)).toEqual([]);
+    });
+
+    it("is not saved when the check is redirected elsewhere", async () => {
+      server = await startTestServer({
+        openrouterFetch: async () =>
+          new Response(null, { status: 302, headers: { location: "https://example.test/" } }),
+      });
+      const browser = await signedIn();
+      const response = await browser.json("/api/ai-keys/openrouter", "PUT", {
+        key: OPENROUTER_KEY,
+      });
+      expect(response.status).toBe(502);
+      expect(await listKeys(browser)).toEqual([]);
+    });
+
+    it("is refused in plain words even when the refusal's body breaks off", async () => {
+      server = await startTestServer({
+        openrouterFetch: async () => {
+          const body = new ReadableStream({
+            cancel() {
+              throw new Error("the connection reset");
+            },
+          });
+          return new Response(body, { status: 401 });
+        },
+      });
       const browser = await signedIn();
       const response = await browser.json("/api/ai-keys/openrouter", "PUT", {
         key: OPENROUTER_KEY,

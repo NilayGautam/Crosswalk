@@ -242,9 +242,7 @@ def asking(
             cached=len(first) - counted.asked,
             inputTokens=counted.input_tokens,
             outputTokens=counted.output_tokens,
-            cost=None
-            if found is None
-            else found.cost(counted.input_tokens, counted.output_tokens, counted.asked),
+            cost=counted.cost(found),
         )
         who = who_chose(choice.provider, choice.model)
         return [_pick(by_text[text], who) for text in texts]

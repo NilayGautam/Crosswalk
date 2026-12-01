@@ -117,7 +117,31 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       ? resolve(env.CROSSWALK_MAIL_OUTBOX.trim())
       : null,
     anthropicBaseUrl: env.CROSSWALK_ANTHROPIC_BASE_URL?.trim() || null,
-    openrouterKeyUrl: env.CROSSWALK_OPENROUTER_KEY_URL?.trim() || null,
+    openrouterKeyUrl: onThisMachine(
+      "CROSSWALK_OPENROUTER_KEY_URL",
+      env.CROSSWALK_OPENROUTER_KEY_URL?.trim() || null,
+    ),
     webDist: webDist !== null && existsSync(webDist) ? webDist : null,
   };
+}
+
+/**
+ * A stand-in's address, taken only when it is on this machine: every saved
+ * key is sent to it, so a mistyped setting must not send keys elsewhere.
+ */
+function onThisMachine(variable: string, value: string | null): string | null {
+  if (value === null) {
+    return null;
+  }
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    throw new Error(`${variable} must be an http address on this machine.`);
+  }
+  const local = ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname);
+  if (!local || (url.protocol !== "http:" && url.protocol !== "https:")) {
+    throw new Error(`${variable} must be an http address on this machine.`);
+  }
+  return value;
 }

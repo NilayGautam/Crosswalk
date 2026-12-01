@@ -54,7 +54,7 @@ export default function HomePage() {
               finished file back. It joins datasets, brings columns across, and builds new tables.
               Your files are read on your computer. Crosswalk's server sees only names, column
               profiles, and counts, and cell values go to an AI provider only for an AI step you
-              approve.
+              approve; OpenRouter passes them on to the maker of the model you chose.
             </p>
             {/* Hidden, keeping its place, until it is known whether someone is signed in. */}
             <div
@@ -143,7 +143,7 @@ export default function HomePage() {
                 never sent to the server
               </Leader>
               <Leader short label="Cell values for an AI step you approve">
-                sent to the AI provider you choose
+                sent to the AI provider you choose, and by OpenRouter to the model's maker
               </Leader>
               <Leader short label="Your canvases and finished files">
                 kept in your folder

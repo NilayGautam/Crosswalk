@@ -34,7 +34,7 @@ const PROVIDERS: Record<AiProvider, { name: string; use: string }> = {
   },
   openrouter: {
     name: "OpenRouter",
-    use: "Used by AI name matching through Perplexity's Decider.",
+    use: "Used by AI name matching through Perplexity's Decider. A crosswalk command installed before OpenRouter was added cannot run it; install the command again to update it.",
   },
 };
 

@@ -23,13 +23,16 @@ export async function checkOpenRouterKey(
     response = await fetcher(url, {
       method: "GET",
       headers: { Authorization: `Bearer ${apiKey}` },
+      // A redirect would carry the key elsewhere, and its answer is not OpenRouter's.
+      redirect: "manual",
       signal: AbortSignal.timeout(15_000),
     });
   } catch {
     return unreachable;
   }
-  // Only the status is needed; the body names the key's label and limits.
-  await response.body?.cancel();
+  // Only the status is needed; the body names the key's label and limits. A body that
+  // fails while it is dropped changes nothing about the status already read.
+  await response.body?.cancel().catch(() => undefined);
   if (response.ok) {
     return null;
   }

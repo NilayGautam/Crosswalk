@@ -138,6 +138,7 @@ export function passedOn(
   registry: ModelRegistry | null,
   provider: string | null,
   model: string | null,
+  what = "these columns",
 ): string | null {
   if (provider === null || model === null) {
     return null;
@@ -146,7 +147,7 @@ export function passedOn(
     registry === null ? findModel(provider, model) : findModel(provider, model, registry);
   return found?.maker === undefined
     ? null
-    : `OpenRouter passes these columns on to ${found.maker}, which makes this model.`;
+    : `OpenRouter passes ${what} on to ${found.maker}, which makes this model.`;
 }
 
 /** How the estimate screen offers a column to an AI step: its values, its tokens, or nothing. */

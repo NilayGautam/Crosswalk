@@ -119,6 +119,7 @@ There are three parts.
 - A key is trimmed and checked for its form before it is kept.
   An Anthropic key is also checked with the cheapest call the API has, listing one model, and refused in a plain sentence if Anthropic rejects it.
   An OpenRouter key is checked by reading its own details, `GET https://openrouter.ai/api/v1/key`, which spends no credits, and refused in a plain sentence if OpenRouter rejects it.
+  The check follows no redirect, and `CROSSWALK_OPENROUTER_KEY_URL`, the stand-in for tests, is taken only as an http address on the same machine, since every saved key is sent to it.
   An OpenAI key is checked on first use.
 - A migration deleted the TypeSafe keys saved before OpenRouter replaced TypeSafe, since nothing calls TypeSafe any more.
 - Keys are managed only from a browser; the linked CLI is refused.
@@ -385,6 +386,7 @@ How this is built so far:
   The Decider is free, $0 for input and output, as OpenRouter's list of decision models showed on 2026-12-01.
 - A free model also says how many requests it allows a day (`freeRequestsPerDay`): OpenRouter allows 50, or 1,000 once $10 of credits were bought, and the registry names 50.
   The "Which matcher?" panel says the match is free, names the daily limit, and says how many days of pressing Run a bigger match takes.
+  It also says that a `crosswalk` command installed before OpenRouter was added cannot run the Decider and must be installed again, as the AI keys page does; the change is released as a breaking one.
 - A model reached through OpenRouter names its `maker`, Perplexity for the Decider, so the estimate screen can say who else receives what a step sends.
 - A name match usually makes one request per distinct name the rules left without a partner, so every model says 1,000 requests per 1,000 rows.
 - Speed and tested templates are still to come.
@@ -582,7 +584,7 @@ The server holds all of this in memory for the live session only, and keeps none
 ### Confidential data and AI steps
 
 Cell values leave the machine only for an AI step, and only to the AI provider.
-OpenRouter is a provider that passes them on to the model's maker, Perplexity for the Decider, and the estimate screen says so beside a step that uses it.
+OpenRouter is a provider that passes them on to the model's maker, Perplexity for the Decider, and the estimate screen says so beside a step or an audit judge that uses it.
 
 - Before a run, the estimate screen lists each AI step with exactly the columns it would send, and the run cannot start until the user agrees to each.
 - `confidential` means a column's cell values never leave the machine: the CLI's outbound gate refuses them, whatever the Plan says.
@@ -718,8 +720,9 @@ Each gates every question before it sends any, then asks `decide_all` about the 
 - `OpenRouterClient` posts to OpenRouter's decisions address, `https://openrouter.ai/api/alpha/decisions`, with httpx; OpenRouter marks it alpha, so the address is one constant in `ai/openrouter.py`.
   The body is `{ model, state: { task, rows, prompt_version }, questions: { <name>: { type: "choice", instructions, criteria } } }`, and the key goes in `Authorization: Bearer`.
   The answer is `answers.<name>`, of type `choice`, with its choice and confidence, or the choice's probability when there is none; a decision model gives no reason.
-  An answer of type `refusal`, or none at all, is `Unreadable`, so the AI matcher reads it as no match. Tokens are read from `usage`.
-  402 says the OpenRouter account has no credits left. A 429 for the free daily limit, which OpenRouter names `free-models-per-day` in its message or marks with an `X-RateLimit-Reset` more than ten minutes off, stops the run at once with "OpenRouter's free limit for today is used up. Press Run again tomorrow; names already answered are not asked again."; any other 429 is the per-minute limit and is tried again.
+  An answer of type `refusal`, or none at all, is `Unreadable`, so the AI matcher reads it as no match. Tokens and the cost OpenRouter charged are read from `usage`, and a run reports that cost for the answers it really asked, with the registry's price only for an answer that gave none.
+  402 says the OpenRouter account has no credits left. A 429 for the free daily limit, which OpenRouter names `free-models-per-day` in its message or marks with an `X-RateLimit-Reset` more than ten minutes off, stops the run at once with "OpenRouter's free limit for today is used up. Try again tomorrow; questions already answered are not asked again.", naming the button a stopped run shows; any other 429 is the per-minute limit and is tried again.
+  From then on no request with that key is sent until the limit clears, for the questions still waiting, those waiting to be tried again, and every later step and audit of the run, which fail at once with the same sentence.
   Columns sent as tokens are named in `state.columns_sent_as_tokens`, and Claude is told the same.
 - Both try again with a growing wait, up to 30 seconds, or as long as the provider asks, on 408, 409, 429, 500, 502, 503, 504, and 529, a dropped connection, and a timeout, eight tries in all.
   The SDK's own retries are off, so both providers are tried again the same way.
@@ -1040,7 +1043,7 @@ The Lex Machina project's rules still apply to it: Crosswalk's code and tests ne
 - It holds a canvas's schema cards, profiles, Plan, chat, and run status in memory only, while its command is connected and for 5 minutes after, and never writes them to its database or logs.
 - It never stores or receives a cell value.
 - Canvases, Plans, chat history, run records, and audit results are saved only in the data folder, on the user's machine.
-- Cell values go only to an AI provider, only for an AI step, only for the columns the user agreed to, and directly from the user's machine.
+- Cell values go only to an AI provider, only for an AI step or its audit, only for the columns the user agreed to, and directly from the user's machine; OpenRouter passes them on to the model's maker.
 - An AI key is given only to a CLI linked to the same account, for one run, and is held in memory.
 - The approval page shows what will be sent before it is sent, and the estimate screen shows what a run will do before it runs.
 - A script is compiled on the user's machine from templates that shipped with the CLI.

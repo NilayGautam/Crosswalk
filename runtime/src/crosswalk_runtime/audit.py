@@ -712,11 +712,7 @@ def _judge(
     finally:
         counted.close()
     found = registry().find(choice.judge_provider, choice.judge_model)
-    cost = (
-        None
-        if found is None
-        else found.cost(counted.input_tokens, counted.output_tokens, counted.asked)
-    )
+    cost = counted.cost(found)
     return verdicts, {"asked": counted.asked, "cached": total - counted.asked, "cost": cost}
 
 
@@ -770,11 +766,7 @@ def _judge_rows(
     finally:
         counted.close()
     model = registry().find(choice.judge_provider, choice.judge_model)
-    cost = (
-        None
-        if model is None
-        else model.cost(counted.input_tokens, counted.output_tokens, counted.asked)
-    )
+    cost = counted.cost(model)
     return verdicts, {"asked": counted.asked, "cached": total - counted.asked, "cost": cost}
 
 

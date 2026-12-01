@@ -187,6 +187,15 @@ describe("the model each AI step uses, on the estimate screen", () => {
     expect(passedOn(MODEL_REGISTRY, "openrouter", "perplexity/pplx-decider-v1.3:free")).toBe(
       "OpenRouter passes these columns on to Perplexity, which makes this model.",
     );
+    // An audit's judge sends the sampled rows, and says so in its own words.
+    expect(
+      passedOn(
+        MODEL_REGISTRY,
+        "openrouter",
+        "perplexity/pplx-decider-v1.3:free",
+        "the sampled rows",
+      ),
+    ).toBe("OpenRouter passes the sampled rows on to Perplexity, which makes this model.");
     expect(passedOn(MODEL_REGISTRY, "anthropic", "claude-haiku-5-5")).toBeNull();
     expect(passedOn(MODEL_REGISTRY, null, null)).toBeNull();
   });
