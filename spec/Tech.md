@@ -353,6 +353,9 @@ The planning models in the first two AI rows are paid for with the user's own An
 - A scripted replay of each case's recorded turns runs with the API's tests on every pull request, through the real chat tools and plan checks, the canvas's merge and Accept, and the local runner, with no model.
 - A separate live runner sends the cases to the real model on the researcher's key.
   It needs a dollar cap of at most $5, sends no request whose most possible cost could pass it, and records tokens and dollars per case.
+  It counts each request's prompt with Anthropic's free token count, or, for a continued conversation, from the last reply's reported usage, and it always sends to Anthropic's own address.
+  It turns off the chat's server-side fallback, whose cost cannot be bounded ahead, so a refusal the fallback would have answered scores as a refusal.
+  A request whose reply's cost is not confirmed in full keeps its most possible cost counted and stops the run.
   A run with a failed or unrun turn says it is incomplete.
 - The cases in the project are for development; held-out cases are kept outside it and scored with the same frozen scorer.
   `apps/api/bench/README.md` says how.

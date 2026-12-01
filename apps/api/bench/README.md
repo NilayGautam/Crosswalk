@@ -4,13 +4,13 @@ The bench measures how well the planning chat turns a request into a plan.
 Each case is a made-up request with a known answer.
 Every chat turn on a case is merged into an empty canvas the way the browser merges a reply, and gets five measures:
 
-| Measure     | Right when                                                                                                                                         |
-| ----------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
-| valid       | The turn finished, the model answered, no tool call was turned down, the merge kept every proposal, and the local runner accepted the plan.        |
-| tool        | Each part the answer names was proposed with its settings, each by a part of its own.                                                              |
-| asked       | When the answer needs a question, one question in the reply names every choice, and the reply proposes none of what waits for the answer.          |
-| rows        | Once every proposal is accepted with the canvas's own Accept, the runner makes each expected file, row for row, as a file of its own.              |
-| unrequested | A count of proposed parts that no named part accounts for, other than the kinds the answer allows and one file per expected file. Lower is better. |
+| Measure     | Right when                                                                                                                                                                  |
+| ----------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| valid       | The turn finished, the model answered, no tool call was turned down, the merge kept every proposal, and the local runner accepted the plan.                                 |
+| tool        | Each part the answer names was proposed with its settings, each by a part of its own.                                                                                       |
+| asked       | When the answer needs a question, one question in the reply names every choice, and the reply proposes none of what waits for the answer.                                   |
+| rows        | Once every proposal is accepted with the canvas's own Accept, the runner makes each expected file, row for row, as a file of its own.                                       |
+| unrequested | A count of proposed parts that no named part accounts for, other than the kinds the answer allows and one file per expected file that no named part takes. Lower is better. |
 
 `asked` is `-` for a case with nothing to ask, and `rows` is `-` for one with no file to know ahead.
 
@@ -25,11 +25,14 @@ The bench reads only plain files directly in the case's folder and never follows
   The CSV header must list the same columns; the profile the chat sees is worked out from the file.
 - `answer`: the known answer.
   - `parts`: a matcher for each part the chat should propose.
-    A part is `link`, `mark`, `step` with its `tool`, or `card` with its `tool`; any other key must match the part's setting.
-    An object matches when each key it names matches, `{ "oneOf": [...] }` matches any of its items, `{ "matches": "pattern" }` matches text the regular expression finds, ignoring case, and a Bring over's link is followed to the columns it pairs.
-  - `ask`: `null`, or the choices the question must name, with `a|b` taking either word, and the part kinds the reply must hold back until the researcher answers.
+    A part is `link`, `mark`, `file` with its card, columns and name, `step` with its `tool`, or `card` with its `tool`; any other key must match the part's setting.
+    An object matches when each key it names matches, `{ "oneOf": [...] }` matches any of its items, `{ "formula": "source" }` matches a formula that reads the same, whatever its spacing, `{ "matches": "pattern" }` matches text the regular expression finds, ignoring case, and a Bring over's link is followed to the columns it pairs.
+    A derived card's `groupBy` lists each column by its `name` and `madeBy`, the tool that made it, or `null` for one its card started with.
+    Name every reading of a right answer with `oneOf`, and prefer `formula` to `matches`, which also takes wrong text that holds the right words.
+  - `ask`: `null`, or the choices the question must name, with `a|b` taking either phrase, and the part kinds the reply must hold back until the researcher answers.
+    Name each choice by words only a question about it would use, such as `first firm` rather than `first`.
   - `allow`: part kinds the chat may add without counting as unrequested, such as `link` before a Bring over, or `file` when a file is asked for but its rows cannot be known ahead.
-  - `files`: each output file's expected columns and rows, compared by value in any row and column order, whatever the file's format.
+  - `files`: each output file's expected columns and rows, compared by value in any row and column order, whatever the file's format, with every cell as written, spaces and all.
 - `replays`: scripted chat turns, each a list of tool calls per model message and a reply, with the score it must get and any template requests it must record.
   `{{n}}` stands for the id the nth call's result named, and `{{n:column}}` for the id of the column of that name.
 
@@ -45,31 +48,36 @@ A change that moves a score, in the checks, the merge, the runner or the scorer,
 
 The live runner sends each case to the real model, through the same chat code, on your own Anthropic key.
 It will not start without a dollar cap of at most $5.
-Before each request it counts that request's most possible cost: every token of the conversation so far as the dearest kind of input, the chat's whole reply allowance, and, since the chat allows a fallback model, the same again at the dearest listed rates.
-It sends nothing that could pass the cap.
-Once a reply's final usage is read it counts what the reply cost instead; a reply whose usage cannot be read keeps its most possible cost counted and stops the run.
-Since that bound is far above what a reply usually costs, a $5 cap covers a few dozen requests at most.
+Before each request it counts that request's most possible cost: every prompt token at twice the input rate, the dearest way a token can be read, and the chat's whole reply allowance.
+It counts the prompt of a new conversation with Anthropic's token count, which is free; a continued conversation sends only its new messages, so its prompt is the last reply's reported prompt and reply plus the count of what is new.
+It sends nothing that could pass the cap, and nothing whose prompt it could not count.
+It takes the chat's server-side fallback off every request, since a fallback may answer again on another model at a cost no request can name ahead: a refusal the fallback would have answered scores as the model refusing.
+Once a reply's usage at its start, its final output count and its end have all been read, it counts what the reply cost instead.
+A reply without all three, or answered by a fallback, keeps its most possible cost held and stops the run; the printout says how much is held, and Anthropic's console shows what those replies cost.
+Since the most possible cost of a request is far above what it usually costs, $0.64 for the chat's reply allowance alone, a $5 cap may stop a run of every case before the end.
 
 It prints the score table, then each turn's tokens, dollars and time.
 A turn that fails stays in the table as failed.
 A run cut short by the cap, or with a failed turn, says it is incomplete and exits with an error, and is not a baseline to compare against.
+Run fewer cases with `--case` until a run completes.
 
 Run it with the key already in the environment, for example put there by your secret manager, never typed on the command line:
 
 ```sh
-pnpm --filter @crosswalk/api bench:live --cap 2
+pnpm --filter @crosswalk/api bench:live --cap 5
 ```
 
 | Option          | What it does                                                                         |
 | --------------- | ------------------------------------------------------------------------------------ |
 | `--cap <usd>`   | Required. The most the run may spend, above 0 and at most 5.                         |
 | `--runs <n>`    | Runs every case n times, since the model does not answer alike each time. Default 1. |
-| `--case <id>`   | Runs only this case; give it more than once for several.                             |
+| `--case <id>`   | Runs only this case; give it more than once for several. Each must be in the folder. |
 | `--cases <dir>` | Runs the cases in another folder instead of `cases/`.                                |
 | `--out <file>`  | Also writes every score, reply and cost as JSON.                                     |
 
 `ANTHROPIC_API_KEY` holds the key, and `ANTHROPIC_WORKSPACE_ID` the workspace for a key that belongs to a whole organization.
 Only the chat's client reads them: the local runner starts without them.
+The runner always sends to Anthropic's own address; `ANTHROPIC_BASE_URL` does not move it.
 
 ### Held-out cases
 
