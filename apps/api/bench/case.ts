@@ -33,8 +33,14 @@ const answerSchema = z.object({
    */
   ask: z
     .object({
-      /** Each choice the question must name, or a word only a question asking for a choice uses, such as which; "a|b" takes either word. */
+      /** Each choice the question must name; "a|b" takes either word. */
       names: z.array(z.string().min(1)).min(1),
+      /**
+       * Single words only a question asking for a choice uses, such as
+       * "which|either": one must be a whole word of the question's own
+       * sentence when a choice is named only in the list beside it.
+       */
+      choice: z.string().min(1).optional(),
       withhold: z.array(z.string()),
     })
     .nullable(),

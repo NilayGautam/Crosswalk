@@ -11,16 +11,15 @@ import { main } from "./rescore";
 const CASES = join(dirname(fileURLToPath(import.meta.url)), "cases");
 
 /**
- * The re-score of a kept live run, which the bench's review asked for so a
- * scorer fix can be checked against a paid run without paying for another.
+ * The re-score of a kept live run, so a scorer change can be checked
+ * against a paid run without paying for another.
  */
 describe("the chat bench's re-score", () => {
   let folder = "";
   afterEach(() => rmSync(folder, { recursive: true, force: true }));
 
   it("scores a kept turn again and names each measure that moved", async () => {
-    // The live chat's reply that an earlier scorer marked as not asking:
-    // the two files as bullets, then "Which one should I use?" below them.
+    // A reply listing the two files as bullets, then "Which one should I use?" below them.
     const benchCase = loadCase(
       join(CASES, "count-unclear-table-and-chart"),
       "count-unclear-table-and-chart",

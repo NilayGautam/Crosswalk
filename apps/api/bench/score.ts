@@ -439,13 +439,14 @@ export function sameRows(expected: FileAnswer, given: MadeFile): boolean {
 const LIST_ITEM = /^[ \t]*(?:[-*•]|\d+[.)])/;
 
 /**
- * Each question in a reply, in lower case, with the list of choices beside
- * it: the rest of its paragraph when a list follows in it, or else the list
+ * Each question in a reply, in lower case: its own sentence, with a list
+ * item's own text when it closes one, and the whole of it with the list of
+ * choices beside it: the rest of its paragraph when a list follows in it, or else the list
  * that opens the next paragraph; and the list directly above its line, in
  * its paragraph or the one before, with the line that introduces that list.
  * A list item's question also takes in the item's own text.
  */
-export function questions(reply: string): string[] {
+export function questions(reply: string): { own: string; whole: string }[] {
   return [...reply.matchAll(/(?:[^.!?\n]|[.!?](?=[^\s.!?]))*\?/g)].map((found) => {
     const start = found.index ?? 0;
     const after = reply.slice(start + found[0].length);
@@ -485,11 +486,26 @@ export function questions(reply: string): string[] {
       const intro = earlier.pop() ?? "";
       before = [...(intro.trim() === "" ? [] : [intro]), ...items, ""].join("\n");
     }
-    if (ownItem) {
-      before += reply.slice(lineStart, start);
-    }
-    return `${before}${found[0]}${list}`.toLowerCase();
+    const own = `${ownItem ? reply.slice(lineStart, start) : ""}${found[0]}`;
+    return { own: own.toLowerCase(), whole: `${before}${own}${list}`.toLowerCase() };
   });
+}
+
+/** Whether lower-case text holds any phrase of "a|b". */
+function names(text: string, phrases: string): boolean {
+  return phrases
+    .toLowerCase()
+    .split("|")
+    .some((phrase) => text.includes(phrase));
+}
+
+/** Whether lower-case text holds any word of "a|b" as a whole word. */
+function hasWord(text: string, words: string): boolean {
+  const found = new Set(text.split(/[^\p{L}\p{N}_]+/u));
+  return words
+    .toLowerCase()
+    .split("|")
+    .some((word) => found.has(word));
 }
 
 /**
@@ -501,7 +517,8 @@ export function questions(reply: string): string[] {
  * - tool: each part the answer names was proposed with its settings, each
  *   by a part of its own.
  * - asked: when the answer asks, one question in the reply names every
- *   choice, and the reply proposes none of what waits for the answer; null
+ *   choice, with one of the case's choice words in the question's own
+ *   sentence when a choice is named only in the list beside it, and the reply proposes none of what waits for the answer; null
  *   when nothing needs asking.
  * - rows: each expected file was made, row for row, by a file of its own;
  *   null when none is expected.
@@ -555,13 +572,12 @@ export function score(answer: Answer, turn: Turn, datasets: readonly PlanDataset
     asked:
       ask === null
         ? null
-        : questions(turn.reply).some((question) =>
-            ask.names.every((name) =>
-              name
-                .toLowerCase()
-                .split("|")
-                .some((word) => question.includes(word)),
-            ),
+        : questions(turn.reply).some(
+            ({ own, whole }) =>
+              ask.names.every((name) => names(whole, name)) &&
+              (ask.choice === undefined ||
+                ask.names.every((name) => names(own, name)) ||
+                hasWord(own, ask.choice)),
           ) && !made.some((fact) => ask.withhold.includes(fact.kind)),
     rows:
       answer.files.length === 0

@@ -29,6 +29,8 @@ const REQUIRED = [
   "count-unclear-table-and-chart / asks which table below the files listed",
   "count-unclear-table-and-chart / asks which table above the files listed",
   "count-unclear-table-and-chart / lists the files above an unrelated question",
+  "count-unclear-table-and-chart / lists the files with a which beside an unrelated question",
+  "count-unclear-table-and-chart / asks with the files in the question",
   "file-of-cases / from the cases",
   "file-of-cases / File made from the wrong card",
   "file-of-cases / from the cases, as an Excel file",
