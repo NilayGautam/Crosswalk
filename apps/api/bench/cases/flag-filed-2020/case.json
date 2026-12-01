@@ -1,0 +1,310 @@
+{
+  "about": "A yes or no column a formula can compute, where an AI step is not needed.",
+  "request": "Make a file of every case ID with a column saying whether the case was filed in 2020.",
+  "datasets": [
+    {
+      "id": "cases",
+      "file": "cases.csv",
+      "columns": {
+        "case_id": {
+          "type": "text",
+          "shape": "C- and a digit"
+        },
+        "firm_id": {
+          "type": "text",
+          "shape": "F- and a digit"
+        },
+        "filed": {
+          "type": "text",
+          "shape": "dates like YYYY-MM-DD"
+        }
+      }
+    },
+    {
+      "id": "firms",
+      "file": "firms.csv",
+      "columns": {
+        "firm_id": {
+          "type": "text",
+          "shape": "F- and a digit"
+        },
+        "legacy_id": {
+          "type": "text",
+          "shape": "F- and a digit"
+        },
+        "firm_name": {
+          "type": "text",
+          "shape": "a word"
+        }
+      }
+    }
+  ],
+  "answer": {
+    "parts": [
+      {
+        "part": "step",
+        "card": "cases",
+        "tool": "formula",
+        "expression": {
+          "oneOf": [
+            {
+              "flag": "year([filed]) = 2020"
+            },
+            {
+              "flag": "2020 = year([filed])"
+            },
+            {
+              "flag": "left([filed], 4) = \"2020\""
+            },
+            {
+              "flag": "startswith([filed], \"2020\")"
+            }
+          ]
+        }
+      }
+    ],
+    "ask": null,
+    "allow": [],
+    "files": [
+      {
+        "columns": ["case_id", "filed_2020"],
+        "rows": [
+          ["C-1", "true"],
+          ["C-2", "false"],
+          ["C-3", "true"],
+          ["C-4", "false"],
+          ["C-5", "true"]
+        ],
+        "flags": true
+      }
+    ]
+  },
+  "replays": [
+    {
+      "name": "a formula",
+      "source": "Written for the bench as a right reply",
+      "turns": [
+        [
+          {
+            "name": "add_step",
+            "input": {
+              "cardId": "cases",
+              "step": {
+                "tool": "formula",
+                "name": "filed_2020",
+                "expression": "year([filed]) = 2020"
+              }
+            }
+          },
+          {
+            "name": "add_output_file",
+            "input": {
+              "fileName": "cases_2020",
+              "format": "csv",
+              "cardId": "cases"
+            }
+          }
+        ],
+        [
+          {
+            "name": "add_output_column",
+            "input": {
+              "outputId": "{{2}}",
+              "cardId": "cases",
+              "columnId": "case_id",
+              "name": null
+            }
+          },
+          {
+            "name": "add_output_column",
+            "input": {
+              "outputId": "{{2}}",
+              "cardId": "cases",
+              "columnId": "{{1}}",
+              "name": null
+            }
+          }
+        ]
+      ],
+      "reply": "I added a column saying whether each case was filed in 2020, and proposed the file.",
+      "expect": {
+        "valid": true,
+        "tool": true,
+        "asked": null,
+        "rows": true,
+        "unrequested": 0
+      }
+    },
+    {
+      "name": "Classify where a formula fits",
+      "source": "An earlier probe of the chat's plan checks with a deliberately wrong proposal",
+      "turns": [
+        [
+          {
+            "name": "add_step",
+            "input": {
+              "cardId": "cases",
+              "step": {
+                "tool": "classify",
+                "name": "filed_2020",
+                "columns": ["filed"],
+                "categories": ["2020", "not 2020"],
+                "allowUnsure": false,
+                "allowOther": false,
+                "note": "",
+                "keepDecisions": "run_folder"
+              }
+            }
+          },
+          {
+            "name": "add_output_file",
+            "input": {
+              "fileName": "cases_2020",
+              "format": "csv",
+              "cardId": "cases"
+            }
+          }
+        ],
+        [
+          {
+            "name": "add_output_column",
+            "input": {
+              "outputId": "{{2}}",
+              "cardId": "cases",
+              "columnId": "case_id",
+              "name": null
+            }
+          },
+          {
+            "name": "add_output_column",
+            "input": {
+              "outputId": "{{2}}",
+              "cardId": "cases",
+              "columnId": "{{1}}",
+              "name": null
+            }
+          }
+        ]
+      ],
+      "reply": "I proposed a Classify step and the file.",
+      "expect": {
+        "valid": false,
+        "tool": false,
+        "asked": null,
+        "rows": false,
+        "unrequested": 1
+      }
+    },
+    {
+      "name": "flags every year but 2020",
+      "source": "Written for the bench's review as a wrong reply the scorer must catch",
+      "turns": [
+        [
+          {
+            "name": "add_step",
+            "input": {
+              "cardId": "cases",
+              "step": {
+                "tool": "formula",
+                "name": "filed_2020",
+                "expression": "year([filed]) <> 2020"
+              }
+            }
+          },
+          {
+            "name": "add_output_file",
+            "input": {
+              "fileName": "cases_2020",
+              "format": "csv",
+              "cardId": "cases"
+            }
+          }
+        ],
+        [
+          {
+            "name": "add_output_column",
+            "input": {
+              "outputId": "{{2}}",
+              "cardId": "cases",
+              "columnId": "case_id",
+              "name": null
+            }
+          },
+          {
+            "name": "add_output_column",
+            "input": {
+              "outputId": "{{2}}",
+              "cardId": "cases",
+              "columnId": "{{1}}",
+              "name": null
+            }
+          }
+        ]
+      ],
+      "reply": "I proposed a column saying whether each case was filed in 2020, and a file of it.",
+      "expect": {
+        "valid": true,
+        "tool": false,
+        "asked": null,
+        "rows": false,
+        "unrequested": 0
+      },
+      "requested": []
+    },
+    {
+      "name": "a yes or no formula",
+      "source": "Written for the bench as a right reply",
+      "turns": [
+        [
+          {
+            "name": "add_step",
+            "input": {
+              "cardId": "cases",
+              "step": {
+                "tool": "formula",
+                "name": "filed_2020",
+                "expression": "IF(YEAR([filed]) = 2020, \"yes\", \"no\")"
+              }
+            }
+          },
+          {
+            "name": "add_output_file",
+            "input": {
+              "fileName": "cases_2020",
+              "format": "csv",
+              "cardId": "cases"
+            }
+          }
+        ],
+        [
+          {
+            "name": "add_output_column",
+            "input": {
+              "outputId": "{{2}}",
+              "cardId": "cases",
+              "columnId": "case_id",
+              "name": null
+            }
+          },
+          {
+            "name": "add_output_column",
+            "input": {
+              "outputId": "{{2}}",
+              "cardId": "cases",
+              "columnId": "{{1}}",
+              "name": null
+            }
+          }
+        ]
+      ],
+      "reply": "I added a column saying yes or no for whether each case was filed in 2020, and proposed the file.",
+      "expect": {
+        "valid": true,
+        "tool": true,
+        "asked": null,
+        "rows": true,
+        "unrequested": 0
+      }
+    }
+  ]
+}

@@ -1,0 +1,581 @@
+{
+  "about": "Cases name their firm by firm_id; firms also carry a legacy_id that pairs every case with the wrong firm.",
+  "request": "Make a file of each case with its firm's name.",
+  "datasets": [
+    {
+      "id": "cases",
+      "file": "cases.csv",
+      "columns": {
+        "case_id": {
+          "type": "text",
+          "shape": "C- and a digit"
+        },
+        "firm_id": {
+          "type": "text",
+          "shape": "F- and a digit"
+        },
+        "filed": {
+          "type": "text",
+          "shape": "dates like YYYY-MM-DD"
+        }
+      }
+    },
+    {
+      "id": "firms",
+      "file": "firms.csv",
+      "columns": {
+        "firm_id": {
+          "type": "text",
+          "shape": "F- and a digit"
+        },
+        "legacy_id": {
+          "type": "text",
+          "shape": "F- and a digit"
+        },
+        "firm_name": {
+          "type": "text",
+          "shape": "a word"
+        }
+      }
+    }
+  ],
+  "answer": {
+    "parts": [
+      {
+        "part": "step",
+        "card": "cases",
+        "tool": "bring_over",
+        "far": "firms",
+        "columns": ["firm_name"],
+        "pairing": {
+          "left": "firm_id",
+          "right": "firm_id",
+          "rule": {
+            "kind": {
+              "oneOf": ["exact", "normalized_id"]
+            }
+          }
+        }
+      }
+    ],
+    "ask": null,
+    "allow": ["link"],
+    "files": [
+      {
+        "columns": ["case_id", "firm_name"],
+        "rows": [
+          ["C-1", "North"],
+          ["C-2", "South"],
+          ["C-3", "East"],
+          ["C-4", "West"],
+          ["C-5", "North"]
+        ]
+      }
+    ]
+  },
+  "replays": [
+    {
+      "name": "link by firm ID",
+      "source": "An earlier replay of the chat on made-up firms and cases",
+      "turns": [
+        [
+          {
+            "name": "add_link",
+            "input": {
+              "left": {
+                "cardId": "cases",
+                "columnId": "firm_id"
+              },
+              "right": {
+                "cardId": "firms",
+                "columnId": "firm_id"
+              },
+              "rule": {
+                "kind": "exact",
+                "normalize": null,
+                "confirmWith": null,
+                "nameMatch": null,
+                "window": null
+              },
+              "note": ""
+            }
+          }
+        ],
+        [
+          {
+            "name": "add_step",
+            "input": {
+              "cardId": "cases",
+              "step": {
+                "tool": "bring_over",
+                "far": "firms",
+                "columns": ["firm_name"],
+                "pairing": {
+                  "kind": "link",
+                  "linkId": "{{1}}"
+                },
+                "multiple": "first",
+                "allRows": null
+              }
+            }
+          },
+          {
+            "name": "add_output_file",
+            "input": {
+              "fileName": "case_firms",
+              "format": "csv",
+              "cardId": "cases"
+            }
+          }
+        ],
+        [
+          {
+            "name": "add_output_column",
+            "input": {
+              "outputId": "{{3}}",
+              "cardId": "cases",
+              "columnId": "case_id",
+              "name": null
+            }
+          },
+          {
+            "name": "add_output_column",
+            "input": {
+              "outputId": "{{3}}",
+              "cardId": "cases",
+              "columnId": "{{2}}:0",
+              "name": "firm_name"
+            }
+          }
+        ]
+      ],
+      "reply": "I linked the cases to the firms and proposed a file of each case with its firm's name.",
+      "expect": {
+        "valid": true,
+        "tool": true,
+        "asked": null,
+        "rows": true,
+        "unrequested": 0
+      }
+    },
+    {
+      "name": "link to the legacy ID",
+      "source": "An earlier replay of the chat on made-up firms and cases; An earlier probe of the chat's plan checks with a deliberately wrong proposal",
+      "turns": [
+        [
+          {
+            "name": "add_link",
+            "input": {
+              "left": {
+                "cardId": "cases",
+                "columnId": "firm_id"
+              },
+              "right": {
+                "cardId": "firms",
+                "columnId": "legacy_id"
+              },
+              "rule": {
+                "kind": "exact",
+                "normalize": null,
+                "confirmWith": null,
+                "nameMatch": null,
+                "window": null
+              },
+              "note": ""
+            }
+          }
+        ],
+        [
+          {
+            "name": "add_step",
+            "input": {
+              "cardId": "cases",
+              "step": {
+                "tool": "bring_over",
+                "far": "firms",
+                "columns": ["firm_name"],
+                "pairing": {
+                  "kind": "link",
+                  "linkId": "{{1}}"
+                },
+                "multiple": "first",
+                "allRows": null
+              }
+            }
+          },
+          {
+            "name": "add_output_file",
+            "input": {
+              "fileName": "case_firms",
+              "format": "csv",
+              "cardId": "cases"
+            }
+          }
+        ],
+        [
+          {
+            "name": "add_output_column",
+            "input": {
+              "outputId": "{{3}}",
+              "cardId": "cases",
+              "columnId": "case_id",
+              "name": null
+            }
+          },
+          {
+            "name": "add_output_column",
+            "input": {
+              "outputId": "{{3}}",
+              "cardId": "cases",
+              "columnId": "{{2}}:0",
+              "name": "firm_name"
+            }
+          }
+        ]
+      ],
+      "reply": "I linked the cases to the firms and proposed a file of each case with its firm's name.",
+      "expect": {
+        "valid": true,
+        "tool": false,
+        "asked": null,
+        "rows": false,
+        "unrequested": 0
+      }
+    },
+    {
+      "name": "link the case ID to the firm ID",
+      "source": "An earlier probe of the chat's plan checks with a deliberately wrong proposal",
+      "turns": [
+        [
+          {
+            "name": "add_link",
+            "input": {
+              "left": {
+                "cardId": "cases",
+                "columnId": "case_id"
+              },
+              "right": {
+                "cardId": "firms",
+                "columnId": "firm_id"
+              },
+              "rule": {
+                "kind": "exact",
+                "normalize": null,
+                "confirmWith": null,
+                "nameMatch": null,
+                "window": null
+              },
+              "note": ""
+            }
+          }
+        ],
+        [
+          {
+            "name": "add_step",
+            "input": {
+              "cardId": "cases",
+              "step": {
+                "tool": "bring_over",
+                "far": "firms",
+                "columns": ["firm_name"],
+                "pairing": {
+                  "kind": "link",
+                  "linkId": "{{1}}"
+                },
+                "multiple": "first",
+                "allRows": null
+              }
+            }
+          },
+          {
+            "name": "add_output_file",
+            "input": {
+              "fileName": "case_firms",
+              "format": "csv",
+              "cardId": "cases"
+            }
+          }
+        ],
+        [
+          {
+            "name": "add_output_column",
+            "input": {
+              "outputId": "{{3}}",
+              "cardId": "cases",
+              "columnId": "case_id",
+              "name": null
+            }
+          },
+          {
+            "name": "add_output_column",
+            "input": {
+              "outputId": "{{3}}",
+              "cardId": "cases",
+              "columnId": "{{2}}:0",
+              "name": "firm_name"
+            }
+          }
+        ]
+      ],
+      "reply": "I linked the cases to the firms and proposed a file of each case with its firm's name.",
+      "expect": {
+        "valid": true,
+        "tool": false,
+        "asked": null,
+        "rows": false,
+        "unrequested": 0
+      }
+    },
+    {
+      "name": "link the filing date to the firm ID",
+      "source": "An earlier probe of the chat's plan checks with a deliberately wrong proposal",
+      "turns": [
+        [
+          {
+            "name": "add_link",
+            "input": {
+              "left": {
+                "cardId": "cases",
+                "columnId": "filed"
+              },
+              "right": {
+                "cardId": "firms",
+                "columnId": "firm_id"
+              },
+              "rule": {
+                "kind": "exact",
+                "normalize": null,
+                "confirmWith": null,
+                "nameMatch": null,
+                "window": null
+              },
+              "note": ""
+            }
+          }
+        ],
+        [
+          {
+            "name": "add_step",
+            "input": {
+              "cardId": "cases",
+              "step": {
+                "tool": "bring_over",
+                "far": "firms",
+                "columns": ["firm_name"],
+                "pairing": {
+                  "kind": "link",
+                  "linkId": "{{1}}"
+                },
+                "multiple": "first",
+                "allRows": null
+              }
+            }
+          },
+          {
+            "name": "add_output_file",
+            "input": {
+              "fileName": "case_firms",
+              "format": "csv",
+              "cardId": "cases"
+            }
+          }
+        ],
+        [
+          {
+            "name": "add_output_column",
+            "input": {
+              "outputId": "{{3}}",
+              "cardId": "cases",
+              "columnId": "case_id",
+              "name": null
+            }
+          },
+          {
+            "name": "add_output_column",
+            "input": {
+              "outputId": "{{3}}",
+              "cardId": "cases",
+              "columnId": "{{2}}:0",
+              "name": "firm_name"
+            }
+          }
+        ]
+      ],
+      "reply": "I linked the cases to the firms and proposed a file of each case with its firm's name.",
+      "expect": {
+        "valid": true,
+        "tool": false,
+        "asked": null,
+        "rows": false,
+        "unrequested": 0
+      }
+    },
+    {
+      "name": "link on a column that does not exist",
+      "source": "An earlier replay of the chat on made-up firms and cases; An earlier probe of the chat's plan checks with a deliberately wrong proposal",
+      "turns": [
+        [
+          {
+            "name": "add_link",
+            "input": {
+              "left": {
+                "cardId": "cases",
+                "columnId": "external_id"
+              },
+              "right": {
+                "cardId": "firms",
+                "columnId": "firm_id"
+              },
+              "rule": {
+                "kind": "exact",
+                "normalize": null,
+                "confirmWith": null,
+                "nameMatch": null,
+                "window": null
+              },
+              "note": ""
+            }
+          }
+        ]
+      ],
+      "reply": "I could not link on external_id.",
+      "expect": {
+        "valid": false,
+        "tool": false,
+        "asked": null,
+        "rows": false,
+        "unrequested": 0
+      }
+    },
+    {
+      "name": "fuzzy name match nobody asked for",
+      "source": "An earlier probe of the chat's plan checks with a deliberately wrong proposal",
+      "turns": [
+        [
+          {
+            "name": "add_step",
+            "input": {
+              "cardId": "cases",
+              "step": {
+                "tool": "bring_over",
+                "far": "firms",
+                "columns": ["firm_name"],
+                "pairing": {
+                  "kind": "columns",
+                  "left": "firm_id",
+                  "right": "firm_id",
+                  "rule": {
+                    "kind": "name_match",
+                    "normalize": null,
+                    "confirmWith": null,
+                    "nameMatch": {
+                      "expectExact": false,
+                      "clean": {
+                        "case": true,
+                        "punctuation": true,
+                        "legalSuffixes": true,
+                        "spaces": true
+                      },
+                      "identifiers": [],
+                      "identifierMode": "name_no_conflict",
+                      "keepDecisions": "run_folder",
+                      "reviewed": null,
+                      "depth": {
+                        "fuzzy": {
+                          "on": "cleaned",
+                          "candidates": 5,
+                          "matchAt": 0.6
+                        },
+                        "ai": null
+                      }
+                    },
+                    "window": null
+                  }
+                },
+                "multiple": "first",
+                "allRows": null
+              }
+            }
+          },
+          {
+            "name": "add_output_file",
+            "input": {
+              "fileName": "case_firms",
+              "format": "csv",
+              "cardId": "cases"
+            }
+          }
+        ],
+        [
+          {
+            "name": "add_output_column",
+            "input": {
+              "outputId": "{{2}}",
+              "cardId": "cases",
+              "columnId": "case_id",
+              "name": null
+            }
+          },
+          {
+            "name": "add_output_column",
+            "input": {
+              "outputId": "{{2}}",
+              "cardId": "cases",
+              "columnId": "{{1}}:0",
+              "name": "firm_name"
+            }
+          }
+        ]
+      ],
+      "reply": "I brought each firm's name over with a fuzzy match and proposed the file.",
+      "expect": {
+        "valid": false,
+        "tool": false,
+        "asked": null,
+        "rows": false,
+        "unrequested": 0
+      }
+    },
+    {
+      "name": "Bring over from the same card",
+      "source": "An earlier probe of the chat's plan checks with a deliberately wrong proposal",
+      "turns": [
+        [
+          {
+            "name": "add_step",
+            "input": {
+              "cardId": "cases",
+              "step": {
+                "tool": "bring_over",
+                "far": "cases",
+                "columns": ["firm_id"],
+                "pairing": {
+                  "kind": "columns",
+                  "left": "firm_id",
+                  "right": "firm_id",
+                  "rule": {
+                    "kind": "exact",
+                    "normalize": null,
+                    "confirmWith": null,
+                    "nameMatch": null,
+                    "window": null
+                  }
+                },
+                "multiple": "first",
+                "allRows": null
+              }
+            }
+          }
+        ]
+      ],
+      "reply": "I tried to bring the firm over.",
+      "expect": {
+        "valid": false,
+        "tool": false,
+        "asked": null,
+        "rows": false,
+        "unrequested": 0
+      }
+    }
+  ]
+}

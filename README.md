@@ -271,6 +271,8 @@ The web app forwards `/api` to the API, so the browser sees one origin.
 | `pnpm e2e`                    | Builds the app and runs the real server, browser, and command line tool together. |
 | `pnpm reset-password <email>` | Sets a new password without email. Stop the server first.                         |
 
+`apps/api/bench/README.md` covers the chat test bench, whose scripted replay runs with `pnpm test` and whose live runner needs an Anthropic key and a dollar cap.
+
 After changing the command line tool, run `pnpm install-cli` again to update the installed `crosswalk` command.
 Merging to main releases the command by itself.
 Once the checks pass on the merge, the CI workflow publishes a GitHub release with both wheels and the installer, but only when the merge changed what people download: `cli/src`, `runtime/src`, either `pyproject.toml`, or `apps/web/public/install.sh`.
