@@ -673,6 +673,7 @@ def _paired_engine(
     options: Sequence[Mapping[str, Any]],
     *,
     after_step: str | EllipsisType | None = ...,
+    defer_formulas: bool = False,
     cache: bool = True,
 ) -> tuple[Plan, Engine, int]:
     """The plan, with its proposed parts read as if accepted, an engine for two cards,
@@ -683,10 +684,11 @@ def _paired_engine(
     cache in `work`. The near card is worked out after the step `after_step`
     (before any with None), or after all its steps when it is left out; its
     later steps are neither checked nor worked out, so one that cannot be
-    worked out does not stop pairing before it.
+    worked out does not stop pairing before it. With `defer_formulas`, a
+    formula that does not parse stops only a step it is on that is worked out.
     """
     loaded = load_datasets(datasets)
-    raw_plan = load_plan(plan, loaded, proposed=True)
+    raw_plan = load_plan(plan, loaded, proposed=True, defer_formulas=defer_formulas)
     for card_id in (near_id, far_id):
         if raw_plan.card(card_id) is None:
             raise PlanError("A card to measure is no longer on the canvas.")
@@ -898,6 +900,7 @@ def sample_pairs(
         far_id,
         [option],
         after_step=request.get("afterStep", ...),
+        defer_formulas=True,
         cache=cache,
     )
     near = engine.at(near_id, near_count).state

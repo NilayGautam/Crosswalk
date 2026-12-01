@@ -978,13 +978,15 @@ class Engine:
                 # The partners are the decisions', which an AI step may have made.
                 inputs.append(self.decision_keys[str(step["id"])])
         if tool == "formula":
-            part["step"]["expression"] = canonical(self.plan.formula(str(step["expression"])))
+            part["step"]["expression"] = canonical(
+                self.plan.formula(str(step["expression"]), label)
+            )
         if tool == "keep":
             rule = step["rule"]
             if rule["kind"] == "where":
                 part["step"]["rule"] = {
                     "kind": "where",
-                    "expression": canonical(self.plan.formula(str(rule["expression"]))),
+                    "expression": canonical(self.plan.formula(str(rule["expression"]), label)),
                 }
             else:
                 other_point = self.final(str(rule["other"]["cardId"]))

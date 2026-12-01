@@ -13,12 +13,14 @@ from conftest import (
     clean,
     columns_pairing,
     dataset,
+    derived,
     link,
     name_match,
     output,
     plan,
     rule,
     through,
+    where,
     write_csv,
 )
 from crosswalk_runtime import PlanError, measure
@@ -153,6 +155,22 @@ def test_the_cards_are_measured_as_they_stand_after_their_steps_proposed_ones_to
     request = {"near": "cases", "far": "firms", "options": [through("l1")]}
     answer = measure(raw, DATASETS, root, root / "crosswalk" / "panel", request)
     assert answer["counts"][0]["matchedRows"] == 1
+
+
+def test_a_formula_that_does_not_parse_is_still_refused_when_measuring(tmp_path: Path) -> None:
+    # Review of sample pairs: only a sample draw puts off a formula that does not parse.
+    root = folder_with_files(tmp_path)
+    # The broken step is on a card the measure does not read.
+    raw = plan(
+        cards=[
+            card("cases"),
+            derived("aside", {"kind": "dataset", "datasetId": "cases"}, where("k1", "[gvkey] and")),
+        ],
+        links=[link(1, ("firms", "gvkey"), ("cases", "gvkey"))],
+    )
+    request = {"near": "cases", "far": "firms", "options": [through("l1")]}
+    with pytest.raises(PlanError, match=r"^Step 1 on cases\.csv \(Keep\): The formula ends"):
+        measure(raw, DATASETS, root, root / "crosswalk" / "panel", request)
 
 
 def test_an_option_that_cannot_be_measured_says_why_and_the_rest_are_counted(

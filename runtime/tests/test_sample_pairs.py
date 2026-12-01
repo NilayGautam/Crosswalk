@@ -203,6 +203,32 @@ def test_a_formula_that_does_not_parse_stops_only_pairs_drawn_after_its_step(
         sample_pairs(raw, DATASETS, root, work_of(root), {**request, "afterStep": "k1"}, 1)
 
 
+def test_a_formula_that_does_not_parse_names_the_step_the_draw_reaches(tmp_path: Path) -> None:
+    # Review of sample pairs: the same broken text on two steps names the one the draw needs.
+    root = firm_files(tmp_path)
+    broken = '[case_id] <> "C-1" and'
+    raw = plan(
+        cards=[
+            card("firms", where("f1", broken)),
+            card(
+                "cases",
+                where("k1", '[case_id] <> "C-5"'),
+                where("k2", broken),
+                bring("b1", "firms", ["firm_name"], columns_pairing("firm_id", "firm_id")),
+            ),
+        ]
+    )
+    request = {
+        "near": "cases",
+        "far": "firms",
+        "pairing": columns_pairing("firm_id", "firm_id"),
+        "afterStep": "k2",
+        "count": 20,
+    }
+    with pytest.raises(PlanError, match=r"^Step 2 on cases\.csv"):
+        sample_pairs(raw, DATASETS, root, work_of(root), request, 1)
+
+
 def test_twenty_pairs_are_drawn_when_there_are_more(tmp_path: Path) -> None:
     # The approved plan's default is 20 pairs, even when the pairing makes more.
     write_csv(tmp_path, "cases.csv", ["case_id", "region"], [[f"C-{n}", "R"] for n in range(30)])

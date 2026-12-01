@@ -126,8 +126,8 @@ class Plan:
     raw: Raw
     # Every formula of the plan, parsed once, by its text.
     formulas: dict[str, Formula] = field(default_factory=dict)
-    # Read with `proposed`: each formula that does not parse, by its text, with why, so it
-    # stops only what works out the step it is on.
+    # Read with `defer_formulas`: each formula that does not parse, by its text, with why,
+    # so it stops only what works out a step it is on.
     broken: dict[str, str] = field(default_factory=dict)
 
     def card(self, card_id: str) -> Card | None:
@@ -137,9 +137,10 @@ class Plan:
         found = self.cards.get(card_id)
         return "a removed card" if found is None else found.name
 
-    def formula(self, text: str) -> Formula:
+    def formula(self, text: str, label: str | None = None) -> Formula:
+        """The parsed formula; `label` names the step that needs it, should it not parse."""
         if text in self.broken:
-            raise PlanError(self.broken[text])
+            raise PlanError(self.broken[text] if label is None else f"{label}: {self.broken[text]}")
         return self.formulas[text]
 
 
@@ -180,18 +181,23 @@ def load_datasets(datasets: Sequence[Mapping[str, Any]]) -> dict[str, Dataset]:
 
 
 def load_plan(
-    raw: Mapping[str, Any], datasets: Mapping[str, Dataset], *, proposed: bool = False
+    raw: Mapping[str, Any],
+    datasets: Mapping[str, Dataset],
+    *,
+    proposed: bool = False,
+    defer_formulas: bool = False,
 ) -> Plan:
     """The plan read against its datasets, with every check that needs no file.
 
     A proposed part, a proposed file name, or a formula that does not parse
     is refused. With `proposed`, as for measuring, proposed
     parts are read as if accepted, and only the parts are read: nothing is
-    refused that would only stop a run, and a formula that does not parse
-    is refused only when its step is worked out.
+    refused that would only stop a run. With `defer_formulas`, as for
+    drawing sample pairs, a formula that does not parse is refused only when
+    a step it is on is worked out.
     """
     try:
-        return _load(raw, datasets, proposed=proposed)
+        return _load(raw, datasets, proposed=proposed, defer_formulas=defer_formulas)
     except (KeyError, TypeError, ValueError, AttributeError) as error:
         raise PlanError(f"The plan is not in the expected form ({error}).") from None
 
@@ -213,7 +219,9 @@ def _parts(raw: Raw) -> Iterator[tuple[str, Raw]]:
         yield "A confidential mark", mark
 
 
-def _load(raw: Raw, datasets: Mapping[str, Dataset], *, proposed: bool) -> Plan:
+def _load(
+    raw: Raw, datasets: Mapping[str, Dataset], *, proposed: bool, defer_formulas: bool
+) -> Plan:
     if raw["version"] != PLAN_VERSION:
         raise PlanError(
             f"The plan is version {raw['version']}, and this runtime reads version {PLAN_VERSION}."
@@ -261,9 +269,9 @@ def _load(raw: Raw, datasets: Mapping[str, Dataset], *, proposed: bool) -> Plan:
                 try:
                     formulas[text] = parse_formula(text)
                 except PlanError as error:
-                    if not proposed:
+                    if not defer_formulas:
                         raise PlanError(f"{card.label(position)}: {error}") from None
-                    broken[text] = f"{card.label(position)}: {error}"
+                    broken[text] = str(error)
 
     plan = Plan(
         cards=cards,
