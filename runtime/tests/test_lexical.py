@@ -222,6 +222,17 @@ def test_a_far_name_written_two_ways_is_judged_by_its_best_way_in_any_order() ->
         assert found.reason == "closest name, 0.97 similar, by word order and a nickname"
 
 
+def test_a_far_name_written_two_ways_counts_once_in_how_rare_a_word_is() -> None:
+    def score(acme: list[str]) -> float:
+        far = {"ACME HOLDINGS": acme, "ORBITAL HOLDINGS": ["ORBITAL HOLDINGS"]}
+        looked = Stage(lexical("organizations"), far).look(
+            "Orbital Holdingz", "ORBITAL HOLDINGZ", {}, 0.6
+        )
+        return next(item.score for item in looked if item.farKey == "ORBITAL HOLDINGS")
+
+    assert score(["Acme Holdings", "ACME HOLDINGS"]) == score(["ACME HOLDINGS"])
+
+
 def test_every_offered_name_carries_its_real_spelling_score() -> None:
     far = ["KESTREL AEROSPACE", "KESTREL AVIATION SERVICES"]
     stage = Stage(lexical("organizations"), {name: [name] for name in far})

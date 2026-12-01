@@ -422,14 +422,18 @@ def standardize(raw: str, settings: Settings) -> Name | None:
 
 
 class Rarity:
-    """How rare each word is among the far names, as an inverse document frequency."""
+    """How rare each word is among the far names, as an inverse document frequency.
 
-    def __init__(self, names: Iterable[Name]):
+    `names` gives each far name's words once, however many ways its rows write
+    it, so a word counts once per far name, as the candidate search counts it.
+    """
+
+    def __init__(self, names: Iterable[set[str]]):
         counted: Counter[str] = Counter()
         total = 0
-        for name in names:
+        for texts in names:
             total += 1
-            counted.update(set(name.texts))
+            counted.update(texts)
         self.counts = counted
         self.total = max(total, 1)
 
@@ -667,7 +671,8 @@ class Stage:
             if kept:
                 self.far[key] = kept
         self.scoring = Scoring(
-            self.settings, Rarity(name for names in self.far.values() for name in names)
+            self.settings,
+            Rarity({text for name in names for text in name.texts} for names in self.far.values()),
         )
         by_word: dict[str, list[str]] = defaultdict(list)
         by_initials: dict[str, list[str]] = defaultdict(list)
