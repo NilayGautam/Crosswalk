@@ -71,6 +71,7 @@ from crosswalk_runtime import (
     estimate,
     measure,
     run,
+    sample_pairs,
     synthetic_check,
 )
 from crosswalk_runtime.ai import AiKeys, providers_needed
@@ -595,7 +596,86 @@ def open_file(path: Path) -> bool:
         except OSError:
             return False
         return True
-    command = ["open" if sys.platform == "darwin" else "xdg-open", str(path)]
+    return _launch(["open" if sys.platform == "darwin" else "xdg-open", str(path)])
+
+
+# The Linux text editors a sample is opened with, by desktop entry name. A text editor is
+# only ever one of these: an app plain text is tied to that is not here, such as a
+# spreadsheet, is never given a sample whose cells could run as formulas.
+KNOWN_TEXT_EDITORS = (
+    "org.gnome.TextEditor",
+    "org.gnome.gedit",
+    "gedit",
+    "org.kde.kate",
+    "org.kde.kwrite",
+    "kate",
+    "kwrite",
+    "org.xfce.mousepad",
+    "mousepad",
+    "xed",
+    "pluma",
+)
+
+
+def open_as_text(path: Path) -> bool:
+    """Opens a file in a known text editor, which shows each cell as written.
+
+    False, with the file left as it is, when no known editor was found or its start
+    could not be confirmed. The app a file's name is tied to may be a spreadsheet,
+    which could run a cell as a formula, so it is never used.
+    """
+    if sys.platform == "win32":
+        try:
+            subprocess.Popen(["notepad.exe", str(path)])
+        except OSError:
+            return False
+        return True
+    if sys.platform == "darwin":
+        return _launch(["open", "-a", "TextEdit", str(path)], timeout_means_open=False)
+    entry = _text_editor()
+    return entry is not None and _launch(
+        ["gio", "launch", str(entry), str(path)], timeout_means_open=False
+    )
+
+
+def _text_editor() -> Path | None:
+    """The desktop entry of a known text editor on Linux, the one plain text opens with first."""
+    preferred = ""
+    try:
+        asked = subprocess.run(
+            ["xdg-mime", "query", "default", "text/plain"],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=OPEN_SECONDS,
+            check=False,
+        )
+        if asked.returncode == 0:
+            preferred = asked.stdout.strip().removesuffix(".desktop")
+    except (OSError, subprocess.SubprocessError, ValueError):
+        # The preference is optional: a computer without xdg-mime still has editors installed.
+        pass
+    order = [preferred] if preferred in KNOWN_TEXT_EDITORS else []
+    home = os.environ.get("XDG_DATA_HOME") or str(Path.home() / ".local" / "share")
+    shared = os.environ.get("XDG_DATA_DIRS") or "/usr/local/share:/usr/share"
+    try:
+        for name in [*order, *KNOWN_TEXT_EDITORS]:
+            for folder in [home, *shared.split(":")]:
+                entry = Path(folder) / "applications" / f"{name}.desktop"
+                if entry.is_file():
+                    return entry
+    except OSError:
+        return None
+    return None
+
+
+def _launch(command: list[str], *, timeout_means_open: bool = True) -> bool:
+    """Runs an opener and says whether it opened the file.
+
+    An opener that outlasts OPEN_SECONDS counts as having opened it when it waits for
+    its app, as `open` and `xdg-open` may; one that returns at once does not, so
+    `timeout_means_open` is false for it.
+    """
     try:
         done = subprocess.run(
             command,
@@ -606,8 +686,7 @@ def open_file(path: Path) -> bool:
             check=False,
         )
     except subprocess.TimeoutExpired:
-        # Some openers wait for the app; it was started, and opens on its own.
-        return True
+        return timeout_means_open
     except OSError:
         return False
     return done.returncode == 0
@@ -702,6 +781,104 @@ class ExamplesWorker:
             "matches": drawn.matches,
             "noMatches": drawn.no_matches,
             "opened": opened,
+        }
+
+
+def _pairs(number: int) -> str:
+    return f"{number} sample pair" if number == 1 else f"{number} sample pairs"
+
+
+class PairsWorker:
+    """Draws sample pairs before any run, each draw on a thread of its own, and opens them.
+
+    `opener` opens a file and says whether it could, or is None when the
+    command was asked not to open anything, `seed` gives each draw its seed, and
+    `text_opener` opens, in the same way, a sample that is text because a cell
+    begins like a spreadsheet formula.
+    """
+
+    def __init__(
+        self,
+        folder: Path,
+        work: Callable[[], Path | None],
+        say: Say = _print,
+        opener: Callable[[Path], bool] | None = open_file,
+        seed: Callable[[], int] = lambda: secrets.randbelow(MOST_SEED),
+        text_opener: Callable[[Path], bool] | None = open_as_text,
+    ) -> None:
+        self.folder = folder
+        self.work = work
+        self.say = say
+        self.opener = opener
+        self.text_opener = text_opener
+        self.seed = seed
+
+    def submit(self, command: dict[str, Any], answer: Answer) -> None:
+        threading.Thread(
+            target=self._draw, args=(command, answer), name="crosswalk-pairs", daemon=True
+        ).start()
+
+    def _draw(self, command: dict[str, Any], answer: Answer) -> None:
+        body = self._answer(command)
+        try:
+            answer(body)
+        except Exception as error:
+            self.say(f"Crosswalk could not be told about the sample pairs: {error}", kind="problem")
+
+    def _answer(self, command: dict[str, Any]) -> dict[str, Any]:
+        """The file's name and counts, or why there is none (pairsAnswerSchema in folder.ts)."""
+        work = self.work()
+        if work is None:
+            return {"ok": False, "error": "Send the datasets onto the canvas first."}
+        try:
+            drawn = sample_pairs(
+                command["plan"],
+                command["datasets"],
+                self.folder,
+                work,
+                command["request"],
+                self.seed(),
+            )
+        except PlanError as error:
+            message = " ".join(error.problems) or str(error)
+            return {"ok": False, "error": shorten(message, MOST_MEASURE_ERROR)}
+        except Exception:
+            # The details may quote a cell, so they stay in this terminal.
+            self.say(traceback.format_exc(), kind="problem")
+            return {
+                "ok": False,
+                "error": "The sample pairs could not be drawn because of a problem reading the "
+                "files. The terminal where crosswalk is running shows the details.",
+            }
+        where = _shown(drawn.path, self.folder)
+        if drawn.as_text:
+            where += ", as text, since some cells begin like a spreadsheet formula"
+        what = f"{_pairs(drawn.pairs)} of {drawn.label}"
+        opener = self.text_opener if drawn.as_text else self.opener
+        opened = opener is not None and opener(drawn.path)
+        if opened:
+            self.say(f"Opened {what} in {where}", kind="done")
+        elif opener is None:
+            self.say(f"Wrote {what} in {where}", kind="done")
+        elif drawn.as_text:
+            self.say(
+                f"Wrote {what} in {where}, but no text editor on this computer could open it. "
+                "Open it in a text editor from the folder, not a spreadsheet.",
+                kind="problem",
+            )
+        else:
+            self.say(
+                f"Wrote {what} in {where}, but nothing on this computer could open it. "
+                "Open it from the folder.",
+                kind="problem",
+            )
+        return {
+            "ok": True,
+            "fileName": drawn.path.name,
+            "pairs": drawn.pairs,
+            "total": drawn.total,
+            "opened": opened,
+            "asText": drawn.as_text,
         }
 
 

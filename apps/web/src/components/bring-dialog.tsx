@@ -33,6 +33,7 @@ import { MatcherChoice } from "./matcher";
 import { NameMatchSettings } from "./name-match";
 import { Check, Choice, Counts, Input, MeasuredNote, Pick, Question, ToolPanel } from "./panel";
 import { Chip } from "./plan-ui";
+import { SamplePairs } from "./sample-pairs";
 import { Button } from "./ui";
 
 type Way = MatchKind | "link";
@@ -462,6 +463,7 @@ export function BringDialog({
             <MeasuredNote />
           </div>
         )}
+        {pairing !== null && <SamplePairs near={near} far={far} pairing={pairing} />}
       </Question>
 
       <Question title="When several rows match, what then?">

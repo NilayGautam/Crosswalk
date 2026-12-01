@@ -956,6 +956,20 @@ It is `runtime/src/crosswalk_runtime/audit.py`, and its choices and costs are `p
 - A run whose decisions are gone, or a command that is not connected, gets a plain sentence in the dialog instead.
 - The seed and count are added to the run record, and drawing examples never changes an output: only `examples/` and `run.json` are written.
 
+### Sample pairs before a run
+
+- Every link and every Bring over, proposed or drawn, offers "See sample pairs" before any run: in the link's panel, in the Bring over dialog once a pairing is chosen, under a Bring over step in its card's steps, and on a card a Bring over made.
+  It needs no AI and no key, and looking never changes the plan.
+- The browser sends the plan on screen and `{near, far, pairing, afterStep, count}`, which the server passes on to the command as the `pairs` command, like a measure.
+  `count` is 20, the most is 500. `afterStep` says where on the near card the pairing is made: after that step, before any with null, or after all its steps when left out, so a Bring over step's pairs come from its card as it stood just before it.
+- The command works out both cards on the real files as a measure does, proposed parts read as accepted, and pairs them by the rules alone, never asking an AI step.
+  It works out the near card only up to that point, so a later step that cannot be worked out never stops the draw.
+  It draws `count` of every pair, or every pair when there are fewer, with a seed it chooses, so the same seed gives the same pairs, in the near card's order.
+- It writes them to a new `sample-pairs/<near>-<far>-<seed>.csv` in the canvas's folder, never over another file and never through a link out of the canvas, one row per pair: the pair's number, its row on each card counting from 1, how many partners the near row has, then every column of the near row and of the far row, each headed with its card's name.
+- When any heading or cell begins like a spreadsheet formula (with =, +, -, @, a tab or a carriage return, and is not only a number), the same CSV is named `.txt` instead, and the command opens it in a known text editor it names, never the app the file is tied to, so every value stays as written and no spreadsheet runs it as a formula: `open -a TextEdit` on macOS, and on Linux the first of a fixed list of editors (GNOME Text Editor, gedit, Kate, KWrite, Mousepad, Xed, Pluma) that is installed, the one plain text is tied to first, started with `gio launch`. An app plain text is tied to that is not on the list is never used. When no listed editor is found or a start cannot be confirmed, the file stays in the folder and the terminal and browser say to open it in a text editor, not a spreadsheet. Crosswalk supports macOS and Linux; the command's Notepad branch is only exercised by an isolated test.
+- It opens any other file as See examples does, and answers the server with the file's name, how many pairs it holds, how many the pairing makes, whether it opened it, and whether it is text; no pair passes through the server.
+- A pairing that pairs no rows, or a command that is not connected, gets a plain sentence instead.
+
 ### Evaluation across runs (later)
 
 - A frozen holdout: a seeded sample of rows saved once with the user's verdicts, kept in the canvas folder, and scored again by every later run of the same plan, so accuracy can be compared over time.

@@ -214,6 +214,13 @@ class Client:
         """
         self._json("POST", f"/api/sessions/{session_id}/examples/{examples_id}", body)
 
+    def answer_pairs(self, session_id: str, pairs_id: str, body: dict) -> None:
+        """Gives the server the sample pairs' file name and counts, or why there are none.
+
+        Never a value.
+        """
+        self._json("POST", f"/api/sessions/{session_id}/pairs/{pairs_id}", body)
+
 
 def read_events(lines: Iterable[str]) -> Iterator[Event]:
     """Server-sent events from the lines of a stream."""
@@ -242,6 +249,7 @@ _COMMAND_FIELDS: dict[str, dict[str, type | tuple[type, ...]]] = {
     "run": {"runId": str, "plan": dict, "datasets": list, "resume": (str, type(None))},
     "measure": {"measureId": str, "plan": dict, "datasets": list, "request": dict},
     "examples": {"examplesId": str, "runFolder": str, "stepId": str, "kind": str, "count": int},
+    "pairs": {"pairsId": str, "plan": dict, "datasets": list, "request": dict},
     "stop": {"reason": str},
 }
 

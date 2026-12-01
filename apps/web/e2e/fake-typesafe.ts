@@ -20,6 +20,8 @@ export interface TypeSafeRequest {
 export class FakeTypeSafe {
   readonly validKeys = new Set<string>();
   readonly requests: TypeSafeRequest[] = [];
+  /** Every request that reached it, as its method and path, before any key is checked. */
+  readonly arrived: string[] = [];
   answer: (request: TypeSafeRequest) => string = () => "1";
   private readonly server = createServer((request, response) => {
     void this.handle(request, response);
@@ -42,6 +44,7 @@ export class FakeTypeSafe {
   }
 
   private async handle(request: IncomingMessage, response: ServerResponse): Promise<void> {
+    this.arrived.push(`${request.method} ${request.url}`);
     const chunks: Buffer[] = [];
     for await (const chunk of request) {
       chunks.push(chunk as Buffer);

@@ -188,6 +188,11 @@ Pick up the Output tool and click a column, or press New file in the pane.
 
 ## Run the plan
 
+Before a run, See sample pairs on a link, a Bring over step, a card a Bring over made, or in the Bring over dialog has `crosswalk` write up to 20 pairs those rows would make, drawn at random from your files, to `sample-pairs/` in the canvas's folder and open the file on your computer.
+It needs no AI key, and the plan does not change.
+When a cell begins like a spreadsheet formula, such as `=HYPERLINK(...)`, the file is the same CSV named `.txt`, and `crosswalk` opens it in a known text editor (TextEdit on a Mac, and on Linux GNOME Text Editor, gedit, Kate, KWrite, Mousepad, Xed or Pluma), never a spreadsheet, so every value shows as written; when it cannot confirm one started, it leaves the file in the folder and says to open it in a text editor.
+The browser sends the plan and which pairing to draw, the same as when it counts how rows pair; the pairs' values stay on your computer, and only the file's name and counts come back.
+
 Leave `crosswalk` running in the folder, and press Run in the Files pane.
 
 1. Run asks the command for an estimate first, and nothing is written.

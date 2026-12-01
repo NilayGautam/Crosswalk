@@ -37,6 +37,8 @@ export class FakeAnthropic {
   /** Keys that are not scoped to a workspace, with the workspace each must be used in. */
   readonly organizationKeys = new Map<string, string>();
   readonly requests: FakeRequest[] = [];
+  /** Every request that reached it, as its method and path, before any key is checked. */
+  readonly arrived: string[] = [];
   /** How many held replies were cut off by the caller going away. */
   cutOff = 0;
   /**
@@ -72,6 +74,7 @@ export class FakeAnthropic {
   }
 
   private async handle(request: IncomingMessage, response: ServerResponse): Promise<void> {
+    this.arrived.push(`${request.method} ${request.url}`);
     const chunks: Buffer[] = [];
     for await (const chunk of request) {
       chunks.push(chunk as Buffer);

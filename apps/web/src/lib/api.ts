@@ -5,6 +5,8 @@ import type {
   ExamplesRequest,
   MeasureAnswer,
   MeasureRequest,
+  PairsAnswer,
+  PairsBody,
   RunKind,
   RunRecord,
   SessionSummary,
@@ -176,6 +178,13 @@ export const api = {
    */
   examples: async (sessionId: string, body: ExamplesRequest) =>
     (await request<{ answer: ExamplesAnswer }>(at(sessionId, "/examples"), "POST", body)).answer,
+  /**
+   * Asks the canvas's command to draw sample pairs of a pairing before any
+   * run, and to open them on the person's computer. Only the file's name and
+   * counts come back.
+   */
+  pairs: async (sessionId: string, body: PairsBody) =>
+    (await request<{ answer: PairsAnswer }>(at(sessionId, "/pairs"), "POST", body)).answer,
   removeDataset: (sessionId: string, datasetId: string) =>
     request<unknown>(at(sessionId, `/datasets/${datasetId}`), "DELETE"),
 

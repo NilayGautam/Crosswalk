@@ -10,7 +10,7 @@ the progress and keeps the result in the cache.
 from __future__ import annotations
 
 import time
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any
 
@@ -300,8 +300,13 @@ def resolve_pairing(
     return on(near, left, key), on(far, right, key), rule, link
 
 
-def _walk(plan: Plan) -> tuple[list[Node], dict[Node, frozenset[str]]]:
+def _walk(
+    plan: Plan, points: Sequence[Node] | None = None
+) -> tuple[list[Node], dict[Node, frozenset[str]]]:
     """Every card point the output files need, each after what it reads, and its datasets.
+
+    With `points`, it is those card points that are needed instead, so a
+    card's steps after a point are neither checked nor worked out.
 
     A card that would depend on itself, or a card or step a part names that
     is gone, is refused here, before any file is read. The walk keeps its own
@@ -396,17 +401,25 @@ def _walk(plan: Plan) -> tuple[list[Node], dict[Node, frozenset[str]]]:
                 visiting.add(following)
                 stack.append((following, reads(following)))
 
-    for file in plan.outputs:
-        if file["cardId"] in plan.cards:
-            visit(final(str(file["cardId"])))
+    if points is None:
+        points = [
+            final(str(file["cardId"])) for file in plan.outputs if file["cardId"] in plan.cards
+        ]
+    for point in points:
+        visit(point)
     if problems:
         raise PlanError(*problems)
     return order, upstream
 
 
-def prepare(plan: Plan, datasets: dict[str, Dataset]) -> Prepared:
-    """Raise PlanError for everything that is wrong before any file is read."""
-    nodes, upstream = _walk(plan)
+def prepare(
+    plan: Plan, datasets: dict[str, Dataset], points: Sequence[Node] | None = None
+) -> Prepared:
+    """Raise PlanError for everything that is wrong before any file is read.
+
+    `points`, when given, are the only card points to work out, as `_walk` takes them.
+    """
+    nodes, upstream = _walk(plan, points)
     return Prepared(plan, datasets, nodes, upstream)
 
 
@@ -965,13 +978,15 @@ class Engine:
                 # The partners are the decisions', which an AI step may have made.
                 inputs.append(self.decision_keys[str(step["id"])])
         if tool == "formula":
-            part["step"]["expression"] = canonical(self.plan.formula(str(step["expression"])))
+            part["step"]["expression"] = canonical(
+                self.plan.formula(str(step["expression"]), label)
+            )
         if tool == "keep":
             rule = step["rule"]
             if rule["kind"] == "where":
                 part["step"]["rule"] = {
                     "kind": "where",
-                    "expression": canonical(self.plan.formula(str(rule["expression"]))),
+                    "expression": canonical(self.plan.formula(str(rule["expression"]), label)),
                 }
             else:
                 other_point = self.final(str(rule["other"]["cardId"]))

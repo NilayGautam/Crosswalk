@@ -16,7 +16,11 @@ def isolate_desktop_launches(monkeypatch):
     run = subprocess.run
 
     def run_without_desktop(command, *args, **kwargs):
-        if isinstance(command, list) and command and command[0] in {"open", "xdg-open"}:
+        if (
+            isinstance(command, list)
+            and command
+            and command[0] in {"open", "xdg-open", "gio", "notepad.exe"}
+        ):
             return subprocess.CompletedProcess(command, 0)
         return run(command, *args, **kwargs)
 

@@ -37,15 +37,17 @@ export const CONNECTED_LINE = /Connected\. Keep this running/;
 
 /**
  * Starts `crosswalk` in the terminal's folder and confirms its code in the
- * browser, like a person would. The command opens no browser itself here, so
- * the test opens the pages it prints.
+ * browser, like a person would. The test opens the pages it prints, so the
+ * command opens nothing itself unless `opens` lets it, as it starts without
+ * --no-browser, for a terminal whose environment gives it a stand-in opener.
  */
 export async function startAndLink(
   page: Page,
   terminal: Terminal,
   args: string[] = [],
+  opens = false,
 ): Promise<Running> {
-  const running = terminal.start(["--no-browser", ...args]);
+  const running = terminal.start([...(opens ? [] : ["--no-browser"]), ...args]);
   const [, shown, url] = await waitForOutput(running.output, LINK_LINE);
   await page.goto(url as string);
   await expect(page.getByText(shown as string, { exact: true })).toBeVisible();
@@ -126,12 +128,17 @@ export async function openCanvas(
   files: Record<string, string> = Object.fromEntries(
     Object.entries(DEFAULT_FILES).map(([file, columns]) => [file, csv(columns)]),
   ),
+  /** Where the command reaches the server, such as a recorder in front of it. */
+  server = SERVER_URL,
+  /** More of the command's environment; with it, the command starts as a person starts it. */
+  env?: Record<string, string>,
 ) {
-  const terminal = new Terminal(SERVER_URL);
+  const terminal = new Terminal(server);
+  Object.assign(terminal.env, env);
   for (const [file, content] of Object.entries(files)) {
     terminal.write(file, content);
   }
-  const running = await startAndLink(page, terminal);
+  const running = await startAndLink(page, terminal, [], env !== undefined);
   const url = await openApproval(page, running);
   await page.getByLabel("Name of this canvas").fill(name);
   await page.getByRole("button", { name: "Send" }).click();

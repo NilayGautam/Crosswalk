@@ -744,6 +744,87 @@ describe("examples of a name match", () => {
   });
 });
 
+describe("sample pairs before a run", () => {
+  // The approved plan's sample pairs: only the request and the file's name pass through the server.
+  const request = {
+    near: "cases",
+    far: "firms",
+    pairing: { kind: "link", linkId: "l1" },
+    afterStep: null,
+    count: 20,
+  };
+  const written = {
+    ok: true,
+    fileName: "cases-firms-7.csv",
+    pairs: 5,
+    total: 5,
+    opened: true,
+    asText: false,
+  };
+
+  it("asks the command, with the canvas's datasets, and answers the file's name and counts", async () => {
+    server = await startTestServer();
+    const { browser, command, sessionId, ids } = await openCanvas(server);
+    const asking = browser.json(`/api/sessions/${sessionId}/pairs`, "POST", {
+      ...request,
+      plan: emptyPlan(),
+    });
+    const sent = await command.nextCommand(0);
+    if (sent.type !== "pairs") {
+      throw new Error(`Expected sample pairs, got ${sent.type}.`);
+    }
+    expect(sent.request).toEqual(request);
+    expect(sent.plan).toEqual(emptyPlan());
+    expect(sent.datasets.map((dataset) => dataset.datasetId)).toEqual([ids["cases.csv"]]);
+    // An answer meant for a measure does not settle sample pairs.
+    expect((await command.answerMeasure(sent.pairsId, { ok: true, counts: [] })).status).toBe(404);
+    expect((await command.answerPairs(sent.pairsId, written)).status).toBe(200);
+    const response = await asking;
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ answer: written });
+    expect((await command.answerPairs(sent.pairsId, written)).status).toBe(404);
+  });
+
+  it("is refused while the command is away, and given up on when it does not answer", async () => {
+    server = await startTestServer({ hub: { measureTimeoutMs: 50 } });
+    const { browser, command, sessionId } = await openCanvas(server);
+    const body = { ...request, plan: emptyPlan() };
+    expect((await browser.json(`/api/sessions/${sessionId}/pairs`, "POST", body)).status).toBe(504);
+    await command.disconnect();
+    await command.until(() => command.commands.length === 1);
+    const away = await browser.json(`/api/sessions/${sessionId}/pairs`, "POST", body);
+    expect(away.status).toBe(409);
+    expect(((await away.json()) as { code: string }).code).toBe("disconnected");
+  });
+
+  it("is asked for only by the browser, answered only by the command, and checked", async () => {
+    server = await startTestServer();
+    const { browser, send, sessionId } = await openCanvas(server);
+    const body = { ...request, plan: emptyPlan() };
+    expect((await send(`/api/sessions/${sessionId}/pairs`, "POST", body)).status).toBe(403);
+    expect((await browser.json(`/api/sessions/${sessionId}/pairs/x`, "POST", written)).status).toBe(
+      403,
+    );
+    expect((await send(`/api/sessions/${sessionId}/pairs/unknown`, "POST", written)).status).toBe(
+      404,
+    );
+    for (const wrong of [
+      { ...body, count: 0 },
+      { ...body, count: 501 },
+      { ...body, pairing: { kind: "link" } },
+    ]) {
+      expect((await browser.json(`/api/sessions/${sessionId}/pairs`, "POST", wrong)).status).toBe(
+        400,
+      );
+    }
+    // An answer without the file's name is refused.
+    expect(
+      (await send(`/api/sessions/${sessionId}/pairs/unknown`, "POST", { ...written, fileName: "" }))
+        .status,
+    ).toBe(400);
+  });
+});
+
 describe("the reconnect window", () => {
   it("keeps a session whose command went away, so the command can come back to it", async () => {
     server = await startTestServer({ hub: { reconnectWindowMs: 200 } });

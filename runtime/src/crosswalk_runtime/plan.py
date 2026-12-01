@@ -128,6 +128,9 @@ class Plan:
     raw: Raw
     # Every formula of the plan, parsed once, by its text.
     formulas: dict[str, Formula] = field(default_factory=dict)
+    # Read with `defer_formulas`: each formula that does not parse, by its text, with why,
+    # so it stops only what works out a step it is on.
+    broken: dict[str, str] = field(default_factory=dict)
 
     def card(self, card_id: str) -> Card | None:
         return self.cards.get(card_id)
@@ -136,7 +139,10 @@ class Plan:
         found = self.cards.get(card_id)
         return "a removed card" if found is None else found.name
 
-    def formula(self, text: str) -> Formula:
+    def formula(self, text: str, label: str | None = None) -> Formula:
+        """The parsed formula; `label` names the step that needs it, should it not parse."""
+        if text in self.broken:
+            raise PlanError(self.broken[text] if label is None else f"{label}: {self.broken[text]}")
         return self.formulas[text]
 
 
@@ -177,17 +183,23 @@ def load_datasets(datasets: Sequence[Mapping[str, Any]]) -> dict[str, Dataset]:
 
 
 def load_plan(
-    raw: Mapping[str, Any], datasets: Mapping[str, Dataset], *, proposed: bool = False
+    raw: Mapping[str, Any],
+    datasets: Mapping[str, Dataset],
+    *,
+    proposed: bool = False,
+    defer_formulas: bool = False,
 ) -> Plan:
     """The plan read against its datasets, with every check that needs no file.
 
     A proposed part, a proposed file name, or a formula that does not parse
     is refused. With `proposed`, as for measuring, proposed
     parts are read as if accepted, and only the parts are read: nothing is
-    refused that would only stop a run.
+    refused that would only stop a run. With `defer_formulas`, as for
+    drawing sample pairs, a formula that does not parse is refused only when
+    a step it is on is worked out.
     """
     try:
-        return _load(raw, datasets, proposed=proposed)
+        return _load(raw, datasets, proposed=proposed, defer_formulas=defer_formulas)
     except (KeyError, TypeError, ValueError, AttributeError) as error:
         raise PlanError(f"The plan is not in the expected form ({error}).") from None
 
@@ -209,7 +221,9 @@ def _parts(raw: Raw) -> Iterator[tuple[str, Raw]]:
         yield "A confidential mark", mark
 
 
-def _load(raw: Raw, datasets: Mapping[str, Dataset], *, proposed: bool) -> Plan:
+def _load(
+    raw: Raw, datasets: Mapping[str, Dataset], *, proposed: bool, defer_formulas: bool
+) -> Plan:
     if raw["version"] != PLAN_VERSION:
         raise PlanError(
             f"The plan is version {raw['version']}, and this runtime reads version {PLAN_VERSION}."
@@ -245,6 +259,7 @@ def _load(raw: Raw, datasets: Mapping[str, Dataset], *, proposed: bool) -> Plan:
             )
 
     formulas: dict[str, Formula] = {}
+    broken: dict[str, str] = {}
     for card in cards.values():
         for position, step in enumerate(card.steps, start=1):
             text = None
@@ -252,11 +267,13 @@ def _load(raw: Raw, datasets: Mapping[str, Dataset], *, proposed: bool) -> Plan:
                 text = str(step["expression"])
             elif step["tool"] == "keep" and step["rule"]["kind"] == "where":
                 text = str(step["rule"]["expression"])
-            if text is not None and text not in formulas:
+            if text is not None and text not in formulas and text not in broken:
                 try:
                     formulas[text] = parse_formula(text)
                 except PlanError as error:
-                    raise PlanError(f"{card.label(position)}: {error}") from None
+                    if not defer_formulas:
+                        raise PlanError(f"{card.label(position)}: {error}") from None
+                    broken[text] = str(error)
 
     plan = Plan(
         cards=cards,
@@ -264,6 +281,7 @@ def _load(raw: Raw, datasets: Mapping[str, Dataset], *, proposed: bool) -> Plan:
         outputs=tuple(raw["outputs"]),
         raw=raw,
         formulas=formulas,
+        broken=broken,
     )
     problems = [] if proposed else _static_problems(plan, datasets)
     if problems:

@@ -9,6 +9,9 @@ What a Plan means is defined in packages/contract/PLAN.md. The public API:
 - `estimate` runs every step on the real files and writes nothing but the cache.
 - `measure` counts how the rows of two cards pair under each pairing option,
   for the Bring over dialog and the name match settings, and sends counts only.
+- `sample_pairs` draws a seeded number of the pairs a link or Bring over
+  makes, before any run and by the rules alone, into a file in the canvas's
+  folder for the person to read, and never changes the plan.
 - `run` carries out the plan and writes a new output folder, or resumes the
   run that `incomplete_run` names.
 - `Progress` watches an estimate or run step by step, and can stop it
@@ -31,6 +34,7 @@ from crosswalk_runtime.api import (
     measure,
     run,
     run_script,
+    sample_pairs,
     synthetic_check,
 )
 from crosswalk_runtime.audit import Scored, accuracy_line, score_sheet, waiting_sheets
@@ -62,6 +66,7 @@ __all__ = [
     "parse_formula",
     "run",
     "run_script",
+    "sample_pairs",
     "score_sheet",
     "synthetic_check",
     "waiting_sheets",

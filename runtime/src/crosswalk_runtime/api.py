@@ -2,19 +2,23 @@
 
 from __future__ import annotations
 
+import bisect
 import contextlib
 import dataclasses
 import datetime as dt
 import fcntl
+import itertools
 import json
 import os
+import random
 import re
 import shutil
 import sys
 import time
 from collections.abc import Iterator, Mapping, Sequence
 from pathlib import Path
-from typing import Any
+from types import EllipsisType
+from typing import Any, BinaryIO
 
 import polars as pl
 
@@ -35,13 +39,19 @@ from crosswalk_runtime.engine import (
     reviewed_card,
 )
 from crosswalk_runtime.errors import PlanError, Stopped
-from crosswalk_runtime.plan import Dataset, header_row, load_datasets, load_plan
+from crosswalk_runtime.plan import Dataset, Plan, header_row, load_datasets, load_plan
 from crosswalk_runtime.progress import Progress
 from crosswalk_runtime.synthetic import synthetic_frame
-from crosswalk_runtime.table import RunLog
+from crosswalk_runtime.table import RunLog, State
 from crosswalk_runtime.templates.ai_match import AiRun
 from crosswalk_runtime.templates.bring import find_decisions, find_partners, reviewed_pairs
-from crosswalk_runtime.templates.match import FUZZY, ReviewedPair, fuzzy_of, normalize_cell
+from crosswalk_runtime.templates.match import (
+    FUZZY,
+    Decision,
+    ReviewedPair,
+    fuzzy_of,
+    normalize_cell,
+)
 from crosswalk_runtime.templates.read import file_hash, locate, read_dataset
 from crosswalk_runtime.templates.write import write_output
 from crosswalk_runtime.work import Work
@@ -653,6 +663,92 @@ def _cleaned_options(
     return made
 
 
+def _paired_engine(
+    plan: Mapping[str, Any],
+    datasets: Sequence[Mapping[str, Any]],
+    folder: Path,
+    work: Path,
+    near_id: str,
+    far_id: str,
+    options: Sequence[Mapping[str, Any]],
+    *,
+    after_step: str | EllipsisType | None = ...,
+    defer_formulas: bool = False,
+    cache: bool = True,
+) -> tuple[Plan, Engine, int]:
+    """The plan, with its proposed parts read as if accepted, an engine for two cards,
+    and how many of the near card's steps it pairs after.
+
+    Only the two cards, and the cards of any reviewed pairs the options take,
+    are worked out, on the real files in `folder`, reusing the estimates'
+    cache in `work`. The near card is worked out after the step `after_step`
+    (before any with None), or after all its steps when it is left out; its
+    later steps are neither checked nor worked out, so one that cannot be
+    worked out does not stop pairing before it. With `defer_formulas`, a
+    formula that does not parse stops only a step it is on that is worked out.
+    """
+    loaded = load_datasets(datasets)
+    raw_plan = load_plan(plan, loaded, proposed=True, defer_formulas=defer_formulas)
+    for card_id in (near_id, far_id):
+        if raw_plan.card(card_id) is None:
+            raise PlanError("A card to measure is no longer on the canvas.")
+    if near_id == far_id:
+        raise PlanError("A card cannot be paired with itself.")
+    near_card = raw_plan.card(near_id)
+    assert near_card is not None
+    near_count = len(near_card.steps) if after_step is ... else near_card.step_index(after_step)
+    if near_count is None:
+        raise PlanError(f"That step is no longer on {raw_plan.name(near_id)}.")
+    reviewed_cards = [
+        card_id
+        for card_id in (reviewed_card(raw_plan, option) for option in options)
+        if card_id is not None and raw_plan.card(card_id) is not None
+    ]
+    finals = [
+        (card_id, len(raw_plan.cards[card_id].steps))
+        for card_id in dict.fromkeys((far_id, *reviewed_cards))
+    ]
+    prepared = prepare(raw_plan, loaded, [(near_id, near_count), *finals])
+    files = _Files(folder)
+    kept = _estimate_cache(work) if cache else None
+    engine = Engine(prepared, files.read, RunLog(), files.work(None, kept))
+    return raw_plan, engine, near_count
+
+
+def _partners_of(
+    raw_plan: Plan,
+    engine: Engine,
+    option: Mapping[str, Any],
+    near_id: str,
+    far_id: str,
+    near: State,
+    far: State,
+    label: str,
+) -> tuple[list[list[int]], list[Decision] | None, str, str]:
+    """Each near row's partners under one pairing, by the rules alone, never an AI step.
+
+    Gives the partners, a name match's decisions when it has a fuzzy step
+    (else None), and the two key columns as resolved on their cards. Raises
+    PlanError, in a plain sentence, when the pairing cannot be followed.
+    """
+    left, right, rule, _link = resolve_pairing(raw_plan, option, near_id, far_id, near, far, label)
+    pairs: list[ReviewedPair] = []
+    reviewed_id = reviewed_card(raw_plan, option)
+    if reviewed_id is not None:
+        if raw_plan.card(reviewed_id) is None:
+            raise PlanError(
+                f"{label} takes reviewed pairs from a card that is no longer on the canvas."
+            )
+        state = engine.final(reviewed_id).state
+        columns = resolve_reviewed(raw_plan, rule, state, label)
+        assert columns is not None
+        pairs = reviewed_pairs(state, *columns, label, raw_plan.name(reviewed_id))
+    if rule["kind"] == "name_match" and fuzzy_of(rule["nameMatch"]) is not None:
+        decided = find_decisions(near, far, left, right, rule, pairs)
+        return [list(decision.partnerRows) for decision in decided], decided, left, right
+    return find_partners(near, far, left, right, rule, pairs), None, left, right
+
+
 def measure(
     plan: Mapping[str, Any],
     datasets: Sequence[Mapping[str, Any]],
@@ -677,57 +773,18 @@ def measure(
     evidence. Never a key or a cell. Raises PlanError when the cards cannot
     be worked out at all.
     """
-    loaded = load_datasets(datasets)
-    raw_plan = load_plan(plan, loaded, proposed=True)
     near_id, far_id = str(request["near"]), str(request["far"])
-    for card_id in (near_id, far_id):
-        if raw_plan.card(card_id) is None:
-            raise PlanError("A card to measure is no longer on the canvas.")
-    if near_id == far_id:
-        raise PlanError("A card cannot be paired with itself.")
-    # Only the two cards, and the cards of any reviewed pairs, are worked out, as if each
-    # were a file of the plan.
-    reviewed_cards = [
-        card_id
-        for card_id in (reviewed_card(raw_plan, option) for option in request["options"])
-        if card_id is not None and raw_plan.card(card_id) is not None
-    ]
-    measured_plan = dataclasses.replace(
-        raw_plan,
-        outputs=tuple(
-            {"cardId": card_id} for card_id in dict.fromkeys((near_id, far_id, *reviewed_cards))
-        ),
+    raw_plan, engine, _near_count = _paired_engine(
+        plan, datasets, folder, work, near_id, far_id, request["options"], cache=cache
     )
-    prepared = prepare(measured_plan, loaded)
-    files = _Files(folder)
-    kept = _estimate_cache(work) if cache else None
-    engine = Engine(prepared, files.read, RunLog(), files.work(None, kept))
     near = engine.final(near_id).state
     far = engine.final(far_id).state
 
     def counted(option: Mapping[str, Any]) -> dict[str, object]:
         try:
-            left, right, rule, _link = resolve_pairing(
-                raw_plan, option, near_id, far_id, near, far, "This option"
+            found, decided, left, right = _partners_of(
+                raw_plan, engine, option, near_id, far_id, near, far, "This option"
             )
-            pairs: list[ReviewedPair] = []
-            reviewed_id = reviewed_card(raw_plan, option)
-            if reviewed_id is not None:
-                if raw_plan.card(reviewed_id) is None:
-                    raise PlanError(
-                        "This option takes reviewed pairs from a card that is no longer on "
-                        "the canvas."
-                    )
-                state = engine.final(reviewed_id).state
-                columns = resolve_reviewed(raw_plan, rule, state, "This option")
-                assert columns is not None
-                pairs = reviewed_pairs(state, *columns, "This option", raw_plan.name(reviewed_id))
-            fuzzy = rule["kind"] == "name_match" and fuzzy_of(rule["nameMatch"]) is not None
-            if fuzzy:
-                decided = find_decisions(near, far, left, right, rule, pairs)
-                found = [list(decision.partnerRows) for decision in decided]
-            else:
-                found = find_partners(near, far, left, right, rule, pairs)
         except PlanError as error:
             return {
                 **_count([[] for _ in range(near.height)], near.height, far.height),
@@ -736,7 +793,7 @@ def measure(
         # The rows a fuzzy step would match at its similarity: a count, never a name.
         fuzzy_rows = (
             {"fuzzyRows": sum(1 for decision in decided if decision.source == FUZZY)}
-            if fuzzy
+            if decided is not None
             else {}
         )
         return {
@@ -759,3 +816,209 @@ def measure(
         for cleaned, measured in _cleaned_options(option, near_cells, far_cells)
     ]
     return {"counts": counts}
+
+
+# Inside a canvas's folder: the sample pairs drawn before a run, one CSV file per draw.
+SAMPLE_PAIRS = "sample-pairs"
+# The most sample pairs drawn at once (SAMPLE_PAIRS_MAX in folder.ts).
+MOST_SAMPLE_PAIRS = 500
+
+
+@dataclasses.dataclass(frozen=True)
+class SampledPairs:
+    """What a draw of sample pairs wrote: the file, how many pairs it holds, and of how many."""
+
+    path: Path
+    pairs: int
+    total: int
+    seed: int
+    # The two cards as the canvas names them, such as "cases.csv and firms.csv".
+    label: str
+    # True when a cell or heading begins like a spreadsheet formula: the file then holds
+    # the same CSV but is named .txt, for the command to open in a known text editor, never a
+    # spreadsheet, which could run a cell as a formula.
+    as_text: bool = False
+
+
+def _slug(name: str) -> str:
+    """A card's name as part of a file name: letters, digits and dashes, without its extension."""
+    stem = Path(name).stem if Path(name).suffix else name
+    return re.sub(r"[^a-z0-9]+", "-", stem.lower()).strip("-")[:40] or "card"
+
+
+def _headers(names: Sequence[str]) -> list[str]:
+    """The headers in order, a repeated one numbered, since a file's headers must differ."""
+    made: list[str] = []
+    for name in names:
+        header, number = name, 2
+        while header in made:
+            header = f"{name} ({number})"
+            number += 1
+        made.append(header)
+    return made
+
+
+def sample_pairs(
+    plan: Mapping[str, Any],
+    datasets: Sequence[Mapping[str, Any]],
+    folder: Path,
+    work: Path,
+    request: Mapping[str, Any],
+    seed: int,
+    *,
+    cache: bool = True,
+) -> SampledPairs:
+    """Draws seeded pairs of rows a pairing makes, before any run, into a file for the person.
+
+    `request` is pairsRequestSchema in folder.ts: the near and far
+    cards, the pairing, where on the near card to pair (after the step
+    `afterStep`, before any with null, or after all its steps when left out),
+    and how many pairs. Both cards are worked out on the real files in
+    `folder`, as `measure` works them out, and paired by the rules alone: an
+    AI step is never asked. `count` pairs are drawn with `seed` from every
+    pair, so the same seed always gives the same pairs, and written in the
+    near card's order to `sample-pairs/<near>-<far>-<seed>.csv` in `work`,
+    the canvas's folder, with -2, -3, ... when that name is taken; named
+    .txt instead when a cell or heading begins like a spreadsheet formula,
+    for the command to open in a known text editor with every value as written.
+    Each row is one pair:
+    its rows on each card, counting from 1, how many partners the near row
+    has, and every column of both rows. Beside the file, only the estimates'
+    cache in `work` is written, when `cache` is on, so drawing pairs never
+    changes the plan or an output. Raises PlanError, in a plain sentence that
+    quotes no cell, when there are no pairs to draw.
+    """
+    count = int(request["count"])
+    if not 1 <= count <= MOST_SAMPLE_PAIRS:
+        raise PlanError(f"Ask for between 1 and {MOST_SAMPLE_PAIRS} pairs.")
+    near_id, far_id = str(request["near"]), str(request["far"])
+    option = request["pairing"]
+    raw_plan, engine, near_count = _paired_engine(
+        plan,
+        datasets,
+        folder,
+        work,
+        near_id,
+        far_id,
+        [option],
+        after_step=request.get("afterStep", ...),
+        defer_formulas=True,
+        cache=cache,
+    )
+    near = engine.at(near_id, near_count).state
+    far = engine.final(far_id).state
+    found, _decided, _left, _right = _partners_of(
+        raw_plan, engine, option, near_id, far_id, near, far, "This pairing"
+    )
+    # Pairs are drawn by their place among every pair, so a key with many partners
+    # never makes a list of every pair.
+    ends = list(itertools.accumulate(len(partners) for partners in found))
+    total = ends[-1] if ends else 0
+    near_name, far_name = raw_plan.name(near_id), raw_plan.name(far_id)
+    if total == 0:
+        raise PlanError(
+            f"No row of {near_name} pairs with a row of {far_name} this way, "
+            "so there are no pairs to see."
+        )
+    places = sorted(random.Random(seed).sample(range(total), min(count, total)))
+    near_rows = [bisect.bisect_right(ends, place) for place in places]
+    far_rows = [
+        found[row][place - (ends[row] - len(found[row]))]
+        for row, place in zip(near_rows, places, strict=True)
+    ]
+    drawn = places
+    headers = _headers(
+        [
+            "Pair",
+            f"Row in {near_name}",
+            f"Row in {far_name}",
+            "Partners",
+            *(f"{near_name}: {near.names[column]}" for column in near.ids),
+            *(f"{far_name}: {far.names[column]}" for column in far.ids),
+        ]
+    )
+    cells: list[pl.Series] = [
+        pl.Series(range(1, len(drawn) + 1), dtype=pl.Int64),
+        pl.Series([row + 1 for row in near_rows], dtype=pl.Int64),
+        pl.Series([row + 1 for row in far_rows], dtype=pl.Int64),
+        pl.Series([len(found[row]) for row in near_rows], dtype=pl.Int64),
+        *(near.frame.get_column(column)[near_rows] for column in near.ids),
+        *(far.frame.get_column(column)[far_rows] for column in far.ids),
+    ]
+    table = pl.DataFrame(
+        [series.alias(header) for header, series in zip(headers, cells, strict=True)]
+    )
+    as_text = _formula_like(table)
+    path, handle = _new_file(
+        work, f"{_slug(near_name)}-{_slug(far_name)}-{seed}", ".txt" if as_text else ".csv"
+    )
+    with handle:
+        # With a byte order mark, a spreadsheet opened by double-clicking reads accents as written.
+        table.write_csv(handle, include_bom=True)
+    return SampledPairs(path, len(drawn), total, seed, f"{near_name} and {far_name}", as_text)
+
+
+# A cell a spreadsheet may run as a formula: one that begins with =, +, -, @, a tab or a
+# carriage return, unless it is only a number, which a spreadsheet reads as that number.
+_FORMULA_START = re.compile(r"^[=+\-@\t\r]")
+_NUMBER = re.compile(r"^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$")
+
+
+def _formula_like(table: pl.DataFrame) -> bool:
+    """Whether any heading or cell of the sample would begin like a spreadsheet formula."""
+
+    def risky(text: str) -> bool:
+        return bool(_FORMULA_START.match(text)) and not _NUMBER.match(text)
+
+    if any(risky(header) for header in table.columns):
+        return True
+    for column in table.columns:
+        texts = table.get_column(column).cast(pl.String, strict=False)
+        if any(risky(text) for text in texts.drop_nulls().unique().to_list()):
+            return True
+    return False
+
+
+def _new_file(work: Path, stem: str, suffix: str) -> tuple[Path, BinaryIO]:
+    """A new file `<stem><suffix>` in the canvas's sample-pairs folder, -2, -3, ... when taken.
+
+    The folder is opened from the canvas's own folder and held while the file
+    is made in it, so it cannot be a link out of the canvas, even one put
+    there meanwhile. Each name is made only if nothing has it, not even a
+    link, so two draws at once each get a file and neither writes over the
+    other's.
+    """
+    canvas = work.resolve()
+    canvas.mkdir(parents=True, exist_ok=True)
+    held = os.open(canvas, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        with contextlib.suppress(FileExistsError):
+            os.mkdir(SAMPLE_PAIRS, dir_fd=held)
+        try:
+            folder = os.open(
+                SAMPLE_PAIRS, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=held
+            )
+        except OSError:
+            raise PlanError(
+                f"The canvas's {SAMPLE_PAIRS} folder leads out of the canvas, "
+                "so no pairs were written."
+            ) from None
+    finally:
+        os.close(held)
+    try:
+        number = 1
+        while True:
+            name = f"{stem}{suffix}" if number == 1 else f"{stem}-{number}{suffix}"
+            try:
+                made = os.open(
+                    name,
+                    os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
+                    0o666,
+                    dir_fd=folder,
+                )
+            except FileExistsError:
+                number += 1
+                continue
+            return canvas / SAMPLE_PAIRS / name, os.fdopen(made, "wb")
+    finally:
+        os.close(folder)
