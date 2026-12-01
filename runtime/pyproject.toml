@@ -1,6 +1,6 @@
 [project]
 name = "crosswalk-runtime"
-version = "0.2.0"
+version = "0.3.0"
 description = "Carries out a Crosswalk Plan with tested templates: read, join, keep rows, compute columns, and write."
 requires-python = ">=3.12"
 dependencies = [

@@ -1,10 +1,10 @@
 [project]
 name = "crosswalk-cli"
-version = "0.2.0"
+version = "0.3.0"
 description = "Opens a folder of datasets on a Crosswalk canvas, keeps the canvas in the folder, and runs its plan."
 requires-python = ">=3.12"
 dependencies = [
-    "crosswalk-runtime==0.2.0",
+    "crosswalk-runtime==0.3.0",
     "fastexcel>=0.12",
     "httpx>=0.27",
     "jsonschema>=4.23",

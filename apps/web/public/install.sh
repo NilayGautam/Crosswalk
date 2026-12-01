@@ -4,7 +4,7 @@
 #   curl -LsSf https://crosswalk.nilaygautam.com/install.sh | sh
 #
 # It needs nothing else: uv is installed first when it is missing, and uv brings
-# its own Python. Run it again to update. Set CROSSWALK_VERSION=0.2.0 to install
+# its own Python. Run it again to update. Set CROSSWALK_VERSION=0.3.0 to install
 # one version.
 set -eu
 
