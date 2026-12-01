@@ -23,3 +23,6 @@ apps/web/AGENTS.md
 
 infra/terraform/.terraform/
 *.tfvars
+
+# Impeccable runtime screenshots, caches, and live state.
+**/.impeccable/
