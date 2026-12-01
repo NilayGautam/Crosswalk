@@ -122,6 +122,45 @@ export function Question({
 }
 
 /** A square box with its label beside it. */
+/**
+ * Settings folded away under a Hair rule until asked for, such as the ones
+ * most people leave as they are. Its title is the summary that opens it, with
+ * a Mute line saying what it holds.
+ */
+export function Fold({
+  title,
+  hint,
+  children,
+  defaultOpen = false,
+}: {
+  title: string;
+  hint?: ReactNode;
+  children: ReactNode;
+  /** Open from the start, such as when it holds a setting a saved plan changed. */
+  defaultOpen?: boolean;
+}) {
+  return (
+    <details className="group mt-4 border-t border-hair pt-3" open={defaultOpen || undefined}>
+      <summary className="flex cursor-pointer list-none items-start gap-2 [&::-webkit-details-marker]:hidden">
+        <svg
+          viewBox="0 0 10 10"
+          width="10"
+          height="10"
+          aria-hidden="true"
+          className="mt-1 shrink-0 transition-transform duration-150 group-open:rotate-90"
+        >
+          <path d="M3 1.5L7 5L3 8.5" fill="none" stroke="currentColor" strokeWidth="1.5" />
+        </svg>
+        <span className="min-w-0">
+          <span className="block text-sm font-bold">{title}</span>
+          {hint !== undefined && <span className="block text-xs text-mute">{hint}</span>}
+        </span>
+      </summary>
+      <div className="mt-1 pl-4">{children}</div>
+    </details>
+  );
+}
+
 export function Check({
   label,
   checked,

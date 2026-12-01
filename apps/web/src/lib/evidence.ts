@@ -71,10 +71,14 @@ export function cleaningInUse(rule: MatchRule, measured: MeasuredCleaning): bool
   }
   if (rule.kind === "name_match" && measured.names !== null) {
     const settings = rule.nameMatch ?? DEFAULT_NAME_MATCH;
-    if (settings.expectExact || measured.names.expectExact) {
-      return settings.expectExact === measured.names.expectExact;
-    }
     const { clean } = settings;
+    // No cleaning at all compares names as written and trimmed, just as expecting exact matches does.
+    if (measured.names.expectExact) {
+      return settings.expectExact || !Object.values(clean).some(Boolean);
+    }
+    if (settings.expectExact) {
+      return false;
+    }
     const other = measured.names.clean;
     return (
       clean.case === other.case &&

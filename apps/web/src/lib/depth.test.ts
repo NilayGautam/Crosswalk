@@ -8,14 +8,17 @@ import {
 import type { MeasureCount } from "@crosswalk/contract/folder";
 import { describe, expect, it } from "vitest";
 import {
-  depthChoice,
+  cleaningOf,
   fuzzyLine,
+  NO_CLEANING,
   readSimilarity,
+  rungOf,
   similarityText,
   withCandidates,
-  withDepthChoice,
+  withCleaning,
   withFuzzyOn,
   withMatchAt,
+  withRung,
 } from "./depth";
 
 const fuzzyOn = (on: "raw" | "cleaned", matchAt: number | null = 0.8): NameMatch => ({
@@ -23,53 +26,84 @@ const fuzzyOn = (on: "raw" | "cleaned", matchAt: number | null = 0.8): NameMatch
   depth: { fuzzy: { on, candidates: 3, matchAt }, ai: null },
 });
 
-describe("how far a name match goes", () => {
-  it("reads a plan without a depth, and a depth of rules only, as rules only", () => {
+describe("how far a name match goes, as a ladder", () => {
+  const exact: NameMatch = { ...DEFAULT_NAME_MATCH, expectExact: true };
+
+  it("reads each rung from the contract's fields, and a plan without a depth by its cleaning", () => {
     const { depth: _none, ...before } = DEFAULT_NAME_MATCH;
-    expect(depthChoice(before)).toBe("rules");
-    expect(depthChoice(DEFAULT_NAME_MATCH)).toBe("rules");
-    expect(depthChoice(fuzzyOn("raw"))).toBe("fuzzy_raw");
-    expect(depthChoice(fuzzyOn("cleaned"))).toBe("fuzzy_cleaned");
+    expect(rungOf(before)).toEqual({ rung: "cleaned", note: null, fix: null });
+    expect(rungOf({ ...before, expectExact: true }).rung).toBe("same");
+    expect(rungOf(DEFAULT_NAME_MATCH).rung).toBe("cleaned");
+    expect(rungOf(fuzzyOn("cleaned"))).toEqual({ rung: "close", note: null, fix: null });
+    const ai = withRung(DEFAULT_NAME_MATCH, "ai");
+    expect(rungOf(ai)).toEqual({ rung: "ai", note: null, fix: null });
+    // An AI step on raw names is an Advanced setting of its rung, so it fits.
+    expect(rungOf(withFuzzyOn(ai, "raw")).note).toBeNull();
   });
 
-  it("starts fuzzy matching at 0.9 on the names chosen, and keeps its settings between them", () => {
-    expect(withDepthChoice(DEFAULT_NAME_MATCH, "fuzzy_cleaned")).toEqual({
+  it("shows a plan that fits no rung on the closest one, with a note and a way to make it fit", () => {
+    const raw = rungOf(fuzzyOn("raw"));
+    expect(raw.rung).toBe("close");
+    expect(raw.note).toMatch(/names as written, not the cleaned ones/);
+    expect(raw.fix).toBe("Use the cleaned names");
+    expect(withRung(fuzzyOn("raw"), "close").depth?.fuzzy?.on).toBe("cleaned");
+    const uncleaned = rungOf({ ...fuzzyOn("cleaned"), expectExact: true });
+    expect(uncleaned.rung).toBe("close");
+    expect(uncleaned.fix).toBe("Clean the names first");
+    const aiAsWritten = rungOf({ ...withRung(DEFAULT_NAME_MATCH, "ai"), expectExact: true });
+    expect(aiAsWritten.rung).toBe("ai");
+    expect(aiAsWritten.note).toMatch(/before asking the AI/);
+  });
+
+  it("maps each rung onto the contract's fields", () => {
+    expect(withRung(DEFAULT_NAME_MATCH, "same")).toEqual({
+      ...DEFAULT_NAME_MATCH,
+      expectExact: true,
+      depth: RULES_ONLY,
+    });
+    expect(withRung(exact, "cleaned")).toEqual({
+      ...DEFAULT_NAME_MATCH,
+      expectExact: false,
+      depth: RULES_ONLY,
+    });
+    expect(withRung(exact, "close").depth).toEqual({
       fuzzy: { on: "cleaned", candidates: 5, matchAt: 0.9 },
       ai: null,
     });
-    expect(withDepthChoice(fuzzyOn("cleaned"), "fuzzy_raw")).toEqual({
-      fuzzy: { on: "raw", candidates: 3, matchAt: 0.8 },
-      ai: null,
+    expect(withRung(exact, "close").expectExact).toBe(false);
+    expect(withRung(exact, "ai")).toEqual({
+      ...DEFAULT_NAME_MATCH,
+      depth: {
+        fuzzy: { ...DEFAULT_FUZZY, matchAt: null },
+        ai: { promptVersion: AI_MATCH_PROMPT_VERSION },
+      },
     });
-    // With no AI step, fuzzy matching always stops at a similarity.
-    expect(withDepthChoice(fuzzyOn("raw", null), "fuzzy_raw").fuzzy?.matchAt).toBe(0.9);
-    expect(withDepthChoice(fuzzyOn("raw"), "rules")).toEqual(RULES_ONLY);
   });
 
-  it("opens an AI step on the names already chosen, the AI deciding every row the rules left", () => {
-    const ai = withDepthChoice(fuzzyOn("raw"), "ai");
-    expect(ai).toEqual({
-      fuzzy: { on: "raw", candidates: 3, matchAt: null },
-      ai: { promptVersion: AI_MATCH_PROMPT_VERSION },
-    });
-    expect(withDepthChoice(DEFAULT_NAME_MATCH, "ai").fuzzy).toEqual({
-      ...DEFAULT_FUZZY,
-      matchAt: null,
-    });
-    const settings = { ...DEFAULT_NAME_MATCH, depth: ai };
-    expect(depthChoice(settings)).toBe("ai");
-    // An AI step never keeps a similarity, and leaving it for fuzzy matching gives one back.
-    const withSimilarity = { ...DEFAULT_NAME_MATCH, depth: { ...ai, fuzzy: { ...DEFAULT_FUZZY } } };
-    expect(withDepthChoice(withSimilarity, "ai").fuzzy?.matchAt).toBeNull();
-    expect(withDepthChoice(settings, "fuzzy_cleaned")).toEqual({
-      fuzzy: { on: "cleaned", candidates: 3, matchAt: 0.9 },
-      ai: null,
-    });
-    expect(depthChoice({ ...settings, depth: withDepthChoice(settings, "rules") })).toBe("rules");
+  it("keeps the cleanings, candidates, and similarity already chosen between rungs", () => {
+    const some = { ...DEFAULT_NAME_MATCH.clean, legalSuffixes: false };
+    const close = { ...fuzzyOn("cleaned"), clean: some };
+    expect(withRung(close, "cleaned").clean).toEqual(some);
+    const ai = withRung(close, "ai");
+    expect(ai.depth?.fuzzy).toEqual({ on: "cleaned", candidates: 3, matchAt: null });
+    // An AI step never keeps a similarity, and leaving it for close names gives one back.
+    expect(withRung(ai, "close").depth?.fuzzy?.matchAt).toBe(0.9);
+    expect(withRung(withFuzzyOn(ai, "raw"), "ai").depth?.fuzzy?.on).toBe("raw");
+    // A rung past "Same name only" with no cleaning chosen cleans with every one.
+    const none = { ...DEFAULT_NAME_MATCH, expectExact: true, clean: NO_CLEANING };
+    expect(withRung(none, "cleaned").clean).toEqual(DEFAULT_NAME_MATCH.clean);
+  });
+
+  it("turns cleaning on when a cleaning is chosen, and reads names as written as no cleaning", () => {
+    expect(cleaningOf(exact)).toEqual(NO_CLEANING);
+    expect(cleaningOf(DEFAULT_NAME_MATCH)).toEqual(DEFAULT_NAME_MATCH.clean);
+    const made = withCleaning(exact, { ...NO_CLEANING, case: true });
+    expect(made.expectExact).toBe(false);
+    expect(made.clean).toEqual({ ...NO_CLEANING, case: true });
   });
 
   it("changes the AI step's names and candidates only when fuzzy matching is on", () => {
-    const settings = { ...DEFAULT_NAME_MATCH, depth: withDepthChoice(DEFAULT_NAME_MATCH, "ai") };
+    const settings = withRung(DEFAULT_NAME_MATCH, "ai");
     expect(withFuzzyOn(settings, "raw").depth?.fuzzy?.on).toBe("raw");
     expect(withCandidates(settings, 8).depth?.fuzzy?.candidates).toBe(8);
     expect(withCandidates(settings, 40).depth?.fuzzy?.candidates).toBe(10);

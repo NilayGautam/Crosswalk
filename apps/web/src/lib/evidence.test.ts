@@ -94,6 +94,14 @@ describe("applying a cleaning", () => {
       names: { expectExact: true, clean: DEFAULT_NAME_MATCH.clean },
     };
     expect(cleaningInUse(names, asWritten)).toBe(true);
+    // Cleaning on with no cleaning chosen compares the names as written too.
+    const none = { case: false, punctuation: false, legalSuffixes: false, spaces: false };
+    const uncleaned = {
+      ...names,
+      nameMatch: { ...DEFAULT_NAME_MATCH, expectExact: false, clean: none },
+    };
+    expect(cleaningInUse(uncleaned, asWritten)).toBe(true);
+    expect(cleaningInUse({ ...names, nameMatch: DEFAULT_NAME_MATCH }, asWritten)).toBe(false);
     expect(cleaningWords(asWritten)).toBe("As written, trimmed");
     expect(cleaningWords(padded)).toBe("Padded with zeros to 6");
   });

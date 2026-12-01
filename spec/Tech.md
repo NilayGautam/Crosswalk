@@ -754,7 +754,7 @@ An AI step at the end of a name match chooses among the close names the fuzzy st
 
 How it is shown:
 
-- "Then an AI step" in "How far should matching go?" opens the AI step's settings: which names the fuzzy step compares, how many close names it offers for each row, and "Which matcher?".
+- "Also ask an AI" in "How far should matching go?" opens "Which matcher?", with an Advanced fold under it holding the cleaning, which names the fuzzy step compares, and how many close names it offers for each row.
 - "Which matcher?" offers three kinds from the whole registry: "System 1 matches" (TypeSafe's System One, fast and cheap, answering with a choice and a confidence), "Cheaper models that explain each decision", and "More expensive models that explain each decision".
   Each model shows its provider, about how many requests this match takes, from the distinct names the measure found without a partner, and its estimated cost from `estimateMatch`; a model whose provider the person has no key for says so and cannot be chosen.
 - The Bring over dialog keeps the choice for the Bring over it makes, and a link's panel writes it for every Bring over that pairs through the link.
