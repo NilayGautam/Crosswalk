@@ -9,7 +9,8 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "db:generate": "drizzle-kit generate",
-    "reset-password": "tsx scripts/reset-password.ts"
+    "reset-password": "tsx scripts/reset-password.ts",
+    "bench:live": "tsx bench/live.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.14.0",

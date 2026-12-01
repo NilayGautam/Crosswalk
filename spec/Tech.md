@@ -346,6 +346,16 @@ The planning models in the first two AI rows are paid for with the user's own An
 - The canvas merges the result into the Plan as it is now: parts with new ids are added, parts it withdrew are removed while still proposed, and a new link on two columns a link already joins is left out.
   A proposed file name is taken only while the user has not accepted or rejected the one there was when the message was sent, and a proposed step on a card or column the user has since removed is left out.
 
+### The chat test bench
+
+- `apps/api/bench` measures the planning chat on cases: made-up CSVs, a request in plain words, and its known answer, which is the parts to propose with their settings, what to ask, and the output rows.
+- Every turn gets five measures: valid, right tool and settings, asked when needed, right final rows once every proposal is accepted, and how many parts nobody asked for.
+- A scripted replay of each case's recorded turns runs with the API's tests on every pull request, through the real chat tools, plan checks, Accept and local runner, with no model.
+- A separate live runner sends the cases to the real model on the researcher's key.
+  It needs a dollar cap of at most $5, stops before a request the cap could not cover, and records tokens and dollars per case.
+- The cases in the project are for development; held-out cases are kept outside it and scored with the same frozen scorer.
+  `apps/api/bench/README.md` says how.
+
 ### Model registry
 
 The registry is one versioned file that lists each run-time model Crosswalk supports, with its provider, price per token, typical speed, and which templates it has been tested on.

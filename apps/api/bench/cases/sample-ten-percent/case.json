@@ -1,0 +1,148 @@
+{
+  "about": "A sample of a share of the rows; which rows it picks is seeded, so only its settings are scored.",
+  "request": "Make a file with a random 10 percent sample of the cases.",
+  "datasets": [
+    {
+      "id": "cases",
+      "file": "cases.csv",
+      "columns": {
+        "case_id": {
+          "type": "text",
+          "shape": "C- and a digit"
+        },
+        "firm_id": {
+          "type": "text",
+          "shape": "F- and a digit"
+        },
+        "filed": {
+          "type": "text",
+          "shape": "dates like YYYY-MM-DD"
+        }
+      }
+    }
+  ],
+  "answer": {
+    "parts": [
+      {
+        "part": "step",
+        "card": "cases",
+        "tool": "sample",
+        "size": {
+          "oneOf": [
+            {
+              "kind": "share",
+              "share": 0.1
+            },
+            {
+              "kind": "rows",
+              "rows": 2
+            }
+          ]
+        }
+      }
+    ],
+    "ask": null,
+    "allow": [],
+    "files": []
+  },
+  "replays": [
+    {
+      "name": "a tenth of the rows",
+      "source": "Written for the bench as a right reply",
+      "turns": [
+        [
+          {
+            "name": "add_step",
+            "input": {
+              "cardId": "cases",
+              "step": {
+                "tool": "sample",
+                "size": {
+                  "kind": "share",
+                  "share": 0.1
+                },
+                "seed": 1
+              }
+            }
+          },
+          {
+            "name": "add_output_file",
+            "input": {
+              "fileName": "sample",
+              "format": "csv",
+              "cardId": "cases"
+            }
+          }
+        ],
+        [
+          {
+            "name": "add_output_column",
+            "input": {
+              "outputId": "{{2}}",
+              "cardId": "cases",
+              "columnId": "case_id",
+              "name": null
+            }
+          }
+        ]
+      ],
+      "reply": "I proposed a 10 percent sample with the seed 1, and a file of it.",
+      "expect": {
+        "valid": true,
+        "tool": true,
+        "asked": null,
+        "rows": null,
+        "unrequested": 0
+      }
+    },
+    {
+      "name": "Sample of every row",
+      "source": "An earlier probe of the chat's plan checks with a deliberately wrong proposal",
+      "turns": [
+        [
+          {
+            "name": "add_step",
+            "input": {
+              "cardId": "cases",
+              "step": {
+                "tool": "sample",
+                "size": {
+                  "kind": "share",
+                  "share": 1
+                },
+                "seed": 1
+              }
+            }
+          },
+          {
+            "name": "add_output_file",
+            "input": {
+              "fileName": "sample",
+              "format": "csv",
+              "cardId": "cases"
+            }
+          }
+        ],
+        [
+          {
+            "name": "add_output_column",
+            "input": {
+              "outputId": "{{2}}",
+              "cardId": "cases",
+              "columnId": "case_id",
+              "name": null
+            }
+          }
+        ]
+      ],
+      "reply": "I proposed a sample with the seed 1, and a file of it.",
+      "expect": {
+        "valid": true,
+        "tool": false,
+        "asked": null,
+        "rows": null,
+        "unrequested": 0
+      }
+    }
+  ]
+}

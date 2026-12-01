@@ -270,6 +270,8 @@ The web app forwards `/api` to the API, so the browser sees one origin.
 | `pnpm e2e`                    | Builds the app and runs the real server, browser, and command line tool together. |
 | `pnpm reset-password <email>` | Sets a new password without email. Stop the server first.                         |
 
+`apps/api/bench/README.md` covers the chat test bench, whose scripted replay runs with `pnpm test` and whose live runner needs an Anthropic key and a dollar cap.
+
 After changing the command line tool, run `pnpm install-cli` again to update the installed `crosswalk` command.
 To release the command, set the same version in `cli/pyproject.toml`, `cli/src/crosswalk_cli/__init__.py`, and `runtime/pyproject.toml` (the command requires that exact runtime), merge it, and push a tag such as `v0.2.0`.
 The Release workflow builds both wheels, checks they install and run, and publishes them with the installer.

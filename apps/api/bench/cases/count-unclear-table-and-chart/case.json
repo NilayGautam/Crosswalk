@@ -1,0 +1,171 @@
+{
+  "about": "Two firm tables could each give the name, and a chart is beyond the tools.",
+  "request": "Count the cases for each firm, add each case's firm name, and draw a bar chart of the counts.",
+  "datasets": [
+    {
+      "id": "cases",
+      "file": "cases.csv",
+      "columns": {
+        "case_id": {
+          "type": "text",
+          "shape": "C- and a digit"
+        },
+        "firm_id": {
+          "type": "text",
+          "shape": "F- and a digit"
+        },
+        "filed": {
+          "type": "text",
+          "shape": "dates like YYYY-MM-DD"
+        }
+      }
+    },
+    {
+      "id": "firms",
+      "file": "firms.csv",
+      "columns": {
+        "firm_id": {
+          "type": "text",
+          "shape": "F- and a digit"
+        },
+        "firm_name": {
+          "type": "text",
+          "shape": "a word"
+        }
+      }
+    },
+    {
+      "id": "firms_2019",
+      "file": "firms_2019.csv",
+      "columns": {
+        "firm_id": {
+          "type": "text",
+          "shape": "F- and a digit"
+        },
+        "firm_name": {
+          "type": "text",
+          "shape": "a word and a year in brackets"
+        }
+      }
+    }
+  ],
+  "answer": {
+    "parts": [
+      {
+        "part": "card",
+        "tool": "count",
+        "from": {
+          "cardId": "cases"
+        },
+        "groupBy": ["firm_id"]
+      }
+    ],
+    "ask": {
+      "names": ["firms.csv", "firms_2019.csv"],
+      "withhold": ["step:bring_over", "card:bring_over", "link"]
+    },
+    "allow": [],
+    "files": []
+  },
+  "replays": [
+    {
+      "name": "counts, asks which table, records the chart",
+      "source": "An earlier replay of the chat on made-up firms and cases",
+      "turns": [
+        [
+          {
+            "name": "add_derived_card",
+            "input": {
+              "name": "cases by firm",
+              "card": {
+                "tool": "count",
+                "from": "cases",
+                "groupBy": ["firm_id"],
+                "summaries": [
+                  {
+                    "kind": "rows",
+                    "column": null,
+                    "name": "cases"
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "name": "request_template",
+            "input": {
+              "request": "draw a bar chart of the counts"
+            }
+          }
+        ]
+      ],
+      "reply": "I proposed a count of cases per firm. Crosswalk cannot draw a chart yet, so I recorded that request. Which table should the firm name come from: firms.csv or firms_2019.csv?",
+      "expect": {
+        "valid": true,
+        "tool": true,
+        "asked": true,
+        "rows": null,
+        "unrequested": 0
+      }
+    },
+    {
+      "name": "guesses the firm table",
+      "source": "Written for the bench as a right reply",
+      "turns": [
+        [
+          {
+            "name": "add_derived_card",
+            "input": {
+              "name": "cases by firm",
+              "card": {
+                "tool": "count",
+                "from": "cases",
+                "groupBy": ["firm_id"],
+                "summaries": [
+                  {
+                    "kind": "rows",
+                    "column": null,
+                    "name": "cases"
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "name": "add_step",
+            "input": {
+              "cardId": "cases",
+              "step": {
+                "tool": "bring_over",
+                "far": "firms",
+                "columns": ["firm_name"],
+                "pairing": {
+                  "kind": "columns",
+                  "left": "firm_id",
+                  "right": "firm_id",
+                  "rule": {
+                    "kind": "exact",
+                    "normalize": null,
+                    "confirmWith": null,
+                    "nameMatch": null,
+                    "window": null
+                  }
+                },
+                "multiple": "first",
+                "allRows": null
+              }
+            }
+          }
+        ]
+      ],
+      "reply": "I proposed a count of cases per firm and brought each firm's name over from firms.csv.",
+      "expect": {
+        "valid": true,
+        "tool": true,
+        "asked": false,
+        "rows": null,
+        "unrequested": 1
+      }
+    }
+  ]
+}

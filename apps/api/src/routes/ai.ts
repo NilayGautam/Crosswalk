@@ -181,7 +181,7 @@ function textDateProblems(expression: string, card: FormulaCard): string[] {
  * uses, against the card's columns, and text dates read in the order their
  * profile shows.
  */
-const formulaChecker: FormulaChecker = (expression, card) => {
+export const formulaChecker: FormulaChecker = (expression, card) => {
   const problems = checkFormula(expression, {
     card: { name: card.name, columns: card.columns.map((column) => column.name) },
   });

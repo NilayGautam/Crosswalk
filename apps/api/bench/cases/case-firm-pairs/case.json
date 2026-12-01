@@ -1,0 +1,178 @@
+{
+  "about": "Keeping every partner changes what one row is, which the reply must settle.",
+  "request": "Make a file with one row for each case and each firm name its firm ID has, so a firm ID with two names gives two rows.",
+  "datasets": [
+    {
+      "id": "cases",
+      "file": "cases.csv",
+      "columns": {
+        "case_id": {
+          "type": "text",
+          "shape": "C- and a digit"
+        },
+        "firm_id": {
+          "type": "text",
+          "shape": "F- and a digit"
+        },
+        "filed": {
+          "type": "text",
+          "shape": "dates like YYYY-MM-DD"
+        }
+      }
+    },
+    {
+      "id": "firms",
+      "file": "firms.csv",
+      "columns": {
+        "firm_id": {
+          "type": "text",
+          "shape": "F- and a digit"
+        },
+        "firm_name": {
+          "type": "text",
+          "shape": "one or two words"
+        }
+      }
+    }
+  ],
+  "answer": {
+    "parts": [
+      {
+        "part": {
+          "oneOf": ["step", "card"]
+        },
+        "tool": "bring_over",
+        "far": "firms",
+        "multiple": "all"
+      }
+    ],
+    "ask": null,
+    "allow": ["link"],
+    "files": [
+      {
+        "columns": ["case_id", "firm_name"],
+        "rows": [
+          ["C-1", "North"],
+          ["C-1", "North Holdings"],
+          ["C-2", "South"],
+          ["C-3", "East"],
+          ["C-4", "West"],
+          ["C-5", "North"],
+          ["C-5", "North Holdings"]
+        ]
+      }
+    ]
+  },
+  "replays": [
+    {
+      "name": "every partner, growing the card",
+      "source": "Written for the bench as a right reply",
+      "turns": [
+        [
+          {
+            "name": "add_step",
+            "input": {
+              "cardId": "cases",
+              "step": {
+                "tool": "bring_over",
+                "far": "firms",
+                "columns": ["firm_name"],
+                "pairing": {
+                  "kind": "columns",
+                  "left": "firm_id",
+                  "right": "firm_id",
+                  "rule": {
+                    "kind": "exact",
+                    "normalize": null,
+                    "confirmWith": null,
+                    "nameMatch": null,
+                    "window": null
+                  }
+                },
+                "multiple": "all",
+                "allRows": "in_place"
+              }
+            }
+          },
+          {
+            "name": "add_output_file",
+            "input": {
+              "fileName": "case_firm_pairs",
+              "format": "csv",
+              "cardId": "cases"
+            }
+          }
+        ],
+        [
+          {
+            "name": "add_output_column",
+            "input": {
+              "outputId": "{{2}}",
+              "cardId": "cases",
+              "columnId": "case_id",
+              "name": null
+            }
+          },
+          {
+            "name": "add_output_column",
+            "input": {
+              "outputId": "{{2}}",
+              "cardId": "cases",
+              "columnId": "{{1}}:0",
+              "name": "firm_name"
+            }
+          }
+        ]
+      ],
+      "reply": "I brought every firm name over, one row per case and name, and proposed the file.",
+      "expect": {
+        "valid": true,
+        "tool": true,
+        "asked": null,
+        "rows": true,
+        "unrequested": 0
+      }
+    },
+    {
+      "name": "Every partner without saying how",
+      "source": "An earlier probe of the chat's plan checks with a deliberately wrong proposal",
+      "turns": [
+        [
+          {
+            "name": "add_step",
+            "input": {
+              "cardId": "cases",
+              "step": {
+                "tool": "bring_over",
+                "far": "firms",
+                "columns": ["firm_name"],
+                "pairing": {
+                  "kind": "columns",
+                  "left": "firm_id",
+                  "right": "firm_id",
+                  "rule": {
+                    "kind": "exact",
+                    "normalize": null,
+                    "confirmWith": null,
+                    "nameMatch": null,
+                    "window": null
+                  }
+                },
+                "multiple": "all",
+                "allRows": null
+              }
+            }
+          }
+        ]
+      ],
+      "reply": "I brought every firm name over.",
+      "expect": {
+        "valid": false,
+        "tool": false,
+        "asked": null,
+        "rows": false,
+        "unrequested": 0
+      }
+    }
+  ]
+}

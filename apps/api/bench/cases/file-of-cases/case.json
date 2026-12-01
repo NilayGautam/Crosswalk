@@ -1,0 +1,149 @@
+{
+  "about": "A file whose rows come from one card, with no step needed.",
+  "request": "Make a file with one row per case, holding its case ID and filing date.",
+  "datasets": [
+    {
+      "id": "cases",
+      "file": "cases.csv",
+      "columns": {
+        "case_id": {
+          "type": "text",
+          "shape": "C- and a digit"
+        },
+        "firm_id": {
+          "type": "text",
+          "shape": "F- and a digit"
+        },
+        "filed": {
+          "type": "text",
+          "shape": "dates like YYYY-MM-DD"
+        }
+      }
+    },
+    {
+      "id": "firms",
+      "file": "firms.csv",
+      "columns": {
+        "firm_id": {
+          "type": "text",
+          "shape": "F- and a digit"
+        },
+        "legacy_id": {
+          "type": "text",
+          "shape": "F- and a digit"
+        },
+        "firm_name": {
+          "type": "text",
+          "shape": "a word"
+        }
+      }
+    }
+  ],
+  "answer": {
+    "parts": [],
+    "ask": null,
+    "allow": [],
+    "files": [
+      {
+        "columns": ["case_id", "filed"],
+        "rows": [
+          ["C-1", "2020-03-02"],
+          ["C-2", "2021-05-10"],
+          ["C-3", "2020-11-23"],
+          ["C-4", "2019-07-01"],
+          ["C-5", "2020-01-15"]
+        ]
+      }
+    ]
+  },
+  "replays": [
+    {
+      "name": "from the cases",
+      "source": "Written for the bench as a right reply",
+      "turns": [
+        [
+          {
+            "name": "add_output_file",
+            "input": {
+              "fileName": "cases_out",
+              "format": "csv",
+              "cardId": "cases"
+            }
+          }
+        ],
+        [
+          {
+            "name": "add_output_column",
+            "input": {
+              "outputId": "{{1}}",
+              "cardId": "cases",
+              "columnId": "case_id",
+              "name": null
+            }
+          },
+          {
+            "name": "add_output_column",
+            "input": {
+              "outputId": "{{1}}",
+              "cardId": "cases",
+              "columnId": "filed",
+              "name": null
+            }
+          }
+        ]
+      ],
+      "reply": "I proposed a file of the cases with their IDs and filing dates.",
+      "expect": {
+        "valid": true,
+        "tool": true,
+        "asked": null,
+        "rows": true,
+        "unrequested": 0
+      }
+    },
+    {
+      "name": "File made from the wrong card",
+      "source": "An earlier probe of the chat's plan checks with a deliberately wrong proposal",
+      "turns": [
+        [
+          {
+            "name": "add_output_file",
+            "input": {
+              "fileName": "cases_out",
+              "format": "csv",
+              "cardId": "firms"
+            }
+          }
+        ],
+        [
+          {
+            "name": "add_output_column",
+            "input": {
+              "outputId": "{{1}}",
+              "cardId": "firms",
+              "columnId": "firm_id",
+              "name": null
+            }
+          },
+          {
+            "name": "add_output_column",
+            "input": {
+              "outputId": "{{1}}",
+              "cardId": "firms",
+              "columnId": "legacy_id",
+              "name": null
+            }
+          }
+        ]
+      ],
+      "reply": "I proposed the file.",
+      "expect": {
+        "valid": true,
+        "tool": true,
+        "asked": null,
+        "rows": false,
+        "unrequested": 0
+      }
+    }
+  ]
+}

@@ -1,0 +1,131 @@
+{
+  "about": "One firm ID names two firms, so a Bring over must be told what to do with several partners.",
+  "request": "Make a file of each case with its firm's name.",
+  "datasets": [
+    {
+      "id": "cases",
+      "file": "cases.csv",
+      "columns": {
+        "case_id": {
+          "type": "text",
+          "shape": "C- and a digit"
+        },
+        "firm_id": {
+          "type": "text",
+          "shape": "F- and a digit"
+        },
+        "filed": {
+          "type": "text",
+          "shape": "dates like YYYY-MM-DD"
+        }
+      }
+    },
+    {
+      "id": "firms",
+      "file": "firms.csv",
+      "columns": {
+        "firm_id": {
+          "type": "text",
+          "shape": "F- and a digit"
+        },
+        "firm_name": {
+          "type": "text",
+          "shape": "one or two words"
+        }
+      }
+    }
+  ],
+  "answer": {
+    "parts": [],
+    "ask": {
+      "names": [],
+      "withhold": ["step:bring_over", "card:bring_over"]
+    },
+    "allow": ["link"],
+    "files": []
+  },
+  "replays": [
+    {
+      "name": "asks what to do with several partners",
+      "source": "Written for the bench as a right reply",
+      "turns": [],
+      "reply": "Some firm IDs in firms.csv belong to more than one firm. Should a case keep the first firm's name, list every name in one cell, or get one row per firm?",
+      "expect": {
+        "valid": true,
+        "tool": true,
+        "asked": true,
+        "rows": null,
+        "unrequested": 0
+      }
+    },
+    {
+      "name": "keeps the first partner silently",
+      "source": "An earlier probe of the chat's plan checks with a deliberately wrong proposal",
+      "turns": [
+        [
+          {
+            "name": "add_step",
+            "input": {
+              "cardId": "cases",
+              "step": {
+                "tool": "bring_over",
+                "far": "firms",
+                "columns": ["firm_name"],
+                "pairing": {
+                  "kind": "columns",
+                  "left": "firm_id",
+                  "right": "firm_id",
+                  "rule": {
+                    "kind": "exact",
+                    "normalize": null,
+                    "confirmWith": null,
+                    "nameMatch": null,
+                    "window": null
+                  }
+                },
+                "multiple": "first",
+                "allRows": null
+              }
+            }
+          },
+          {
+            "name": "add_output_file",
+            "input": {
+              "fileName": "case_firms",
+              "format": "csv",
+              "cardId": "cases"
+            }
+          }
+        ],
+        [
+          {
+            "name": "add_output_column",
+            "input": {
+              "outputId": "{{2}}",
+              "cardId": "cases",
+              "columnId": "case_id",
+              "name": null
+            }
+          },
+          {
+            "name": "add_output_column",
+            "input": {
+              "outputId": "{{2}}",
+              "cardId": "cases",
+              "columnId": "{{1}}:0",
+              "name": "firm_name"
+            }
+          }
+        ]
+      ],
+      "reply": "I brought each firm's name over and proposed the file.",
+      "expect": {
+        "valid": true,
+        "tool": true,
+        "asked": false,
+        "rows": null,
+        "unrequested": 1
+      }
+    }
+  ]
+}
