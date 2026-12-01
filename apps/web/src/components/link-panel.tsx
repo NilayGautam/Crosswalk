@@ -29,6 +29,7 @@ import { MatchEvidence } from "./match-evidence";
 import { NameMatchSettings } from "./name-match";
 import { Check, Choice, Counts, Input, MeasuredNote, Pick, Question, ToolPanel } from "./panel";
 import { Chip, ProposedControls } from "./plan-ui";
+import { SamplePairs } from "./sample-pairs";
 import { Button } from "./ui";
 
 const KINDS: { kind: MatchKind; label: string; hint: string }[] = [
@@ -351,6 +352,12 @@ function LinkForm({ link }: { link: Link }) {
             </div>
           </Question>
         )}
+
+        <SamplePairs
+          near={link.left.cardId}
+          far={link.right.cardId}
+          pairing={{ kind: "link", linkId: link.id }}
+        />
 
         <div className="mt-4 flex flex-col gap-1">
           <label htmlFor={`note-${link.id}`} className="text-xs font-semibold">

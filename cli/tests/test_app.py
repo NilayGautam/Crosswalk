@@ -176,8 +176,9 @@ class Server:
 
     `upgrade` gives the canvas the server converted for a session opened
     with a canvas, as the real server does with one saved before Canvas
-    tools. Each answer to a measure or to examples is kept in `measured`. An answer to a change
-    in `lose_answers` is lost on the way, answered 503.
+    tools. Each answer to a measure, to examples or to sample pairs is kept
+    in `measured`. An answer to a change in `lose_answers` is lost on the
+    way, answered 503.
     """
 
     def __init__(
@@ -251,7 +252,7 @@ class Server:
                     "upgraded": None if canvas is None else self.upgrade(canvas),
                 },
             )
-        measured = re.fullmatch(r"/api/sessions/(\w+)/(measures|examples)/([\w-]+)", path)
+        measured = re.fullmatch(r"/api/sessions/(\w+)/(measures|examples|pairs)/([\w-]+)", path)
         if measured is not None:
             session, _kind, measure_id = measured.groups()
             self.measured.append((session, measure_id, json.loads(request.content)))
@@ -2270,6 +2271,106 @@ def test_examples_before_the_canvas_is_made_are_answered_plainly(
     assert server.measured == [
         ("s1", "e1", {"ok": False, "error": "Send the datasets onto the canvas first."})
     ]
+
+
+# Sample pairs a pairing makes, drawn before any run.
+
+
+def pairs_command(request: dict) -> tuple[str, str]:
+    body = {
+        "type": "pairs",
+        "pairsId": "p1",
+        "plan": name_match_plan(),
+        "datasets": [
+            file_dataset("people", ["id", "firm"]),
+            file_dataset("companies", ["name", "code"]),
+        ],
+        "request": request,
+    }
+    return ("command", json.dumps(body))
+
+
+def test_sample_pairs_are_drawn_opened_and_answered_without_a_value(
+    folder: Path, monkeypatch, opened: list[str], files_opened: list[Path]
+):
+    # The approved plan's sample pairs: written and opened on this computer, only names sent.
+    link()
+    canvas = saved_canvas(folder)
+    (folder / "people.csv").write_text(PEOPLE_CSV, encoding="utf-8")
+    (folder / "companies.csv").write_text(COMPANIES_CSV, encoding="utf-8")
+    plan = name_match_plan()
+    before = json.dumps(plan)
+    monkeypatch.setattr(runs.secrets, "randbelow", lambda _most: 4242)
+    request = {
+        "near": "people",
+        "far": "companies",
+        "pairing": plan["cards"][0]["steps"][0]["pairing"],
+        "afterStep": None,
+        "count": 20,
+    }
+    server = Server([])
+    server.streams = [measuring_stream(server, READY, pairs_command(request))]
+    result = run(monkeypatch, server)
+    assert result.exit_code == 0, result.output
+    answer = {
+        "ok": True,
+        "fileName": "people-companies-4242.csv",
+        "pairs": 2,
+        "total": 2,
+        "opened": True,
+    }
+    assert server.measured == [("s1", "p1", answer)]
+    sent = json.dumps(server.measured)
+    for value in ("Acme", "ACME", "Beta", "Nobody", "F1"):
+        assert value not in sent
+    drawn = canvas / "sample-pairs" / "people-companies-4242.csv"
+    assert files_opened == [drawn]
+    assert "Acme, Inc." in drawn.read_text(encoding="utf-8-sig")
+    # Looking writes no run and changes no plan.
+    assert not (canvas / "runs").exists()
+    assert json.dumps(plan) == before
+    shown = drawn.relative_to(folder).as_posix()
+    assert f"Opened 2 sample pairs of people.csv and companies.csv in {shown}" in " ".join(
+        result.output.split()
+    )
+
+
+def test_sample_pairs_that_pair_nothing_are_answered_plainly(
+    folder: Path, monkeypatch, opened: list[str], files_opened: list[Path]
+):
+    link()
+    canvas = saved_canvas(folder)
+    (folder / "people.csv").write_text(PEOPLE_CSV, encoding="utf-8")
+    (folder / "companies.csv").write_text(COMPANIES_CSV, encoding="utf-8")
+    pairing = {
+        "kind": "columns",
+        "left": "id",
+        "right": "code",
+        "rule": {
+            "kind": "exact",
+            "normalize": None,
+            "confirmWith": None,
+            "nameMatch": None,
+            "window": None,
+        },
+    }
+    request = {"near": "people", "far": "companies", "pairing": pairing, "count": 20}
+    server = Server([])
+    server.streams = [measuring_stream(server, READY, pairs_command(request))]
+    assert run(monkeypatch, server).exit_code == 0
+    assert server.measured == [
+        (
+            "s1",
+            "p1",
+            {
+                "ok": False,
+                "error": "No row of people.csv pairs with a row of companies.csv this way, "
+                "so there are no pairs to see.",
+            },
+        )
+    ]
+    assert files_opened == []
+    assert not (canvas / "sample-pairs").exists()
 
 
 # The AI keys a run is handed. Every key here is made up.

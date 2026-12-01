@@ -282,6 +282,7 @@ Decided with the user on 2026-11-29:
       A by-hand sheet is scored afterwards with `crosswalk audit`, into run.json and the terminal; the canvas shows the score a run reported.
 - [x] See examples: after a step that made a judgment, the user asks for a number of examples of matches, unmatched rows, or both, drawn seeded and shown on their machine with the reason for each, never changing the output.
       Built for rule matches: the output pane's See examples opens a file of them on the user's computer; AI reasons come with the AI matcher.
+- [x] See sample pairs: every link and Bring over, proposed or drawn, opens 20 seeded pairs on the user's computer before any run, paired by the rules alone with no AI or key, never changing the plan.
 - [x] Reviewed pairs: a name match can take a card of pairs the user already trusts (this name is that one, or this name is never that one), applied before any rule or AI.
 - [x] How deep a name match goes: rules only, or fuzzy matching on raw or cleaned names for the rows the rules left without a partner, matching the closest name at a similarity the person sets, with its candidates and score kept in the decisions.
       Fuzzy matching that only finds candidates waits for the AI matcher, whose choice is shown switched off.

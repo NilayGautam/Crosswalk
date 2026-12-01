@@ -18,6 +18,8 @@ import {
   measureBodySchema,
   type OpenSessionResponse,
   openSessionBodySchema,
+  pairsAnswerSchema,
+  pairsBodySchema,
 } from "@crosswalk/contract/folder";
 import type { Context } from "hono";
 import { Hono } from "hono";
@@ -50,6 +52,8 @@ const MEASURE_TIMED_OUT =
   "The crosswalk command did not finish counting in time. Check its terminal, then try again.";
 const EXAMPLES_TIMED_OUT =
   "The crosswalk command did not finish drawing the examples in time. Check its terminal, then try again.";
+const PAIRS_TIMED_OUT =
+  "The crosswalk command did not finish drawing the sample pairs in time. Check its terminal, then try again.";
 
 /** The plan a session holds, as the canvas reads it. */
 export function storedPlan(canvas: CanvasFile): StoredPlan {
@@ -553,6 +557,63 @@ export function sessionRoutes(deps: SessionRouteDeps) {
     }
     if (!session.answerExamples(c.req.param("examplesId"), parsed.data)) {
       return c.json({ error: "No examples with that id are waiting." }, 404);
+    }
+    return c.json({ ok: true });
+  });
+
+  // Seeing sample pairs of a link or Bring over before any run. The pairs are
+  // drawn, written, and opened on the person's computer; only the file's name
+  // and counts come back, and nothing about them is kept once they are answered.
+  routes.post("/sessions/:sessionId/pairs", async (c) => {
+    const refused = await browserOnly(c);
+    if (refused !== null) {
+      return refused;
+    }
+    const session = found(c);
+    if (session instanceof Response) {
+      return session;
+    }
+    const parsed = pairsBodySchema.safeParse(await readJson(c));
+    if (!parsed.success) {
+      return c.json({ error: firstIssue(parsed.error) }, 400);
+    }
+    const canvas = session.canvas;
+    if (canvas === null || session.stage !== "canvas") {
+      return c.json({ error: NOT_SENT }, 409);
+    }
+    const { plan, ...request } = parsed.data;
+    const outcome = await session.pairs((pairsId) => ({
+      type: "pairs",
+      pairsId,
+      plan,
+      datasets: runDatasets(canvas),
+      request,
+    }));
+    switch (outcome.status) {
+      case "answered":
+        return c.json({ answer: outcome.answer });
+      case "disconnected":
+        return c.json({ error: DISCONNECTED, code: "disconnected" }, 409);
+      case "timeout":
+        return c.json({ error: PAIRS_TIMED_OUT }, 504);
+    }
+  });
+
+  routes.post("/sessions/:sessionId/pairs/:pairsId", async (c) => {
+    const refused = await cliOnly(c, "answers sample pairs");
+    if (refused !== null) {
+      return refused;
+    }
+    const session = found(c);
+    if (session instanceof Response) {
+      return session;
+    }
+    const parsed = pairsAnswerSchema.safeParse(await readJson(c));
+    if (!parsed.success) {
+      return c.json({ error: firstIssue(parsed.error) }, 400);
+    }
+    if (!session.answerPairs(c.req.param("pairsId"), parsed.data)) {
+      return c.json({ error: "No sample pairs with that id are waiting." }, 404);
     }
     return c.json({ ok: true });
   });

@@ -42,6 +42,7 @@ import {
   useWorkspace,
 } from "@/lib/workspace";
 import { Chip, ProposedControls } from "./plan-ui";
+import { SamplePairs } from "./sample-pairs";
 import { ToolIcon } from "./tool-icons";
 import { CloseIcon, Leader } from "./ui";
 
@@ -624,6 +625,20 @@ export function CardView({ data, dragging }: NodeProps<CardNode>) {
         </ul>
       )}
 
+      {info?.card.origin.kind === "bring_over" && !readOnly && (
+        <section
+          aria-label={`How ${name} pairs its rows`}
+          className="border-t border-ink px-3.5 py-2"
+        >
+          <SamplePairs
+            compact
+            near={info.card.origin.from.cardId}
+            far={info.card.origin.far}
+            pairing={info.card.origin.pairing}
+            afterStep={info.card.origin.from.afterStep}
+          />
+        </section>
+      )}
       <StepList cardId={cardId} steps={steps} readOnly={readOnly} />
       <div style={{ height: 10 }} aria-hidden="true" />
 
@@ -852,6 +867,15 @@ function StepList({
                     Keep
                   </button>
                 </div>
+              )}
+              {step.tool === "bring_over" && !readOnly && (
+                <SamplePairs
+                  compact
+                  near={cardId}
+                  far={step.far}
+                  pairing={step.pairing}
+                  afterStep={steps[index - 1]?.id ?? null}
+                />
               )}
               {proposed && !readOnly && (
                 <div className="flex items-center gap-1.5">

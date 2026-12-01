@@ -23,6 +23,7 @@ import type {
   MeasureAnswer,
   NotRead,
   OpenSessionBody,
+  PairsAnswer,
   RunDataset,
   RunRecord,
   SessionSummary,
@@ -84,14 +85,17 @@ export type AskOutcome<A> =
 /** The most pairs of columns whose match evidence a session keeps for the chat. */
 export const EVIDENCE_KEPT = 20;
 
-/** What the server asks the command and waits for: a measure's counts, or examples drawn. */
-type AskKind = "measure" | "examples";
+/** What the server asks the command and waits for: a measure's counts, or examples or pairs drawn. */
+type AskKind = "measure" | "examples" | "pairs";
 
 /** How a measure ended. */
 export type MeasureOutcome = AskOutcome<MeasureAnswer>;
 
 /** How drawing examples ended. */
 export type ExamplesOutcome = AskOutcome<ExamplesAnswer>;
+
+/** How drawing sample pairs ended. */
+export type PairsOutcome = AskOutcome<PairsAnswer>;
 
 /** An estimate or run as the server keeps it for the session. */
 export interface StoredRun extends Omit<RunRecord, "updatedAt"> {
@@ -374,6 +378,20 @@ export class LiveSession {
   /** The command's answer to examples. False when nothing with that id is waiting. */
   answerExamples(examplesId: string, answer: ExamplesAnswer): boolean {
     return this.answerAsked("examples", examplesId, answer);
+  }
+
+  /**
+   * Asks the command to draw sample pairs of a pairing on the person's
+   * computer, before any run, and settles with the file's name and counts.
+   * Nothing about it is kept once it settles.
+   */
+  pairs(build: (pairsId: string) => Command): Promise<PairsOutcome> {
+    return this.ask<PairsAnswer>("pairs", build);
+  }
+
+  /** The command's answer to sample pairs. False when nothing with that id is waiting. */
+  answerPairs(pairsId: string, answer: PairsAnswer): boolean {
+    return this.answerAsked("pairs", pairsId, answer);
   }
 
   /** Sends the command a question by a new id, and settles with its answer, or why there is none. */

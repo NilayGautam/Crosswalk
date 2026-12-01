@@ -60,6 +60,12 @@ import {
  *    answers with counts and the file's name only, with
  *    `POST /api/sessions/:id/examples/:examplesId`. The browser asks for it
  *    with `POST /api/sessions/:id/examples`, which answers `{ answer }`.
+ * 8. Seeing sample pairs of a link or Bring over before any run is a `pairs`
+ *    command: the command pairs the two cards on the real files, draws
+ *    seeded pairs, writes them to a file in the canvas's folder, opens it on
+ *    the person's computer, and answers with counts and the file's name only,
+ *    with `POST /api/sessions/:id/pairs/:pairsId`. The browser asks for it
+ *    with `POST /api/sessions/:id/pairs`, which answers `{ answer }`.
  *
  * When the command disconnects, the canvas is read-only. The server keeps the
  * session for 5 minutes, so a network blip or a laptop sleeping does not end
@@ -583,6 +589,17 @@ export const commandSchema = z.discriminatedUnion("type", [
     type: z.literal("examples"),
     examplesId: z.string().min(1),
   }),
+  /**
+   * Draw sample pairs a pairing makes, before any run, write them to a file
+   * in the canvas's folder, and open it. The command answers by the pairs' id.
+   */
+  z.object({
+    type: z.literal("pairs"),
+    pairsId: z.string().min(1),
+    plan: planSchema,
+    datasets: z.array(z.custom<RunDataset>()),
+    request: z.lazy(() => pairsRequestSchema),
+  }),
   /** The computer was unlinked, or the session was closed. */
   z.object({ type: z.literal("stop"), reason: z.string() }),
 ]);
@@ -615,6 +632,50 @@ export interface RunRecord {
   createdAt: string;
   updatedAt: string;
 }
+
+/** The most sample pairs drawn at once, and how many the dialog offers first. */
+export const SAMPLE_PAIRS_MAX = 500;
+export const SAMPLE_PAIRS_DEFAULT = 20;
+
+/**
+ * Which sample pairs to draw: `count` of the pairs `pairing` makes between
+ * the near card and the far card, by its rules alone, never an AI step. The
+ * near card is paired as it stands after its step `afterStep`, before any
+ * of its steps when null, or after all of them when left out, so a Bring
+ * over's pairs are drawn from its card as it stood just before it.
+ */
+const pairsRequestShape = {
+  near: z.string().min(1).max(64),
+  far: z.string().min(1).max(64),
+  pairing: pairingSchema,
+  afterStep: z.string().min(1).max(64).nullable().optional(),
+  count: z.number().int().min(1).max(SAMPLE_PAIRS_MAX),
+};
+export const pairsRequestSchema = z.object(pairsRequestShape);
+export type PairsRequest = z.infer<typeof pairsRequestSchema>;
+
+/** The browser asks the canvas's command for sample pairs, on the Plan as it is on screen. */
+export const pairsBodySchema = z.object({ ...pairsRequestShape, plan: planSchema });
+export type PairsBody = z.infer<typeof pairsBodySchema>;
+
+/**
+ * What the command answers sample pairs with: the name of the file it wrote
+ * in the canvas's sample-pairs folder, how many pairs it holds out of how
+ * many the pairing makes, and whether the file was opened on the person's
+ * computer; or why there are none. Never a value.
+ */
+export const pairsAnswerSchema = z.discriminatedUnion("ok", [
+  z.object({
+    ok: z.literal(true),
+    fileName: z.string().min(1).max(300),
+    pairs: z.number().int().min(1).max(SAMPLE_PAIRS_MAX),
+    total: z.number().int().min(1),
+    /** False when the command was started with --no-browser, or nothing could open the file. */
+    opened: z.boolean(),
+  }),
+  z.object({ ok: z.literal(false), error: z.string().min(1).max(1000) }),
+]);
+export type PairsAnswer = z.infer<typeof pairsAnswerSchema>;
 
 /** The most pairing options measured at once. */
 export const MEASURE_OPTIONS_MAX = 12;

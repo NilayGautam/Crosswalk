@@ -71,6 +71,7 @@ from crosswalk_runtime import (
     estimate,
     measure,
     run,
+    sample_pairs,
     synthetic_check,
 )
 from crosswalk_runtime.ai import AiKeys, providers_needed
@@ -701,6 +702,97 @@ class ExamplesWorker:
             "fileName": drawn.path.name,
             "matches": drawn.matches,
             "noMatches": drawn.no_matches,
+            "opened": opened,
+        }
+
+
+def _pairs(number: int) -> str:
+    return f"{number} sample pair" if number == 1 else f"{number} sample pairs"
+
+
+class PairsWorker:
+    """Draws sample pairs before any run, each draw on a thread of its own, and opens them.
+
+    `opener` opens a file and says whether it could, or is None when the
+    command was asked not to open anything, and `seed` gives each draw its seed.
+    """
+
+    def __init__(
+        self,
+        folder: Path,
+        work: Callable[[], Path | None],
+        say: Say = _print,
+        opener: Callable[[Path], bool] | None = open_file,
+        seed: Callable[[], int] = lambda: secrets.randbelow(MOST_SEED),
+    ) -> None:
+        self.folder = folder
+        self.work = work
+        self.say = say
+        self.opener = opener
+        self.seed = seed
+        self._threads: list[threading.Thread] = []
+
+    def submit(self, command: dict[str, Any], answer: Answer) -> None:
+        thread = threading.Thread(
+            target=self._draw, args=(command, answer), name="crosswalk-pairs", daemon=True
+        )
+        self._threads = [*(item for item in self._threads if item.is_alive()), thread]
+        thread.start()
+
+    def join(self, timeout: float | None = None) -> None:
+        for thread in list(self._threads):
+            thread.join(timeout)
+
+    def _draw(self, command: dict[str, Any], answer: Answer) -> None:
+        body = self._answer(command)
+        try:
+            answer(body)
+        except Exception as error:
+            self.say(f"Crosswalk could not be told about the sample pairs: {error}", kind="problem")
+
+    def _answer(self, command: dict[str, Any]) -> dict[str, Any]:
+        """The file's name and counts, or why there is none (pairsAnswerSchema in folder.ts)."""
+        work = self.work()
+        if work is None:
+            return {"ok": False, "error": "Send the datasets onto the canvas first."}
+        try:
+            drawn = sample_pairs(
+                command["plan"],
+                command["datasets"],
+                self.folder,
+                work,
+                command["request"],
+                self.seed(),
+            )
+        except PlanError as error:
+            message = " ".join(error.problems) or str(error)
+            return {"ok": False, "error": shorten(message, MOST_MEASURE_ERROR)}
+        except Exception:
+            # The details may quote a cell, so they stay in this terminal.
+            self.say(traceback.format_exc(), kind="problem")
+            return {
+                "ok": False,
+                "error": "The sample pairs could not be drawn because of a problem reading the "
+                "files. The terminal where crosswalk is running shows the details.",
+            }
+        where = _shown(drawn.path, self.folder)
+        what = f"{_pairs(drawn.pairs)} of {drawn.label}"
+        opened = self.opener is not None and self.opener(drawn.path)
+        if opened:
+            self.say(f"Opened {what} in {where}", kind="done")
+        elif self.opener is None:
+            self.say(f"Wrote {what} in {where}", kind="done")
+        else:
+            self.say(
+                f"Wrote {what} in {where}, but nothing on this computer could open it. "
+                "Open it from the folder.",
+                kind="problem",
+            )
+        return {
+            "ok": True,
+            "fileName": drawn.path.name,
+            "pairs": drawn.pairs,
+            "total": drawn.total,
             "opened": opened,
         }
 
