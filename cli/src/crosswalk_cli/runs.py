@@ -599,23 +599,47 @@ def open_file(path: Path) -> bool:
     return _launch(["open" if sys.platform == "darwin" else "xdg-open", str(path)])
 
 
-def open_as_text(path: Path) -> bool:
-    """Opens a file in a text editor, which shows each cell as written. False when none could.
+# The Linux text editors a sample is opened with, by desktop entry name. A text editor is
+# only ever one of these: an app plain text is tied to that is not here, such as a
+# spreadsheet, is never given a sample whose cells could run as formulas.
+KNOWN_TEXT_EDITORS = (
+    "org.gnome.TextEditor",
+    "org.gnome.gedit",
+    "gedit",
+    "org.kde.kate",
+    "org.kde.kwrite",
+    "kate",
+    "kwrite",
+    "org.xfce.mousepad",
+    "mousepad",
+    "xed",
+    "pluma",
+)
 
-    The app the file's name is tied to may be a spreadsheet, which could run a cell
-    as a formula, so the editor is chosen by name, never by the file's extension.
+
+def open_as_text(path: Path) -> bool:
+    """Opens a file in a known text editor, which shows each cell as written.
+
+    False, with the file left as it is, when no known editor was found or its start
+    could not be confirmed. The app a file's name is tied to may be a spreadsheet,
+    which could run a cell as a formula, so it is never used.
     """
     if sys.platform == "win32":
-        return _launch(["notepad.exe", str(path)])
+        try:
+            subprocess.Popen(["notepad.exe", str(path)])
+        except OSError:
+            return False
+        return True
     if sys.platform == "darwin":
-        # -t opens the default text editor, whatever app the file is tied to.
-        return _launch(["open", "-t", str(path)])
+        return _launch(["open", "-a", "TextEdit", str(path)], timeout_means_open=False)
     entry = _text_editor()
-    return entry is not None and _launch(["gio", "launch", str(entry), str(path)])
+    return entry is not None and _launch(
+        ["gio", "launch", str(entry), str(path)], timeout_means_open=False
+    )
 
 
 def _text_editor() -> Path | None:
-    """The desktop entry of the app plain text opens with on Linux, unless it is a spreadsheet."""
+    """The desktop entry of a known text editor on Linux, the one plain text opens with first."""
     try:
         asked = subprocess.run(
             ["xdg-mime", "query", "default", "text/plain"],
@@ -625,25 +649,27 @@ def _text_editor() -> Path | None:
             timeout=OPEN_SECONDS,
             check=False,
         )
-    except (OSError, subprocess.TimeoutExpired):
+        preferred = asked.stdout.strip().removesuffix(".desktop") if asked.returncode == 0 else ""
+        home = os.environ.get("XDG_DATA_HOME") or str(Path.home() / ".local" / "share")
+        shared = os.environ.get("XDG_DATA_DIRS") or "/usr/local/share:/usr/share"
+        order = [preferred] if preferred in KNOWN_TEXT_EDITORS else []
+        for name in [*order, *KNOWN_TEXT_EDITORS]:
+            for folder in [home, *shared.split(":")]:
+                entry = Path(folder) / "applications" / f"{name}.desktop"
+                if entry.is_file():
+                    return entry
+    except (OSError, subprocess.SubprocessError):
         return None
-    name = asked.stdout.strip()
-    if asked.returncode != 0 or not name.endswith(".desktop") or "/" in name:
-        return None
-    home = os.environ.get("XDG_DATA_HOME") or str(Path.home() / ".local" / "share")
-    shared = os.environ.get("XDG_DATA_DIRS") or "/usr/local/share:/usr/share"
-    for folder in [home, *shared.split(":")]:
-        entry = Path(folder) / "applications" / name
-        if entry.is_file():
-            lines = entry.read_text(encoding="utf-8", errors="replace").splitlines()
-            categories = next(
-                (line.partition("=")[2] for line in lines if line.startswith("Categories=")), ""
-            )
-            return None if "Spreadsheet" in categories.split(";") else entry
     return None
 
 
-def _launch(command: list[str]) -> bool:
+def _launch(command: list[str], *, timeout_means_open: bool = True) -> bool:
+    """Runs an opener and says whether it opened the file.
+
+    An opener that outlasts OPEN_SECONDS counts as having opened it when it waits for
+    its app, as `open` and `xdg-open` may; one that returns at once does not, so
+    `timeout_means_open` is false for it.
+    """
     try:
         done = subprocess.run(
             command,
@@ -654,8 +680,7 @@ def _launch(command: list[str]) -> bool:
             check=False,
         )
     except subprocess.TimeoutExpired:
-        # Some openers wait for the app; it was started, and opens on its own.
-        return True
+        return timeout_means_open
     except OSError:
         return False
     return done.returncode == 0

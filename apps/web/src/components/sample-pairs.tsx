@@ -102,6 +102,7 @@ export function SamplePairs({
       compact ? (
         <p role="status" className="text-xs">
           {result.short} <span className="font-mono break-all">{result.fileName}</span>.
+          {result.advice !== null && ` ${result.advice}`}
         </p>
       ) : (
         <Notice>

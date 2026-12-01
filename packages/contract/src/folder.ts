@@ -674,7 +674,7 @@ export const pairsAnswerSchema = z.discriminatedUnion("ok", [
     opened: z.boolean(),
     /**
      * True when a cell or heading begins like a spreadsheet formula: the file is
-     * the same CSV named .txt, opened in a text editor, never a spreadsheet, so
+     * the same CSV named .txt, opened in a known text editor, never a spreadsheet, so
      * no formula is run.
      */
     asText: z.boolean(),

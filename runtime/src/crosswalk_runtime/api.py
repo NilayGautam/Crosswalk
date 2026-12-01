@@ -835,7 +835,7 @@ class SampledPairs:
     # The two cards as the canvas names them, such as "cases.csv and firms.csv".
     label: str
     # True when a cell or heading begins like a spreadsheet formula: the file then holds
-    # the same CSV but is named .txt, for the command to open in a text editor, never a
+    # the same CSV but is named .txt, for the command to open in a known text editor, never a
     # spreadsheet, which could run a cell as a formula.
     as_text: bool = False
 
@@ -880,7 +880,8 @@ def sample_pairs(
     near card's order to `sample-pairs/<near>-<far>-<seed>.csv` in `work`,
     the canvas's folder, with -2, -3, ... when that name is taken; named
     .txt instead when a cell or heading begins like a spreadsheet formula,
-    for the command to open in a text editor with every value as written. Each row is one pair:
+    for the command to open in a known text editor with every value as written.
+    Each row is one pair:
     its rows on each card, counting from 1, how many partners the near row
     has, and every column of both rows. Beside the file, only the estimates'
     cache in `work` is written, when `cache` is on, so drawing pairs never

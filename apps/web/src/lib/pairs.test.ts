@@ -17,6 +17,7 @@ describe("what See sample pairs says once they are drawn", () => {
       short: "Opened 20 pairs in",
       fileName: "cases-firms-7.csv",
       tail: "on your computer.",
+      advice: null,
     });
     expect(pairsResult({ ...answer, pairs: 5, total: 5, opened: true })?.lead).toBe(
       "Opened 5 pairs, every pair there is, in",
@@ -54,6 +55,9 @@ describe("what See sample pairs says once they are drawn", () => {
     expect(result?.tail).toBe(
       "on your computer. Open it in a text editor, not a spreadsheet, from the canvas's sample-pairs folder, since some cells begin like a spreadsheet formula.",
     );
+    expect(result?.advice).toBe("Open it in a text editor, not a spreadsheet.");
+    expect(pairsResult({ ...answer, opened: false })?.advice).toBeNull();
+    expect(pairsResult({ ...answer, opened: true, asText: true })?.advice).toBeNull();
   });
 
   it("leaves an answer with no pairs to the problem box", () => {

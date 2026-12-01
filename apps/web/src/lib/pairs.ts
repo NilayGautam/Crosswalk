@@ -6,11 +6,12 @@ import { formatCount } from "./format";
  * opened, or wrote when it could not open them, out of how many the pairing
  * makes, and in which file, and that it is text, opened in a text editor, when
  * a cell begins like a spreadsheet formula; `short` is the lead without how many
- * there are, for a card. Null for an answer that says why there are none.
+ * there are, for a card, and `advice` is what a card adds when a text sample
+ * could not be opened. Null for an answer that says why there are none.
  */
 export function pairsResult(
   answer: PairsAnswer,
-): { lead: string; short: string; fileName: string; tail: string } | null {
+): { lead: string; short: string; fileName: string; tail: string; advice: string | null } | null {
   if (!answer.ok) {
     return null;
   }
@@ -30,5 +31,6 @@ export function pairsResult(
     short: `${verb} ${pairs} in`,
     fileName: answer.fileName,
     tail: answer.opened ? opened : written,
+    advice: answer.asText && !answer.opened ? "Open it in a text editor, not a spreadsheet." : null,
   };
 }

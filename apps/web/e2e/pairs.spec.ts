@@ -228,14 +228,14 @@ function legacyPlan(cases: string, firms: string): Plan {
 
 /**
  * Stand-ins for the desktop's openers, first on the command's path and its browser: the
- * default opener (xdg-open, or open), and the text editor that plain text is tied to,
- * found with xdg-mime and started with gio launch. Each notes what it is asked to open,
- * one a line, as `default <path>` or `text <editor entry> <path>`, and opens nothing, so
- * they cannot show that an app then shows the file.
+ * default opener (xdg-open, or open), and a known text editor (found through xdg-mime and
+ * started with gio launch, or with open -a on a Mac) unless `editor` is false. Each notes
+ * what it is asked to open, one a line, as `default <path>` or `text <editor> <path>`, and
+ * opens nothing, so they cannot show that an app then shows the file.
  */
-function standInOpeners(): {
+function standInOpeners(editor = true): {
   env: Record<string, string>;
-  editor: string;
+  textLine: (path: string) => string;
   opened: () => string[];
 } {
   const home = mkdtempSync(join(tmpdir(), "crosswalk-opener-"));
@@ -245,28 +245,31 @@ function standInOpeners(): {
   mkdirSync(applications, { recursive: true });
   const log = join(home, "opened.log");
   writeFileSync(log, "");
-  const editor = join(applications, "crosswalk-text-editor.desktop");
-  writeFileSync(
-    editor,
-    "[Desktop Entry]\nType=Application\nName=Text editor\nExec=editor %f\nCategories=Utility;TextEditor;\n",
-  );
+  const entry = join(applications, "org.gnome.TextEditor.desktop");
+  if (editor) {
+    writeFileSync(entry, "[Desktop Entry]\nType=Application\nName=Text\nExec=editor %f\n");
+  }
+  const open = `if [ "$1" = -a ]; then printf 'text %s %s\\n' "$2" "$3" >> '${log}'; else printf 'default %s\\n' "$1" >> '${log}'; fi`;
   const scripts = {
-    "xdg-open": `printf 'default %s\\n' "$1" >> '${log}'`,
-    open: `printf 'default %s\\n' "$1" >> '${log}'`,
-    "xdg-mime": "echo crosswalk-text-editor.desktop",
+    "xdg-open": open,
+    open,
+    "xdg-mime": "echo org.gnome.TextEditor.desktop",
     gio: `[ "$1" = launch ] && printf 'text %s %s\\n' "$2" "$3" >> '${log}'`,
   };
   for (const [name, script] of Object.entries(scripts)) {
     writeFileSync(join(bin, name), `#!/bin/sh\n${script}\n`);
     chmodSync(join(bin, name), 0o755);
   }
+  const onMac = process.platform === "darwin";
   return {
     env: {
       PATH: `${bin}:${process.env.PATH ?? ""}`,
       BROWSER: join(bin, "xdg-open"),
       XDG_DATA_HOME: join(home, "share"),
+      XDG_DATA_DIRS: join(home, "none"),
     },
-    editor,
+    // Linux names the editor's desktop entry; a Mac names the app.
+    textLine: (path) => `text ${onMac ? "TextEdit" : entry} ${path}`,
     opened: () => readFileSync(log, "utf8").split("\n").filter(Boolean),
   };
 }
@@ -500,9 +503,7 @@ test("See sample pairs opens real pairs on the person's computer before any run"
   const folder = realpathSync(samples);
   expect(opener.opened().filter((line) => line.includes(folder))).toEqual(
     files.map((file) =>
-      file.endsWith(".txt")
-        ? `text ${opener.editor} ${join(folder, file)}`
-        : `default ${join(folder, file)}`,
+      file.endsWith(".txt") ? opener.textLine(join(folder, file)) : `default ${join(folder, file)}`,
     ),
   );
   expect(files.filter((file) => file.endsWith(".txt"))).toEqual([namedFile]);
@@ -512,4 +513,64 @@ test("See sample pairs opens real pairs on the person's computer before any run"
   // Looking writes no run, and keeps every file it wrote.
   expect(readdirSync(canvasFolder)).not.toContain("runs");
   expect(readdirSync(samples).sort()).toEqual([...files].sort());
+});
+
+test("A sample opened as text with no known text editor stays saved, and the step says so", async ({
+  page,
+}) => {
+  // The captain's choice: keep exact values and open risky samples as text; where no known
+  // text editor can open one, it is never given to another app, and stays in the folder.
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await signUp(page);
+  const opener = standInOpeners(false);
+  const opened = await openCanvas(
+    page,
+    "Formula panel",
+    {
+      "cases.csv": "case_id,firm_id\nC-1,F-1\nC-2,F-2\n",
+      "firms.csv": "firm_id,firm_name\nF-1,=1+2\nF-2,South\n",
+    },
+    SERVER_URL,
+    opener.env,
+  );
+  const plan = emptyPlan();
+  plan.cards.push({
+    id: opened.ids["cases.csv"] ?? "",
+    ...by,
+    name: null,
+    origin: { kind: "dataset", datasetId: opened.ids["cases.csv"] ?? "" },
+    steps: [
+      {
+        id: "s1",
+        ...proposed,
+        tool: "bring_over",
+        far: opened.ids["firms.csv"] ?? "",
+        columns: ["firm_name"],
+        pairing: { kind: "columns", left: "firm_id", right: "firm_id", rule: defaultRule("exact") },
+        multiple: "first",
+        number: 1,
+        color: 0,
+        restored: [],
+      },
+    ],
+  });
+  await savePlan(page, opened.sessionId, plan);
+  const steps = cardOf(page, "cases.csv").getByRole("region", { name: "Steps of cases.csv" });
+  await steps.getByRole("button", { name: "See sample pairs" }).click();
+  const said = steps.getByRole("status");
+  await expect(said).toHaveText(
+    /^Wrote 2 pairs in cases-firms-\d+\.txt\. Open it in a text editor, not a spreadsheet\.$/,
+  );
+  const file = (await said.locator(".font-mono").textContent()) ?? "";
+  const samples = join(opened.terminal.folder, "crosswalk", "formula-panel", "sample-pairs");
+  expect(rowsOf(join(samples, file)).map((pair) => pair["firms.csv: firm_name"])).toEqual([
+    "=1+2",
+    "South",
+  ]);
+  await waitForOutput(
+    opened.running.output,
+    /Wrote 2 sample pairs of cases\.csv and firms\.csv in .*, as text, since some cells begin like a spreadsheet formula, but no text editor on this computer could open it/,
+  );
+  // Neither opener was given the sample.
+  expect(opener.opened().filter((line) => line.includes(samples))).toEqual([]);
 });
