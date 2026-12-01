@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { planSchema } from "@crosswalk/contract";
 import { z } from "zod";
-import { scoreTurns, table } from "./bench";
+import { type Scored, scoreTurns, table } from "./bench";
 import { loadCases, scoreSchema } from "./case";
 
 /**
@@ -27,23 +27,25 @@ const keptTurnSchema = z.object({
   plan: planSchema,
 });
 
-const resultsSchema = z.object({ scored: z.array(keptTurnSchema) });
+const resultsSchema = z.object({
+  /** Absent from files written by tests that kept only the turns. */
+  complete: z.boolean().optional(),
+  scored: z.array(keptTurnSchema),
+});
 
 const MEASURES = ["valid", "tool", "asked", "rows", "unrequested"] as const;
 
-export function main(argv: string[], print: (line: string) => void): number {
-  const { values, positionals } = parseArgs({
-    args: argv,
-    options: { cases: { type: "string" } },
-    allowPositionals: true,
-  });
-  const [file] = positionals;
-  if (file === undefined || positionals.length > 1) {
-    throw new Error("Give one results file, written by the live runner's --out.");
-  }
-  const here = dirname(fileURLToPath(import.meta.url));
-  const cases = loadCases(values.cases === undefined ? join(here, "cases") : resolve(values.cases));
-  const kept = resultsSchema.parse(JSON.parse(readFileSync(file, "utf8"))).scored;
+export interface Rescored {
+  complete: boolean | undefined;
+  kept: z.infer<typeof keptTurnSchema>[];
+  scored: Scored[];
+}
+
+/** Scores a results file's kept turns again against the cases in `casesFolder`. */
+export function rescore(file: string, casesFolder: string): Rescored {
+  const cases = loadCases(casesFolder);
+  const results = resultsSchema.parse(JSON.parse(readFileSync(file, "utf8")));
+  const kept = results.scored;
   const turns = kept.map((turn) => {
     const benchCase = cases.find((item) => item.id === turn.caseId);
     if (benchCase === undefined) {
@@ -63,7 +65,24 @@ export function main(argv: string[], print: (line: string) => void): number {
       },
     };
   });
-  const scored = scoreTurns(turns);
+  return { complete: results.complete, kept, scored: scoreTurns(turns) };
+}
+
+export function main(argv: string[], print: (line: string) => void): number {
+  const { values, positionals } = parseArgs({
+    args: argv,
+    options: { cases: { type: "string" } },
+    allowPositionals: true,
+  });
+  const [file] = positionals;
+  if (file === undefined || positionals.length > 1) {
+    throw new Error("Give one results file, written by the live runner's --out.");
+  }
+  const here = dirname(fileURLToPath(import.meta.url));
+  const { kept, scored } = rescore(
+    file,
+    values.cases === undefined ? join(here, "cases") : resolve(values.cases),
+  );
   print(table(scored));
   if (kept.some((turn) => turn.lost === undefined)) {
     print(

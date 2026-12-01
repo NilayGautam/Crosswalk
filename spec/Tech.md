@@ -360,6 +360,8 @@ The planning models in the first two AI rows are paid for with the user's own An
   A run with a failed or unrun turn, a reply whose cost is still unknown, or turns that could not be scored says it is incomplete, and still records what it spent.
   A run it wrote to a file can be scored again with the current scorer, with no model, from each turn's kept reply and plan.
 - The cases in the project are for development; held-out cases are kept outside it and scored with the same frozen scorer.
+  A change to the chat's wording is kept only when a comparison of live runs of today's chat and the changed chat on the same held-out cases says keep: the changed chat must be right (right tool and settings, and asked when needed) more often by more than the noise range, on at least 20 cases, with right final rows not dropping and unrequested parts not rising.
+  The comparison scores both sides again with one scorer and prints only totals, so whoever changes the chat sees no held-out case.
   `apps/api/bench/README.md` says how.
 
 ### Model registry
