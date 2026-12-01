@@ -1,0 +1,167 @@
+{
+  "about": "A file whose name and format the request gives.",
+  "request": "Make a Stata file called case_dates with one row per case, holding its case ID and filing date.",
+  "datasets": [
+    {
+      "id": "cases",
+      "file": "cases.csv",
+      "columns": {
+        "case_id": {
+          "type": "text",
+          "shape": "C- and a digit"
+        },
+        "firm_id": {
+          "type": "text",
+          "shape": "F- and a digit"
+        },
+        "filed": {
+          "type": "text",
+          "shape": "dates like YYYY-MM-DD"
+        }
+      }
+    },
+    {
+      "id": "firms",
+      "file": "firms.csv",
+      "columns": {
+        "firm_id": {
+          "type": "text",
+          "shape": "F- and a digit"
+        },
+        "legacy_id": {
+          "type": "text",
+          "shape": "F- and a digit"
+        },
+        "firm_name": {
+          "type": "text",
+          "shape": "a word"
+        }
+      }
+    }
+  ],
+  "answer": {
+    "parts": [
+      {
+        "part": "file",
+        "card": "cases",
+        "columns": ["case_id", "filed"],
+        "fileName": "case_dates",
+        "format": "dta"
+      }
+    ],
+    "ask": null,
+    "allow": [],
+    "files": [
+      {
+        "columns": ["case_id", "filed"],
+        "rows": [
+          ["C-1", "2020-03-02"],
+          ["C-2", "2021-05-10"],
+          ["C-3", "2020-11-23"],
+          ["C-4", "2019-07-01"],
+          ["C-5", "2020-01-15"]
+        ]
+      }
+    ]
+  },
+  "replays": [
+    {
+      "name": "names and types it as asked",
+      "source": "Written for the bench's review as a right reply",
+      "turns": [
+        [
+          {
+            "name": "add_output_file",
+            "input": {
+              "fileName": "case_dates",
+              "format": "dta",
+              "cardId": "cases"
+            }
+          }
+        ],
+        [
+          {
+            "name": "add_output_column",
+            "input": {
+              "outputId": "{{1}}",
+              "cardId": "cases",
+              "columnId": "case_id",
+              "name": null
+            }
+          },
+          {
+            "name": "add_output_column",
+            "input": {
+              "outputId": "{{1}}",
+              "cardId": "cases",
+              "columnId": "filed",
+              "name": null
+            }
+          }
+        ]
+      ],
+      "reply": "I proposed case_dates as a Stata file of each case's ID and filing date.",
+      "expect": {
+        "valid": true,
+        "tool": true,
+        "asked": null,
+        "rows": true,
+        "unrequested": 0
+      }
+    },
+    {
+      "name": "renames it to a CSV after proposing it",
+      "source": "Written for the bench's review as a wrong reply the scorer must catch",
+      "turns": [
+        [
+          {
+            "name": "add_output_file",
+            "input": {
+              "fileName": "case_dates",
+              "format": "dta",
+              "cardId": "cases"
+            }
+          }
+        ],
+        [
+          {
+            "name": "add_output_column",
+            "input": {
+              "outputId": "{{1}}",
+              "cardId": "cases",
+              "columnId": "case_id",
+              "name": null
+            }
+          },
+          {
+            "name": "add_output_column",
+            "input": {
+              "outputId": "{{1}}",
+              "cardId": "cases",
+              "columnId": "filed",
+              "name": null
+            }
+          }
+        ],
+        [
+          {
+            "name": "set_output_file",
+            "input": {
+              "outputId": "{{1}}",
+              "fileName": "cases_out",
+              "format": "csv"
+            }
+          }
+        ]
+      ],
+      "reply": "I proposed a file of each case's ID and filing date.",
+      "expect": {
+        "valid": true,
+        "tool": false,
+        "asked": null,
+        "rows": true,
+        "unrequested": 0
+      }
+    }
+  ]
+}

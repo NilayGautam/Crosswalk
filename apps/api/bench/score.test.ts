@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { match, sameRows } from "./score";
+import { match, RowsUndecided, sameRows } from "./score";
 
 /**
  * The scorer pairs the answer's parts with the chat's proposals, and its
@@ -36,5 +36,45 @@ describe("the chat bench's scorer", () => {
     const started = performance.now();
     expect(sameRows({ columns: made.columns, rows }, made)).toBe(false);
     expect(performance.now() - started).toBeLessThan(1000);
+  }, 5_000);
+
+  /** A square file of one "1" per row and column, the rest "0": every column alike in its values. */
+  const square = (width: number, one: (row: number) => number) =>
+    Array.from({ length: width }, (_, row) =>
+      Array.from({ length: width }, (_, column) => (column === one(row) ? "1" : "0")),
+    );
+  const named = (rows: string[][]) => ({
+    fileName: "flags",
+    columns: (rows[0] ?? []).map((_, at) => `c${at}`),
+    rows,
+  });
+
+  it("turns down at once eleven alike columns whose last column differs", () => {
+    // The review's example: the same identity columns, then a constant column with another value.
+    const expected = square(11, (row) => row).map((row) => [...row, "x"]);
+    const made = square(11, (row) => row).map((row) => [...row, "y"]);
+    const started = performance.now();
+    expect(sameRows(named(expected), named(made))).toBe(false);
+    expect(performance.now() - started).toBeLessThan(1000);
+  }, 5_000);
+
+  it("finds the order of columns that are distinct but interchangeable", () => {
+    // Twelve flag columns in another order: the same rows once the columns are put back.
+    const width = 12;
+    const made = square(width, (row) => (row * 5) % width);
+    const started = performance.now();
+    expect(sameRows(named(square(width, (row) => row)), named(made))).toBe(true);
+    expect(performance.now() - started).toBeLessThan(1000);
+  }, 5_000);
+
+  it("gives up with an error, not an answer, when alike columns leave too many orders", () => {
+    // Every column holds one "1", but the made file's last flag shares a row with its first,
+    // so no order fits; each order of the first eleven would have to be tried to show it.
+    const expected = square(12, (row) => row);
+    const made = expected.map((row, at) => (at === 0 ? [...row.slice(0, 11), "1"] : [...row]));
+    made[11] = Array.from({ length: 12 }, () => "0");
+    const started = performance.now();
+    expect(() => sameRows(named(expected), named(made))).toThrow(RowsUndecided);
+    expect(performance.now() - started).toBeLessThan(2000);
   }, 5_000);
 });

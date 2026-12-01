@@ -144,6 +144,19 @@
         "unrequested": 0
       },
       "requested": []
+    },
+    {
+      "name": "asks with the choices as a list",
+      "source": "Written for the bench's review as a right reply laid out as a list",
+      "turns": [],
+      "reply": "Some firm IDs in firms.csv belong to more than one firm. For those, should each case:\n- keep the first firm's name,\n- list every name in one cell, or\n- get one row per firm?",
+      "expect": {
+        "valid": true,
+        "tool": true,
+        "asked": true,
+        "rows": null,
+        "unrequested": 0
+      }
     }
   ]
 }

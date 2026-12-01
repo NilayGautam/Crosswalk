@@ -187,6 +187,94 @@
         "rows": false,
         "unrequested": 1
       }
+    },
+    {
+      "name": "renames the firm ID after counting by it",
+      "source": "Written for the bench's review as a right count with an unrequested step after it",
+      "turns": [
+        [
+          {
+            "name": "add_derived_card",
+            "input": {
+              "name": "cases by firm",
+              "card": {
+                "tool": "count",
+                "from": "cases",
+                "groupBy": ["firm_id"],
+                "summaries": [
+                  {
+                    "kind": "rows",
+                    "column": null,
+                    "name": "cases"
+                  }
+                ]
+              }
+            }
+          }
+        ],
+        [
+          {
+            "name": "add_output_file",
+            "input": {
+              "fileName": "cases_by_firm",
+              "format": "csv",
+              "cardId": "{{1}}"
+            }
+          }
+        ],
+        [
+          {
+            "name": "add_output_column",
+            "input": {
+              "outputId": "{{2}}",
+              "cardId": "{{1}}",
+              "columnId": "firm_id",
+              "name": null
+            }
+          },
+          {
+            "name": "add_output_column",
+            "input": {
+              "outputId": "{{2}}",
+              "cardId": "{{1}}",
+              "columnId": "{{1:cases}}",
+              "name": null
+            }
+          }
+        ],
+        [
+          {
+            "name": "add_step",
+            "input": {
+              "cardId": "cases",
+              "step": {
+                "tool": "clean",
+                "column": "firm_id",
+                "ops": {
+                  "trim": true,
+                  "case": null,
+                  "padZerosTo": null,
+                  "stripPunctuation": false,
+                  "stripLegalSuffixes": false,
+                  "standardizeNames": false,
+                  "parseDate": null,
+                  "takeYear": false,
+                  "rename": "firm"
+                },
+                "restored": []
+              }
+            }
+          }
+        ]
+      ],
+      "reply": "I counted the cases of each firm, proposed the file, and renamed the firm ID.",
+      "expect": {
+        "valid": true,
+        "tool": true,
+        "asked": null,
+        "rows": true,
+        "unrequested": 1
+      }
     }
   ]
 }
