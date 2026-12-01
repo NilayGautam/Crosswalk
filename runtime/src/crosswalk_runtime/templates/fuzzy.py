@@ -27,7 +27,6 @@ Every name here is a cell of the user's files, so nothing here leaves the machin
 
 from __future__ import annotations
 
-import functools
 import math
 from collections import Counter, defaultdict
 from collections.abc import Iterable
@@ -38,9 +37,6 @@ FLOOR = 0.6
 _SLACK = 1e-9
 
 
-# The lexical stage compares each far name with many near names, so a name's
-# pieces are kept rather than rebuilt for every pair.
-@functools.lru_cache(maxsize=1 << 17)
 def pieces(name: str) -> frozenset[str]:
     """The three-letter pieces of a name padded with a space at each end."""
     padded = f" {name} "
@@ -49,7 +45,11 @@ def pieces(name: str) -> frozenset[str]:
 
 def similarity(a: str, b: str) -> float:
     """How alike two names are, from 0 to 1."""
-    first, second = pieces(a), pieces(b)
+    return overlap(pieces(a), pieces(b))
+
+
+def overlap(first: frozenset[str], second: frozenset[str]) -> float:
+    """How alike two names are, from 0 to 1, from their pieces."""
     return 2 * len(first & second) / (len(first) + len(second))
 
 

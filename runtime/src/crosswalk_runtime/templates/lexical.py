@@ -47,7 +47,7 @@ from typing import Any
 from anyascii import anyascii
 from rapidfuzz.distance import OSA
 
-from crosswalk_runtime.templates.fuzzy import similarity
+from crosswalk_runtime.templates.fuzzy import overlap, pieces
 
 SCORERS = ("accents", "wordOrder", "initials", "nicknames", "typos")
 
@@ -450,6 +450,20 @@ class Scoring:
         self.settings = settings
         self.rarity = rarity
         self._words: dict[tuple[str, str], tuple[float, str]] = {}
+        # Each name's pieces, kept for this step only: the same far names meet
+        # many near names, and a cache on the module would outlive the step.
+        self._pieces: dict[str, frozenset[str]] = {}
+
+    def spelled(self, a: str, b: str) -> float:
+        """Today's score of two names, `fuzzy.similarity`, from 0 to 1."""
+        return overlap(self._cut(a), self._cut(b))
+
+    def _cut(self, name: str) -> frozenset[str]:
+        found = self._pieces.get(name)
+        if found is None:
+            found = pieces(name)
+            self._pieces[name] = found
+        return found
 
     def word(self, a: Word, b: Word) -> tuple[float, str]:
         """The credit two words earn, 0 to 1, and the signal it rests on."""
@@ -632,7 +646,7 @@ class Scoring:
         else:
             score, signals = self._aligned(a, b)
         if self.settings.kind != "people" or score > 0:
-            spelled = similarity(a.joined, b.joined)
+            spelled = self.spelled(a.joined, b.joined)
             if spelled > score:
                 return spelled, frozenset({"spelling"})
         return score, frozenset(signals)
@@ -748,7 +762,7 @@ class Stage:
         keys.update(self.candidates(near))
         found: list[Found] = []
         for key in keys:
-            today = spelled[key] if key in spelled else similarity(near_key, key)
+            today = spelled[key] if key in spelled else self.scoring.spelled(near_key, key)
             ways = self.far.get(key)
             if ways is None:
                 found.append(Found(key, today, today, frozenset({"spelling"}), None))
