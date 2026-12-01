@@ -50,7 +50,7 @@ describe("the chat bench's scorer", () => {
   });
 
   it("turns down at once eleven alike columns whose last column differs", () => {
-    // The review's example: the same identity columns, then a constant column with another value.
+    // The same identity columns, then a constant column with another value.
     const expected = square(11, (row) => row).map((row) => [...row, "x"]);
     const made = square(11, (row) => row).map((row) => [...row, "y"]);
     const started = performance.now();

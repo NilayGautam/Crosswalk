@@ -51,19 +51,21 @@ A change that moves a score, in the checks, the merge, the runner or the scorer,
 
 The live runner sends each case to the real model, through the same chat code, on your own Anthropic key.
 It will not start without a dollar cap of at most $5.
-Before each request it counts that request's most possible cost: every prompt token at twice the input rate, the dearest way a token can be read, and the chat's whole reply allowance.
+Before each request it works out the request's ceiling: Anthropic's count of its prompt tokens at twice the input rate, the dearest way a token can be read, plus the chat's whole reply allowance.
 It counts the prompt of a new conversation with Anthropic's token count, which is free; a continued conversation sends only its new messages, so its prompt is the last reply's reported prompt and reply plus the count of what is new.
-It sends nothing that could pass the cap, and nothing whose prompt it could not count.
-It sends nothing more while an earlier reply's cost is still unknown, such as a reply whose stream broke off, and it stops if a reply reports more than its most possible cost.
+It sends no request whose ceiling would take the counted total past the cap, and nothing whose prompt it could not count.
+The token count is Anthropic's estimate, so the ceiling is not a guarantee: a count far enough below the billed prompt can take one reply past its ceiling, and past the cap by that much.
+It sends nothing more while an earlier reply's cost is still unknown, such as a reply whose stream broke off, and it stops the run after the first reply that reports more than its ceiling.
 It sends only to Anthropic's own address, follows no redirect, and sends the key and workspace from the run's own settings, with no other header the environment adds.
 It takes the chat's server-side fallback off every request, since a fallback may answer again on another model at a cost no request can name ahead: a refusal the fallback would have answered scores as the model refusing.
 Once a reply's usage at its start, its final output count and its end have all been read, it counts what the reply cost instead.
-A reply without all three, or answered by a fallback, keeps its most possible cost held and stops the run; the printout says how much is held, and Anthropic's console shows what those replies cost.
-Since the most possible cost of a request is far above what it usually costs, $0.64 for the chat's reply allowance alone, a $5 cap may stop a run of every case before the end.
+A reply without all three, or answered by a fallback, keeps its ceiling held and stops the run; the printout says how much is held, and Anthropic's console shows what those replies cost.
+Since a request's ceiling is far above what it usually costs, $0.64 for the chat's reply allowance alone, a $5 cap may stop a run of every case before the end.
 
 It prints the score table, then each turn's tokens, dollars and time.
 A turn that fails stays in the table as failed.
-A run cut short by the cap, with a failed turn, or with a reply whose cost is still unknown, says it is incomplete and exits with an error, and is not a baseline to compare against.
+A run cut short by the cap, with a failed turn, with a reply whose cost is still unknown, or whose turns could not be scored, says it is incomplete and exits with an error, and is not a baseline to compare against.
+It still prints and writes what it spent.
 Run fewer cases with `--case` until a run completes.
 
 Run it with the key already in the environment, for example put there by your secret manager, never typed on the command line:

@@ -352,11 +352,12 @@ The planning models in the first two AI rows are paid for with the user's own An
 - Every turn gets five measures: valid, right tool and settings, asked when needed, right final rows once every proposal is accepted, and how many parts nobody asked for.
 - A scripted replay of each case's recorded turns runs with the API's tests on every pull request, through the real chat tools and plan checks, the canvas's merge and Accept, and the local runner, with no model.
 - A separate live runner sends the cases to the real model on the researcher's key.
-  It needs a dollar cap of at most $5, sends no request whose most possible cost could pass it, and records tokens and dollars per case.
+  It needs a dollar cap of at most $5, sends no request whose ceiling would pass it, and records tokens and dollars per case.
+  A request's ceiling is Anthropic's count of its prompt tokens at twice the input rate plus the whole reply allowance; the count is an estimate, so a count far enough low can pass the cap by one reply, after which the run stops.
   It counts each request's prompt with Anthropic's free token count, or, for a continued conversation, from the last reply's reported usage, and it always sends to Anthropic's own address, with no redirect and no header but its own key, workspace, version, betas and content type.
   It turns off the chat's server-side fallback, whose cost cannot be bounded ahead, so a refusal the fallback would have answered scores as a refusal.
-  A request whose reply's cost is not confirmed in full keeps its most possible cost counted, and nothing more is sent; so does a reply that reports more than its most possible cost.
-  A run with a failed or unrun turn, or a reply whose cost is still unknown, says it is incomplete.
+  A request whose reply's cost is not confirmed in full keeps its ceiling counted, and nothing more is sent; a reply that reports more than its ceiling also stops the run.
+  A run with a failed or unrun turn, a reply whose cost is still unknown, or turns that could not be scored says it is incomplete, and still records what it spent.
 - The cases in the project are for development; held-out cases are kept outside it and scored with the same frozen scorer.
   `apps/api/bench/README.md` says how.
 
