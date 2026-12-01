@@ -392,6 +392,21 @@ export const matchRuleSchema = z.object({
 });
 export type MatchRule = z.infer<typeof matchRuleSchema>;
 
+/**
+ * A match rule as it is newly proposed: a name match whose fuzzy step has no
+ * `lexical` gets the lexical stage, its kind guessed from the two key columns'
+ * names, as the settings give a new close-name step. Only for new rules: a
+ * saved step without `lexical` keeps scoring by spelling alone.
+ */
+export function withNewLexical(rule: MatchRule, keyNames: readonly string[]): MatchRule {
+  const depth = rule.nameMatch?.depth;
+  if (!rule.nameMatch || !depth?.fuzzy || depth.fuzzy.lexical !== undefined) {
+    return rule;
+  }
+  const fuzzy = { ...depth.fuzzy, lexical: defaultLexical(guessNameKind(keyNames)) };
+  return { ...rule, nameMatch: { ...rule.nameMatch, depth: { ...depth, fuzzy } } };
+}
+
 export const linkSchema = z.object({
   ...part,
   /** Shown on the line and on every column brought over through it. Starts at 1. */

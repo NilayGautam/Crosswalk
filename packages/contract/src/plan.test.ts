@@ -21,6 +21,7 @@ import {
   planSchema,
   proposedCount,
   RULES_ONLY,
+  withNewLexical,
 } from "./plan";
 
 function link(id: string, number: number, status: Link["status"] = "confirmed"): Link {
@@ -481,6 +482,21 @@ describe("how far a name match goes", () => {
       expect(ruleProblems(newer, "Link 1")).toEqual([
         "Link 1 scores close names in a way this version of Crosswalk does not know. Choose close names again.",
       ]);
+    });
+
+    it("gives a newly proposed name match the stage, and leaves every other rule as it is", () => {
+      const { lexical: _none, ...older } = DEFAULT_FUZZY;
+      const proposed = ruleOf({ ...DEFAULT_NAME_MATCH, depth: { fuzzy: older, ai: null } });
+      expect(
+        withNewLexical(proposed, ["employer", "firm_name"]).nameMatch?.depth?.fuzzy?.lexical,
+      ).toEqual(defaultLexical("organizations"));
+      for (const kept of [
+        ruleOf(DEFAULT_NAME_MATCH),
+        ruleOf({ ...DEFAULT_NAME_MATCH, depth: { fuzzy: DEFAULT_FUZZY, ai: null } }),
+        ruleOf({ ...DEFAULT_NAME_MATCH, depth: { fuzzy: { ...older, lexical: null }, ai: null } }),
+      ]) {
+        expect(withNewLexical(kept, ["employer", "firm_name"])).toEqual(kept);
+      }
     });
 
     it("guesses the kind of names from the two columns' names", () => {
