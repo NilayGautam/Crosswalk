@@ -1,13 +1,26 @@
 name: CI
 
+# Checks every pull request and every push to main. A push to main that passes
+# all three check jobs then publishes a GitHub release when it changes what
+# people download: the two wheels the installer fetches (the command and the
+# runtime it runs plans with) and the installer itself. The site serves the same
+# installer at crosswalk.nilaygautam.com/install.sh, and it always installs the
+# latest release. scripts/release_version.py picks the version from the merged
+# pull request titles; see the README's paragraph on releasing.
+
 on:
   pull_request:
   push:
     branches: [main]
 
+# Pull requests cancel their older runs. Each push to main gets its own group, so
+# a newer merge never cuts off an older merge's checks or publish half-way.
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
 
 jobs:
   web:
@@ -52,8 +65,87 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          # The release version tests replay main's history since v0.2.0.
+          fetch-depth: 0
       - uses: astral-sh/setup-uv@v6
       - run: uv --directory cli sync --no-editable
       - run: uv --directory cli run --no-editable ruff check .
       - run: uv --directory cli run --no-editable ruff format --check .
       - run: uv --directory cli run --no-editable pytest -q
+
+  publish:
+    name: Publish release
+    needs: [web, runtime, cli]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    # Releases are made one at a time and never cancelled mid-way. GitHub keeps
+    # only the newest waiting run in a group; the one it drops is a first-parent
+    # ancestor of the newer commit, whose release includes its changes.
+    concurrency:
+      group: publish-release
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: astral-sh/setup-uv@v6
+      - name: Pick the version
+        id: version
+        run: python3 scripts/release_version.py --head "$GITHUB_SHA"
+      - name: Write the version into both packages
+        if: steps.version.outputs.version != ''
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          sed -i "s/^version = \"0.0.0.dev0\"$/version = \"$VERSION\"/" cli/pyproject.toml runtime/pyproject.toml
+          sed -i "s/\"crosswalk-runtime==0.0.0.dev0\"/\"crosswalk-runtime==$VERSION\"/" cli/pyproject.toml
+          grep -q "^version = \"$VERSION\"$" cli/pyproject.toml
+          grep -q "^version = \"$VERSION\"$" runtime/pyproject.toml
+          grep -q "\"crosswalk-runtime==$VERSION\"" cli/pyproject.toml
+      - name: Build the wheels
+        if: steps.version.outputs.version != ''
+        run: |
+          (cd runtime && uv build --wheel --out-dir ../dist)
+          (cd cli && uv build --wheel --out-dir ../dist)
+      - name: Check the built command installs and runs
+        if: steps.version.outputs.version != ''
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          uv tool install --python 3.13 \
+            "crosswalk-cli @ file://$PWD/dist/crosswalk_cli-$VERSION-py3-none-any.whl" \
+            --with "crosswalk-runtime @ file://$PWD/dist/crosswalk_runtime-$VERSION-py3-none-any.whl"
+          test "$(crosswalk --version)" = "crosswalk $VERSION"
+      - name: Publish the release
+        if: steps.version.outputs.version != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: v${{ steps.version.outputs.version }}
+        run: |
+          cat > notes.md <<'NOTES'
+          ## Install
+
+          On macOS or Linux, paste this into a terminal:
+
+          ```sh
+          curl -LsSf https://crosswalk.nilaygautam.com/install.sh | sh
+          ```
+
+          Windows is not supported yet.
+
+          Then open a terminal in a folder of data files and run `crosswalk`.
+          Run the same line again to update.
+          NOTES
+          # A draft left by a failed earlier try is replaced. A draft makes no tag,
+          # and the installer never sees it, so the release becomes the latest
+          # only once all three files are attached.
+          if [ "$(gh release view "$TAG" --json isDraft --jq .isDraft 2>/dev/null)" = "true" ]; then
+            gh release delete "$TAG" --yes
+          fi
+          gh release create "$TAG" --draft --target "$GITHUB_SHA" \
+            --title "crosswalk $TAG" --notes-file notes.md --generate-notes \
+            dist/*.whl apps/web/public/install.sh
+          gh release edit "$TAG" --draft=false --latest
