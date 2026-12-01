@@ -57,7 +57,7 @@ from crosswalk_cli.datasets import (
 )
 from crosswalk_cli.headers import HeaderLooksLikeData
 from crosswalk_cli.runs import ExamplesWorker, MeasureWorker, PlanWorker, open_file
-from crosswalk_cli.screen import Screen, Welcome, count, make
+from crosswalk_cli.screen import Screen, Welcome, count, make, opening
 from crosswalk_cli.workspace import (
     CanvasFolder,
     Damaged,
@@ -144,6 +144,10 @@ def crosswalk(
     folder = Path.cwd()
     workspace = Workspace(folder)
     workspace.check()
+    global _reserved
+    if picker.interactive() and not show:
+        # The whole session reads as one screen, from choosing the canvas to staying connected.
+        _reserved = opening(console, _folder_name(folder), __version__)
     try:
         opened = _choose_canvas(workspace, new=new, ask=picker.interactive())
     except (KeyboardInterrupt, EOFError):
@@ -281,6 +285,10 @@ def _shown_path(folder: Path, path: Path) -> str:
         return path.resolve().relative_to(folder.resolve()).as_posix()
     except ValueError:
         return str(path)
+
+
+# How many lines the welcome box takes at the top, so the lists below fit what is left.
+_reserved = 0
 
 
 def _choose_canvas(workspace: Workspace, *, new: bool, ask: bool) -> CanvasFolder | None:
@@ -730,6 +738,7 @@ def _scan_folder(
                 ),
                 keys,
                 console,
+                reserved=_reserved,
             )
     return Scanned(limits.fit(chosen, not_read), sent, len(sendable) - len(chosen))
 

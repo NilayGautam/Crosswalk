@@ -176,7 +176,7 @@ def test_the_status_box_follows_the_connection_and_the_canvas():
     assert "○ Waiting for you to confirm the code ABCD-1234 in the browser" in status_text(
         shown, 120
     )
-    assert "↵ open in browser   q stop" in status_text(shown)
+    assert "o open in browser   q stop" in status_text(shown)
 
     shown.update(state="connected", canvas="Survey panel", url=CANVAS_URL)
     text = status_text(shown)
@@ -223,7 +223,7 @@ def test_a_long_step_is_cut_to_the_box_so_it_never_wraps():
     assert any("…" in line for line in lines)
 
 
-def test_o_and_enter_open_the_current_page_in_the_browser():
+def test_o_opens_the_current_page_once_and_enter_opens_nothing():
     shown, opened, stops = live()
     shown.press("open")
     assert opened == []
@@ -231,6 +231,9 @@ def test_o_and_enter_open_the_current_page_in_the_browser():
     shown.press("open")
     shown.update(state="connected", url=CANVAS_URL)
     shown.press("enter")
+    shown.press("open")
+    # A quick second press of o opens no second tab of the same page.
+    shown.press("open")
     assert opened == [CODE_URL, CANVAS_URL]
     assert stops == []
     assert printed(shown.console).count("• Opened the page in the browser.") == 2

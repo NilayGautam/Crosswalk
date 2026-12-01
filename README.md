@@ -74,7 +74,7 @@ pnpm install-cli
 6. The cards appear on the canvas, and the top bar says the command is connected.
    Drag the cards where you want them.
 7. Leave `crosswalk` running.
-   In a terminal it clears the screen, shows what it found, and keeps a status box at the bottom; press Enter or `o` to open the page in the browser again.
+   In a terminal it clears the screen, shows what it found, and keeps a status box at the bottom; press `o` to open the page in the browser again (once; pressing it again within a few seconds opens no second tab).
    Press `q` or Ctrl+C to stop it, which disconnects the canvas; the browser then says so and nothing can be changed.
 
 Everything about a canvas is saved in the folder, in `crosswalk/<canvas name>/`, and nothing about it is kept on the server.
