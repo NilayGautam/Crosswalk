@@ -357,6 +357,9 @@ Decided with the user on 2026-11-29:
 - Re-running a plan when a source file changes.
 - Outside research, such as looking up a company's subsidiaries in public filings.
   Not planned, since it breaks "no scraping or crawling" and few users need it; see open decision 18.
+- Labeled sample pairs: a person answers yes or no on a few pairs before the AI step.
+  Built only once the captain approves its plan, since users do not train sample matches in the current product.
+- An other-names list step for names that cleaning and fuzzy matching cannot reach: renames, tickers, brands, acronyms, and subsidiaries, taken from public lists such as GLEIF and RxNorm.
 
 ## Open decisions
 
