@@ -652,7 +652,7 @@ export async function main(
   }
   if (!complete) {
     print(
-      `Incomplete: ${failed} turn(s) did not finish and ${notRun} of ${options.runs * cases.length} were not scored. Do not compare this run as a baseline.`,
+      `Incomplete: ${failed} turn(s) did not finish and ${options.runs * cases.length - scored.length} of ${options.runs * cases.length} were not scored. Do not compare this run as a baseline.`,
     );
     return 1;
   }

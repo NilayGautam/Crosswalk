@@ -585,6 +585,7 @@ describe("the live command", () => {
     // Four stand-in replies of 10 tokens in and 5 out, at $4 and $20 per million.
     expect(printed.join("\n")).toMatch(/Known cost \$0\.0006 /);
     expect(printed.join("\n")).toMatch(/could not be scored: The local runner stopped \(3\)/);
+    expect(printed.at(-1)).toMatch(/^Incomplete: 0 turn\(s\) did not finish and 1 of 1 were not scored\./);
     const written = JSON.parse(readFileSync(out, "utf8"));
     expect(written).toMatchObject({ complete: false, held: 0, scored: [] });
     expect(written.known).toBeCloseTo(0.00056, 8);
