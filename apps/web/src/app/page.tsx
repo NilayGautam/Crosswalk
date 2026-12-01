@@ -134,13 +134,13 @@ export default function HomePage() {
             </div>
             <dl className="flex max-w-xl flex-col gap-3 text-base">
               <Leader short label="File and column names">
-                sent to Crosswalk's server while it runs
+                sent to the server while it runs
               </Leader>
               <Leader short label="Column types, and counts of empty and different values">
-                sent to Crosswalk's server
+                sent to the server
               </Leader>
               <Leader short label="The values in your cells">
-                never sent to Crosswalk's server
+                never sent to the server
               </Leader>
               <Leader short label="Cell values for an AI step you approve">
                 sent to the AI provider you choose
