@@ -3,31 +3,42 @@
 import {
   type CardColumn,
   DEFAULT_FUZZY,
+  guessNameKind,
   IDENTIFIER_MODES,
   type IdentifierMode,
   keptDecisions,
+  type Lexical,
   type MatchRule,
   matchDepth,
+  NAME_KINDS,
+  type NameKind,
   type NameMatch,
   type Pairing,
   RULES_ONLY,
+  SCORERS,
 } from "@crosswalk/contract";
 import type { RunModel } from "@crosswalk/contract/models";
 import { useEffect, useId, useState } from "react";
 import {
   cleaningOf,
   fuzzyLine,
+  KIND_WORDS,
   NO_CLEANING,
   RUNG_WORDS,
   RUNGS,
   readSimilarity,
+  readWeight,
   rungOf,
+  SCORER_WORDS,
   similarityText,
   withCandidates,
   withCleaning,
   withFuzzyOn,
+  withKind,
+  withLexical,
   withMatchAt,
   withRung,
+  withScorer,
 } from "@/lib/depth";
 import { unmatchedNames } from "@/lib/matcher";
 import { useMeasure } from "@/lib/measure";
@@ -80,8 +91,9 @@ export const MODE_WORDS: Record<IdentifierMode, { label: string; hint: string }>
  * measured under each cleaning.
  *
  * `left` and `right` are the two cards: the near and far cards of a Bring
- * over, or a link's two ends. `pairing` makes the option measured for a
- * given rule. `matcher` is the AI step's matcher, chosen on the deeper panel
+ * over, or a link's two ends, and `keyNames` the names of the two columns
+ * whose names are matched, from which the kind of names is guessed. `pairing`
+ * makes the option measured for a given rule. `matcher` is the AI step's matcher, chosen on the deeper panel
  * that an AI step opens.
  */
 export function NameMatchSettings({
@@ -91,6 +103,7 @@ export function NameMatchSettings({
   right,
   near,
   far,
+  keyNames,
   pairing,
   matcher,
 }: {
@@ -98,6 +111,7 @@ export function NameMatchSettings({
   onChange: (settings: NameMatch) => void;
   left: { name: string; columns: CardColumn[] };
   right: { name: string; columns: CardColumn[] };
+  keyNames: readonly string[];
   near: string;
   far: string;
   pairing: (rule: MatchRule) => Pairing | null;
@@ -137,6 +151,7 @@ export function NameMatchSettings({
   const started = startReviewed(cards, [near, far]);
 
   const place = rungOf(settings);
+  const guess = guessNameKind(keyNames);
   const byIdentifiers = settings.identifierMode === "identifiers_only";
   const fuzzy = matchDepth(settings).fuzzy;
   const modeIndex = Math.max(
@@ -180,7 +195,7 @@ export function NameMatchSettings({
               }
               disabled={disabled}
               checked={place.rung === rung}
-              onChange={() => onChange(withRung(settings, rung))}
+              onChange={() => onChange(withRung(settings, rung, guess))}
             />
           );
         })}
@@ -192,7 +207,15 @@ export function NameMatchSettings({
             <p className="mr-auto min-w-0 flex-1 basis-48 text-xs">
               {place.note} It runs that way until you change it.
             </p>
-            <SmallButton onClick={() => onChange(withRung(settings, place.rung))}>
+            <SmallButton
+              onClick={() =>
+                onChange(
+                  place.fixes === "lexical"
+                    ? withLexical(settings, guess)
+                    : withRung(settings, place.rung, guess),
+                )
+              }
+            >
               {place.fix}
             </SmallButton>
           </div>
@@ -200,6 +223,14 @@ export function NameMatchSettings({
       </Question>
 
       {(place.rung === "cleaned" || place.rung === "close") && cleaning}
+
+      {place.rung === "close" && fuzzy?.lexical != null && (
+        <Scoring
+          lexical={fuzzy.lexical}
+          guess={guess}
+          onChange={(change) => onChange(change(settings))}
+        />
+      )}
 
       {place.rung === "close" && fuzzy !== null && (
         <Question
@@ -229,7 +260,7 @@ export function NameMatchSettings({
           />
           <Fold
             title="Advanced"
-            hint="The cleaning, and the close names the AI chooses among."
+            hint="The cleaning, how close names are scored, and the close names the AI chooses among."
             defaultOpen={
               settings.expectExact ||
               fuzzy.on !== DEFAULT_FUZZY.on ||
@@ -237,6 +268,13 @@ export function NameMatchSettings({
             }
           >
             {cleaning}
+            {fuzzy.lexical != null && (
+              <Scoring
+                lexical={fuzzy.lexical}
+                guess={guess}
+                onChange={(change) => onChange(change(settings))}
+              />
+            )}
             <Question
               title="Which close names does the AI see?"
               hint="For each row still without a partner, the closest names on the other side."
@@ -593,6 +631,125 @@ function Similarity({
       </label>
       {error && (
         <p id={`${id}-error`} className="text-xs font-medium text-rubric-deep">
+          {error}
+        </p>
+      )}
+    </div>
+  );
+}
+
+/**
+ * How the lexical stage scores close names: the kind of names, filled in with
+ * Crosswalk's guess from the column names, then each scorer with a switch and
+ * a weight, from 0 to 1, of a word that agrees only through it.
+ */
+function Scoring({
+  lexical,
+  guess,
+  onChange,
+}: {
+  lexical: Lexical;
+  guess: NameKind;
+  onChange: (change: (settings: NameMatch) => NameMatch) => void;
+}) {
+  return (
+    <>
+      <Question
+        title="What kind of names are these?"
+        hint={`Each kind has its own rules, such as reading Last, First for people or setting Inc aside for companies. Crosswalk guessed ${KIND_WORDS[guess]} from the column names.`}
+      >
+        <Pick
+          label="Kind of names"
+          value={lexical.kind}
+          options={NAME_KINDS.map((kind) => ({ value: kind, label: KIND_WORDS[kind] }))}
+          onChange={(kind) => onChange((settings) => withKind(settings, kind))}
+        />
+      </Question>
+      <Question
+        title="How are close names scored?"
+        hint="Words that agree in each of these ways count toward the similarity. A weight from 0 to 1 says how much: 1 counts as the same word. Rarer words count for more, and names whose numbers, Jr. and Sr., or North and South differ never match."
+      >
+        {SCORERS.map((name) => {
+          const scorer = lexical.scorers[name];
+          return (
+            <div key={name} className="flex items-start justify-between gap-3">
+              <Check
+                label={SCORER_WORDS[name].label}
+                hint={SCORER_WORDS[name].hint}
+                checked={scorer.on}
+                onChange={(on) => onChange((settings) => withScorer(settings, name, { on }))}
+              />
+              <Weight
+                label={`Weight of ${SCORER_WORDS[name].label.toLowerCase()}`}
+                value={scorer.weight}
+                disabled={!scorer.on}
+                onChange={(weight) =>
+                  onChange((settings) => withScorer(settings, name, { weight }))
+                }
+              />
+            </div>
+          );
+        })}
+      </Question>
+    </>
+  );
+}
+
+/** A scorer's weight, from 0 to 1, read as it is typed. */
+function Weight({
+  label,
+  value,
+  disabled,
+  onChange,
+}: {
+  label: string;
+  value: number;
+  disabled: boolean;
+  onChange: (value: number) => void;
+}) {
+  const id = useId();
+  const [text, setText] = useState(value.toFixed(2));
+  // A value changed from outside, such as by the chat, is shown as it now is.
+  useEffect(() => {
+    setText((typed) => {
+      const read = readWeight(typed);
+      return "value" in read && read.value === value ? typed : value.toFixed(2);
+    });
+  }, [value]);
+  const read = readWeight(text);
+  const error = "error" in read ? read.error : null;
+  return (
+    <div className="flex shrink-0 flex-col items-end gap-1">
+      <label htmlFor={id} className="flex items-center gap-1.5 text-xs text-mute">
+        <span>Weight</span>
+        <input
+          id={id}
+          type="number"
+          min={0}
+          max={1}
+          step={0.01}
+          value={text}
+          disabled={disabled}
+          aria-label={label}
+          onChange={(event) => {
+            setText(event.target.value);
+            const next = readWeight(event.target.value);
+            if ("value" in next) {
+              onChange(next.value);
+            }
+          }}
+          onBlur={() => {
+            if (error === null) {
+              setText(value.toFixed(2));
+            }
+          }}
+          aria-invalid={error ? true : undefined}
+          aria-describedby={error ? `${id}-error` : undefined}
+          className={`min-h-9 w-20 border bg-leaf px-2 font-mono text-sm text-ink disabled:opacity-55 ${error ? "border-rubric" : "border-ink"}`}
+        />
+      </label>
+      {error && (
+        <p id={`${id}-error`} className="max-w-40 text-right text-xs font-medium text-rubric-deep">
           {error}
         </p>
       )}

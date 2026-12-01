@@ -436,6 +436,10 @@ export function BringDialog({
                       right={{ name: farName, columns: farColumns }}
                       near={near}
                       far={far}
+                      keyNames={[
+                        columnName(nearColumns.find((column) => column.id === left)?.name ?? ""),
+                        nameFor(right),
+                      ]}
                       pairing={pairingFor}
                       matcher={matcherProps}
                     />

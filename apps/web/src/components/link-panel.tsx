@@ -276,6 +276,10 @@ function LinkForm({ link }: { link: Link }) {
               right={{ name: rightName, columns: rightColumns }}
               near={link.left.cardId}
               far={link.right.cardId}
+              keyNames={[
+                nameOf(leftState, link.left.columnId),
+                nameOf(rightState, link.right.columnId),
+              ]}
               pairing={pairingFor}
               matcher={
                 using.length === 0

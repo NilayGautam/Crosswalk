@@ -427,13 +427,32 @@ test.describe("shaping cards with the tools", () => {
     await expect(similarity).toHaveValue("0.90");
     // The cleaning is asked before the similarity, in the order matching runs.
     await expect(panel.getByRole("group", { name: "Which cleanings?" })).toBeVisible();
-    // Only the near misspelling is at least 0.9 alike; at 0.8 the second one is too.
-    await expect(close).toContainText("At this similarity it would match 1 more row.");
-    await similarity.fill("0.8");
+    // Both misspellings are one letter off, which the typos scorer counts as alike.
     await expect(close).toContainText("At this similarity it would match 2 more rows.");
     await similarity.fill("2");
     await expect(close).toContainText("A similarity is from 0 to 1.");
+    await similarity.fill("0.9");
+    // The lexical matching plan: the kind of names is asked with Crosswalk's guess
+    // from the column names, and each scorer has a switch and a weight.
+    const kind = panel.getByRole("group", { name: "What kind of names are these?" });
+    await expect(kind.getByLabel("Kind of names")).toHaveValue("organizations");
+    await expect(kind).toContainText("Crosswalk guessed Companies and organizations");
+    const scoring = panel.getByRole("group", { name: "How are close names scored?" });
+    for (const scorer of ["Accents", "Word order", "Initials", "Nicknames", "Typos"]) {
+      await expect(scoring.getByRole("checkbox", { name: new RegExp(`^${scorer}`) })).toBeChecked();
+    }
+    const typos = scoring.getByLabel("Weight of typos");
+    await expect(typos).toHaveValue("0.92");
+    await typos.fill("2");
+    await expect(scoring).toContainText("A weight is from 0 to 1.");
+    await typos.fill("0.92");
+    // By spelling alone, only the nearer misspelling is at least 0.9 alike; at 0.8 the other one is too.
+    await scoring.getByRole("checkbox", { name: /^Typos/ }).uncheck();
+    await expect(typos).toBeDisabled();
+    await expect(close).toContainText("At this similarity it would match 1 more row.");
     await similarity.fill("0.8");
+    await expect(close).toContainText("At this similarity it would match 2 more rows.");
+    await scoring.getByRole("checkbox", { name: /^Typos/ }).check();
     await close.scrollIntoViewIfNeeded();
     await page.screenshot({ path: join(SCREENS, "match-depth-1440.png") });
     await expectNoAccessibilityViolations(page);
@@ -456,6 +475,7 @@ test.describe("shaping cards with the tools", () => {
     await panel.getByText("Advanced", { exact: true }).click();
     await expect(panel.getByRole("checkbox", { name: "Strip punctuation" })).toBeChecked();
     await expect(panel.getByLabel("Find close names among")).toHaveValue("cleaned");
+    await expect(scoring.getByLabel("Weight of typos")).toHaveValue("0.92");
     await panel.getByLabel("Find close names among").selectOption("raw");
     await panel.getByLabel("Find close names among").selectOption("cleaned");
     await expect(panel.getByRole("checkbox", { name: "Strip punctuation" })).toBeVisible();
