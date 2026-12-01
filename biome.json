@@ -6,6 +6,7 @@
       "**",
       "!**/drizzle/meta",
       "!**/.impeccable",
+      "!.agents/skills/impeccable",
       "!apps/web/DESIGN.md",
       "!**/next-env.d.ts",
       "!cli",
