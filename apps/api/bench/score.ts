@@ -203,6 +203,51 @@ function sameFormula(expected: string, written: string): boolean {
   }
 }
 
+/** A formula's yes/no value: true or false, 1 or 0, or the text yes, no, true or false. */
+function flagValue(formula: Formula): boolean | null {
+  switch (formula.kind) {
+    case "boolean":
+      return formula.value;
+    case "number":
+      return formula.value === 1 ? true : formula.value === 0 ? false : null;
+    case "text": {
+      const word = formula.value.trim().toLowerCase();
+      return word === "yes" || word === "true"
+        ? true
+        : word === "no" || word === "false"
+          ? false
+          : null;
+    }
+    default:
+      return null;
+  }
+}
+
+/**
+ * Whether a written formula flags the same condition as the expected one:
+ * the condition itself, or IF(condition, yes, no) with yes and no spelled
+ * as true and false, 1 and 0, or yes and no.
+ */
+function sameFlag(expected: string, written: string): boolean {
+  if (sameFormula(expected, written)) {
+    return true;
+  }
+  try {
+    const made = keyed(parseFormula(written));
+    if (made.kind !== "call" || made.name !== "if" || made.args.length !== 3) {
+      return false;
+    }
+    const [condition, yes, no] = made.args as [Formula, Formula, Formula];
+    return (
+      canonical(condition) === canonical(keyed(parseFormula(expected))) &&
+      flagValue(yes) === true &&
+      flagValue(no) === false
+    );
+  } catch {
+    return false;
+  }
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -216,7 +261,8 @@ function operand(matcher: unknown, key: string): unknown {
  * Whether a value fits a matcher: { oneOf: [...] } takes any of its
  * matchers, { matches: "pattern" } a string the regular expression finds a
  * match in, ignoring case, { formula: "source" } a formula that reads the
- * same as that one, an array needs the same length with each item fitting,
+ * same as that one, { flag: "source" } that formula or an IF of it giving a
+ * yes/no value, an array needs the same length with each item fitting,
  * an object needs each key it names to fit, and anything else must be equal.
  */
 export function fits(matcher: unknown, value: unknown): boolean {
@@ -231,6 +277,10 @@ export function fits(matcher: unknown, value: unknown): boolean {
   const formula = operand(matcher, "formula");
   if (typeof formula === "string") {
     return typeof value === "string" && sameFormula(formula, value);
+  }
+  const flag = operand(matcher, "flag");
+  if (typeof flag === "string") {
+    return typeof value === "string" && sameFlag(flag, value);
   }
   if (Array.isArray(matcher)) {
     return (
@@ -299,6 +349,30 @@ export function match<R, C>(
   return new Map([...owner].map(([at, index]) => [index, at]));
 }
 
+/** The spellings of a yes/no column, each yes before its no. */
+const FLAG_SPELLINGS = [
+  ["true", "false"],
+  ["1", "0"],
+  ["yes", "no"],
+];
+
+/** A made file with each column written wholly in one yes/no spelling rewritten as true and false. */
+function asFlags(made: MadeFile): MadeFile {
+  const spellings = made.columns.map((_, at) => {
+    const words = new Set(made.rows.map((row) => (row[at] ?? "").trim().toLowerCase()));
+    return FLAG_SPELLINGS.find((pair) => [...words].every((word) => pair.includes(word)));
+  });
+  return {
+    ...made,
+    rows: made.rows.map((row) =>
+      row.map((cell, at) => {
+        const pair = spellings[at];
+        return pair === undefined ? cell : String(cell.trim().toLowerCase() === pair[0]);
+      }),
+    ),
+  };
+}
+
 /** The most column choices sameRows tries before it gives up with RowsUndecided. */
 export const ROW_SEARCH_STEPS = 20_000;
 
@@ -314,7 +388,8 @@ export class RowsUndecided extends Error {}
  * choice is dropped before the next column is tried. A search past
  * ROW_SEARCH_STEPS throws RowsUndecided rather than answer either way.
  */
-export function sameRows(expected: FileAnswer, made: MadeFile): boolean {
+export function sameRows(expected: FileAnswer, given: MadeFile): boolean {
+  const made = expected.flags ? asFlags(given) : given;
   const width = expected.columns.length;
   if (made.columns.length !== width || made.rows.length !== expected.rows.length) {
     return false;
@@ -365,14 +440,21 @@ const LIST_ITEM = /^[ \t]*(?:[-*•]|\d+[.)])/;
 
 /**
  * Each question in a reply, in lower case, with its list of choices: the
- * list lines right after it or, when the question mark closes a list's last
- * item, the list's earlier items and the line that introduces them.
+ * rest of its paragraph when a list follows in it, such as a sentence and
+ * then the choices as bullets, or, when the question mark closes a list's
+ * last item, the list's earlier items and the line that introduces them.
  */
 export function questions(reply: string): string[] {
   return [...reply.matchAll(/(?:[^.!?\n]|[.!?](?=[^\s.!?]))*\?/g)].map((found) => {
     const start = found.index ?? 0;
     const after = reply.slice(start + found[0].length);
-    const list = /^(?:[ \t]*\n[ \t]*(?:[-*•]|\d+[.)])[^\n]*)*/.exec(after)?.[0] ?? "";
+    const paragraph = after.split(/\n[ \t]*\n/)[0] ?? "";
+    const list = paragraph
+      .split("\n")
+      .slice(1)
+      .some((line) => LIST_ITEM.test(line))
+      ? paragraph
+      : "";
     let before = "";
     const lineStart = reply.lastIndexOf("\n", start - 1) + 1;
     if (LIST_ITEM.test(reply.slice(lineStart, start + found[0].length))) {

@@ -13,6 +13,11 @@ const fileAnswerSchema = z.object({
   /** The columns of the expected file, for reading the answer; matching ignores names and order. */
   columns: z.array(z.string()).min(1),
   rows: z.array(z.array(z.string())),
+  /**
+   * The file holds yes/no columns, written here as true and false: a made
+   * column written wholly as 1 and 0, or yes and no, reads the same.
+   */
+  flags: z.boolean().optional(),
 });
 export type FileAnswer = z.infer<typeof fileAnswerSchema>;
 

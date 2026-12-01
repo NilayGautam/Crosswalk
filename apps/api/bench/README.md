@@ -27,14 +27,15 @@ The bench reads only plain files directly in the case's folder and never follows
   - `parts`: a matcher for each part the chat should propose.
     A part is `link`, `mark`, `file` with its card, columns, `fileName` and `format`, `step` with its `tool`, or `card` with its `tool`; any other key must match the part's setting.
     A file's name and format are the ones accepting it would give, so a later proposal to rename it replaces the first.
-    An object matches when each key it names matches, `{ "oneOf": [...] }` matches any of its items, `{ "formula": "source" }` matches a formula that reads the same, whatever its spacing and the case of its function and column names, `{ "matches": "pattern" }` matches text the regular expression finds, ignoring case, and a Bring over's link is followed to the columns it pairs.
+    An object matches when each key it names matches, `{ "oneOf": [...] }` matches any of its items, `{ "formula": "source" }` matches a formula that reads the same, whatever its spacing and the case of its function and column names, `{ "flag": "source" }` matches that formula or `IF(source, yes, no)` with yes and no written as true and false, 1 and 0, or "yes" and "no", `{ "matches": "pattern" }` matches text the regular expression finds, ignoring case, and a Bring over's link is followed to the columns it pairs.
     A derived card's `groupBy` lists each column by its `name` and `madeBy`, the tool that made it, or `null` for one its card started with, as the column stands where the derived card starts.
     Name every reading of a right answer with `oneOf`, and prefer `formula` to `matches`, which also takes wrong text that holds the right words.
   - `ask`: `null`, or the choices the question must name, with `a|b` taking either phrase, and the part kinds the reply must hold back until the researcher answers.
     Name each choice by words only a question about it would use, such as `first firm` rather than `first`.
-    A question takes in a list of choices on the lines after it, or, when its question mark closes a list's last item, the list's earlier items and the line before them.
+    A question takes in the rest of its paragraph when a list of choices follows in it, such as a sentence and then the choices as bullets, or, when its question mark closes a list's last item, the list's earlier items and the line before them.
   - `allow`: part kinds the chat may add without counting as unrequested, such as `link` before a Bring over, or `file` when a file is asked for but its rows cannot be known ahead.
   - `files`: each output file's expected columns and rows, compared by value in any row and column order, whatever the file's format, with every cell as written, spaces and all.
+    A file with `"flags": true` holds yes/no columns written as `true` and `false`; a made column written wholly as 1 and 0, or yes and no, reads the same.
     A file whose columns are so alike that the bench cannot settle their order within its limit stops the scoring with an error instead of a score.
 - `replays`: scripted chat turns, each a list of tool calls per model message and a reply, with the score it must get and any template requests it must record.
   `{{n}}` stands for the id the nth call's result named, and `{{n:column}}` for the id of the column of that name.
@@ -80,7 +81,7 @@ pnpm --filter @crosswalk/api bench:live --cap 5
 | `--runs <n>`    | Runs every case n times, since the model does not answer alike each time. Default 1. |
 | `--case <id>`   | Runs only this case; give it more than once for several. Each must be in the folder. |
 | `--cases <dir>` | Runs the cases in another folder instead of `cases/`.                                |
-| `--out <file>`  | Also writes every score, reply and cost as JSON.                                     |
+| `--out <file>`  | Also writes as JSON each turn's score, reply, plan and file rows, and the costs.     |
 
 `ANTHROPIC_API_KEY` holds the key, and `ANTHROPIC_WORKSPACE_ID` the workspace for a key that belongs to a whole organization.
 Only the chat's client reads them: the local runner starts without them.

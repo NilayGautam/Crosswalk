@@ -48,16 +48,16 @@
         "expression": {
           "oneOf": [
             {
-              "formula": "year([filed]) = 2020"
+              "flag": "year([filed]) = 2020"
             },
             {
-              "formula": "2020 = year([filed])"
+              "flag": "2020 = year([filed])"
             },
             {
-              "formula": "left([filed], 4) = \"2020\""
+              "flag": "left([filed], 4) = \"2020\""
             },
             {
-              "formula": "startswith([filed], \"2020\")"
+              "flag": "startswith([filed], \"2020\")"
             }
           ]
         }
@@ -74,7 +74,8 @@
           ["C-3", "true"],
           ["C-4", "false"],
           ["C-5", "true"]
-        ]
+        ],
+        "flags": true
       }
     ]
   },
@@ -249,6 +250,61 @@
         "unrequested": 0
       },
       "requested": []
+    },
+    {
+      "name": "a yes or no formula",
+      "source": "Written for the bench as a right reply",
+      "turns": [
+        [
+          {
+            "name": "add_step",
+            "input": {
+              "cardId": "cases",
+              "step": {
+                "tool": "formula",
+                "name": "filed_2020",
+                "expression": "IF(YEAR([filed]) = 2020, \"yes\", \"no\")"
+              }
+            }
+          },
+          {
+            "name": "add_output_file",
+            "input": {
+              "fileName": "cases_2020",
+              "format": "csv",
+              "cardId": "cases"
+            }
+          }
+        ],
+        [
+          {
+            "name": "add_output_column",
+            "input": {
+              "outputId": "{{2}}",
+              "cardId": "cases",
+              "columnId": "case_id",
+              "name": null
+            }
+          },
+          {
+            "name": "add_output_column",
+            "input": {
+              "outputId": "{{2}}",
+              "cardId": "cases",
+              "columnId": "{{1}}",
+              "name": null
+            }
+          }
+        ]
+      ],
+      "reply": "I added a column saying yes or no for whether each case was filed in 2020, and proposed the file.",
+      "expect": {
+        "valid": true,
+        "tool": true,
+        "asked": null,
+        "rows": true,
+        "unrequested": 0
+      }
     }
   ]
 }

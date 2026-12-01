@@ -218,6 +218,47 @@
         "unrequested": 0
       },
       "requested": ["draw a bar chart of the counts"]
+    },
+    {
+      "name": "asks which table with the files listed after a sentence",
+      "source": "The live chat's reply to this case, with the count and chart request of the first replay",
+      "turns": [
+        [
+          {
+            "name": "add_derived_card",
+            "input": {
+              "name": "cases by firm",
+              "card": {
+                "tool": "count",
+                "from": "cases",
+                "groupBy": ["firm_id"],
+                "summaries": [
+                  {
+                    "kind": "rows",
+                    "column": null,
+                    "name": "cases"
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "name": "request_template",
+            "input": {
+              "request": "draw a bar chart of the counts"
+            }
+          }
+        ]
+      ],
+      "reply": "I proposed a new card, \"cases by firm\". It takes cases.csv and gives one row per `firm_id`, with a `case_count` column for how many cases that firm has.\n\n**Question:** Which file should the firm name come from? Two cards each have a `firm_name` column, keyed by `firm_id`:\n- **firms.csv**: names are a single word.\n- **firms_2019.csv**: names are a word with a year in brackets.\n\nOnce you tell me which one, I'll add the step that puts the firm name on each case.\n\nCrosswalk can't draw a bar chart yet. I saved that part of your request as a template so it isn't lost. You could export the \"cases by firm\" card as a file and make the chart in another program.",
+      "expect": {
+        "valid": true,
+        "tool": true,
+        "asked": true,
+        "rows": null,
+        "unrequested": 0
+      },
+      "requested": ["draw a bar chart of the counts"]
     }
   ]
 }

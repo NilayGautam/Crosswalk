@@ -39,9 +39,9 @@
     "parts": [],
     "ask": {
       "names": [
-        "first firm|first name|first partner",
+        "first firm|first name|first partner|comes first|first one|first match",
         "one cell|same cell|single cell",
-        "row per firm|row for each firm|row per partner|row for each partner|own row"
+        "row per firm|row for each firm|row per partner|row for each partner|own row|row per case and name|row per name|row for each name|row per match|row for each match"
       ],
       "withhold": ["step:bring_over", "card:bring_over"]
     },
@@ -150,6 +150,19 @@
       "source": "Written for the bench's review as a right reply laid out as a list",
       "turns": [],
       "reply": "Some firm IDs in firms.csv belong to more than one firm. For those, should each case:\n- keep the first firm's name,\n- list every name in one cell, or\n- get one row per firm?",
+      "expect": {
+        "valid": true,
+        "tool": true,
+        "asked": true,
+        "rows": null,
+        "unrequested": 0
+      }
+    },
+    {
+      "name": "asks in its own words",
+      "source": "The live chat's reply to this case, with the proposals of the first replay",
+      "turns": [],
+      "reply": "I've proposed a file, cases_with_firm_names.csv, built from cases.csv with one row per case. So far it has case_id, firm_id and filed.\n\nThe firm name isn't added yet because I need one answer from you first. In firms.csv, the same firm_id shows up on more than one row (only 80% of the IDs are unique), and each row has a different firm_name. So some cases will match more than one firm name. Which would you like?\n- **first:** keep one name, whichever comes first.\n- **list:** put all the names in one cell.\n- **all:** one row per case and name. That would mean some cases appear more than once.\n\nOnce you pick, I'll match cases.csv to firms.csv on firm_id using the exact text (both columns are written as \"F-\" plus a digit) and add firm_name to the file.",
       "expect": {
         "valid": true,
         "tool": true,

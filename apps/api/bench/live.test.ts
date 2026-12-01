@@ -551,6 +551,21 @@ describe("the live command", () => {
         runError: null,
       }),
     ]);
+    // The results keep what the turn proposed and what its file held, so a paid run's scores can be checked.
+    const [kept] = written.scored;
+    expect(kept.plan.cards).toContainEqual(
+      expect.objectContaining({
+        status: "proposed",
+        origin: expect.objectContaining({ kind: "count" }),
+      }),
+    );
+    expect(kept.files).toHaveLength(1);
+    expect([...kept.files[0].rows].sort()).toEqual([
+      ["F-1", "2"],
+      ["F-2", "1"],
+      ["F-3", "1"],
+      ["F-4", "1"],
+    ]);
   });
 
   it("keeps the record of what a run spent when its turns cannot be scored", async () => {
@@ -585,7 +600,9 @@ describe("the live command", () => {
     // Four stand-in replies of 10 tokens in and 5 out, at $4 and $20 per million.
     expect(printed.join("\n")).toMatch(/Known cost \$0\.0006 /);
     expect(printed.join("\n")).toMatch(/could not be scored: The local runner stopped \(3\)/);
-    expect(printed.at(-1)).toMatch(/^Incomplete: 0 turn\(s\) did not finish and 1 of 1 were not scored\./);
+    expect(printed.at(-1)).toMatch(
+      /^Incomplete: 0 turn\(s\) did not finish and 1 of 1 were not scored\./,
+    );
     const written = JSON.parse(readFileSync(out, "utf8"));
     expect(written).toMatchObject({ complete: false, held: 0, scored: [] });
     expect(written.known).toBeCloseTo(0.00056, 8);

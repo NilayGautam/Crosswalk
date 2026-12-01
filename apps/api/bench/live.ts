@@ -643,6 +643,8 @@ export async function main(
             failed: turn.failed,
             requested: turn.requested,
             runError: turn.run?.error ?? null,
+            plan: turn.plan,
+            files: turn.run?.files ?? null,
           })),
         },
         null,
