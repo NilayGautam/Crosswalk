@@ -8,9 +8,11 @@ stage deciding as they did.
 
 from __future__ import annotations
 
+import csv
 import datetime as dt
 import random
 import time
+from collections import defaultdict
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -31,6 +33,7 @@ from crosswalk_runtime.plan import rule_problems
 from crosswalk_runtime.templates.fuzzy import similarity
 from crosswalk_runtime.templates.lexical import Stage
 from crosswalk_runtime.templates.match import AiPick, name_decisions
+from crosswalk_runtime.templates.text import clean_name
 
 NOW = dt.datetime(2026, 12, 1, 12, 0, 0)
 
@@ -393,3 +396,63 @@ def test_five_thousand_names_against_twenty_thousand_take_under_ten_seconds() ->
     seconds = time.perf_counter() - started
     assert seconds < 10, seconds
     assert any(item.source == "fuzzy" for item in found)
+
+
+# Public name lists, each a near file and a far file with every name's real
+# partners; tests/data/names/SOURCES.md says where they come from.
+PUBLIC = Path(__file__).parent / "data" / "names"
+KINDS = {
+    "agencies": "organizations",
+    "cities": "places",
+    "companies": "organizations",
+    "counties": "places",
+    "countries": "places",
+    "drugs": "drugs",
+    "people": "people",
+    "universities": "organizations",
+}
+
+
+def benchmark(stage_of) -> tuple[int, int, int, int]:
+    """Names with a real partner, those matched rightly, fuzzy matches to a wrong
+    partner, and names whose partner was matched or offered among the candidates."""
+    partnered = right = wrong = reached = 0
+    for folder, kind in KINDS.items():
+        with (PUBLIC / folder / "near.csv").open(encoding="utf-8", newline="") as file:
+            near = list(csv.DictReader(file))
+        with (PUBLIC / folder / "far.csv").open(encoding="utf-8", newline="") as file:
+            far = list(csv.DictReader(file))
+        far_names = [row["far_name"] or None for row in far]
+        truth = defaultdict(set)
+        for at, row in enumerate(far):
+            truth[row["entity"]].add(at)
+        rows_of = defaultdict(set)
+        for at, name in enumerate(far_names):
+            rows_of[clean_name(name)].add(at)
+        found = decide([row["near_name"] or None for row in near], far_names, stage_of(kind))
+        for row, item in zip(near, found, strict=True):
+            real = truth[row["entity"]] if row["entity"] else set()
+            chosen = set(item.partnerRows)
+            if chosen and not chosen & real and item.source == "fuzzy":
+                wrong += 1
+            if not real:
+                continue
+            partnered += 1
+            if chosen and chosen <= real:
+                right += 1
+                reached += 1
+            elif not chosen and any(
+                rows_of[clean_name(far_names[candidate[0]])] & real for candidate in item.candidates
+            ):
+                reached += 1
+    return partnered, right, wrong, reached
+
+
+def test_on_public_names_the_stage_matches_at_least_2150_rightly_and_70_wrongly_at_most() -> None:
+    # The bar the lexical matching plan set at 0.90: at least 2,150 right, at
+    # most 70 wrong partners, and at least 70% of names reached.
+    partnered, right, wrong, reached = benchmark(lexical)
+    assert partnered == 4509
+    assert right >= 2150, right
+    assert wrong <= 70, wrong
+    assert reached / partnered >= 0.70, reached / partnered

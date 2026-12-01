@@ -680,7 +680,7 @@ The runtime is a versioned Python library that ships with the CLI.
 It holds the templates, and it is where the accumulated judgment lives.
 
 - **Readers** for each file format, which keep identifiers as text so leading zeros survive.
-- **Templates**, as listed above, each with its own test set built from synthetic data.
+- **Templates**, as listed above, each with its own test set built from synthetic data; the name match is also checked against openly licensed public name lists (`runtime/tests/data/names/`).
 - **Formula evaluator** for computed columns.
 - **Cell tools** for columns that hold several values per cell, which keep every derived column aligned.
 - **AI client** with retries, bounded concurrency, results consumed in order, and a versioned cache that is saved in checkpoints so an interrupted run resumes without paying twice.
@@ -763,6 +763,7 @@ A fuzzy step with `lexical` (`{ version: "1", kind, scorers }`, `templates/lexic
 - With an AI step the stage only finds and orders the candidates it is offered; the AI step and its prompt are unchanged.
 - A version the runtime does not know is refused with "<link> scores close names in a way this version of Crosswalk does not know. Choose close names again."; the settings show a step saved without `lexical` with a note, "This plan scores close names the older way", and a button that switches it to the stage.
 - On a set of 4,509 public names (members of Congress and candidates, companies, drugs, cities, counties, countries, universities, and federal agencies, with their right partners), the stage at 0.90 matches 2,222 rightly with 57 wrong partners and reaches 71.9% of names; spelling alone matched 991 with 9 wrong and reached 57.7%.
+  These lists are in the runtime's tests, and a test fails when a change matches fewer than 2,150 rightly, more than 70 wrongly, or reaches fewer than 70% of names.
 
 Candidates are ordered by similarity and then by the far name's text (with the lexical stage, by its score, then similarity, then text), so they are the same on every run and in any order of the rows.
 With a similarity to match at, the closest name at or above it is a match with every far row of that name, with source `fuzzy`, its score, and a reason such as "closest name, 0.93 similar", the score rounded down to two decimals.
@@ -994,7 +995,7 @@ projects/Crosswalk/
 
 Crosswalk lives at `projects/Crosswalk/` inside the Lex Machina project, because that project is where the job being replaced is done.
 It is self-contained, with its own git repository, dependencies, and tests, so the folder can be moved anywhere.
-The Lex Machina project's rules still apply to it: Crosswalk's code and tests never read `folder1/` or the `data/`, `outputs/`, and `legacy/` links, and its tests use synthetic data only.
+The Lex Machina project's rules still apply to it: Crosswalk's code and tests never read `folder1/` or the `data/`, `outputs/`, and `legacy/` links, and its tests use synthetic data, or openly licensed public data with its source and license noted beside it, such as the public name lists the name match is checked against.
 
 ## Hosting
 
