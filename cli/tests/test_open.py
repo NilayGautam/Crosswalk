@@ -15,11 +15,17 @@ linux = pytest.mark.skipif(sys.platform != "linux", reason="Linux chooses by des
 class Desktop:
     """A computer whose plain text is tied to an app, and every app launch noted, not made."""
 
-    def __init__(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tied_to: str) -> None:
+    def __init__(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        tied_to: str,
+        answer: str | None = None,
+    ) -> None:
         bin_folder = tmp_path / "bin"
         bin_folder.mkdir()
         query = bin_folder / "xdg-mime"
-        query.write_text(f"#!/bin/sh\necho {tied_to}.desktop\n")
+        query.write_text(f"#!/bin/sh\n{answer or f'echo {tied_to}.desktop'}\n")
         query.chmod(0o755)
         monkeypatch.setenv("PATH", f"{bin_folder}{os.pathsep}{os.environ['PATH']}")
         self.applications = tmp_path / "share" / "applications"
@@ -54,9 +60,23 @@ def sample(tmp_path: Path) -> Path:
 @linux
 def test_a_sample_opens_in_the_known_text_editor_plain_text_is_tied_to(tmp_path: Path, monkeypatch):
     # The captain's choice: a sample whose cells begin like formulas opens as text.
-    desktop = Desktop(tmp_path, monkeypatch, "org.gnome.TextEditor")
-    desktop.install("mousepad")
-    entry = desktop.install("org.gnome.TextEditor")
+    # Pluma is last in the built-in order, so only the preference puts it first.
+    desktop = Desktop(tmp_path, monkeypatch, "pluma")
+    desktop.install("org.gnome.TextEditor")
+    entry = desktop.install("pluma")
+    assert open_as_text(sample(tmp_path))
+    assert desktop.launched == [["gio", "launch", str(entry), str(sample(tmp_path))]]
+
+
+@linux
+@pytest.mark.parametrize("answer", ["exit 1", "printf '\\377\\376'", "sleep 5"])
+def test_an_installed_editor_is_found_when_the_preference_cannot_be_read(
+    tmp_path: Path, monkeypatch, answer: str
+):
+    # The preference is optional: no answer, an undecodable one or a late one still finds one.
+    monkeypatch.setattr("crosswalk_cli.runs.OPEN_SECONDS", 0.3)
+    desktop = Desktop(tmp_path, monkeypatch, "any", answer)
+    entry = desktop.install("mousepad")
     assert open_as_text(sample(tmp_path))
     assert desktop.launched == [["gio", "launch", str(entry), str(sample(tmp_path))]]
 

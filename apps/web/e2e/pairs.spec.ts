@@ -249,7 +249,9 @@ function standInOpeners(editor = true): {
   if (editor) {
     writeFileSync(entry, "[Desktop Entry]\nType=Application\nName=Text\nExec=editor %f\n");
   }
-  const open = `if [ "$1" = -a ]; then printf 'text %s %s\\n' "$2" "$3" >> '${log}'; else printf 'default %s\\n' "$1" >> '${log}'; fi`;
+  // Without a text editor, a Mac's `open -a TextEdit` fails, as it does when the app is missing.
+  const text = editor ? `printf 'text %s %s\\n' "$2" "$3" >> '${log}'` : "exit 1";
+  const open = `if [ "$1" = -a ]; then ${text}; else printf 'default %s\\n' "$1" >> '${log}'; fi`;
   const scripts = {
     "xdg-open": open,
     open,

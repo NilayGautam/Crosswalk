@@ -640,6 +640,7 @@ def open_as_text(path: Path) -> bool:
 
 def _text_editor() -> Path | None:
     """The desktop entry of a known text editor on Linux, the one plain text opens with first."""
+    preferred = ""
     try:
         asked = subprocess.run(
             ["xdg-mime", "query", "default", "text/plain"],
@@ -649,16 +650,21 @@ def _text_editor() -> Path | None:
             timeout=OPEN_SECONDS,
             check=False,
         )
-        preferred = asked.stdout.strip().removesuffix(".desktop") if asked.returncode == 0 else ""
-        home = os.environ.get("XDG_DATA_HOME") or str(Path.home() / ".local" / "share")
-        shared = os.environ.get("XDG_DATA_DIRS") or "/usr/local/share:/usr/share"
-        order = [preferred] if preferred in KNOWN_TEXT_EDITORS else []
+        if asked.returncode == 0:
+            preferred = asked.stdout.strip().removesuffix(".desktop")
+    except (OSError, subprocess.SubprocessError, ValueError):
+        # The preference is optional: a computer without xdg-mime still has editors installed.
+        pass
+    order = [preferred] if preferred in KNOWN_TEXT_EDITORS else []
+    home = os.environ.get("XDG_DATA_HOME") or str(Path.home() / ".local" / "share")
+    shared = os.environ.get("XDG_DATA_DIRS") or "/usr/local/share:/usr/share"
+    try:
         for name in [*order, *KNOWN_TEXT_EDITORS]:
             for folder in [home, *shared.split(":")]:
                 entry = Path(folder) / "applications" / f"{name}.desktop"
                 if entry.is_file():
                     return entry
-    except (OSError, subprocess.SubprocessError):
+    except OSError:
         return None
     return None
 
