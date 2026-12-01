@@ -1,10 +1,29 @@
 """Synthetic datasets. Nothing here comes from a real file."""
 
+import os
+import subprocess
+import webbrowser
 from pathlib import Path
 
 import polars as pl
 import pytest
 import xlwt
+
+
+@pytest.fixture(autouse=True)
+def isolate_desktop_launches(monkeypatch):
+    monkeypatch.setattr(webbrowser, "open", lambda *args, **kwargs: True)
+    run = subprocess.run
+
+    def run_without_desktop(command, *args, **kwargs):
+        if isinstance(command, list) and command and command[0] in {"open", "xdg-open"}:
+            return subprocess.CompletedProcess(command, 0)
+        return run(command, *args, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", run_without_desktop)
+    if hasattr(os, "startfile"):
+        monkeypatch.setattr(os, "startfile", lambda *args, **kwargs: None)
+
 
 ROWS = [
     ("001001", "Northwind Traders", 2019, 12.5, "2019-03-01"),
