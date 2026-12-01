@@ -31,7 +31,12 @@ import {
   startsOf,
   type ValueType,
 } from "@crosswalk/contract";
-import { type MatchEvidence, suggestCleaning } from "@crosswalk/contract/folder";
+import {
+  type JoinCheckFor,
+  joinCheckFor,
+  type MatchEvidence,
+  suggestCleaning,
+} from "@crosswalk/contract/folder";
 
 /** What the chat knows about one dataset: never a cell value. */
 export interface ChatDataset {
@@ -265,6 +270,17 @@ export class PlanEditor {
   private shapes(cardId: string): Map<string, string> {
     const dataset = this.rootDataset(cardId);
     return new Map((dataset?.columns ?? []).map((column) => [column.name, column.shape]));
+  }
+
+  /** The join check for pairing a near card's rows with a far card's, on the plan as it is now. */
+  joinCheckFor(near: string, far: string, pairing: Pairing): JoinCheckFor | null {
+    return joinCheckFor(
+      this.reader(),
+      near,
+      far,
+      pairing,
+      (datasetId) => this.byId.get(datasetId)?.columns,
+    );
   }
 
   private lastStep(cardId: string): string | null {

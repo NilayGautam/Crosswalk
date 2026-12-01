@@ -545,6 +545,17 @@ The chat's canvas JSON carries it as `match_evidence`, with the links and Bring 
 The system prompt says once that it may be there and how to use it, and stays the same from request to request so it can be cached.
 It also says never to choose fuzzy matching unless the researcher asks for it, because fuzzy matching can pair names that are not the same.
 
+### The join check
+
+An exact or normalized ID pairing can look right and still use the wrong key, so its measure also counts the far card's other columns that look like the key: the same type and value shape in their profile.
+
+- The other columns go to the command as extra options of the same measure, so only counts come back, as for any measure.
+- A link's panel and the Bring over dialog warn when another column pairs at least as many near rows as the key, naming it and both counts, such as "firm_id also pairs 5 of 5 rows, as many as legacy_id pairs (5 of 5 rows)".
+- They also warn when near rows have more than one partner and nothing settles which to keep: always for a link, and for a Bring over until it counts, lists or keeps every partner.
+- The check needs no AI and no key, so a link drawn without a key is checked too.
+- When the chat proposes a link or a Bring over by an identifier, the server asks the command for the same counts on the plan as it was before the proposal, and the tool answer carries them with any warning, which the chat is told to repeat and to ask which column is the key when the request did not name it.
+  The proposal stays, warned; the chat waits at most 10 seconds for the counts, and otherwise its answer says they are not measured yet.
+
 ### What is sent to the server
 
 | What            | Contents                                                                                     |

@@ -20,17 +20,19 @@ import {
   type PutKeyResponse,
   putKeyBodySchema,
 } from "@crosswalk/contract/ai";
+import type { CanvasFile } from "@crosswalk/contract/canvas";
+import type { MeasureCount } from "@crosswalk/contract/folder";
 import { registryFor } from "@crosswalk/contract/models";
 import type { Context } from "hono";
 import { Hono } from "hono";
 import { streamSSE } from "hono/streaming";
 import { type AnthropicCredentials, needsWorkspace } from "../ai/anthropic";
-import { runChat } from "../ai/chat";
+import { type MeasureJoin, runChat } from "../ai/chat";
 import type { KeyStore } from "../ai/keys";
 import type { ChatDataset, FormulaCard, FormulaChecker } from "../ai/plan-editor";
 import type { Database } from "../db/client";
 import { type AppEnv, firstIssue, logError, readJson } from "../http";
-import type { LiveSession, SessionHub } from "../live";
+import { type LiveSession, runDatasets, type SessionHub } from "../live";
 import { fromCli } from "../sessions";
 import { DISCONNECTED, NO_SESSION } from "./sessions";
 
@@ -384,6 +386,7 @@ export function aiRoutes(deps: AiRouteDeps) {
           message: body.message,
           checkFormula: formulaChecker,
           evidence: session.evidence,
+          measure: (join) => measureJoin(session, canvas, join),
           onText: (delta) => {
             text += delta;
             send("text", { delta });
@@ -425,4 +428,45 @@ export function aiRoutes(deps: AiRouteDeps) {
   });
 
   return routes;
+}
+
+/** How long a chat reply waits for the join check before it says the check is not measured yet. */
+export const JOIN_CHECK_WAIT_MS = 10_000;
+
+/**
+ * Asks the folder's command to measure a join check for the chat, as the
+ * canvas's measures are asked: only counts come back. A check slower than
+ * JOIN_CHECK_WAIT_MS is given up on, so the reply does not stall.
+ */
+async function measureJoin(
+  session: LiveSession,
+  canvas: CanvasFile,
+  join: MeasureJoin,
+): Promise<MeasureCount[] | string> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<"late">((resolve) => {
+    timer = setTimeout(() => resolve("late"), JOIN_CHECK_WAIT_MS);
+  });
+  const outcome = await Promise.race([
+    session.measure((measureId) => ({
+      type: "measure",
+      measureId,
+      plan: join.plan,
+      datasets: runDatasets(canvas),
+      request: { near: join.near, far: join.far, options: join.options },
+    })),
+    late,
+  ]);
+  clearTimeout(timer);
+  if (outcome === "late") {
+    return `The folder's command took longer than ${JOIN_CHECK_WAIT_MS / 1000} seconds to count.`;
+  }
+  switch (outcome.status) {
+    case "answered":
+      return outcome.answer.ok ? outcome.answer.counts : outcome.answer.error;
+    case "disconnected":
+      return "The folder's command is not connected.";
+    case "timeout":
+      return "The folder's command did not finish counting in time.";
+  }
 }
