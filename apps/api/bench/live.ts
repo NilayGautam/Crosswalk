@@ -62,11 +62,13 @@ export function dollars(model: string, usage: Usage): number {
 }
 
 /**
- * The most one request can cost: every prompt token priced as a one-hour
- * cache write, twice the input rate and the dearest way a token can be
- * read, and the request's whole max_tokens as output. The chat's cache
- * writes last five minutes, at 1.25 times the input rate, so the doubled
- * rate also absorbs the token count being an estimate.
+ * A request's ceiling: its counted prompt tokens priced as one-hour cache
+ * writes, twice the input rate and the dearest way a token can be read, and
+ * the request's whole max_tokens as output. The chat's cache writes last
+ * five minutes, at 1.25 times the input rate, so the doubled rate leaves
+ * room for Anthropic's token count, an estimate, to run low. It is not a
+ * guarantee: a count far enough below the billed prompt passes it, which
+ * the meter finds from the reply's usage and stops the run.
  */
 export function ceiling(model: string, promptTokens: number, maxTokens: number): number {
   const price = PRICES[model] ?? DEAREST;
@@ -441,6 +443,8 @@ export interface LiveRun {
   unresolved: number;
   /** How many of the turns asked for never ran or were cut off by the meter. */
   notRun: number;
+  /** Why the turns that ran could not be scored, such as the local runner failing; null when they were. */
+  scoringError: string | null;
 }
 
 /**
@@ -455,14 +459,25 @@ export async function runLive(options: LiveOptions): Promise<LiveRun> {
   const done: { benchCase: BenchCase; name: string; turn: Omit<Turn, "run"> }[] = [];
   const results: LiveResult[] = [];
   const asked = options.runs * options.cases.length;
-  const finish = (notRun: number): LiveRun => ({
-    scored: scoreTurns(done),
-    results,
-    known: meter.known,
-    held: meter.held,
-    unresolved: meter.unresolved,
-    notRun,
-  });
+  const finish = (notRun: number): LiveRun => {
+    // The money is spent by now: a scoring failure must not lose the record of what it bought.
+    let scored: Scored[] = [];
+    let scoringError: string | null = null;
+    try {
+      scored = scoreTurns(done);
+    } catch (error) {
+      scoringError = error instanceof Error ? error.message : String(error);
+    }
+    return {
+      scored,
+      results,
+      known: meter.known,
+      held: meter.held,
+      unresolved: meter.unresolved,
+      notRun,
+      scoringError,
+    };
+  };
   for (let run = 1; run <= options.runs; run++) {
     for (const benchCase of options.cases) {
       const before = { known: meter.known, held: meter.held, usage: { ...meter.usage } };
@@ -572,7 +587,7 @@ export async function main(
   }
   const workspaceId = env.ANTHROPIC_WORKSPACE_ID || null;
   const cases = selectCases(options);
-  const { scored, results, known, held, unresolved, notRun } = await runLive({
+  const { scored, results, known, held, unresolved, notRun, scoringError } = await runLive({
     cases,
     cap: options.cap,
     runs: options.runs,
@@ -581,7 +596,7 @@ export async function main(
     client: (fetch) => anthropicClient({ apiKey, workspaceId }, { baseURL: destination, fetch }),
   });
   const failed = results.filter((result) => result.stopped !== null).length;
-  const complete = notRun === 0 && failed === 0 && unresolved === 0;
+  const complete = notRun === 0 && failed === 0 && unresolved === 0 && scoringError === null;
   print(table(scored));
   for (const result of results) {
     print(
@@ -598,8 +613,11 @@ export async function main(
   print(`Known cost $${known.toFixed(4)} on ${CHAT_MODEL}, of the $${options.cap} cap.`);
   if (held > 0) {
     print(
-      `A further $${held.toFixed(2)} is held for replies whose cost could not be confirmed: they cost at most that; Anthropic's console shows what they cost.`,
+      `A further $${held.toFixed(2)} is held, the ceilings of replies whose cost could not be confirmed; Anthropic's console shows what they cost.`,
     );
+  }
+  if (scoringError !== null) {
+    print(`The turns could not be scored: ${scoringError}`);
   }
   if (options.out !== null) {
     writeFileSync(
@@ -613,6 +631,7 @@ export async function main(
           unresolved,
           complete,
           notRun,
+          scoringError,
           results,
           scored: scored.map(({ caseId, name, turn, score }) => ({
             caseId,

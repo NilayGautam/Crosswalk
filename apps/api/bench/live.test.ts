@@ -1,5 +1,13 @@
 import { spawn } from "node:child_process";
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import {
+  chmodSync,
+  cpSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import {
   createServer,
   type IncomingHttpHeaders,
@@ -23,8 +31,9 @@ const CASES = join(HERE, "cases");
 /**
  * The live runner spends the researcher's money, so the chat test bench's
  * plan (spec/Tech.md) holds it to a dollar cap of at most $5: it must refuse
- * to start without one, never send a request the cap could not cover, and
- * keep counting a request whose cost it could not confirm.
+ * to start without one, never send a request whose ceiling the cap could
+ * not cover, stop when a reply costs more than its ceiling, and keep
+ * counting a request whose cost it could not confirm.
  */
 
 /** The chat's whole reply allowance at Opus 5.5's $20 per million output tokens. */
@@ -541,6 +550,47 @@ describe("the live command", () => {
         score: { valid: true, tool: true, asked: null, rows: true, unrequested: 0 },
         runError: null,
       }),
+    ]);
+  });
+
+  it("keeps the record of what a run spent when its turns cannot be scored", async () => {
+    folder = mkdtempSync(join(tmpdir(), "bench-held-out-"));
+    const cases = join(folder, "cases");
+    cpSync(join(CASES, "count-per-firm"), join(cases, "held-out-count"), { recursive: true });
+    const proposal = loadCases(cases)[0]?.replays[0];
+    if (proposal === undefined) {
+      throw new Error("The held-out case lost its replay.");
+    }
+    const answer = replayFetch(proposal);
+    const api = await standIn(async (body, response) => {
+      const reply = await answer(`${ANTHROPIC_API}/v1/messages`, { method: "POST", body });
+      response.writeHead(200, { "content-type": "text/event-stream" });
+      response.end(await reply.text());
+    });
+    // A local runner that fails, so the proposed file cannot be made and the turn cannot be scored.
+    const tools = join(folder, "tools");
+    mkdirSync(tools);
+    writeFileSync(join(tools, "uv"), "#!/bin/sh\necho 'runner broke' >&2\nexit 3\n");
+    chmodSync(join(tools, "uv"), 0o755);
+    vi.stubEnv("PATH", `${tools}:${process.env.PATH}`);
+    const out = join(folder, "run.json");
+    const printed: string[] = [];
+    const code = await main(
+      ["--cap", "5", "--cases", cases, "--out", out],
+      { ANTHROPIC_API_KEY: "sk-ant-bench" },
+      api.url,
+      (line) => printed.push(line),
+    );
+    expect(code).toBe(1);
+    // Four stand-in replies of 10 tokens in and 5 out, at $4 and $20 per million.
+    expect(printed.join("\n")).toMatch(/Known cost \$0\.0006 /);
+    expect(printed.join("\n")).toMatch(/could not be scored: The local runner stopped \(3\)/);
+    const written = JSON.parse(readFileSync(out, "utf8"));
+    expect(written).toMatchObject({ complete: false, held: 0, scored: [] });
+    expect(written.known).toBeCloseTo(0.00056, 8);
+    expect(written.scoringError).toMatch(/runner broke/);
+    expect(written.results).toEqual([
+      expect.objectContaining({ caseId: "held-out-count", stopped: null }),
     ]);
   });
 
