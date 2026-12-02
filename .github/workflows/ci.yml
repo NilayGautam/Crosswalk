@@ -3,10 +3,10 @@ name: CI
 # Checks every pull request and every push to main. A push to main that passes
 # all three check jobs then publishes a GitHub release when it changes what
 # people download: the two wheels the installer fetches (the command and the
-# runtime it runs plans with) and the installer itself. The site serves the same
-# installer at crosswalk.nilaygautam.com/install.sh, and it always installs the
-# latest release. scripts/release_version.py picks the version from the merged
-# pull request titles; see the README's paragraph on releasing.
+# runtime it runs plans with) and the installer itself, which the install command
+# fetches from the latest release and which always installs that release.
+# scripts/release_version.py picks the version from the merged pull request
+# titles; see the README's paragraph on releasing.
 
 on:
   pull_request:
@@ -131,7 +131,7 @@ jobs:
           On macOS or Linux, paste this into a terminal:
 
           ```sh
-          curl -LsSf https://crosswalk.nilaygautam.com/install.sh | sh
+          curl -LsSf https://github.com/NilayGautam/Crosswalk/releases/latest/download/install.sh | sh
           ```
 
           Windows is not supported yet.

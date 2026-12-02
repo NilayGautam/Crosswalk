@@ -1,7 +1,7 @@
 #!/bin/sh
 # Installs the `crosswalk` command from its latest GitHub release.
 #
-#   curl -LsSf https://crosswalk.nilaygautam.com/install.sh | sh
+#   curl -LsSf https://github.com/NilayGautam/Crosswalk/releases/latest/download/install.sh | sh
 #
 # It needs nothing else: uv is installed first when it is missing, and uv brings
 # its own Python. Run it again to update. Set CROSSWALK_VERSION=0.3.0 to install

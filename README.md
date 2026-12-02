@@ -17,7 +17,7 @@ To use it, install the `crosswalk` command once from the latest [release](https:
 On macOS or Linux, paste this into a terminal:
 
 ```sh
-curl -LsSf https://crosswalk.nilaygautam.com/install.sh | sh
+curl -LsSf https://github.com/NilayGautam/Crosswalk/releases/latest/download/install.sh | sh
 ```
 
 Windows is not supported yet.
