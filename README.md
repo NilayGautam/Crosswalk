@@ -24,6 +24,7 @@ Windows is not supported yet.
 
 The installer sets up [uv](https://docs.astral.sh/uv/) if it is missing, which brings its own Python, and installs the command from the release.
 When a newer release is out, the command says so before it asks Online or Offline, and shows this line to run again.
+That question starts on Update, so Enter there does not repeat the last mode; choose Work Offline to keep working on the installed version.
 Then open a terminal in a folder of data files and run `crosswalk`.
 
 The command first asks whether to work **Online** or **Offline**, and Enter repeats the answer last used in that folder.
