@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { type ReactNode, useState } from "react";
 import type { Account } from "@/lib/api";
+import { OFFLINE } from "@/lib/mode";
 import { useSession } from "@/lib/session";
 import { Logo } from "./logo";
 import { buttonClass } from "./ui";
@@ -47,7 +48,10 @@ export function TopBar({ account, guest = false, place, status }: TopBarProps) {
         )}
         {place === undefined && <div className="flex-1" />}
         {status}
-        {account !== null && (
+        {OFFLINE && (
+          <span className="border border-ink px-2 py-0.5 text-sm font-medium">Offline</span>
+        )}
+        {account !== null && !OFFLINE && (
           <nav aria-label="Account" className="flex items-center gap-x-5">
             <Link href="/canvases/" className={NAV_LINK}>
               Canvases

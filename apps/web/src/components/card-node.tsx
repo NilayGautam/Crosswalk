@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  aiStepsOf,
   CARD_HEADER_HEIGHT,
   CARD_MAX_VISIBLE_ROWS,
   CARD_ROW_HEIGHT,
@@ -25,6 +26,7 @@ import {
   profileLines,
   typeLabel,
 } from "@/lib/format";
+import { OFFLINE } from "@/lib/mode";
 import {
   acceptPart,
   rejectPart,
@@ -800,6 +802,13 @@ function StepList({
   const reader = useReader();
   const change = usePlanChange();
   const [asking, setAsking] = useState<string | null>(null);
+  const plan = usePlan((state) => state.plan);
+  const { planDatasets } = useWorkspace();
+  // Steps the offline page opens but cannot run.
+  const onlineOnly = useMemo(
+    () => new Set(OFFLINE ? aiStepsOf(plan, planDatasets).map((step) => step.stepId) : []),
+    [plan, planDatasets],
+  );
   if (steps.length === 0) {
     return null;
   }
@@ -835,6 +844,11 @@ function StepList({
                 <span className="min-w-0 flex-1 break-words" title={summary}>
                   {summary}
                 </span>
+                {onlineOnly.has(step.id) && (
+                  <span className="shrink-0 border border-ink px-1 text-[0.6875rem] leading-4 font-semibold">
+                    Online only
+                  </span>
+                )}
                 {!readOnly && !proposed && asking !== step.id && (
                   <button
                     type="button"

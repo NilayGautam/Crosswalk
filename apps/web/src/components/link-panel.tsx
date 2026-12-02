@@ -15,6 +15,7 @@ import { useState } from "react";
 import { readDays } from "@/lib/format";
 import { chosenMatcher, withMatcher } from "@/lib/matcher";
 import { useMeasure } from "@/lib/measure";
+import { OFFLINE } from "@/lib/mode";
 import { acceptPart, rejectPart, removeLink, updateLink } from "@/lib/plan-edit";
 import {
   columnName,
@@ -283,17 +284,19 @@ function LinkForm({ link }: { link: Link }) {
               ]}
               pairing={pairingFor}
               matcher={
-                using.length === 0
-                  ? {
-                      chosen: null,
-                      unavailable:
-                        "No Bring over uses this link yet. Choose the matcher when one does, in the Bring over or on the estimate screen.",
-                    }
-                  : {
-                      chosen: chosenMatcher(plan, using[0] ?? null),
-                      onChoose: (model) =>
-                        change((current) => withMatcher(current, planDatasets, using, model)),
-                    }
+                OFFLINE
+                  ? { chosen: null }
+                  : using.length === 0
+                    ? {
+                        chosen: null,
+                        unavailable:
+                          "No Bring over uses this link yet. Choose the matcher when one does, in the Bring over or on the estimate screen.",
+                      }
+                    : {
+                        chosen: chosenMatcher(plan, using[0] ?? null),
+                        onChoose: (model) =>
+                          change((current) => withMatcher(current, planDatasets, using, model)),
+                      }
               }
             />
           </div>

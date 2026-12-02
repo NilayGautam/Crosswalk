@@ -18,6 +18,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { plural, readWhole } from "@/lib/format";
 import { unmatchedNames, withMatcher } from "@/lib/matcher";
 import { useMeasure } from "@/lib/measure";
+import { OFFLINE } from "@/lib/mode";
 import { addBringOver, type BringChoice, bringOverOntoFile } from "@/lib/plan-edit";
 import {
   columnName,
@@ -210,7 +211,7 @@ export function BringDialog({
   // A name match that ends with an AI step, its own or its link's, chooses its matcher here.
   const paired = pairing === null ? null : orientedPairing(plan, pairing, near, far);
   const aiMatch = paired?.rule.kind === "name_match" ? paired.rule.nameMatch : null;
-  const matchesByAi = aiMatch?.depth?.ai != null && aiMatch.depth.fuzzy !== null;
+  const matchesByAi = !OFFLINE && aiMatch?.depth?.ai != null && aiMatch.depth.fuzzy !== null;
   const matcherProps = {
     chosen: matcher === null ? null : { provider: matcher.provider, model: matcher.id },
     onChoose: setMatcher,

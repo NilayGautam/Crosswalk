@@ -1,3 +1,5 @@
+import { OFFLINE } from "./mode";
+
 /**
  * The toolbar's tools, in the order the toolbar shows them, with their
  * shortcut, what they do in a few words, and what the cursor says while
@@ -32,6 +34,23 @@ export interface Tool {
   /** Which group of the toolbar it sits in. */
   group: "hand" | "join" | "shape" | "rows" | "file";
 }
+
+const AI_TOOLS: Tool[] = [
+  {
+    id: "classify",
+    name: "Classify",
+    key: "I",
+    hint: "Click the columns an AI reads to put each row into categories you name.",
+    group: "shape",
+  },
+  {
+    id: "extract",
+    name: "Extract",
+    key: "X",
+    hint: "Click the columns an AI reads to find a field you describe in each row.",
+    group: "shape",
+  },
+];
 
 export const TOOLS: readonly Tool[] = [
   {
@@ -69,20 +88,7 @@ export const TOOLS: readonly Tool[] = [
     hint: "Click columns to build a computed column from them.",
     group: "shape",
   },
-  {
-    id: "classify",
-    name: "Classify",
-    key: "I",
-    hint: "Click the columns an AI reads to put each row into categories you name.",
-    group: "shape",
-  },
-  {
-    id: "extract",
-    name: "Extract",
-    key: "X",
-    hint: "Click the columns an AI reads to find a field you describe in each row.",
-    group: "shape",
-  },
+  ...(OFFLINE ? [] : AI_TOOLS),
   {
     id: "keep",
     name: "Keep",

@@ -26,3 +26,6 @@ infra/terraform/.terraform/
 
 # Impeccable runtime screenshots, caches, and live state.
 **/.impeccable/
+# The offline page's staged copy and its build.
+apps/web/.offline-build/
+apps/web/out-offline/

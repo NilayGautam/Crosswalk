@@ -33,6 +33,7 @@ import {
 } from "react";
 import { api } from "@/lib/api";
 import { plural } from "@/lib/format";
+import { OFFLINE } from "@/lib/mode";
 import { createPlanStore } from "@/lib/plan-store";
 import { type RunFlow, useRunFlow } from "@/lib/run-flow";
 import type { SessionSignals } from "@/lib/use-session";
@@ -236,7 +237,7 @@ function Workspace({
           <ToolPanels panel={panel} />
         </div>
       </div>
-      <ChatPanel sessionId={sessionId} signal={chatSignal} connected={connected} />
+      {!OFFLINE && <ChatPanel sessionId={sessionId} signal={chatSignal} connected={connected} />}
       <OutputPane run={run} />
       <p className="sr-only" aria-live="polite">
         {announcement}

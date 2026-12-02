@@ -11,6 +11,10 @@ import {
   useState,
 } from "react";
 import { type Account, ApiError, api } from "./api";
+import { OFFLINE } from "./mode";
+
+/** Offline there is no account: the command that serves the page is the only owner. */
+const LOCAL_ACCOUNT: Account = { id: "local", name: "", email: "" };
 
 type SessionState =
   | { status: "loading" }
@@ -30,6 +34,10 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<SessionState>({ status: "loading" });
 
   const refresh = useCallback(async () => {
+    if (OFFLINE) {
+      setState({ status: "signed-in", account: LOCAL_ACCOUNT });
+      return;
+    }
     try {
       setState({ status: "signed-in", account: await api.me() });
     } catch (error) {

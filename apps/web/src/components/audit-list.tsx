@@ -17,6 +17,7 @@ import type { MatchShape, ModelRegistry, RowShape } from "@crosswalk/contract/mo
 import { useMemo, useState } from "react";
 import { auditOptions, choiceFor, judgeName, withAuditChoice } from "@/lib/audit";
 import { readWhole } from "@/lib/format";
+import { OFFLINE } from "@/lib/mode";
 import { Choice, Input, Pick } from "./panel";
 
 /**
@@ -58,11 +59,9 @@ export function AuditList({
     <>
       <h4 className="double-rule mt-5 pb-1.5 text-sm font-bold">How each step is audited</h4>
       <p className="mt-2 text-sm">
-        After the files are written, a seeded sample of each step's judgments is checked: for a name
-        match, the AI's matches, the rule and fuzzy matches, and the rows left with no match, though
-        reviewed pairs are not audited; for Classify and Extract, the rows the AI answered and the
-        rows it left blank. A judge is a second model, never the one that decided, and sees only
-        what the AI step sends.
+        {OFFLINE
+          ? "After the files are written, a seeded sample of each match's decisions can be put in a sheet for you to check by hand, though reviewed pairs are not audited."
+          : "After the files are written, a seeded sample of each step's judgments is checked: for a name match, the AI's matches, the rule and fuzzy matches, and the rows left with no match, though reviewed pairs are not audited; for Classify and Extract, the rows the AI answered and the rows it left blank. A judge is a second model, never the one that decided, and sees only what the AI step sends."}
       </p>
       <ul aria-label="How each step is audited" className="flex flex-col">
         {steps.map((step) => (
@@ -128,7 +127,7 @@ function AuditStep({
     setCount(null);
   };
   const judgeSaid =
-    choice !== undefined && isJudged(choice.kind)
+    !OFFLINE && choice !== undefined && isJudged(choice.kind)
       ? judgeProblem(step.label, step.matcher, choice.judge, registry ?? undefined, step.tool)
       : null;
   const name = `audit-${step.stepId}`;
@@ -139,7 +138,7 @@ function AuditStep({
         {step.reach === "rules" && (
           <p className="text-xs text-mute">It matches by its rules alone, which are not audited.</p>
         )}
-        {!step.judgeable && (
+        {!OFFLINE && !step.judgeable && (
           <p className="text-xs text-mute">
             It reads a confidential column, so its answers are confidential too: no AI judge may see
             them, and it can be audited by hand only.
@@ -163,18 +162,21 @@ function AuditStep({
               checked={shown === option.kind}
               onChange={() => choose(option.kind)}
             >
-              {shown === option.kind && choice !== undefined && isJudged(choice.kind) && (
-                <JudgeChooser
-                  step={step}
-                  judge={choice.judge}
-                  registry={registry}
-                  onChoose={(judge) =>
-                    onChange((current) =>
-                      withAuditChoice(current, step.stepId, { ...choice, judge }),
-                    )
-                  }
-                />
-              )}
+              {!OFFLINE &&
+                shown === option.kind &&
+                choice !== undefined &&
+                isJudged(choice.kind) && (
+                  <JudgeChooser
+                    step={step}
+                    judge={choice.judge}
+                    registry={registry}
+                    onChoose={(judge) =>
+                      onChange((current) =>
+                        withAuditChoice(current, step.stepId, { ...choice, judge }),
+                      )
+                    }
+                  />
+                )}
               {shown === option.kind &&
                 choice !== undefined &&
                 (choice.kind === "custom" || choice.kind === "by_hand") && (

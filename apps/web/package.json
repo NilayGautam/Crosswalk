@@ -8,7 +8,9 @@
     "build": "next build",
     "typecheck": "next typegen && tsc --noEmit",
     "test": "vitest run",
-    "e2e": "next build && playwright test"
+    "e2e": "next build && playwright test",
+    "build:offline": "node scripts/build-offline.mjs",
+    "e2e:offline": "node scripts/build-offline.mjs && playwright test -c playwright.offline.config.ts"
   },
   "dependencies": {
     "@crosswalk/contract": "workspace:*",

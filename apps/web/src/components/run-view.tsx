@@ -22,6 +22,7 @@ import {
   formatShare,
   plural,
 } from "@/lib/format";
+import { OFFLINE } from "@/lib/mode";
 import { type RunFlow, staleReason } from "@/lib/run-flow";
 import { useModels } from "@/lib/use-models";
 import { usePlan, usePlanChange, useWorkspace } from "@/lib/workspace";
@@ -87,7 +88,7 @@ export function RunView({
   const { planDatasets } = useWorkspace();
   const stale = useStale(flow, run, reason);
   const ai = useAiSteps();
-  const models = useModels(ai.steps.length > 0);
+  const models = useModels(!OFFLINE && ai.steps.length > 0);
   const change = usePlanChange();
   const heading = useRef<HTMLHeadingElement>(null);
   const title = HEADINGS[run.state](run);
@@ -141,7 +142,7 @@ export function RunView({
             </p>
           )}
           <Figures result={run.result} plan={run.plan} datasets={planDatasets} />
-          {ai.steps.length > 0 ? (
+          {!OFFLINE && ai.steps.length > 0 ? (
             <AiSendList
               steps={ai.steps}
               plan={ai.plan}
@@ -152,8 +153,11 @@ export function RunView({
             />
           ) : (
             <p className="mt-5 text-sm">
-              This run has no AI steps, so no cell value is sent to an AI provider. The files are
-              written in your folder by the crosswalk command, together in one run folder.
+              {OFFLINE
+                ? "No cell value leaves this computer. "
+                : "This run has no AI steps, so no cell value is sent to an AI provider. "}
+              The files are written in your folder by the crosswalk command, together in one run
+              folder.
             </p>
           )}
           <AuditList
@@ -369,7 +373,7 @@ function Figures({
           </ul>
         </>
       )}
-      {result.aiSteps.length > 0 && (
+      {!OFFLINE && result.aiSteps.length > 0 && (
         <>
           <h4 className="double-rule mt-5 pb-1.5 text-sm font-bold">What the AI steps answered</h4>
           <ul aria-label="What each AI step answered" className="flex flex-col">
@@ -519,11 +523,11 @@ export function RunActions({
       </div>
       {fresh && !agreed && (
         <p id="run-agree-reason" className="text-xs text-mute">
-          {!sends && !audited
-            ? "Choose what each AI step sends and how each step is audited before writing the files."
-            : !sends
-              ? "Choose what each AI step sends before writing the files."
-              : "Choose how each step is audited before writing the files."}
+          {OFFLINE || sends
+            ? "Choose how each step is audited before writing the files."
+            : !audited
+              ? "Choose what each AI step sends and how each step is audited before writing the files."
+              : "Choose what each AI step sends before writing the files."}
         </p>
       )}
       {blocked && (
