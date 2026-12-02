@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import contextlib
 import fcntl
+import importlib
 import os
 import re
 import shutil
@@ -22,7 +23,8 @@ import subprocess
 import sys
 import tempfile
 import threading
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
+from importlib import metadata
 from pathlib import Path
 
 import httpx
@@ -129,12 +131,16 @@ def _lock_path() -> Path:
 _running: list[int] = []
 
 
-def hold_running() -> None:
+def hold_running(say: Callable[[str], None] | None = None) -> None:
     """Hold a shared lock on the settings folder's lock file until this process ends.
 
     Any number of crosswalks hold it together; an update needs it to itself. Without
     a lock a replaced command could load a mix of old and new files while it runs. A
     folder that cannot be written leaves the command unlocked, which only skips the wait.
+
+    With `say`, this is a start: an update that is installing holds the lock, so `say`
+    tells the person and the start waits for it, and then starts again when the installed
+    version changed meanwhile, since this process loaded the old files.
     """
     if _running:
         return
@@ -144,9 +150,20 @@ def hold_running() -> None:
         try:
             fcntl.flock(descriptor, fcntl.LOCK_SH | fcntl.LOCK_NB)
         except OSError:
-            os.close(descriptor)
-            return
+            if say is None:
+                os.close(descriptor)
+                return
+            say("An update is finishing. Waiting for it, then crosswalk starts again.")
+            fcntl.flock(descriptor, fcntl.LOCK_SH)
         _running.append(descriptor)
+    if say is not None and _running and installed_version() != __version__:
+        restart(None)
+
+
+def installed_version() -> str:
+    """The version installed on disk now, which differs from `__version__` after an update."""
+    importlib.invalidate_caches()
+    return metadata.version("crosswalk-cli")
 
 
 @contextlib.contextmanager
@@ -244,13 +261,19 @@ def _run_installer(version: str, transport: httpx.BaseTransport | None) -> None:
         raise Unfinished("The installer failed. " + " ".join(lines))
 
 
-def restart(extra: str, argv: list[str] | None = None) -> None:
+def restart(extra: str | None, argv: list[str] | None = None) -> None:
     """Start the command again, now the new version, with the same options and `extra` as the mode.
 
     Replaces this process, so the terminal, folder and options carry over. Any --online or
-    --offline already given is replaced, and --server is dropped for Offline, which cannot use one.
+    --offline already given is replaced, and --server is dropped for Offline, which cannot use
+    one. Without `extra` the options are kept exactly.
     """
     given = list(sys.argv[1:] if argv is None else argv)
+    if extra is None:
+        kept = given
+        program = shutil.which(sys.argv[0]) or sys.argv[0]
+        os.execv(program, [program, *kept])
+        return
     kept: list[str] = []
     skip = False
     for item in given:

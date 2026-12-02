@@ -189,7 +189,7 @@ def crosswalk(
         flagged = "offline" if offline else "online" if online else None
         if not show:
             # Before the look-up, so an update elsewhere waits for this crosswalk from its start.
-            update.hold_running()
+            update.hold_running(say=lambda line: errors.print(line, soft_wrap=True))
         if not show and not offline and update.applies(store.server_url(server)):
             flagged = _offer_update(flagged, ask=picker.interactive())
         mode = _choose_mode(workspace, flagged, ask=picker.interactive())

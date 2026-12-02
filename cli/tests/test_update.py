@@ -433,3 +433,59 @@ def test_crosswalk_update_refuses_a_checkout_install(monkeypatch):
     result = CliRunner().invoke(cli.app, ["update"])
     assert result.exit_code == 1
     assert "checkout" in result.output
+
+
+def test_a_crosswalk_started_during_an_update_waits_for_it_then_starts_again(monkeypatch):
+    update._lock_path().parent.mkdir(parents=True, exist_ok=True)
+    updating = os.open(update._lock_path(), os.O_RDWR | os.O_CREAT)
+    fcntl.flock(updating, fcntl.LOCK_EX)
+    threading.Timer(0.3, os.close, [updating]).start()
+    said: list[str] = []
+    restarted: list[str | None] = []
+    monkeypatch.setattr(update, "installed_version", lambda: "9.9.9")
+    monkeypatch.setattr(update, "restart", restarted.append)
+    started = time.monotonic()
+    update.hold_running(say=said.append)
+    assert time.monotonic() - started >= 0.25
+    assert said == ["An update is finishing. Waiting for it, then crosswalk starts again."]
+    assert restarted == [None]
+    assert update._running
+
+
+def test_a_start_that_waited_for_an_update_that_changed_nothing_goes_on(monkeypatch):
+    update._lock_path().parent.mkdir(parents=True, exist_ok=True)
+    updating = os.open(update._lock_path(), os.O_RDWR | os.O_CREAT)
+    fcntl.flock(updating, fcntl.LOCK_EX)
+    threading.Timer(0.2, os.close, [updating]).start()
+    restarted: list[str | None] = []
+    monkeypatch.setattr(update, "installed_version", lambda: update.__version__)
+    monkeypatch.setattr(update, "restart", restarted.append)
+    update.hold_running(say=lambda line: None)
+    assert restarted == []
+    assert update._running
+
+
+def test_a_restart_without_a_mode_keeps_every_option(monkeypatch):
+    started: list[list[str]] = []
+    monkeypatch.setattr(os, "execv", lambda program, args: started.append(args))
+    monkeypatch.setattr(update.sys, "argv", ["crosswalk"])
+    update.restart(None, ["--offline", "--all"])
+    assert [args[1:] for args in started] == [["--offline", "--all"]]
+
+
+def test_crosswalk_update_while_another_crosswalk_runs_says_so_and_gives_no_install_line(
+    monkeypatch,
+):
+    monkeypatch.setattr(cli, "__version__", "0.6.1")
+    monkeypatch.setattr(update, "latest_release", lambda: "0.7.0")
+
+    def busy(version: str) -> None:
+        raise update.Busy("Another crosswalk is running on this computer. Stop it to update.")
+
+    monkeypatch.setattr(update, "install", busy)
+    result = CliRunner().invoke(cli.app, ["update"])
+    text = " ".join(result.output.split())
+    assert result.exit_code == 1
+    assert "Another crosswalk is running on this computer. Stop it to update." in text
+    assert update.INSTALL_LINE not in text
+    assert "is still installed" not in text
