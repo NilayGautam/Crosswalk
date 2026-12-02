@@ -762,16 +762,18 @@ def test_a_second_ctrl_c_skips_every_remaining_writer_wait(
     folder: Path, monkeypatch, offline_page: Path
 ):
     open_then_stop(monkeypatch, [])
-    waited: list[str] = []
     monkeypatch.setattr(cli.Connection, "interrupted", lambda self: True)
+
+    def refuse_to_wait(self, timeout=None) -> None:
+        raise AssertionError("A writer was waited for after the second Ctrl+C.")
+
+    # Every writer is going, so only the early return keeps the wait from starting.
     for name in ("MeasureWorker", "ExamplesWorker", "PairsWorker"):
-        monkeypatch.setattr(
-            getattr(cli, name), "join", lambda self, timeout=None, name=name: waited.append(name)
-        )
+        monkeypatch.setattr(getattr(cli, name), "busy", property(lambda self: True))
+        monkeypatch.setattr(getattr(cli, name), "join", refuse_to_wait)
     pressing(monkeypatch, ["down", "enter"], asked=False)
     result = run(monkeypatch, Server([]), ["--all"])
     assert result.exit_code == 130, result.output
-    assert waited == []
 
 
 def test_an_interactive_show_asks_for_the_mode_and_offline_prints_no_scan(
