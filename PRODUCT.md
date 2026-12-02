@@ -30,7 +30,7 @@ Success is a professor finishing a real request without contacting their researc
 ## Positioning
 
 The datasets stay on the user's machine and only what the user allows leaves it.
-A command line tool reads the files and sends column names and profiles, and the web app plans against those. Working offline, nothing is sent anywhere; the only request before that is the update check, which asks GitHub for the newest release number and sends only the command's version.
+A command line tool reads the files and sends column names and profiles, and the web app plans against those. Working offline, nothing is sent anywhere; the only requests before that are the update check, which asks GitHub for the newest release number and sends only the command's version, and an update the person chooses there, which downloads the new release.
 Matching recipes are tested code, not code an AI writes fresh each time, and every AI matching run ends with an accuracy audit.
 
 ## Operating Context

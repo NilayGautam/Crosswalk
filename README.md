@@ -152,7 +152,7 @@ Offline has no AI anywhere.
 To run a canvas that has AI steps, remove those steps, or run `crosswalk` again and choose Online.
 The page is a build of the same web app with every AI part removed, and the command refuses to estimate or run a plan with an AI step.
 Once you work offline it makes no network connection except the one from your own browser to itself.
-The one request before that is the update check, which asks GitHub for the newest release number and is skipped by `--offline`.
+The only requests before that are the update check, which asks GitHub for the newest release number and is skipped by `--offline`, and an update you choose there, which downloads the new release.
 The AI library is installed with the command, since one install serves both modes, but offline never loads it.
 `--offline` cannot be used with `--server`, and `--show` asks the question in a terminal, and on Offline only says there is nothing to send; piped, it prints the scan as before.
 A canvas saved by an older command must be opened once online to be converted.

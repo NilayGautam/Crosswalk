@@ -22,6 +22,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+from collections.abc import Iterator
 from pathlib import Path
 
 import httpx
@@ -108,6 +109,18 @@ class UpdateFailed(Exception):
     """The update could not be installed. The message is a sentence for the person."""
 
 
+class NotStarted(UpdateFailed):
+    """The installer never ran, so the installed command is as it was."""
+
+
+class Unfinished(UpdateFailed):
+    """The installer ran and failed, timed out or was stopped, so the install may be half done."""
+
+
+class Busy(UpdateFailed):
+    """Another crosswalk is running, so nothing was touched and a hand install would hurt it."""
+
+
 def _lock_path() -> Path:
     return settings_folder() / "running.lock"
 
@@ -136,19 +149,33 @@ def hold_running() -> None:
         _running.append(descriptor)
 
 
+@contextlib.contextmanager
+def _without_own_lock() -> Iterator[None]:
+    """Let go of this process's own shared lock, which would block its own exclusive one."""
+    held = bool(_running)
+    while _running:
+        os.close(_running.pop())
+    try:
+        yield
+    finally:
+        if held:
+            hold_running()
+
+
 def running_elsewhere() -> bool:
     """Whether another crosswalk on this computer holds the lock, which an update must wait for."""
-    try:
-        descriptor = os.open(_lock_path(), os.O_RDWR)
-    except OSError:
+    with _without_own_lock():
+        try:
+            descriptor = os.open(_lock_path(), os.O_RDWR)
+        except OSError:
+            return False
+        try:
+            fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            return True
+        finally:
+            os.close(descriptor)
         return False
-    try:
-        fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except OSError:
-        return True
-    finally:
-        os.close(descriptor)
-    return False
 
 
 def install(version: str, *, transport: httpx.BaseTransport | None = None) -> None:
@@ -156,23 +183,26 @@ def install(version: str, *, transport: httpx.BaseTransport | None = None) -> No
 
     The installer is the one attached to release `version`, never "latest", so the version
     cannot move in between, and a future release that installs differently still installs
-    right from an older command. Raises UpdateFailed, leaving what was installed as it was
-    when the installer never started.
+    right from an older command. Raises NotStarted, Unfinished or Busy.
     """
     if number(version) is None:
-        raise UpdateFailed(f"{version} is not a release number.")
-    _lock_path().parent.mkdir(parents=True, exist_ok=True)
-    descriptor = os.open(_lock_path(), os.O_RDWR | os.O_CREAT, 0o600)
-    try:
+        raise NotStarted(f"{version} is not a release number.")
+    with _without_own_lock():
         try:
-            fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError:
-            raise UpdateFailed(
-                "Another crosswalk is running on this computer. Stop it, then update."
-            ) from None
-        _run_installer(version, transport)
-    finally:
-        os.close(descriptor)
+            _lock_path().parent.mkdir(parents=True, exist_ok=True)
+            descriptor = os.open(_lock_path(), os.O_RDWR | os.O_CREAT, 0o600)
+        except OSError as error:
+            raise NotStarted(f"crosswalk cannot use its settings folder: {error}.") from None
+        try:
+            try:
+                fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except OSError:
+                raise Busy(
+                    "Another crosswalk is running on this computer. Stop it to update."
+                ) from None
+            _run_installer(version, transport)
+        finally:
+            os.close(descriptor)
 
 
 def _run_installer(version: str, transport: httpx.BaseTransport | None) -> None:
@@ -186,13 +216,17 @@ def _run_installer(version: str, transport: httpx.BaseTransport | None) -> None:
             reply = client.get(f"{RELEASES}/download/v{version}/install.sh")
             reply.raise_for_status()
     except httpx.HTTPError as error:
-        raise UpdateFailed(
-            f"crosswalk {version}'s installer could not be downloaded: {error}"
+        raise NotStarted(
+            f"crosswalk {version}'s installer could not be downloaded: {error}."
         ) from None
-    with tempfile.TemporaryDirectory(prefix="crosswalk-update-") as folder:
-        script = Path(folder) / "install.sh"
-        script.write_bytes(reply.content)
+    try:
+        folder = tempfile.TemporaryDirectory(prefix="crosswalk-update-")
+    except OSError as error:
+        raise NotStarted(f"crosswalk cannot write its installer anywhere: {error}.") from None
+    with folder:
+        script = Path(folder.name) / "install.sh"
         try:
+            script.write_bytes(reply.content)
             done = subprocess.run(
                 ["/bin/sh", str(script)],
                 env={**os.environ, "CROSSWALK_VERSION": version, "CROSSWALK_QUIET": "1"},
@@ -201,11 +235,13 @@ def _run_installer(version: str, transport: httpx.BaseTransport | None) -> None:
                 timeout=600,
                 check=False,
             )
-        except (OSError, subprocess.TimeoutExpired) as error:
-            raise UpdateFailed(f"The installer did not finish: {error}") from None
+        except subprocess.TimeoutExpired:
+            raise Unfinished("The installer did not finish in time.") from None
+        except OSError as error:
+            raise NotStarted(f"The installer could not be started: {error}.") from None
     if done.returncode != 0:
         lines = (done.stderr or done.stdout).strip().splitlines()[-3:]
-        raise UpdateFailed("The installer failed. " + " ".join(lines))
+        raise Unfinished("The installer failed. " + " ".join(lines))
 
 
 def restart(extra: str, argv: list[str] | None = None) -> None:

@@ -115,13 +115,13 @@ def newest(monkeypatch, version: str | None) -> list[int]:
     return asked
 
 
-def installing(monkeypatch, fail: str | None = None) -> list[str]:
+def installing(monkeypatch, fail: Exception | None = None) -> list[str]:
     """Stand in for the installer and the restart. Gives the mode each restart asked for."""
     restarts: list[str] = []
 
     def install(version: str) -> None:
         if fail:
-            raise update.UpdateFailed(fail)
+            raise fail
 
     monkeypatch.setattr(update, "install", install)
 
@@ -181,7 +181,9 @@ def test_updating_and_working_offline_restarts_offline(started, monkeypatch):
 
 def test_a_failed_install_says_so_and_gives_the_line_to_run_by_hand(started, monkeypatch):
     newest(monkeypatch, "9.9.9")
-    restarts = installing(monkeypatch, fail="The installer failed. no space left")
+    restarts = installing(
+        monkeypatch, fail=update.Unfinished("The installer failed. no space left")
+    )
     typing(monkeypatch, ["enter"])
     result = CliRunner().invoke(cli.app, [])
     assert result.exit_code == 1
@@ -189,7 +191,46 @@ def test_a_failed_install_says_so_and_gives_the_line_to_run_by_hand(started, mon
     text = " ".join(result.output.split())
     assert "no space left" in text
     assert update.INSTALL_LINE in text
+    assert "may not have finished" in text
+    assert "is still installed" not in text
+
+
+def test_an_installer_that_never_started_says_the_old_version_is_still_installed(
+    started, monkeypatch
+):
+    installing(monkeypatch, fail=update.NotStarted("The installer could not be downloaded."))
+    newest(monkeypatch, "9.9.9")
+    typing(monkeypatch, ["enter"])
+    result = CliRunner().invoke(cli.app, [])
+    text = " ".join(result.output.split())
+    assert result.exit_code == 1
     assert "is still installed" in text
+    assert update.INSTALL_LINE in text
+
+
+def test_stopping_the_install_with_ctrl_c_says_it_may_be_half_done_and_gives_the_line(
+    started, monkeypatch
+):
+    newest(monkeypatch, "9.9.9")
+    installing(monkeypatch, fail=KeyboardInterrupt())
+    typing(monkeypatch, ["enter"])
+    result = CliRunner().invoke(cli.app, [])
+    text = " ".join(result.output.split())
+    assert result.exit_code == 130
+    assert "may not have finished" in text
+    assert update.INSTALL_LINE in text
+    assert "Stopped. Nothing was sent." not in text
+
+
+def test_a_crosswalk_waiting_at_the_update_question_already_holds_the_lock(started, monkeypatch):
+    held: list[bool] = []
+    monkeypatch.setattr(
+        update, "newer_release", lambda: held.append(bool(update._running)) or "9.9.9"
+    )
+    installing(monkeypatch)
+    typing(monkeypatch, ["end", "enter"])
+    CliRunner().invoke(cli.app, [])
+    assert held == [True]
 
 
 def test_working_offline_on_this_version_starts_offline_without_the_mode_question(
@@ -275,14 +316,14 @@ def test_the_release_s_own_installer_runs_with_its_version_and_quiet(tmp_path, m
 
 
 def test_an_installer_that_fails_says_what_it_printed(tmp_path):
-    with pytest.raises(update.UpdateFailed, match="no space left"):
+    with pytest.raises(update.Unfinished, match="no space left"):
         update.install("9.9.9", transport=serving("echo no space left >&2\nexit 3\n"))
 
 
 def test_an_installer_that_cannot_be_downloaded_runs_nothing(tmp_path, monkeypatch):
     out = tmp_path / "out"
     monkeypatch.setenv("OUT", str(out))
-    with pytest.raises(update.UpdateFailed, match="could not be downloaded"):
+    with pytest.raises(update.NotStarted, match="could not be downloaded"):
         update.install("9.9.8", transport=serving("touch $OUT\n"))
     assert not out.exists()
 
@@ -291,16 +332,64 @@ def test_an_update_waits_while_another_crosswalk_is_running(tmp_path, monkeypatc
     out = tmp_path / "out"
     monkeypatch.setenv("OUT", str(out))
     assert not update.running_elsewhere()
-    update.hold_running()
-    assert update.running_elsewhere()
-    with pytest.raises(update.UpdateFailed, match="Another crosswalk is running"):
-        update.install("9.9.9", transport=serving("touch $OUT\n"))
+    update._lock_path().parent.mkdir(parents=True, exist_ok=True)
+    other = os.open(update._lock_path(), os.O_RDWR | os.O_CREAT)
+    fcntl.flock(other, fcntl.LOCK_SH)
+    try:
+        assert update.running_elsewhere()
+        with pytest.raises(update.Busy, match="Another crosswalk is running"):
+            update.install("9.9.9", transport=serving("touch $OUT\n"))
+    finally:
+        os.close(other)
     assert not out.exists()
 
 
+def test_a_crosswalk_s_own_lock_does_not_stop_its_own_update_and_comes_back(tmp_path, monkeypatch):
+    out = tmp_path / "out"
+    monkeypatch.setenv("OUT", str(out))
+    update.hold_running()
+    assert not update.running_elsewhere()
+    assert update._running
+    update.install("9.9.9", transport=serving("touch $OUT\n"))
+    assert out.exists()
+    assert update._running
+
+
 def test_a_version_that_is_not_a_release_number_is_refused_before_anything_is_fetched():
-    with pytest.raises(update.UpdateFailed):
-        update.install("../../evil")
+    seen: list[httpx.Request] = []
+    with pytest.raises(update.NotStarted):
+        update.install("../../evil", transport=serving("exit 0\n", seen))
+    assert seen == []
+
+
+def test_a_settings_folder_that_cannot_be_written_stops_the_update_in_a_sentence(
+    tmp_path, monkeypatch
+):
+    blocker = tmp_path / "file"
+    blocker.write_text("not a folder")
+    monkeypatch.setattr(update, "settings_folder", lambda: blocker / "crosswalk")
+    seen: list[httpx.Request] = []
+    with pytest.raises(update.NotStarted, match="settings folder"):
+        update.install("9.9.9", transport=serving("exit 0\n", seen))
+    assert seen == []
+
+
+def test_a_temporary_folder_with_no_room_stops_the_update_in_a_sentence(monkeypatch):
+    def full(*args, **kwargs):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(update.tempfile, "TemporaryDirectory", full)
+    with pytest.raises(update.NotStarted, match="No space left"):
+        update.install("9.9.9", transport=serving("exit 0\n"))
+
+
+def test_an_installer_that_runs_past_its_time_may_have_half_installed(monkeypatch):
+    def late(*args, **kwargs):
+        raise update.subprocess.TimeoutExpired("sh", 600)
+
+    monkeypatch.setattr(update.subprocess, "run", late)
+    with pytest.raises(update.Unfinished, match="did not finish"):
+        update.install("9.9.9", transport=serving("exit 0\n"))
 
 
 def test_the_restart_keeps_the_options_and_replaces_the_mode(monkeypatch):

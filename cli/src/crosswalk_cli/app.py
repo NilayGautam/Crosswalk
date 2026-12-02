@@ -187,10 +187,11 @@ def crosswalk(
         _reserved = opening(console, _folder_name(folder), __version__)
     try:
         flagged = "offline" if offline else "online" if online else None
+        if not show:
+            # Before the look-up, so an update elsewhere waits for this crosswalk from its start.
+            update.hold_running()
         if not show and not offline and update.applies(store.server_url(server)):
             flagged = _offer_update(flagged, ask=picker.interactive())
-        if not show:
-            update.hold_running()
         mode = _choose_mode(workspace, flagged, ask=picker.interactive())
         if show and mode == "offline":
             console.print(
@@ -432,17 +433,33 @@ def _offer_update(flagged: str | None, *, ask: bool) -> str | None:
 
 
 def _install(newest: str) -> None:
-    """Install the release and say so, or say what stopped it and how to install by hand."""
+    """Install the release and say so, or say what stopped it, in words that fit its cause."""
     console.print(f"Updating crosswalk {__version__} to {newest}...", soft_wrap=True)
+    line = update.INSTALL_LINE
     try:
         update.install(newest)
-    except update.UpdateFailed as failed:
+    except update.Busy as busy:
+        errors.print(str(busy), soft_wrap=True)
+        raise typer.Exit(1) from None
+    except update.NotStarted as failed:
         errors.print(
-            f"{failed} crosswalk {__version__} is still installed. To install by hand, run: "
-            f"{update.INSTALL_LINE}",
+            f"{failed} crosswalk {__version__} is still installed. To install by hand, run: {line}",
             soft_wrap=True,
         )
         raise typer.Exit(1) from None
+    except update.Unfinished as failed:
+        errors.print(
+            f"{failed} The install may not have finished. To repair it, run: {line}",
+            soft_wrap=True,
+        )
+        raise typer.Exit(1) from None
+    except KeyboardInterrupt:
+        errors.print(
+            "The update was stopped, and the install may not have finished. "
+            f"To repair it, run: {line}",
+            soft_wrap=True,
+        )
+        raise typer.Exit(130) from None
     console.print(f"Updated crosswalk {__version__} to {newest}.", soft_wrap=True)
 
 
