@@ -996,7 +996,11 @@ class _Handler(BaseHTTPRequestHandler):
         return session.move_card(unquote(card.group(1)), body)
 
     def _events(self) -> None:
-        """One long-lived response per open tab. It carries no data, only what to read again."""
+        """One long-lived response per open tab.
+
+        Events carry no data, only what to read again, except `ended`: the final run, sent
+        as the command stops because nothing will be left to read it from.
+        """
         session = self.owner.session
         events = session.subscribe()
         self.send_response(200)
