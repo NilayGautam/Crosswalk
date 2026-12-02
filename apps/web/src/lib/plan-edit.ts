@@ -20,6 +20,7 @@ import {
   resolveColumn,
   rewriteReferences,
   type Sort,
+  type Start,
   type Step,
   sameColumns,
   startsOf,
@@ -604,17 +605,44 @@ export function joinBringOver(
   }
   const reader = new PlanReader(plan, datasets);
   const far = reader.final(cardId);
-  // A name the card has at any point, not only at the end, is taken: appending a column of that
-  // name to a Bring over that runs earlier would redirect the column a later step renamed away.
-  const states = [
-    ...Array.from({ length: card.steps.length + 1 }, (_, count) => reader.at(near, count)),
-    ...(card.origin.kind === "bring_over" ? [reader.after(card.origin.from)] : []),
+  // A new name must be one nothing already uses where the Bring over reaches: the card from the
+  // state the Bring over runs on, and every card made from it after it, such as a Stack that
+  // pairs same-named columns. Otherwise the append would change values or break a later step.
+  const runsAt = bring.derived
+    ? 0
+    : Math.max(
+        card.steps.findIndex((s) => s.id === bring.id),
+        0,
+      );
+  // How many steps of its source a card starts after.
+  const startCount = (start: Start) =>
+    start.afterStep === null
+      ? 0
+      : (plan.cards
+          .find((c) => c.id === start.cardId)
+          ?.steps.findIndex((step) => step.id === start.afterStep) ?? -1) + 1;
+  const reached: { cardId: string; from: number; seen: number }[] = [
+    { cardId: near, from: runsAt, seen: bring.derived ? 0 : runsAt + 1 },
   ];
-  const taken = new Set(
-    states.flatMap((state) =>
-      state === null ? [] : liveColumns(state).map((column) => nameKey(column.name)),
-    ),
-  );
+  for (const item of reached) {
+    for (const made of plan.cards) {
+      const downstream = startsOf(made.origin).some(
+        (start) => start.cardId === item.cardId && startCount(start) >= item.seen,
+      );
+      if (downstream && !reached.some((other) => other.cardId === made.id)) {
+        reached.push({ cardId: made.id, from: 0, seen: 0 });
+      }
+    }
+  }
+  const taken = new Set<string>();
+  for (const item of reached) {
+    const steps = plan.cards.find((c) => c.id === item.cardId)?.steps.length ?? 0;
+    for (let count = item.from; count <= steps; count += 1) {
+      for (const column of liveColumns(reader.at(item.cardId, count))) {
+        taken.add(nameKey(column.name));
+      }
+    }
+  }
   const brought = bring.columns.map((id) => resolveColumn(far, id)?.id ?? id);
   const columns = [...bring.columns];
   const onFile: string[] = [];

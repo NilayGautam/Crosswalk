@@ -182,7 +182,7 @@ A second deliverable can be a second output card on the same canvas, or a second
 - An output card is a file made from one card's rows.
   The first column put on it sets which card that is.
   A column from another card brings up the Bring over dialog, which asks how its rows pair.
-  When the file's card already has exactly one accepted Bring over from that card that brings columns, first, list, or every partner but never a count, and the column's name is free on the file's card, the column joins that Bring over in one click and the dialog does not open.
+  When the file's card already has exactly one accepted Bring over from that card that brings columns, first, list, or every partner but never a count, and the column's name is not one that the file's card has from where that Bring over runs, or that a card made from it after the Bring over has, so no existing column or file changes, the column joins that Bring over in one click and the dialog does not open.
   Otherwise the dialog opens, and a new Bring over is added.
 - An output card shows the file's name and format, its columns in order, and, in plain words, what one row is.
   It shows no preview of values.

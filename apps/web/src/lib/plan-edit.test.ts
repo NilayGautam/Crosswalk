@@ -620,6 +620,40 @@ describe("a later column joins the Bring over already on the file's card", () =>
     expect(joinBringOver(renamed, sets, fileId, "firms", ["conm"])).toBeNull();
   });
 
+  it("joins a name a Clean renamed away before the Bring over, which no output reads", () => {
+    const renamed = addStep(emptyPlan(), "cases", {
+      tool: "clean",
+      column: "conm",
+      ops: { ...TRIM, rename: "old_conm" },
+      restored: [],
+    }).plan;
+    const made = addBringOver(renamed, choice(["tic"], "first"), "cases.csv", "firms.csv");
+    const file = addOutputFile(made.plan);
+    const put = addOutputColumns(file.plan, sets, file.id, "cases", ["case_id"]).plan;
+    const onFile = addOutputColumns(put, sets, file.id, "cases", made.columnIds).plan;
+    const joined = joinBringOver(onFile, sets, file.id, "firms", ["conm"]);
+    expect(joined).toMatchObject({ added: 1, names: ["conm"] });
+    expect(planProblems(joined?.plan ?? onFile, sets)).toEqual([]);
+  });
+
+  it("asks the dialog when a Stack made after the Bring over has the name, and not when made before", () => {
+    const { plan, fileId, stepId } = bring("first");
+    const stackFrom = (afterStep: string | null) =>
+      addDerivedCard(
+        plan,
+        {
+          kind: "stack",
+          from: [
+            { cardId: "cases", afterStep },
+            { cardId: "firms", afterStep: null },
+          ],
+        },
+        "cases and firms",
+      ).plan;
+    expect(joinBringOver(stackFrom(stepId), sets, fileId, "firms", ["sic"])).toBeNull();
+    expect(joinBringOver(stackFrom(null), sets, fileId, "firms", ["sic"])?.added).toBe(1);
+  });
+
   it("asks the dialog on a derived card when the source card had the name", () => {
     const made = addBringOver(
       emptyPlan(),

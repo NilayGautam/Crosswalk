@@ -431,5 +431,5 @@ Each one is written into the spec as if decided, and should be confirmed or chan
     Counting partners leaves a row with no partner blank, so a row outside another file's coverage is never counted as 0.
 21. **A later column from the same card joins the existing Bring over.**
     Decided by you.
-    Putting a further column of a card on a file joins the one accepted Bring over from that card on the file's card, without the dialog, when its name is free there and the Bring over does not count partners.
+    Putting a further column of a card on a file joins the one accepted Bring over from that card on the file's card, without the dialog, when its name is on no card it would reach and the Bring over does not count partners.
     Where the several-partners question should be answered once, on the link, and a match set in the dialog saved as a link, are the next parts, not built yet.
