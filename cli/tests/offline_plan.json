@@ -1,0 +1,63 @@
+{
+  "version": 2,
+  "cards": [
+    {
+      "id": "DATASET",
+      "status": "confirmed",
+      "createdBy": "user",
+      "name": null,
+      "origin": {
+        "kind": "dataset",
+        "datasetId": "DATASET"
+      },
+      "steps": [
+        {
+          "id": "k1",
+          "status": "confirmed",
+          "createdBy": "user",
+          "tool": "keep",
+          "rule": {
+            "kind": "where",
+            "expression": "not isblank([firm])"
+          }
+        }
+      ]
+    }
+  ],
+  "links": [],
+  "outputs": [
+    {
+      "id": "people-file",
+      "status": "confirmed",
+      "createdBy": "user",
+      "fileName": "people-out",
+      "format": "csv",
+      "cardId": "DATASET",
+      "columns": [
+        {
+          "id": "people-file-0",
+          "status": "confirmed",
+          "createdBy": "user",
+          "columnId": "id",
+          "name": null
+        },
+        {
+          "id": "people-file-1",
+          "status": "confirmed",
+          "createdBy": "user",
+          "columnId": "firm",
+          "name": null
+        },
+        {
+          "id": "people-file-2",
+          "status": "confirmed",
+          "createdBy": "user",
+          "columnId": "state",
+          "name": null
+        }
+      ],
+      "order": []
+    }
+  ],
+  "marks": []
+}

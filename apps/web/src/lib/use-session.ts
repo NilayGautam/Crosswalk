@@ -1,6 +1,6 @@
 "use client";
 
-import type { SessionView } from "@crosswalk/contract/folder";
+import type { RunRecord, SessionView } from "@crosswalk/contract/folder";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, api, at } from "./api";
 
@@ -33,6 +33,8 @@ export interface LiveSession {
   live: boolean;
   reload: () => Promise<void>;
   signals: SessionSignals;
+  /** The latest run as the command left it, once it says it is stopping; the page may be gone after. */
+  ended: RunRecord | null;
 }
 
 const NO_SIGNALS: SessionSignals = { session: 0, plan: 0, chat: 0, folder: 0, runs: 0 };
@@ -50,6 +52,7 @@ export function useLiveSession(sessionId: string | null): LiveSession {
   const [state, setState] = useState<SessionState>({ status: "loading" });
   const [live, setLive] = useState(false);
   const [signals, setSignals] = useState<SessionSignals>(NO_SIGNALS);
+  const [ended, setEnded] = useState<RunRecord | null>(null);
   // Bumped to open the event stream again once a session that was gone is back.
   const [attempt, setAttempt] = useState(0);
   const latest = useRef(0);
@@ -113,6 +116,14 @@ export function useLiveSession(sessionId: string | null): LiveSession {
     for (const name of ["plan", "chat", "runs"] as const) {
       source.addEventListener(name, () => bump(name));
     }
+    source.addEventListener("ended", (event) => {
+      try {
+        const body = JSON.parse((event as MessageEvent<string>).data) as { run: RunRecord | null };
+        setEnded(body.run);
+      } catch {
+        // Nothing usable was sent; the run is read again when the command is back.
+      }
+    });
     source.addEventListener("error", () => {
       setLive(false);
       if (source.readyState !== EventSource.CLOSED) {
@@ -145,5 +156,5 @@ export function useLiveSession(sessionId: string | null): LiveSession {
     };
   }, [sessionId, reload, attempt]);
 
-  return { state, live, reload, signals };
+  return { state, live, reload, signals, ended };
 }

@@ -46,6 +46,8 @@ from crosswalk_cli.api import ApiError
 CROSSWALK = "crosswalk"
 MARKER = "crosswalk.json"
 TOKEN_KEY = "token-key"
+LAST_MODE = "last-mode"
+MODES = ("online", "offline")
 CANVAS_FILE = "canvas.json"
 LEGACY_FILE = "canvas.v1.json"
 LOCK = "canvas.lock"
@@ -87,6 +89,24 @@ def _validator(version: int) -> Draft202012Validator:
     name = CANVAS_SCHEMAS[version]
     schema = json.loads(files("crosswalk_cli").joinpath(name).read_text("utf-8"))
     return Draft202012Validator(schema)
+
+
+@cache
+def _plan_validator() -> Draft202012Validator:
+    """The canvas schema's own description of its plan."""
+    canvas = json.loads(files("crosswalk_cli").joinpath(CANVAS_SCHEMAS[2]).read_text("utf-8"))
+    return Draft202012Validator(canvas["properties"]["plan"])
+
+
+def plan_problem(plan: object) -> str | None:
+    """Why `plan` is not a plan the canvas could hold, in a plain sentence, or None."""
+    error = next(
+        iter(sorted(_plan_validator().iter_errors(plan), key=lambda e: list(e.path))), None
+    )
+    if error is None:
+        return None
+    where = "/".join(str(part) for part in error.absolute_path) or "the top"
+    return f"The plan does not have the expected form, at {where}."
 
 
 def check_canvas(canvas: object, *, legacy: bool = False) -> dict[str, Any]:
@@ -163,6 +183,7 @@ class CanvasFolder:
         self.path = path
         self.canvas = canvas
         self._lock: int | None = lock
+        self._kept = False
 
     @classmethod
     def open(cls, path: Path) -> CanvasFolder:
@@ -175,7 +196,13 @@ class CanvasFolder:
             raise
         return cls(path, canvas, lock)
 
-    def release(self) -> None:
+    def keep_until_exit(self) -> None:
+        """Makes release() a no-op, so the lock lasts until the process ends."""
+        self._kept = True
+
+    def release(self, *, even_if_kept: bool = False) -> None:
+        if self._kept and not even_if_kept:
+            return
         if self._lock is not None:
             with contextlib.suppress(OSError):
                 (self.path / LOCK).unlink()
@@ -389,6 +416,20 @@ class Workspace:
         key = secrets.token_bytes(32)
         _write_atomically(path, key.hex() + "\n", mode=0o600)
         return key
+
+    def last_mode(self) -> str | None:
+        """The mode this folder was last opened in, "online" or "offline", or None before any."""
+        try:
+            mode = (self.root / LAST_MODE).read_text(encoding="ascii").strip()
+        except (OSError, ValueError):
+            return None
+        return mode if mode in MODES else None
+
+    def remember_mode(self, mode: str) -> None:
+        """Keeps the mode for the next start, once the folder holds Crosswalk's own folder."""
+        if mode in MODES and self.is_ours():
+            with contextlib.suppress(OSError):
+                _write_atomically(self.root / LAST_MODE, mode + "\n")
 
     def saved(self) -> list[Saved]:
         """The saved canvases, most recently updated first, and those that cannot be opened last."""

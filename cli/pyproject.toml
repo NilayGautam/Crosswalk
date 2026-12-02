@@ -34,13 +34,21 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/crosswalk_cli"]
+# The offline page is built into the package and ignored by git, which a wheel would
+# otherwise leave out.
+artifacts = ["src/crosswalk_cli/page/**"]
 
 # The package is installed as a built copy, not as a link to src/. On macOS a
 # link relies on a .pth file inside .venv, which the system marks as hidden,
 # and Python 3.13 ignores hidden .pth files. The cache keys make uv rebuild the
 # copy whenever the source changes.
 [tool.uv]
-cache-keys = [{ file = "pyproject.toml" }, { file = "src/**/*.py" }, { file = "src/**/*.json" }]
+cache-keys = [
+    { file = "pyproject.toml" },
+    { file = "src/**/*.py" },
+    { file = "src/**/*.json" },
+    { file = "src/crosswalk_cli/page/**" },
+]
 
 # The runtime ships with the CLI from this repo, also as a built copy.
 [tool.uv.sources]

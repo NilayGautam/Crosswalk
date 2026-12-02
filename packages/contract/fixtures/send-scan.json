@@ -1,0 +1,370 @@
+{
+  "cases": [
+    {
+      "name": "an empty canvas gets the cards in a row",
+      "existing": [],
+      "cards": [
+        {
+          "key": "a.csv",
+          "name": "a.csv",
+          "columns": [
+            {
+              "name": "id"
+            }
+          ]
+        },
+        {
+          "key": "b.csv",
+          "name": "b.csv",
+          "columns": [
+            {
+              "name": "id"
+            },
+            {
+              "name": "x"
+            }
+          ]
+        }
+      ],
+      "confidential": ["b.csv"],
+      "now": "2026-11-28T10:00:00.000Z",
+      "expected": [
+        {
+          "key": "a.csv",
+          "name": "a.csv",
+          "columns": [
+            {
+              "name": "id"
+            }
+          ],
+          "id": "<new>",
+          "x": 0,
+          "y": 0,
+          "confidential": false,
+          "updatedAt": "2026-11-28T10:00:00.000Z"
+        },
+        {
+          "key": "b.csv",
+          "name": "b.csv",
+          "columns": [
+            {
+              "name": "id"
+            },
+            {
+              "name": "x"
+            }
+          ],
+          "id": "<new>",
+          "x": 352,
+          "y": 0,
+          "confidential": true,
+          "updatedAt": "2026-11-28T10:00:00.000Z"
+        }
+      ]
+    },
+    {
+      "name": "a card the canvas has keeps its place; a changed one is stamped",
+      "existing": [
+        {
+          "key": "a.csv",
+          "name": "a.csv",
+          "columns": [
+            {
+              "name": "id"
+            }
+          ],
+          "id": "id-a",
+          "x": 96,
+          "y": 48,
+          "confidential": false,
+          "updatedAt": "2026-01-01T00:00:00.000Z"
+        },
+        {
+          "key": "b.csv",
+          "name": "b.csv",
+          "columns": [
+            {
+              "name": "id"
+            },
+            {
+              "name": "x"
+            }
+          ],
+          "id": "id-b",
+          "x": 500,
+          "y": 48,
+          "confidential": false,
+          "updatedAt": "2026-01-01T00:00:00.000Z"
+        }
+      ],
+      "cards": [
+        {
+          "key": "a.csv",
+          "name": "a.csv",
+          "columns": [
+            {
+              "name": "id"
+            }
+          ]
+        },
+        {
+          "key": "b.csv",
+          "name": "b.csv",
+          "columns": [
+            {
+              "name": "id"
+            },
+            {
+              "name": "y"
+            }
+          ]
+        }
+      ],
+      "confidential": ["a.csv"],
+      "now": "2026-11-28T10:00:00.000Z",
+      "expected": [
+        {
+          "key": "a.csv",
+          "name": "a.csv",
+          "columns": [
+            {
+              "name": "id"
+            }
+          ],
+          "id": "id-a",
+          "x": 96,
+          "y": 48,
+          "confidential": true,
+          "updatedAt": "2026-01-01T00:00:00.000Z"
+        },
+        {
+          "key": "b.csv",
+          "name": "b.csv",
+          "columns": [
+            {
+              "name": "id"
+            },
+            {
+              "name": "y"
+            }
+          ],
+          "id": "id-b",
+          "x": 500,
+          "y": 48,
+          "confidential": false,
+          "updatedAt": "2026-11-28T10:00:00.000Z"
+        }
+      ]
+    },
+    {
+      "name": "a card the scan no longer has stays as it is",
+      "existing": [
+        {
+          "key": "gone.csv",
+          "name": "gone.csv",
+          "columns": [
+            {
+              "name": "id"
+            }
+          ],
+          "id": "id-g",
+          "x": 0,
+          "y": 0,
+          "confidential": true,
+          "updatedAt": "2026-01-01T00:00:00.000Z"
+        }
+      ],
+      "cards": [
+        {
+          "key": "new.csv",
+          "name": "new.csv",
+          "columns": [
+            {
+              "name": "id"
+            }
+          ]
+        }
+      ],
+      "confidential": [],
+      "now": "2026-11-28T10:00:00.000Z",
+      "expected": [
+        {
+          "key": "gone.csv",
+          "name": "gone.csv",
+          "columns": [
+            {
+              "name": "id"
+            }
+          ],
+          "id": "id-g",
+          "x": 0,
+          "y": 0,
+          "confidential": true,
+          "updatedAt": "2026-01-01T00:00:00.000Z"
+        },
+        {
+          "key": "new.csv",
+          "name": "new.csv",
+          "columns": [
+            {
+              "name": "id"
+            }
+          ],
+          "id": "<new>",
+          "x": 352,
+          "y": 0,
+          "confidential": false,
+          "updatedAt": "2026-11-28T10:00:00.000Z"
+        }
+      ]
+    },
+    {
+      "name": "more cards than a row wrap onto the next row",
+      "existing": [],
+      "cards": [
+        {
+          "key": "0.csv",
+          "name": "0.csv",
+          "columns": [
+            {
+              "name": "id"
+            }
+          ]
+        },
+        {
+          "key": "1.csv",
+          "name": "1.csv",
+          "columns": [
+            {
+              "name": "id"
+            }
+          ]
+        },
+        {
+          "key": "2.csv",
+          "name": "2.csv",
+          "columns": [
+            {
+              "name": "id"
+            }
+          ]
+        },
+        {
+          "key": "3.csv",
+          "name": "3.csv",
+          "columns": [
+            {
+              "name": "id"
+            }
+          ]
+        },
+        {
+          "key": "4.csv",
+          "name": "4.csv",
+          "columns": [
+            {
+              "name": "id"
+            }
+          ]
+        },
+        {
+          "key": "5.csv",
+          "name": "5.csv",
+          "columns": [
+            {
+              "name": "id"
+            }
+          ]
+        }
+      ],
+      "confidential": [],
+      "now": "2026-11-28T10:00:00.000Z",
+      "expected": [
+        {
+          "key": "0.csv",
+          "name": "0.csv",
+          "columns": [
+            {
+              "name": "id"
+            }
+          ],
+          "id": "<new>",
+          "x": 0,
+          "y": 0,
+          "confidential": false,
+          "updatedAt": "2026-11-28T10:00:00.000Z"
+        },
+        {
+          "key": "1.csv",
+          "name": "1.csv",
+          "columns": [
+            {
+              "name": "id"
+            }
+          ],
+          "id": "<new>",
+          "x": 352,
+          "y": 0,
+          "confidential": false,
+          "updatedAt": "2026-11-28T10:00:00.000Z"
+        },
+        {
+          "key": "2.csv",
+          "name": "2.csv",
+          "columns": [
+            {
+              "name": "id"
+            }
+          ],
+          "id": "<new>",
+          "x": 704,
+          "y": 0,
+          "confidential": false,
+          "updatedAt": "2026-11-28T10:00:00.000Z"
+        },
+        {
+          "key": "3.csv",
+          "name": "3.csv",
+          "columns": [
+            {
+              "name": "id"
+            }
+          ],
+          "id": "<new>",
+          "x": 1056,
+          "y": 0,
+          "confidential": false,
+          "updatedAt": "2026-11-28T10:00:00.000Z"
+        },
+        {
+          "key": "4.csv",
+          "name": "4.csv",
+          "columns": [
+            {
+              "name": "id"
+            }
+          ],
+          "id": "<new>",
+          "x": 0,
+          "y": 168,
+          "confidential": false,
+          "updatedAt": "2026-11-28T10:00:00.000Z"
+        },
+        {
+          "key": "5.csv",
+          "name": "5.csv",
+          "columns": [
+            {
+              "name": "id"
+            }
+          ],
+          "id": "<new>",
+          "x": 352,
+          "y": 168,
+          "confidential": false,
+          "updatedAt": "2026-11-28T10:00:00.000Z"
+        }
+      ]
+    }
+  ]
+}

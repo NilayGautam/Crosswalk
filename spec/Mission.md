@@ -62,18 +62,20 @@ Crosswalk must serve both without asking either to configure anything.
 
 ## How it works
 
-1. **Install once and make an account.**
+1. **Install once and make an account, or work offline with none.**
    The account only keeps the user's AI keys and the computers they linked.
+   The account is only needed Online: Offline, which the command offers at every start, uses no account, no internet and no AI.
 2. **Put the input files in a folder, open a terminal there, and run `crosswalk`.**
+   The command first asks Online or Offline, starting on the answer last used in that folder; `--offline` and `--online` answer it.
    If the folder already holds saved canvases, the command first lists them by name, newest first, with "Start a new canvas" at the end.
    Pressing Enter picks up the newest one where the user left off.
    The command then lists every file it found, with a warning beside any it cannot read, and every readable file starts out chosen.
    For a canvas being picked up again, files that changed or went missing since it was saved are marked.
    The user moves through the list with the arrow keys, unticks anything they do not want sent, and presses Enter.
    Pressing Enter at once sends everything readable, so the shortest path is still one command and a key or two.
-   The command then stays running and does the rest of its work when the website asks it to.
+   The command then stays running and does the rest of its work when the page asks it to: the website Online, its own local page Offline.
 3. **The browser opens.**
-   The user logs in if needed.
+   Online, the user logs in if needed and the page is the website; Offline, the page is served by the command on this computer, with no AI and no login.
    A new canvas first asks for a name, with the folder's name filled in.
    The page shows the chosen files with every column name, and nothing goes onto the canvas until the user sends it.
    A canvas picked up again whose files have not changed opens straight away.

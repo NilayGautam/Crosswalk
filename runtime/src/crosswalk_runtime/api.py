@@ -39,6 +39,7 @@ from crosswalk_runtime.engine import (
     reviewed_card,
 )
 from crosswalk_runtime.errors import PlanError, Stopped
+from crosswalk_runtime.offline import refuse_offline
 from crosswalk_runtime.plan import Dataset, Plan, header_row, load_datasets, load_plan
 from crosswalk_runtime.progress import Progress
 from crosswalk_runtime.synthetic import synthetic_frame
@@ -211,6 +212,7 @@ def estimate(
     *,
     progress: Progress | None = None,
     cache: bool = True,
+    offline: bool = False,
 ) -> dict[str, object]:
     """Every step of the plan on the real files in `folder`, writing nothing but the cache.
 
@@ -219,9 +221,11 @@ def estimate(
     told to `progress`, which can stop the estimate before any step with
     Stopped. With `cache`, every step is kept in and reused from
     `work/estimate-cache/`, where `work` is the canvas's folder; the next
-    run takes it over.
+    run takes it over. With `offline`, a plan that calls a model is refused.
     """
     started = time.perf_counter()
+    if offline:
+        refuse_offline(plan)
     prepared = check_plan(plan, datasets)
     files = _Files(folder)
     kept = _estimate_cache(work) if cache else None
@@ -308,6 +312,7 @@ def run(
     resume: str | None = None,
     ai_keys: AiKeys | None = None,
     ai_clients: ClientFactory = make_client,
+    offline: bool = False,
 ) -> dict[str, object]:
     """Carry out the plan and write a new folder `work/runs/<YYYY-MM-DD-HHMMSS>[-n]/`.
 
@@ -329,9 +334,12 @@ def run(
     `ai_keys` are the keys the run was handed for the providers its AI steps
     use, held for this run only; `ai_clients` makes the client for a step's
     provider and model, which tests replace with a fake. The answers are
-    kept in `work/ai-cache/`, which outlives the run.
+    kept in `work/ai-cache/`, which outlives the run. With `offline`, a plan that
+    calls a model is refused before anything is read.
     """
     started = time.perf_counter()
+    if offline:
+        refuse_offline(plan)
     prepared = check_plan(plan, datasets)
     # An estimate needs no audit, but a run of a name match with fuzzy or AI decisions does.
     problems = audit_problems(prepared.plan)
@@ -466,6 +474,15 @@ def _carry_out_run(
         log.write(stopped.reason)
         record["state"] = "stopped"
         record["error"] = stopped.reason
+        raise
+    except KeyboardInterrupt:
+        # Polars raises Ctrl+C inside whichever thread is collecting. The record says what
+        # the canvas shows for a stop; the interrupt itself goes on to the caller as it
+        # does for any script, so a compiled script still ends on Ctrl+C with status 130.
+        reason = "Stopped in the terminal."
+        log.write(reason)
+        record["state"] = "stopped"
+        record["error"] = reason
         raise
     except Exception as error:
         # The message of an unexpected error may quote a cell, so only the log keeps it.

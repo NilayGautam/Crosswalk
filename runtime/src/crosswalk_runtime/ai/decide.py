@@ -31,9 +31,7 @@ from crosswalk_runtime.ai.base import (
     Unreadable,
 )
 from crosswalk_runtime.ai.cache import AnswerCache
-from crosswalk_runtime.ai.claude import AnthropicClient
 from crosswalk_runtime.ai.keys import AiKeys
-from crosswalk_runtime.ai.openrouter import OpenRouterClient
 from crosswalk_runtime.ai.registry import RunModel
 from crosswalk_runtime.outbound import Outbound
 
@@ -153,8 +151,13 @@ def make_client(provider: str, model: str, keys: AiKeys) -> AiClient:
             f"This run was not handed your {name} key. Add one on the AI keys page, then press "
             "Run again."
         )
+    # Imported here: each loads its provider's library, which a run with no AI step never needs.
     if provider == "anthropic":
+        from crosswalk_runtime.ai.claude import AnthropicClient
+
         return AnthropicClient(key, model)
     if provider == "openrouter":
+        from crosswalk_runtime.ai.openrouter import OpenRouterClient
+
         return OpenRouterClient(key, model)
     raise AiError("The step chose a provider Crosswalk does not call.")

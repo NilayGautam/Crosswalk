@@ -1486,10 +1486,13 @@ UNSURE_CODES = "E11,AB12\nJ4599,CD345\nK210,EF3\n"
 
 
 def answering(monkeypatch, keys: list[str]) -> list[str]:
-    """Make the terminal interactive, with these keys pressed. Gives the keys not yet read."""
+    """Make the terminal interactive, with these keys pressed. Gives the keys not yet read.
+
+    Enter first answers the Online or Offline question, which is asked at every start.
+    """
     from crosswalk_cli import picker
 
-    left = list(keys)
+    left = ["enter", *keys]
 
     def terminal_keys():
         while left:
@@ -2616,6 +2619,32 @@ def test_a_job_keeps_its_command_without_keys_and_lets_them_go_when_it_ends(
     assert seen and not job._keys
     assert job._keys.get("openrouter") is None
     assert no_key_in(json.dumps(job.carried())) and no_key_in(json.dumps(reports))
+
+
+@pytest.mark.parametrize("estimating", [False, True])
+def test_ctrl_c_raised_inside_the_worker_reports_a_stop_not_a_traceback(
+    folder: Path, monkeypatch, estimating: bool
+):
+    """Polars raises Ctrl+C in the thread that is collecting, which is the worker's."""
+    saved = saved_canvas(folder)
+    monkeypatch.setattr(runs, "synthetic_check", lambda plan, cards: [])
+
+    def interrupted(*_a, **_k):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(runs, "estimate" if estimating else "run", interrupted)
+    reports: list[dict] = []
+    said: list[str] = []
+    escaped: list[object] = []
+    monkeypatch.setattr(threading, "excepthook", escaped.append)
+    command = keyed_run("run-ki", None, None)
+    command["type"] = "estimate" if estimating else "run"
+    worker = runs.PlanWorker(folder, lambda: saved, say=lambda text, **_k: said.append(text))
+    assert worker.submit(command, reports.append)
+    worker.join()
+    assert (reports[-1]["state"], reports[-1]["error"]) == ("failed", runs.STOPPED), reports
+    assert not any("Traceback" in text for text in said)
+    assert escaped == []
 
 
 def test_a_run_sent_again_without_keys_never_uses_the_keys_of_the_run_before(

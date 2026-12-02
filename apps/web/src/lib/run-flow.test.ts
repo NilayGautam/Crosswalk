@@ -2,7 +2,16 @@ import { defaultRule, emptyPlan, type Link, type Plan } from "@crosswalk/contrac
 
 import type { RunRecord } from "@crosswalk/contract/folder";
 import { describe, expect, it } from "vitest";
-import { closed, isGoing, NO_RUN, samePlan, staleReason, withLatest } from "./run-flow";
+import {
+  closed,
+  isGoing,
+  NO_RUN,
+  samePlan,
+  staleReason,
+  withEnded,
+  withLatest,
+  withStarted,
+} from "./run-flow";
 
 const LINK: Link = {
   id: "l1",
@@ -158,5 +167,75 @@ describe("staleReason", () => {
     expect(staleReason({ ...estimate, reason: "Fix the problem above first." })).toBe(
       "The plan cannot run as it is now. Fix it, then estimate again.",
     );
+  });
+});
+
+describe("withEnded", () => {
+  const base: RunRecord = {
+    id: "r1",
+    kind: "run",
+    state: "running",
+    step: "",
+    progress: null,
+    result: null,
+    error: null,
+    plan: emptyPlan(),
+    createdAt: "2026-11-27T10:00:00.000Z",
+    updatedAt: "2026-11-27T10:00:00.000Z",
+  };
+  const stopped: RunRecord = { ...base, state: "failed", error: "Stopped." };
+
+  it("shows the stopped run in a window that never saw it start", () => {
+    expect(withEnded(NO_RUN, stopped)).toEqual({ ...NO_RUN, latest: stopped, shownId: "r1" });
+  });
+
+  it("is not undone by a slower answer for the same run in the same millisecond", () => {
+    const view = withEnded({ ...NO_RUN, latest: base, shownId: "r1" }, stopped);
+    expect(withLatest(view, base)).toBe(view);
+    expect(view.latest?.state).toBe("failed");
+  });
+
+  it("leaves a run the person closed closed", () => {
+    const closedView = { ...NO_RUN, latest: base, shownId: null, closedId: "r1" };
+    expect(withEnded(closedView, stopped).shownId).toBeNull();
+  });
+
+  it("leaves a newer run alone", () => {
+    const newer = { ...base, id: "r2", createdAt: "2026-11-27T10:05:00.000Z" };
+    const view = { ...NO_RUN, latest: newer, shownId: "r2" };
+    expect(withEnded(view, stopped)).toBe(view);
+  });
+});
+
+describe("withStarted", () => {
+  const started: RunRecord = {
+    id: "r1",
+    kind: "run",
+    state: "running",
+    step: "",
+    progress: null,
+    result: null,
+    error: null,
+    plan: emptyPlan(),
+    createdAt: "2026-11-27T10:00:00.000Z",
+    updatedAt: "2026-11-27T10:00:00.000Z",
+  };
+
+  it("opens a run just started when the finished record came first by the latest-run read", () => {
+    const finished = { ...started, state: "estimated" as const };
+    const read = withLatest(NO_RUN, finished);
+    expect(read.shownId).toBeNull();
+    const view = withStarted(read, started);
+    expect(view.latest?.state).toBe("estimated");
+    expect(view.shownId).toBe("r1");
+  });
+
+  it("does not reopen a streamed stop the person dismissed before the start answer came", () => {
+    const stopped = { ...started, state: "failed" as const, error: "Stopped." };
+    const dismissed = closed(withEnded(NO_RUN, stopped));
+    const view = withStarted(dismissed, started);
+    expect(view.shownId).toBeNull();
+    expect(view.closedId).toBe("r1");
+    expect(view.latest?.state).toBe("failed");
   });
 });

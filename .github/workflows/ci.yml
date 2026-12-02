@@ -91,6 +91,11 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
       - uses: astral-sh/setup-uv@v6
       - name: Pick the version
         id: version
@@ -105,6 +110,11 @@ jobs:
           grep -q "^version = \"$VERSION\"$" cli/pyproject.toml
           grep -q "^version = \"$VERSION\"$" runtime/pyproject.toml
           grep -q "\"crosswalk-runtime==$VERSION\"" cli/pyproject.toml
+      - name: Build the page the command serves offline
+        if: steps.version.outputs.version != ''
+        run: |
+          pnpm install --frozen-lockfile
+          sh scripts/build-offline-page.sh
       - name: Build the wheels
         if: steps.version.outputs.version != ''
         run: |
@@ -119,6 +129,23 @@ jobs:
             "crosswalk-cli @ file://$PWD/dist/crosswalk_cli-$VERSION-py3-none-any.whl" \
             --with "crosswalk-runtime @ file://$PWD/dist/crosswalk_runtime-$VERSION-py3-none-any.whl"
           test "$(crosswalk --version)" = "crosswalk $VERSION"
+      - name: Check the built command opens the offline page
+        if: steps.version.outputs.version != ''
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          unzip -l "dist/crosswalk_cli-$VERSION-py3-none-any.whl" | grep -q "crosswalk_cli/page/canvas/index.html"
+          mkdir "$RUNNER_TEMP/sample"
+          printf 'id,name\n1,a\n' > "$RUNNER_TEMP/sample/a.csv"
+          cd "$RUNNER_TEMP/sample"
+          crosswalk --offline --all --no-browser > ../offline.log 2>&1 &
+          for _ in $(seq 50); do grep -q 'key=' ../offline.log && break; sleep 0.2; done
+          url=$(grep -o 'http://127.0.0.1:[0-9]*/?key=[^ ]*' ../offline.log | head -1)
+          test -n "$url"
+          curl -sS -c ../jar -o /dev/null "$url"
+          curl -sSf -b ../jar "${url%%/?key=*}/canvas/" -o ../canvas.html
+          grep -q "Crosswalk" ../canvas.html
+          kill %1
       - name: Publish the release
         if: steps.version.outputs.version != ''
         env:

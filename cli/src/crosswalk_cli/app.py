@@ -1,13 +1,15 @@
 """The `crosswalk` command.
 
-It is the only thing a person types. It links the computer when it needs to,
+It is the only thing a person types. It first asks whether to work Online or
+Offline. Offline serves the canvas from this computer with no account, no
+network and no AI (offline.py). Online links the computer when it needs to,
 lets the person choose a saved canvas or a new one, scans the folder, lets
 them choose which files to send, opens the browser on the canvas, and then
 waits for the server's commands until it is stopped.
 
 The command is the source of truth: it saves the canvas in the data folder's
 crosswalk/ folder, and the server only passes on what the browser asks for.
-Choosing the canvas, choosing the files, and saying which row of a table
+Choosing Online or Offline, choosing the canvas, choosing the files, and saying which row of a table
 holds its column names when its first row may be data, are the only things
 it asks in the terminal, and only when a person is there to press keys. The
 row chosen is saved with the dataset, so a resumed canvas does not ask again.
@@ -16,6 +18,8 @@ row chosen is saved with the dataset, so a resumed canvas does not ask again.
 from __future__ import annotations
 
 import json
+import secrets
+import threading
 import time
 import webbrowser
 from contextlib import closing
@@ -56,6 +60,8 @@ from crosswalk_cli.datasets import (
     shown,
 )
 from crosswalk_cli.headers import HeaderLooksLikeData
+from crosswalk_cli.offline import PAGE, PageServer
+from crosswalk_cli.offline import Session as OfflineSession
 from crosswalk_cli.runs import (
     ExamplesWorker,
     MeasureWorker,
@@ -66,6 +72,7 @@ from crosswalk_cli.runs import (
 )
 from crosswalk_cli.screen import Screen, Welcome, count, make, opening
 from crosswalk_cli.workspace import (
+    CANVAS_VERSION,
     CanvasFolder,
     Damaged,
     Marks,
@@ -87,6 +94,7 @@ errors = Console(stderr=True, highlight=False, markup=False, emoji=False)
 
 # How long to wait before trying the server again, doubling up to the last.
 RETRY_SECONDS = (1, 2, 4, 8, 16, 30)
+WAKE_SECONDS = 0.2
 MAX_FOLDER_NAME_LENGTH = 255
 
 
@@ -136,6 +144,17 @@ def crosswalk(
         bool,
         typer.Option("--no-browser", help="Print the pages to open instead of opening them."),
     ] = False,
+    offline: Annotated[
+        bool,
+        typer.Option(
+            "--offline",
+            help="Work offline: no AI, no sign-in, in a browser tab on this computer only.",
+        ),
+    ] = False,
+    online: Annotated[
+        bool,
+        typer.Option("--online", help="Work online, on the Crosswalk website, without asking."),
+    ] = False,
     new: Annotated[
         bool,
         typer.Option("--new", help="Start a new canvas, without choosing among the saved ones."),
@@ -148,6 +167,15 @@ def crosswalk(
     """Choose a canvas, send the files you choose to it, and stay connected."""
     if context.invoked_subcommand is not None:
         return
+    if offline and online:
+        errors.print("Choose one of --offline and --online, not both.")
+        raise typer.Exit(2)
+    if offline and server is not None:
+        errors.print(
+            "--offline uses no server, so it cannot be used with --server. "
+            "Leave --server out, or choose Online."
+        )
+        raise typer.Exit(2)
     folder = Path.cwd()
     workspace = Workspace(folder)
     workspace.check()
@@ -156,6 +184,18 @@ def crosswalk(
         # The whole session reads as one screen, from choosing the canvas to staying connected.
         _reserved = opening(console, _folder_name(folder), __version__)
     try:
+        mode = _choose_mode(
+            workspace,
+            "offline" if offline else "online" if online else None,
+            ask=picker.interactive(),
+        )
+        if show and mode == "offline":
+            console.print(
+                "Offline mode sends nothing anywhere, so there is nothing to show. "
+                "Everything stays on this computer.",
+                soft_wrap=True,
+            )
+            return
         opened = _choose_canvas(workspace, new=new, ask=picker.interactive())
     except (KeyboardInterrupt, EOFError):
         errors.print("Stopped. Nothing was sent.")
@@ -170,6 +210,7 @@ def crosswalk(
             follow_links=follow_links,
             choose=not all_files and picker.interactive(),
             browser=not no_browser,
+            mode=mode,
         )
     finally:
         if opened is not None:
@@ -186,8 +227,14 @@ def _crosswalk(
     follow_links: bool,
     choose: bool,
     browser: bool,
+    mode: str = "online",
 ) -> None:
     canvas = None if opened is None else opened.canvas
+    if mode == "offline" and canvas is not None and canvas.get("schemaVersion") != CANVAS_VERSION:
+        raise ApiError(
+            "This canvas was saved by an earlier crosswalk, before the toolbar. Run crosswalk "
+            "and choose Online once to convert it, then it opens offline too."
+        )
     try:
         scanned = _scan_folder(
             folder, follow_links, choose=choose, ask=picker.interactive(), canvas=canvas
@@ -196,10 +243,29 @@ def _crosswalk(
         errors.print("Stopped. Nothing was sent.")
         raise typer.Exit(130) from None
     # The keys are read only while a person is there to press them; o opens the page again.
-    screen = make(console, opener=lambda url: webbrowser.open(url), keys=picker.interactive())
-    connection = Connection(
-        store.server_url(server), folder, workspace, opened, scanned, browser=browser, screen=screen
+    # Offline, o opens the page again with a new one-time key, which only the connection can make.
+    holder: list[Connection] = []
+    screen = make(
+        console,
+        opener=lambda url: holder[0].open_in_browser(url) if holder else webbrowser.open(url),
+        keys=picker.interactive(),
     )
+    connection: Connection
+    if mode == "offline":
+        connection = OfflineConnection(
+            "", folder, workspace, opened, scanned, browser=browser, screen=screen
+        )
+    else:
+        connection = Connection(
+            store.server_url(server),
+            folder,
+            workspace,
+            opened,
+            scanned,
+            browser=browser,
+            screen=screen,
+        )
+    holder.append(connection)
     if show:
         # Printed plainly, so it can be piped to a file and read in full.
         print(json.dumps(connection.body(), indent=2, ensure_ascii=False))
@@ -212,8 +278,12 @@ def _crosswalk(
         fitted=scanned.fitted,
         unticked=scanned.unticked,
         version=__version__,
+        mode=mode,
     )
     screen.update(canvas=name)
+    if opened is not None:
+        # At once, so a terminal closed abruptly still leaves the mode last used here.
+        workspace.remember_mode(mode)
     stopped = False
     try:
         # The screen is put back before anything below it is printed.
@@ -235,8 +305,13 @@ def _crosswalk(
     except KeyboardInterrupt:
         stopped = True
     finally:
+        connection.close()
         if connection.canvas is not None:
-            connection.canvas.release()
+            if connection.settled():
+                connection.canvas.release()
+            else:
+                # Released by the process ending, the one thing a writer cannot outlive.
+                connection.canvas.keep_until_exit()
     if stopped:
         errors.print("Stopped. The canvas is no longer connected.")
         raise typer.Exit(130)
@@ -324,6 +399,20 @@ def _choose_canvas(workspace: Workspace, *, new: bool, ask: bool) -> CanvasFolde
     return opened
 
 
+def _choose_mode(workspace: Workspace, flagged: str | None, *, ask: bool) -> str:
+    """Online or Offline: the flag's, or the person's answer, or Online when nobody is there.
+
+    The question starts on the mode this folder was last opened in, and on
+    Online the first time, so Enter at once repeats it.
+    """
+    if flagged is not None:
+        return flagged
+    if not ask:
+        return "online"
+    with closing(picker.terminal_keys()) as keys:
+        return picker.choose_mode(workspace.last_mode() or "online", keys, console)
+
+
 def _client(server: str, token: str | None = None) -> Client:
     return Client(server, token)
 
@@ -348,6 +437,8 @@ class Backoff:
 class Connection:
     """One canvas held open against the server until a stop or Ctrl+C."""
 
+    mode = "online"
+
     def __init__(
         self,
         server: str,
@@ -358,6 +449,7 @@ class Connection:
         *,
         browser: bool,
         screen: Screen,
+        offline: bool = False,
     ) -> None:
         self.server = server
         self.folder = folder
@@ -373,6 +465,7 @@ class Connection:
             say=say,
             watch=screen.watch(),
             opener=open_file if browser else None,
+            offline=offline,
         )
         self.measures = MeasureWorker(
             folder, lambda: None if self.canvas is None else self.canvas.path, say=say
@@ -427,19 +520,34 @@ class Connection:
             "run": self.worker.carried(),
         }
 
+    def reopen_url(self, url: str) -> str:
+        """The address the o key opens, given the one the status box shows."""
+        return url
+
     def report(self, body: dict[str, Any]) -> None:
         if self.client is None or self.session is None:
             raise Disconnected("The command is not connected to Crosswalk.")
         self.client.report(self.session.id, body)
 
-    def interrupted(self) -> None:
+    def open_in_browser(self, url: str) -> object:
+        return webbrowser.open(url)
+
+    def close(self) -> None:
+        """Whatever the connection still holds, let go once the command is ending."""
+
+    def settled(self) -> bool:
+        """Whether no work that writes files is still going, so the canvas may be let go."""
+        return True
+
+    def interrupted(self) -> bool:
         """After Ctrl+C: stop the work going on before its next step, and wait for that.
 
-        The canvas is told at once. A second Ctrl+C ends the command without waiting.
+        The canvas is told at once. A second Ctrl+C ends the command without waiting, and
+        gives True so that nothing else is waited for either.
         """
         doing = self.worker.doing
         if doing is None:
-            return
+            return False
         self.screen.say(
             f"Stopping the {doing} before its next step. Press Ctrl+C again to stop at once.",
             kind="problem",
@@ -450,6 +558,8 @@ class Connection:
                 self.worker.join(0.1)
         except KeyboardInterrupt:
             console.show_cursor(True)
+            return True
+        return False
 
     def run(self) -> None:
         first = True
@@ -657,6 +767,7 @@ class Connection:
             }
         self.canvas = made
         self.sent = True
+        self.workspace.remember_mode(self.mode)
         name = str(made.canvas["name"])
         self.screen.update(canvas=name)
         self.screen.say(
@@ -674,6 +785,95 @@ class Connection:
 
 class OutOfStep(SessionGone):
     """The server may hold the canvas as it was before a change this command saved."""
+
+
+class OfflineConnection(Connection):
+    """One canvas held open by a page server on this computer, until Ctrl+C.
+
+    Nothing leaves the computer: no sign-in, no hosted server, no AI provider.
+    The canvas is saved by the same code as online, so its file is the same.
+    """
+
+    mode = "offline"
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, offline=True, **kwargs)
+        self.page: PageServer | None = None
+
+    def save(self, change: dict[str, Any]) -> dict[str, Any]:
+        """Saves a change the page asked for, as the hosted server would have asked the command."""
+        return self._save(change)
+
+    def open_in_browser(self, url: str) -> object:
+        # A new one-time key each time, since the one in the first address was spent.
+        entry = url if self.page is None else self.page.entry_url()
+        if not webbrowser.open(entry):
+            raise OSError(f"no browser was found. Open {entry} once, in a browser on this computer")
+        return True
+
+    def run(self) -> None:
+        if not (PAGE / "canvas" / "index.html").is_file():
+            raise ApiError(
+                "This copy of crosswalk has no offline page, so Offline cannot open. "
+                "Install crosswalk again, or build the page with pnpm install-cli."
+            )
+        session = OfflineSession(secrets.token_hex(16), self.body(), self)
+        self.page = PageServer(session)
+        self.page.start()
+        self.screen.update(state="offline", url=self.page.address)
+        entry = self.page.entry_url()
+        if self.browser and webbrowser.open(entry):
+            self.screen.say(
+                f"Offline. The canvas is open in the browser at {self.page.address}. "
+                "Keep this running, and press Ctrl+C to stop.",
+                kind="done",
+            )
+        else:
+            if self.browser:
+                self.screen.say("The browser could not be opened.", kind="problem")
+            self.screen.say(
+                f"Offline. Open the canvas once, in a browser on this computer: {entry}",
+                kind="done",
+            )
+            self.screen.say("Keep this running, and press Ctrl+C to stop.")
+        self.wait()
+
+    def wait(self) -> None:
+        """Until Ctrl+C, which arrives here as KeyboardInterrupt."""
+        # Wake often: with polars loaded a Ctrl+C is not seen by a main thread asleep in one
+        # untimed wait, and the handler only runs when the main thread runs.
+        never = threading.Event()
+        while not never.wait(WAKE_SECONDS):
+            pass
+
+    def interrupted(self) -> bool:
+        # No new work is taken from the page, then the work going on is stopped and reported
+        # while the page still has its streams, and only then does the page go.
+        if self.page is not None:
+            self.page.session.refuse_new_work()
+        if super().interrupted():
+            return True
+        # What the page asked for that writes files, such as examples, is finished before the
+        # canvas is let go. A second Ctrl+C ends the wait, and then the canvas stays held until
+        # the process ends, so nothing else opens it while a file is still being written.
+        try:
+            for worker in (self.measures, self.examples, self.pairs):
+                while worker.busy:
+                    worker.join(WAKE_SECONDS)
+        except KeyboardInterrupt:
+            console.show_cursor(True)
+            return True
+        return False
+
+    def settled(self) -> bool:
+        return not any(
+            worker.busy for worker in (self.worker, self.measures, self.examples, self.pairs)
+        )
+
+    def close(self) -> None:
+        if self.page is not None:
+            self.page.stop()
+            self.page = None
 
 
 def _folder_name(folder: Path) -> str:

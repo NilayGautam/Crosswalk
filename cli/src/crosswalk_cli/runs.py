@@ -249,8 +249,10 @@ class Job:
         watch: Watch,
         keep: Callable[[dict[str, Any]], None] = lambda _body: None,
         opener: Callable[[Path], bool] | None = None,
+        offline: bool = False,
     ) -> None:
         self._keys, self._keys_damaged = take_keys(command)
+        self.offline = offline
         self.opener = opener
         self.command = command
         self.folder = folder
@@ -358,7 +360,8 @@ class Job:
         """Carry out the command, and give its last report."""
         run_id, plan = self.run_id, self.command["plan"]
         datasets = with_saved_marks(self.command["datasets"], self.work)
-        if not self.estimating:
+        # Offline needs no keys; the page session and the runtime refuse a plan with an AI step.
+        if not self.offline and not self.estimating:
             unkeyed = self._keys_damaged or missing_keys(plan, self._keys)
             if unkeyed is not None:
                 return _body(run_id, "failed", "", error=unkeyed)
@@ -370,7 +373,14 @@ class Job:
             if problems:
                 return _body(run_id, "failed", "", error=" ".join(problems))
             if self.estimating:
-                result = estimate(plan, datasets, self.folder, self.work, progress=self.progress)
+                result = estimate(
+                    plan,
+                    datasets,
+                    self.folder,
+                    self.work,
+                    progress=self.progress,
+                    offline=self.offline,
+                )
                 return _body(run_id, "estimated", "", result=result)
             result = run(
                 plan,
@@ -382,19 +392,22 @@ class Job:
                 resume=self.command.get("resume"),
                 # For this run only: the runtime never shows, writes, or keeps them.
                 ai_keys=self._keys,
+                offline=self.offline,
             )
             for written in result["files"]:
                 self.say(f"Wrote {written['path']}", kind="done")
             self._audited(result)
             return _body(run_id, "succeeded", "", result=result)
-        except Stopped as stopped:
+        except (Stopped, KeyboardInterrupt) as stopped:
+            # Polars raises Ctrl+C in the thread that is collecting, which is this one.
+            reason = stopped.reason if isinstance(stopped, Stopped) else STOPPED
             where = (
                 ""
                 if self.estimating
                 else " Its folder in the canvas's runs keeps what it worked out, to resume it."
             )
             self.say(f"The {self.what} stopped.{where}")
-            return _body(run_id, "failed", "", error=stopped.reason)
+            return _body(run_id, "failed", "", error=reason)
         except PlanError as error:
             return _body(run_id, "failed", "", error=" ".join(error.problems) or str(error))
         except Exception:
@@ -419,11 +432,14 @@ class PlanWorker:
         say: Say = _print,
         watch: Watch | None = None,
         opener: Callable[[Path], bool] | None = None,
+        offline: bool = False,
     ) -> None:
         self.folder = folder
         self.work = work
         self.say = say
         self.watch = PlainWatch(say) if watch is None else watch
+        # Offline, no plan that calls a model is carried out.
+        self.offline = offline
         # Opens a verdict sheet to fill in by hand, or None when nothing is to be opened.
         self.opener = opener
         self._lock = threading.Lock()
@@ -487,6 +503,7 @@ class PlanWorker:
                 self.watch,
                 keep=self._keep,
                 opener=self.opener,
+                offline=self.offline,
             )
             self._thread = threading.Thread(
                 target=self._job.carry_out, name="crosswalk-run", daemon=True
@@ -536,6 +553,10 @@ class MeasureWorker:
         )
         self._threads = [*(item for item in self._threads if item.is_alive()), thread]
         thread.start()
+
+    @property
+    def busy(self) -> bool:
+        return any(thread.is_alive() for thread in self._threads)
 
     def join(self, timeout: float | None = None) -> None:
         for thread in list(self._threads):
@@ -725,6 +746,10 @@ class ExamplesWorker:
         self._threads = [*(item for item in self._threads if item.is_alive()), thread]
         thread.start()
 
+    @property
+    def busy(self) -> bool:
+        return any(thread.is_alive() for thread in self._threads)
+
     def join(self, timeout: float | None = None) -> None:
         for thread in list(self._threads):
             thread.join(timeout)
@@ -812,11 +837,22 @@ class PairsWorker:
         self.opener = opener
         self.text_opener = text_opener
         self.seed = seed
+        self._threads: list[threading.Thread] = []
 
     def submit(self, command: dict[str, Any], answer: Answer) -> None:
-        threading.Thread(
+        thread = threading.Thread(
             target=self._draw, args=(command, answer), name="crosswalk-pairs", daemon=True
-        ).start()
+        )
+        self._threads = [*(item for item in self._threads if item.is_alive()), thread]
+        thread.start()
+
+    @property
+    def busy(self) -> bool:
+        return any(thread.is_alive() for thread in self._threads)
+
+    def join(self, timeout: float | None = None) -> None:
+        for thread in list(self._threads):
+            thread.join(timeout)
 
     def _draw(self, command: dict[str, Any], answer: Answer) -> None:
         body = self._answer(command)

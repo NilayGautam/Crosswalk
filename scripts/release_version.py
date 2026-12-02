@@ -27,10 +27,25 @@ import sys
 from dataclasses import dataclass
 
 # What the installer fetches: both wheels are built from these, and the release
-# carries the installer itself.
+# carries the installer itself. The command's wheel carries the offline page, so the
+# web app, the contract and the build's own settings and dependencies count too.
 DOWNLOAD = (
     "cli/src/",
     "runtime/src/",
+    "apps/web/src/",
+    "apps/web/offline/",
+    "apps/web/scripts/build-offline.mjs",
+    "apps/web/scripts/offline-scan.mjs",
+    "apps/web/postcss.config.mjs",
+    "apps/web/package.json",
+    "packages/contract/src/",
+    "packages/contract/package.json",
+    "tsconfig.base.json",
+    ".nvmrc",
+    "package.json",
+    "pnpm-workspace.yaml",
+    "pnpm-lock.yaml",
+    "scripts/build-offline-page.sh",
     "cli/pyproject.toml",
     "runtime/pyproject.toml",
     "apps/web/public/install.sh",

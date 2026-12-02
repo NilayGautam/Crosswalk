@@ -6,6 +6,7 @@
   Its stack was chosen to match the one I already know from nilaygautam.com, and it depends on nothing in that site.
 - It is a hosted web app with accounts, plus a command line tool on the user's machine.
   Until the deployment phase, the whole thing runs on one laptop, started with one command.
+  The command also has an Offline mode that needs neither the account nor the hosted site (see "Offline mode" under The CLI).
 - Local-first.
   The command is the source of truth for a canvas and saves it in the data folder.
   The server only relays a live session, from memory, and keeps nothing about a canvas.
@@ -31,7 +32,7 @@
         <-- schema cards, canvas state, changes and acks, run requests, status, results -->
 ```
 
-There are three parts.
+There are three parts, when working Online. Offline uses only the web app's static AI-free build and the CLI, which serves it on this computer (see "Offline mode" under The CLI).
 
 1. **Web app.**
    The canvas with its toolbar, the chat, the output pane, and the account pages: sign in, AI keys, and linked computers.
@@ -428,7 +429,7 @@ How this is built so far:
   - An Office lock file (`~$name.xlsx`) means the workbook is open in Excel; the list says so and suggests closing it and starting again.
   - Hidden files are listed too, at the end, so nothing is skipped without the user seeing it.
   - For a resumed canvas, files that changed or vanished since it was saved are marked.
-  - Choosing the canvas, this, and saying which row of a file holds its column names when the header check finds its first row may be data, are the only choices made in the terminal; everything else happens in the browser.
+  - Choosing Online or Offline, the canvas, this, and saying which row of a file holds its column names when the header check finds its first row may be data, are the only choices made in the terminal; everything else happens in the browser.
   - With `--all`, or when the terminal is not interactive (its input or output is not a terminal), the choice is skipped and every readable file is sent.
   - The list is drawn one row per line, each cut to the terminal's width, and scrolls when it is longer than the height left beneath the welcome box and any header questions; the reasons cut short there are printed in full once the choice is made.
   - The keys are read from the terminal with Python's standard library and the list is drawn with Rich, so the choice needs no further library.
@@ -441,6 +442,26 @@ How this is built so far:
 - If the server stops knowing the computer's token, the command clears it and links the computer through the browser again.
   Unlinking is done from the web app's Your computers page, which also stops a command running on that computer.
 - `--show` prints exactly what would be sent and contacts nobody, after the same choice of files, and `--no-browser` prints the pages to open instead of opening them.
+- At every start, in an interactive terminal, the command first asks Online or Offline, on the answer last used in this folder (kept in `crosswalk/last-mode`, written only when `crosswalk/` is Crosswalk's own folder) and on Online the first time.
+  `--offline` and `--online` answer it, cannot be used together, and `--offline` cannot be used with `--server`.
+  When the terminal is not interactive there is no question and the mode is Online; an interactive `--show` asks, and on Offline prints that nothing is sent, and a piped `--show` prints the scan as before.
+
+### Offline mode
+
+- Offline needs no sign-in, no server and no AI. The command starts a Python standard library `ThreadingHTTPServer` on `127.0.0.1` and a free port, serving the page folder `cli/src/crosswalk_cli/page` and answering the session routes the page calls (`/api/sessions/:id` and its `plan`, `events`, `approve`, `measure`, `examples`, `pairs`, `runs`, `cards` and `datasets` routes) itself, in `crosswalk_cli/offline.py`.
+- The session's changes are saved by the same `CanvasFolder.apply` as online, one at a time, so `canvas.json` is identical in both modes.
+  The layout of new cards is a port of `placeCards`, `cardHeight` and `sendScan`; `packages/contract/fixtures/send-scan.json` is run against both by `apps/api/test/send-scan.test.ts` and `cli/tests/test_offline.py`.
+- The server answers only a request whose `Host` is its own `127.0.0.1:port` or `localhost:port`, whose cookie is the tab's, and, for a change, whose `Origin` is its own page.
+  The cookie (`HttpOnly`, `SameSite=Strict`) is given in exchange for a one-time key in the address the command prints or opens; a spent key is refused.
+  Addresses that exist only on the hosted server (the command stream, chat, keys) answer 404.
+- The page is the web app's static AI-free build (`apps/web/scripts/build-offline.mjs`), which scans its output for AI words.
+  `scripts/build-offline-page.sh` copies it into the command's package, and the wheel includes it (`artifacts` in `cli/pyproject.toml`).
+  The release job builds it before the wheels and checks the built command serves it.
+- `crosswalk_runtime.estimate` and `run` take `offline=True`, which refuses a plan with an AI step (an AI name match, Classify or Extract) before reading anything, and the page session checks the same first.
+  An audit judged by an AI runs only on an AI step, so it needs no check of its own, and a choice left for a removed step is ignored.
+  `crosswalk_runtime.ai` loads its provider clients lazily, so offline never imports `anthropic`.
+- The canvas shows the plan's AI steps marked online-only, and Run waits until they are removed or the user chooses Online.
+  Plan problems the web app finds before a run show as a failed run from the runtime's own check, and evidence for the chat is not sent, since there is no chat.
 
 ### The canvas folder
 

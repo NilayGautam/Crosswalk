@@ -82,7 +82,9 @@ export function withLatest(view: RunView, run: RunRecord | null): RunView {
   if (
     run === null ||
     (known !== null && known.id !== run.id && known.createdAt > run.createdAt) ||
-    (known !== null && known.id === run.id && known.updatedAt > run.updatedAt)
+    (known !== null && known.id === run.id && known.updatedAt > run.updatedAt) ||
+    // A run that ended stays ended, even for a slower answer stamped in the same millisecond.
+    (known !== null && known.id === run.id && !isGoing(known) && isGoing(run))
   ) {
     return view;
   }
@@ -91,6 +93,37 @@ export function withLatest(view: RunView, run: RunRecord | null): RunView {
   const following = known !== null && view.shownId === known.id;
   const opens = (isGoing(run) || following) && run.id !== view.closedId;
   return { ...view, latest: run, shownId: opens ? run.id : view.shownId };
+}
+
+/**
+ * The view once the command says it is stopping and sends the run as it left it. Unlike an
+ * ordinary answer it is shown even by a window that never saw the run start, because no later
+ * answer will come; only a run the person already closed stays closed.
+ */
+export function withEnded(view: RunView, run: RunRecord): RunView {
+  const known = view.latest;
+  if (known !== null && known.id !== run.id && known.createdAt > run.createdAt) {
+    return view;
+  }
+  const settled = withLatest(view, run);
+  const latest = settled.latest ?? run;
+  return { ...settled, latest, shownId: run.id === view.closedId ? settled.shownId : run.id };
+}
+
+/**
+ * The view once the command answers a start: the new run opens, unless it is a run the person
+ * already closed, as when its stop was streamed and dismissed before this answer came.
+ */
+export function withStarted(view: RunView, run: RunRecord): RunView {
+  const next = withLatest(view, run);
+  if (view.closedId === run.id) {
+    return next;
+  }
+  return {
+    ...next,
+    shownId: next.latest?.id === run.id ? run.id : next.shownId,
+    closedId: null,
+  };
 }
 
 /** The view once the person goes back to the plan: the shown run stays closed as it goes on. */
@@ -124,7 +157,9 @@ export interface RunFlow {
 /**
  * The estimate and run of a canvas's plan, as the output pane shows them.
  * The server tells an open canvas when the canvas's command reports, and
- * `signal` counts those messages; each one reads the latest run again.
+ * `signal` counts those messages; each one reads the latest run again. When the
+ * command is stopping it sends the final record of the run that was active, as `ended`
+ * (none when idle), since nothing is left to ask afterward.
  * `offered` is the run the canvas's folder can resume, as the session says.
  */
 export function useRunFlow(
@@ -132,6 +167,7 @@ export function useRunFlow(
   signal: number,
   store: PlanStore,
   offered: string | null,
+  ended: RunRecord | null = null,
 ): RunFlow {
   const [view, setView] = useState<RunView>(NO_RUN);
   const [starting, setStarting] = useState<RunKind | null>(null);
@@ -160,6 +196,12 @@ export function useRunFlow(
     };
   }, [sessionId, signal]);
 
+  useEffect(() => {
+    if (ended !== null) {
+      setView((known) => withEnded(known, ended));
+    }
+  }, [ended]);
+
   const start = useCallback(
     async (kind: RunKind, plan: Plan, resume: string | null = null) => {
       setStarting(kind);
@@ -169,14 +211,7 @@ export function useRunFlow(
         if (kind === "run") {
           setIncompleteRun(null);
         }
-        setView((known) => {
-          const next = withLatest(known, run);
-          return {
-            ...next,
-            shownId: next.latest?.id === run.id ? run.id : next.shownId,
-            closedId: null,
-          };
-        });
+        setView((known) => withStarted(known, run));
       } catch (error) {
         setProblem(error instanceof Error ? error.message : "Something went wrong. Try again.");
       } finally {
