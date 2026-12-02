@@ -161,17 +161,13 @@ export function BringDialog({
         ];
   // A link's answer to several partners is what a Bring over through it starts with, when the
   // near card is the link's left card; choosing first or list here becomes the link's answer.
-  const linkAnswer =
-    way === "link"
-      ? (links.find((link) => link.id === linkId && link.left.cardId === near)?.several ?? null)
-      : null;
-  const [chosenSeveral, setSeveral] = useState<SeveralPartners | null>(null);
-  const several = chosenSeveral ?? linkAnswer;
-  // The link a first or list pick here answers for: the chosen link, with the near card its left.
   const answeredLink =
     way === "link"
       ? links.find((link) => link.id === linkId && link.left.cardId === near)
       : undefined;
+  const linkAnswer = answeredLink?.several ?? null;
+  const [chosenSeveral, setSeveral] = useState<SeveralPartners | null>(null);
+  const several = chosenSeveral ?? linkAnswer;
   const [allRows, setAllRows] = useState<"new_card" | "in_place" | null>(null);
   // The AI step's matcher, kept for the Bring over this dialog makes.
   const [matcher, setMatcher] = useState<RunModel | null>(null);
@@ -283,12 +279,9 @@ export function BringDialog({
         : withMatcher(made.plan, planDatasets, [made.stepId ?? made.cardId], matcher);
     // A first or list Bring over through a link, onto its left card, is the link's answer too,
     // so the link and the columns it brought never disagree.
-    const through = links.find(
-      (link) => pairing.kind === "link" && link.id === pairing.linkId && link.left.cardId === near,
-    );
     const answered =
-      through !== undefined && (several === "first" || several === "list")
-        ? setLinkSeveral(chosen, through.id, several)
+      answeredLink !== undefined && (several === "first" || several === "list")
+        ? setLinkSeveral(chosen, answeredLink.id, several)
         : chosen;
     change(() => answered);
     const ui = useCanvasUi.getState();
