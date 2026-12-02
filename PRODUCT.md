@@ -30,13 +30,13 @@ Success is a professor finishing a real request without contacting their researc
 ## Positioning
 
 The datasets stay on the user's machine and only what the user allows leaves it.
-A command line tool reads the files and sends column names and profiles, and the web app plans against those. Offline, nothing is sent anywhere.
+A command line tool reads the files and sends column names and profiles, and the web app plans against those. Working offline, nothing is sent anywhere; the only request before that is the update check, which asks GitHub for the newest release number and sends only the command's version.
 Matching recipes are tested code, not code an AI writes fresh each time, and every AI matching run ends with an accuracy audit.
 
 ## Operating Context
 
 - The user installs the `crosswalk` command and runs it in a folder of datasets; Online they first link it to their account with a short code.
-- The command asks Online or Offline. Offline needs no account, no internet and no AI, and opens the canvas in a browser tab on the user's own computer.
+- The command looks for a newer release, then asks Online or Offline; with a newer release out, Online needs it, so the person updates or works Offline on the installed version. Offline needs no account, no internet and no AI, and opens the canvas in a browser tab on the user's own computer.
 - Each dataset appears on a canvas as a card that lists its columns.
 - Datasets are CSV, TSV, Excel, Parquet, and Stata files, often licensed, often with hundreds of columns.
 - Column names are the user's own and can be long, cryptic, or duplicated.

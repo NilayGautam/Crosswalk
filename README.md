@@ -23,11 +23,12 @@ curl -LsSf https://github.com/NilayGautam/Crosswalk/releases/latest/download/ins
 Windows is not supported yet.
 
 The installer sets up [uv](https://docs.astral.sh/uv/) if it is missing, which brings its own Python, and installs the command from the release.
-Run the same line again to update.
+When a newer release is out, the command says so before it asks Online or Offline, and shows this line to run again.
 Then open a terminal in a folder of data files and run `crosswalk`.
 
 The command first asks whether to work **Online** or **Offline**, and Enter repeats the answer last used in that folder.
 Offline needs no account, no sign-in, no internet, and no AI: the command opens the canvas in a browser tab on this computer, from a copy of the page inside the command, and nothing leaves the computer.
+Before it asks, the command looks up the newest release number on GitHub, sending only its own version, and `--offline` skips that look-up.
 Offline canvases are the same files as online ones, so a canvas made in one mode opens in the other.
 A canvas that has AI steps opens offline with those steps marked online-only, and its Run waits until you remove those steps or choose Online.
 See [Work offline](#work-offline).
@@ -101,7 +102,7 @@ To unlink a computer, open Your computers in the web app.
 | `crosswalk --no-browser`   | Print the pages to open instead of opening them.                                           |
 | `crosswalk --follow-links` | Also read files and folders that are links to somewhere in this folder.                    |
 | `crosswalk --server <url>` | Talk to another Crosswalk server.                                                          |
-| `crosswalk --offline`      | Work offline without asking: no account, no internet, no AI, in a tab on this computer.    |
+| `crosswalk --offline`      | Work offline without asking: no account, no internet, no AI, no update check.              |
 | `crosswalk --online`       | Work online without asking.                                                                |
 
 The tool reads CSV, TSV, XLSX, XLS, Parquet, and Stata `.dta` files.
@@ -147,7 +148,8 @@ Two canvases open offline in one browser keep separate cookies and stay usable.
 Offline has no AI anywhere.
 To run a canvas that has AI steps, remove those steps, or run `crosswalk` again and choose Online.
 The page is a build of the same web app with every AI part removed, and the command refuses to estimate or run a plan with an AI step.
-It makes no network connection except the one from your own browser to itself.
+Once you work offline it makes no network connection except the one from your own browser to itself.
+The one request before that is the update check, which asks GitHub for the newest release number and is skipped by `--offline`.
 The AI library is installed with the command, since one install serves both modes, but offline never loads it.
 `--offline` cannot be used with `--server`, and `--show` asks the question in a terminal, and on Offline only says there is nothing to send; piped, it prints the scan as before.
 A canvas saved by an older command must be opened once online to be converted.

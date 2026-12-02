@@ -65,6 +65,7 @@ Crosswalk must serve both without asking either to configure anything.
 1. **Install once and make an account, or work offline with none.**
    The account only keeps the user's AI keys and the computers they linked.
    The account is only needed Online: Offline, which the command offers at every start, uses no account, no internet and no AI.
+   At every start the command first looks up the newest release number on GitHub, and when a newer release is out it offers to update or to work Offline on the installed version; `--offline` skips the look-up.
 2. **Put the input files in a folder, open a terminal there, and run `crosswalk`.**
    The command first asks Online or Offline, starting on the answer last used in that folder; `--offline` and `--online` answer it.
    If the folder already holds saved canvases, the command first lists them by name, newest first, with "Start a new canvas" at the end.
