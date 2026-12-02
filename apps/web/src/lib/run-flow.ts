@@ -132,6 +132,7 @@ export function useRunFlow(
   signal: number,
   store: PlanStore,
   offered: string | null,
+  ended: RunRecord | null = null,
 ): RunFlow {
   const [view, setView] = useState<RunView>(NO_RUN);
   const [starting, setStarting] = useState<RunKind | null>(null);
@@ -159,6 +160,12 @@ export function useRunFlow(
       current = false;
     };
   }, [sessionId, signal]);
+
+  useEffect(() => {
+    if (ended !== null) {
+      setView((known) => withLatest(known, ended));
+    }
+  }, [ended]);
 
   const start = useCallback(
     async (kind: RunKind, plan: Plan, resume: string | null = null) => {

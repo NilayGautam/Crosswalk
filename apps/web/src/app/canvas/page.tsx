@@ -27,7 +27,9 @@ function LiveStatus({ live }: { live: boolean }) {
 function CanvasPage() {
   const account = useAccount();
   const sessionId = useSearchParams().get("session");
-  const { state, live, reload, signals } = useLiveSession(account === null ? null : sessionId);
+  const { state, live, reload, signals, ended } = useLiveSession(
+    account === null ? null : sessionId,
+  );
   const view = state.status === "ready" ? state.view : null;
   const name = view?.canvas?.name ?? null;
 
@@ -166,6 +168,7 @@ function CanvasPage() {
           incompleteRun={view.incompleteRun}
           onRemoved={reload}
           signals={signals}
+          ended={ended}
         />
         {view.canvas.datasets.length === 0 && (
           <div className="pointer-events-none absolute inset-0 grid place-items-center p-4">

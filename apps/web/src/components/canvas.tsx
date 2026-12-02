@@ -9,6 +9,7 @@ import {
   ORIGIN_LABELS,
   resolveColumn,
 } from "@crosswalk/contract";
+import type { RunRecord } from "@crosswalk/contract/folder";
 import {
   type Connection,
   ConnectionMode,
@@ -120,6 +121,8 @@ interface CanvasProps {
   onRemoved: () => Promise<void>;
   /** What the server has said changed: the plan is read again on each plan signal, the run on each run signal. */
   signals: SessionSignals;
+  /** The run as the command left it when it stopped, so a stopped run shows without asking it. */
+  ended?: RunRecord | null;
 }
 
 export function Canvas({
@@ -130,6 +133,7 @@ export function Canvas({
   incompleteRun,
   onRemoved,
   signals,
+  ended = null,
 }: CanvasProps) {
   const store = useMemo(
     () =>
@@ -148,7 +152,7 @@ export function Canvas({
   useEffect(() => {
     store.getState().setWritable(connected);
   }, [store, connected]);
-  const run = useRunFlow(sessionId, signals.runs, store, incompleteRun);
+  const run = useRunFlow(sessionId, signals.runs, store, incompleteRun, ended);
 
   // A change still waiting to be saved is sent when the page goes away.
   useEffect(() => {

@@ -68,7 +68,7 @@ ASK_SECONDS = 120.0
 # The most a request may carry, which a canvas's plan stays well under.
 MOST_BODY = 20 * 1024 * 1024
 HEARTBEAT_SECONDS = 20.0
-CLOSE_GRACE_SECONDS = 2.0
+CLOSE_GRACE_SECONDS = 1.0
 CANVAS_NAME_MAX = 80
 RUN_FOLDER = re.compile(r"^\d{4}-\d{2}-\d{2}-\d{6}(-\d+)?$")
 EXAMPLE_KINDS = ("match", "no_match", "both", "audited")
@@ -313,8 +313,6 @@ class Session:
         self.stage = "approve" if canvas is None or self._has_marks() else "canvas"
         self._lock = threading.RLock()
         self._stopping = False
-        self._wanted = 0
-        self._told = 0
         self._listeners: list[queue.Queue[str | None]] = []
 
     # What the page reads
@@ -373,25 +371,17 @@ class Session:
         with self._lock:
             return bool(self._listeners)
 
-    def told_the_end(self) -> bool:
-        """Whether the tabs open at close have each read the latest run once since being told.
+    def close(self) -> None:
+        """Sends every open tab the final run, then ends its stream.
 
-        A tab reads it once per `runs` event, and its stream stays open until then, so it has no
-        reconnect that would read it again in the meantime.
+        A change being saved finishes first.
+
+        The record rides the stream itself: the page may be gone before a tab could ask for it.
         """
         with self._lock:
-            return self._told >= self._wanted
-
-    def close(self) -> None:
-        """Tells every open tab to read the run again. A change being saved finishes first."""
-        with self._lock:
             self._stopping = True
-            self._wanted, self._told = len(self._listeners), 0
-            self.publish("runs")
-
-    def end_streams(self) -> None:
-        with self._lock:
             for events in list(self._listeners):
+                events.put("ended")
                 events.put(None)
 
     # Changes
@@ -705,8 +695,6 @@ class Session:
 
     def latest_run(self) -> Reply:
         with self._lock:
-            if self._stopping:
-                self._told += 1
             return 200, {"run": self.run}
 
     def report(self, body: dict[str, Any]) -> None:
@@ -799,11 +787,7 @@ class PageServer:
 
     def stop(self) -> None:
         self.session.close()
-        # Each tab reads the final status it was just told of before the page goes.
-        deadline = time.monotonic() + CLOSE_GRACE_SECONDS
-        while not self.session.told_the_end() and time.monotonic() < deadline:
-            time.sleep(0.02)
-        self.session.end_streams()
+        # Each stream writes the final run and ends; a tab that has not taken it in the window goes.
         deadline = time.monotonic() + CLOSE_GRACE_SECONDS
         while self.session.has_listeners() and time.monotonic() < deadline:
             time.sleep(0.02)
@@ -1030,7 +1014,8 @@ class _Handler(BaseHTTPRequestHandler):
                     event = "ping"
                 if event is None:
                     return
-                self.wfile.write(f"event: {event}\ndata: \n\n".encode())
+                data = json.dumps(session.latest_run()[1]) if event == "ended" else ""
+                self.wfile.write(f"event: {event}\ndata: {data}\n\n".encode())
                 self.wfile.flush()
         except OSError:
             return

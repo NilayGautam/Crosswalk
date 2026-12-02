@@ -356,54 +356,52 @@ def test_stopping_waits_for_a_measure_being_handed_to_the_worker() -> None:
     assert worker.stopping_began_during_handover is False
 
 
-def test_a_slow_second_tab_still_gets_the_stop_report(page) -> None:
+def test_both_tabs_get_the_stop_report_on_their_own_stream_even_when_one_is_slow(page) -> None:
     server, _ = page
     cookie = enter(server)
     session = server.session
     session.run = {"id": "r1", "state": "running", "kind": "run", "error": None}
-    session.report(
-        {"runId": "r1", "state": "failed", "step": "", "result": None, "error": "Stopped."}
-    )
     seen: dict[int, Any] = {}
-    read_at: dict[int, float] = {}
     connected = threading.Barrier(3)
 
-    def tab(number: int, delay: float, reads: int) -> None:
+    def tab(number: int, delay: float) -> None:
         stream = http.client.HTTPConnection("127.0.0.1", server.port, timeout=10)
         headers = {"Host": f"127.0.0.1:{server.port}", "Cookie": cookie}
         stream.request("GET", "/api/sessions/s1/events", headers=headers)
         events = stream.getresponse()
         connected.wait(5)
-        fetch = http.client.HTTPConnection("127.0.0.1", server.port, timeout=10)
+        name = ""
         while True:
             line = events.readline()
             if not line:
                 return
-            if line.strip() == b"event: runs":
+            line = line.decode().strip()
+            if line.startswith("event: "):
+                name = line[len("event: ") :]
+            elif line.startswith("data: ") and name == "ended":
                 time.sleep(delay)
-                for _ in range(reads):
-                    fetch.request("GET", "/api/sessions/s1/runs/latest", headers=headers)
-                    reply = fetch.getresponse()
-                    seen[number] = json.loads(reply.read())["run"]
-                read_at[number] = time.monotonic()
+                seen[number] = json.loads(line[len("data: ") :])["run"]
 
     tabs = [
-        threading.Thread(target=tab, args=(1, 0, 1), daemon=True),
-        threading.Thread(target=tab, args=(2, 0.6, 1), daemon=True),
+        threading.Thread(target=tab, args=(1, 0), daemon=True),
+        threading.Thread(target=tab, args=(2, 0.5), daemon=True),
     ]
     for thread in tabs:
         thread.start()
     connected.wait(5)
     deadline = time.monotonic() + 3
-    while len(session._listeners) < 2 and time.monotonic() < deadline:
+    while not session.has_listeners() and time.monotonic() < deadline:
         time.sleep(0.01)
+    session.report(
+        {"runId": "r1", "state": "failed", "step": "", "result": None, "error": "Stopped."}
+    )
     server.stop()
-    stopped_at = time.monotonic()
     for thread in tabs:
         thread.join(3)
-    assert {n: run["state"] for n, run in seen.items()} == {1: "failed", 2: "failed"}
-    assert seen[2]["error"] == "Stopped."
-    assert read_at[2] <= stopped_at
+    assert {n: (run["state"], run["error"]) for n, run in seen.items()} == {
+        1: ("failed", "Stopped."),
+        2: ("failed", "Stopped."),
+    }
 
 
 def test_stopping_a_page_whose_listener_never_started_returns() -> None:
