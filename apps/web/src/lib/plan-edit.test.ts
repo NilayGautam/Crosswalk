@@ -618,7 +618,7 @@ describe("a later column joins the Bring over already on the file's card", () =>
     const column = plan.outputs[0]?.columns.find((item) => item.columnId === `${stepId}:0`);
     const lost = removeOutputColumn(plan, fileId, column?.id ?? "");
     const back = joinBringOver(lost, sets, fileId, "firms", ["tic"]);
-    expect(back?.added).toBe(1);
+    expect(back).toMatchObject({ added: 1, names: ["tic"] });
     expect(stepOf(back?.plan ?? lost)[0]).toMatchObject({ columns: ["tic"] });
     expect(back?.plan.outputs[0]?.columns.map((item) => item.columnId)).toEqual([
       "case_id",
@@ -635,7 +635,7 @@ describe("a later column joins the Bring over already on the file's card", () =>
       restored: [],
     });
     const joined = joinBringOver(cleaned.plan, sets, fileId, "firms", [cleaned.id]);
-    expect(joined?.added).toBe(0);
+    expect(joined).toMatchObject({ added: 0, names: [] });
     expect(stepOf(joined?.plan ?? plan)[0]).toMatchObject({ columns: ["tic"] });
   });
 

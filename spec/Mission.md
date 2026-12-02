@@ -23,7 +23,7 @@ Each job is done on the canvas with the toolbar's tools, described under Core id
 
 - **Join.**
   Clean the key columns so they agree, and draw a Link between them to see how many keys find a partner.
-  Then Bring over the wanted columns from one card onto the other; the dialog starts with the Link chosen when it is the only one, and later columns put on a file join that Bring over.
+  Then Bring over the wanted columns from one card onto the other; the dialog starts with the Link chosen when it is the only one between the cards, accepted, and runs on the page, and later columns put on a file join that Bring over.
   Keep removes the rows that found no partner, when only matched rows are wanted.
 - **Enrich.**
   Bring over columns from another card, compute new ones with Formula, or, once AI steps arrive, put each row into categories with Classify.
@@ -150,7 +150,7 @@ The names below are working names, to be refined in the design pass.
 | Output            | O   | Click columns, or the wider strip above a card's column headers to pick them all, to put them in a file.               |
 
 Bring over asks how the rows of the two cards pair: exactly, by a cleaned identifier, by the built-in name match, within a date window, or through a Link already drawn.
-When exactly one accepted Link joins the two cards, the dialog lists it first and chooses it, and the user can still choose another way; with two or more Links it lists the Link choice first and chooses none.
+The dialog lists a Link first and chooses it when it is the only Link joining the two cards, it is accepted, and it runs on this page, and the user can still choose another way; with two or more Links it lists the Link choice first and chooses none.
 It asks once per Bring over: a later column of the same card put on a file joins the Bring over that file's card already has from that card, without asking again (see Output files).
 It also asks what to do when several rows match: take the first, keep them all as extra rows, count them, or list them in one cell.
 Keeping them all changes what one row is, so the dialog then asks, every time, whether to make a new card with one row per pair beside the card the columns were dragged onto, or to grow that card in place to one row per pair.

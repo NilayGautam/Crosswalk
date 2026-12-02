@@ -177,7 +177,7 @@ The card the columns come from is the **far** card.
 - Its settings are the far card, the columns brought over, the pairing, and what to do with several partners.
 - The pairing is chosen by the user for each Bring over, and nothing is recommended.
   It is one of: exact, cleaned ID (`normalized_id`), the built-in name match (`name_match`), within a date window (`time_aware`), or a link already drawn between the two cards, whose kind and settings are then used.
-  The canvas starts the dialog with a link chosen only when exactly one link joins the two cards and it is accepted.
+  The canvas starts the dialog with a link chosen only when it is the only link joining the two cards, it is accepted, and it runs on the page.
   It may add a column to the existing accepted Bring over of the same far card, a step or the Bring over that made the card, instead of making another (see Output files); it never changes the pairing.
 - A near row's partners are the far rows that agree with it, in the far card's order.
 - A near row with no partner keeps its place, with blanks in the brought columns.

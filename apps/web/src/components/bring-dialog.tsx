@@ -126,8 +126,8 @@ export function BringDialog({
   // from it is not offered: the page keeps such steps already saved, and makes no new one.
   const runsHere = (link: (typeof links)[number]) =>
     !(OFFLINE && link.rule.kind === "name_match" && link.rule.nameMatch?.depth?.ai != null);
-  // A single accepted link between the two cards is the way the user drew for them, so it is
-  // chosen; a proposed link is a suggestion and is never chosen for them. With two or more
+  // A single accepted link between the two cards is the way already drawn for them, so it is
+  // chosen when it runs on this page; a proposed link is a suggestion and is never chosen for them. With two or more
   // links the link choice is listed first too, and the user picks.
   const only = links.length === 1 ? links[0] : undefined;
   const drawn = only?.status === "confirmed" && runsHere(only) ? only : undefined;

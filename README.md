@@ -182,7 +182,7 @@ Pick up the Output tool and click a column, or press New file in the pane.
   A column from another card opens the Bring over dialog, which brings it onto the file's card first.
   When the file's card already has one Bring over from that card, and it does not count partners, a further column with a name the card does not have joins it in one click, with no dialog.
   The offline page leaves a Bring over that runs only online unchanged and opens the dialog.
-  When one accepted link joins the two cards, the dialog lists it first and chooses it; with two or more links it lists the link choice first and chooses none.
+  The dialog lists a link first and chooses it when it is the only link joining the two cards, it is accepted, and it runs on this page; with two or more links it lists the link choice first and chooses none.
 - Each output card shows the file's name and format (CSV, Excel workbook, or Stata), its columns in order, and in plain words what one row is.
   Rename a column for the file with F2, move it with Alt and an arrow, and remove it with Delete.
   Choose the order of the file's rows under its columns.

@@ -608,7 +608,6 @@ export function joinBringOver(
   const brought = bring.columns.map((id) => resolveColumn(far, id)?.id ?? id);
   const columns = [...bring.columns];
   const onFile: string[] = [];
-  const names: string[] = [];
   for (const columnId of columnIds) {
     const column = resolveColumn(far, columnId);
     if (column === undefined) {
@@ -624,7 +623,6 @@ export function joinBringOver(
       columns.push(column.id);
       at = columns.length - 1;
     }
-    names.push(column.name);
     onFile.push(`${bring.id}:${at}`);
   }
   const grown =
@@ -642,7 +640,13 @@ export function joinBringOver(
             ),
           }));
   const put = addOutputColumns(grown, datasets, fileId, near, onFile);
-  return { plan: put.plan, added: put.added, names, number: bring.number };
+  // Only the columns the file did not have, as the card names them.
+  const after = put.plan.outputs.find((item) => item.id === fileId)?.columns ?? [];
+  const state = new PlanReader(grown, datasets).final(near);
+  const addedNames = after
+    .slice(after.length - put.added)
+    .map((item) => resolveColumn(state, item.columnId)?.name ?? "");
+  return { plan: put.plan, added: put.added, names: addedNames, number: bring.number };
 }
 
 /** The file without this column, its sort on that column, or its card once no column is left. */

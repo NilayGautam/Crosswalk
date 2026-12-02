@@ -204,7 +204,7 @@ Each tool on the toolbar writes one kind of Plan part, and each kind of step is 
   Then it asks which other identifiers in both cards confirm a match, and how the name and identifiers combine.
   Each way of combining shows measured counts of pairs found, rows with several partners, and rows with none.
   Folded under "More options": a card of pairs the person has already checked, under "Pairs you have already checked", with its column of names like each side's and an optional verdict column, with plain words saying these pairs are applied first and that a "never" pair stops a match; and where each row's match decision is kept: in the run's folder only, the default, or also as two columns on the card, the match source and the match reason, which can then go into an output file like any column.
-- The Bring over dialog, when exactly one accepted link joins the two cards, lists "Through a link already drawn" first and chooses it with that link; with two or more links it lists that way first and chooses none, and with none or one proposed link it starts with no way chosen.
+- The Bring over dialog, lists "Through a link already drawn" first and chooses it with that link when it is the only link joining the two cards, it is accepted, and it runs on this page; with two or more links it lists that way first and chooses none, and otherwise it starts with no way chosen.
 - Putting a column of another card on an output file appends it to the one accepted Bring over step from that card on the file's card, with no dialog, when that Bring over, a step or the one that made the file's card, does not count partners, runs on this page, and the column's name is free on the file's card; otherwise the dialog opens.
 - When a Bring over keeps every partner, its dialog asks whether to make a new card or grow the card in place, with measured counts and a small before-and-after picture for each, and a warning on growing in place that later steps and outputs will count one row per pair.
   Clicking a name match's line opens the same settings.
@@ -308,19 +308,19 @@ No AI takes part in compiling.
 
 ## Where AI is used, and where it is not
 
-| Job                                                  | How it is done                                                           |
-| ---------------------------------------------------- | ------------------------------------------------------------------------ |
-| Turn the canvas into a Plan                          | No AI. The canvas is the Plan.                                           |
-| Tag column roles, suggest a match as a line is drawn | Small fast model, one short structured call.                             |
-| Choose how Bring over pairs rows                     | No AI. The user chooses for each Bring over, and nothing is recommended. |
-| Understand a typed request and propose Plan parts    | Large model with tool calls that edit the Plan.                          |
-| Write a formula or a prompt                          | Large model. The user reads it before confirming.                        |
-| Compile the Plan into a script                       | No AI. Templates and settings.                                           |
-| Match or classify rows at run time                   | A model from a provider the user has a key for, called from the CLI.     |
-| Judge a sample of matches in an accuracy audit       | A second model, different from the matcher, called from the CLI.         |
-| Draw the audit sample and score it                   | No AI. Seeded sampling and arithmetic.                                   |
-| Estimate time and cost                               | No AI. Counted locally by the CLI.                                       |
-| Choose the run-time model                            | No AI. A rule over the model registry, which the user can override.      |
+| Job                                                  | How it is done                                                                                     |
+| ---------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| Turn the canvas into a Plan                          | No AI. The canvas is the Plan.                                                                     |
+| Tag column roles, suggest a match as a line is drawn | Small fast model, one short structured call.                                                       |
+| Choose how Bring over pairs rows                     | No AI. The dialog recommends no pairing, and a single accepted link is only the way already drawn. |
+| Understand a typed request and propose Plan parts    | Large model with tool calls that edit the Plan.                                                    |
+| Write a formula or a prompt                          | Large model. The user reads it before confirming.                                                  |
+| Compile the Plan into a script                       | No AI. Templates and settings.                                                                     |
+| Match or classify rows at run time                   | A model from a provider the user has a key for, called from the CLI.                               |
+| Judge a sample of matches in an accuracy audit       | A second model, different from the matcher, called from the CLI.                                   |
+| Draw the audit sample and score it                   | No AI. Seeded sampling and arithmetic.                                                             |
+| Estimate time and cost                               | No AI. Counted locally by the CLI.                                                                 |
+| Choose the run-time model                            | No AI. A rule over the model registry, which the user can override.                                |
 
 Model names are configuration, not code.
 The planning models in the first two AI rows are paid for with the user's own Anthropic key until credits exist.

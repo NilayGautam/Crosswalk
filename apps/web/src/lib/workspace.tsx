@@ -170,7 +170,7 @@ export function WorkspaceProvider({
       const result = addOutputColumns(plan, planDatasets, fileId, cardId, columnIds);
       const file = plan.outputs.find((item) => item.id === fileId);
       if (result.needsBringOver && file?.cardId) {
-        // A Bring over that runs only online is not grown offline, so no new step depends on it.
+        // A Bring over that runs only online is not grown offline, so nothing new depends on it.
         const onlineOnly = OFFLINE
           ? new Set(aiStepsOf(plan, planDatasets).map((step) => step.stepId))
           : undefined;
@@ -182,7 +182,7 @@ export function WorkspaceProvider({
           ui().announce(
             joined.added === 0
               ? `${name} has those columns already.`
-              : `Brought ${joined.names.map(columnName).join(", ")} of ${source} over onto ${name} through the Bring over of ${source}, match ${joined.number}. Change how its rows pair on that card.`,
+              : `Brought ${joined.names.map(columnName).join(", ")} of ${source} over onto ${name}, match ${joined.number}.`,
           );
           return;
         }
