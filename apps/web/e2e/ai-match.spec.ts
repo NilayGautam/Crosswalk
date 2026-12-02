@@ -254,6 +254,46 @@ test.describe("the AI matcher", () => {
     await expect(files(page)).toContainText("Not audited.");
   });
 
+  test("a link with an AI step brings a column in one click, and its matcher is asked for on the estimate screen and offered on the link", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await signUp(page);
+    await addKey(page, "OpenRouter", OPENROUTER_KEY);
+    await openCanvas(page, "Linked", { "people.csv": PEOPLE, "firms.csv": FIRMS });
+    await page.keyboard.press("l");
+    await row(page, "Dataset people.csv", "employer").click();
+    await row(page, "Dataset firms.csv", "firm_name").click();
+    const panel = page.getByRole("dialog", { name: "Link 1" });
+    await panel.getByLabel("Name match").check();
+    await panel
+      .getByRole("group", { name: "How far should matching go?" })
+      .getByLabel(/^Also ask an AI/)
+      .check();
+    await panel
+      .getByRole("group", { name: /more than one partner, what comes over\?/ })
+      .getByRole("radio", { name: /^The first partner's value/ })
+      .check();
+    await panel.getByRole("button", { name: "Done" }).click();
+
+    await page.keyboard.press("o");
+    await row(page, "Dataset people.csv", "employer").click();
+    await row(page, "Dataset firms.csv", "gvkey").click();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+
+    // The one-click Bring over has no matcher yet, so the estimate screen asks for it.
+    await button(page, "Run").click();
+    await expect(files(page).getByRole("heading", { name: "The estimate" })).toBeVisible();
+    const sends = files(page).getByRole("list", { name: "What each AI step sends" });
+    await expect(sends).toContainText("Bring over 1 from firms.csv onto people.csv (AI match)");
+
+    // The link's panel now offers the matcher, since a Bring over uses the link.
+    await page.getByRole("button", { name: /^Link 1:/ }).click();
+    await expect(
+      page.getByRole("dialog", { name: "Link 1" }).getByRole("region", { name: "Which matcher?" }),
+    ).toBeVisible();
+  });
+
   test("is audited wide by a second model, and its accuracy is shown in the output pane", async ({
     page,
   }) => {
