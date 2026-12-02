@@ -572,8 +572,9 @@ export function bringOverOntoFile(
  * Bring over that made it, so the dialog is not asked again. Null when the
  * dialog must ask: no such Bring over or more than one, one that counts
  * partners or runs only online (`onlineOnly`, by id), a column the Bring over
- * does not bring whose name the file's card already has, or a column that is
- * not on the far card. All or none of the columns join. A column the Bring
+ * does not bring whose name the file's card has from the state the Bring over
+ * runs on through its last step or any card made from it after the Bring over
+ * has, or a column that is not on the far card. All or none of the columns join. A column the Bring
  * over already brings, under any id that names it now, is put back on the file.
  */
 export function joinBringOver(
