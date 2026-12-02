@@ -116,9 +116,10 @@ export async function writeInstructions(request: WriterRequest): Promise<Written
       },
       { signal: request.signal ?? null },
     );
-  } catch {
+  } catch (error) {
     throw new WriterFailed(
       "Anthropic could not write the instructions. Try again, or run with your note as written.",
+      { cause: error },
     );
   }
   if (message.stop_reason === "refusal") {
