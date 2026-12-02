@@ -102,6 +102,7 @@ test.describe("a later column joins the file's Bring over", () => {
     await row(page, "Dataset firms.csv", "sic").click();
     await expect(dialog(page)).toHaveCount(0);
     await expect(said(page, "Brought sic of firms.csv")).toBeAttached();
+    await expect(said(page, "match 1")).toBeAttached();
     await row(page, "Dataset firms.csv", "naics").focus();
     await page.keyboard.press("Enter");
     await expect(dialog(page)).toHaveCount(0);
@@ -256,6 +257,7 @@ test.describe("the Bring over dialog's way of pairing", () => {
     };
     let bring = await open();
     await expect(bring.getByLabel("Through a link already drawn")).toHaveCount(0);
+    await expect(bring.getByRole("button", { name: "Bring over" })).toBeDisabled();
     await expect(
       bring.getByRole("radio", { name: /^(Exactly|By |Within)/ }).first(),
     ).not.toBeChecked();
