@@ -149,7 +149,9 @@ The names below are working names, to be refined in the design pass.
 | Confidential      | C   | Mark a column, or a whole card, as confidential.                                                                       |
 | Output            | O   | Click columns, or the wider strip above a card's column headers to pick them all, to put them in a file.               |
 
-Bring over asks, every time, how the rows of the two cards pair: exactly, by a cleaned identifier, by the built-in name match, within a date window, or through a Link already drawn.
+Bring over asks how the rows of the two cards pair: exactly, by a cleaned identifier, by the built-in name match, within a date window, or through a Link already drawn.
+When exactly one accepted Link joins the two cards, the dialog lists it first and chooses it, and the user can still choose another way.
+It asks once per Bring over: a later column of the same card put on a file joins the Bring over that file's card already has from that card, without asking again (see Output files).
 It also asks what to do when several rows match: take the first, keep them all as extra rows, count them, or list them in one cell.
 Keeping them all changes what one row is, so the dialog then asks, every time, whether to make a new card with one row per pair beside the card the columns were dragged onto, or to grow that card in place to one row per pair.
 Growing it in place warns that later steps and outputs built on that card will now count one row per pair.
@@ -180,6 +182,8 @@ A second deliverable can be a second output card on the same canvas, or a second
 - An output card is a file made from one card's rows.
   The first column put on it sets which card that is.
   A column from another card brings up the Bring over dialog, which asks how its rows pair.
+  When the file's card already has exactly one accepted Bring over from that card that brings columns, first, list, or every partner but never a count, and the column's name is free on the file's card, the column joins that Bring over in one click and the dialog does not open.
+  Otherwise the dialog opens, and a new Bring over is added.
 - An output card shows the file's name and format, its columns in order, and, in plain words, what one row is.
   It shows no preview of values.
 - The estimate and the run cover every output file of the canvas.

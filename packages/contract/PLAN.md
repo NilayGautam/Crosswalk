@@ -175,7 +175,8 @@ A Bring over step sits on the card that receives the columns, called the **near*
 The card the columns come from is the **far** card.
 
 - Its settings are the far card, the columns brought over, the pairing, and what to do with several partners.
-- The pairing is chosen by the user every time, and nothing is recommended.
+- The pairing is chosen by the user for each Bring over, and nothing is recommended.
+  The canvas may add a column to an existing accepted Bring over of the same far card instead of making another (see Output files); it never changes the pairing.
   It is one of: exact, cleaned ID (`normalized_id`), the built-in name match (`name_match`), within a date window (`time_aware`), or a link already drawn between the two cards, whose kind and settings are then used.
 - A near row's partners are the far rows that agree with it, in the far card's order.
 - A near row with no partner keeps its place, with blanks in the brought columns.
@@ -277,6 +278,7 @@ These change what one row is, so each makes a new card.
 - An output file is made from exactly one card, set by the first column put on it.
   Its rows are that card's rows, as the card stands after all its steps.
 - A column from another card cannot be put on it directly: the canvas opens the Bring over dialog, and the confirmed result is a Bring over step on the file's card whose columns then go on the file.
+  When the file's card already has exactly one accepted Bring over step from that card, not counting partners, and the column's name is not a name on the file's card, the canvas instead appends the column to that step's `columns` and puts it on the file, with no dialog and no new step.
 - Its columns are the card's columns it lists, in its order, each under the card's name for it or under a name given for this file only.
   File column names must be unique, trimmed and ignoring case.
 - Its rows are sorted by its `order`, a stable sort, with blanks last in both directions.

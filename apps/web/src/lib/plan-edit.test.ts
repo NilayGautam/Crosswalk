@@ -20,6 +20,7 @@ import {
   addStep,
   bringOverOntoFile,
   freeFileName,
+  joinBringOver,
   moveOutputColumn,
   rejectFile,
   rejectPart,
@@ -543,5 +544,84 @@ describe("proposals and marks", () => {
     const state = new PlanReader(marked, datasets).final("cases");
     expect(state.columns.find((column) => column.id === "gvkey")?.confidential).toBe(true);
     expect(toggleMark(marked, "cases", "gvkey").marks).toEqual([]);
+  });
+});
+
+describe("a later column joins the Bring over already on the file's card", () => {
+  const sets: PlanDataset[] = [
+    { id: "cases", name: "cases.csv", columns: ["case_id", "gvkey", "conm"] },
+    { id: "firms", name: "firms.csv", columns: ["gvkey", "tic", "conm", "sic"] },
+  ];
+  const bring = (multiple: "first" | "list" | "all" | "count") => {
+    const made = addBringOver(
+      emptyPlan(),
+      {
+        near: "cases",
+        far: "firms",
+        columns: ["tic"],
+        pairing: { kind: "columns", left: "gvkey", right: "gvkey", rule: defaultRule("exact") },
+        multiple,
+        allRows: "in_place",
+      },
+      "cases.csv",
+      "firms.csv",
+    );
+    const file = addOutputFile(made.plan);
+    const put = addOutputColumns(file.plan, sets, file.id, "cases", ["case_id"]).plan;
+    const onFile = addOutputColumns(put, sets, file.id, "cases", made.columnIds).plan;
+    return { plan: onFile, fileId: file.id, stepId: made.stepId ?? "" };
+  };
+  const fileColumns = (plan: Plan, fileId: string) =>
+    new PlanReader(plan, sets)
+      .final("cases")
+      .columns.filter((column) =>
+        plan.outputs
+          .find((file) => file.id === fileId)
+          ?.columns.some((item) => item.columnId === column.id),
+      )
+      .map((column) => column.name);
+
+  it("adds the column to that Bring over and the file, leaving one Bring over", () => {
+    const { plan, fileId, stepId } = bring("first");
+    const joined = joinBringOver(plan, sets, fileId, "firms", ["sic"]);
+    expect(joined?.added).toBe(1);
+    const steps = joined?.plan.cards.find((card) => card.id === "cases")?.steps ?? [];
+    expect(steps).toHaveLength(1);
+    expect(steps[0]).toMatchObject({ id: stepId, columns: ["tic", "sic"] });
+    expect(fileColumns(joined?.plan ?? plan, fileId)).toEqual(["case_id", "tic", "sic"]);
+    expect(planProblems(joined?.plan ?? plan, sets)).toEqual([]);
+  });
+
+  it("asks the dialog when the name is on the file's card, a count is brought, or two Bring overs exist", () => {
+    const { plan, fileId } = bring("first");
+    expect(joinBringOver(plan, sets, fileId, "firms", ["conm"])).toBeNull();
+    expect(joinBringOver(plan, sets, fileId, "firms", ["sic", "conm"])).toBeNull();
+    const counted = bring("count");
+    expect(joinBringOver(counted.plan, sets, counted.fileId, "firms", ["sic"])).toBeNull();
+    const twice = addBringOver(
+      plan,
+      {
+        near: "cases",
+        far: "firms",
+        columns: ["sic"],
+        pairing: { kind: "columns", left: "gvkey", right: "gvkey", rule: defaultRule("exact") },
+        multiple: "first",
+        allRows: "in_place",
+      },
+      "cases.csv",
+      "firms.csv",
+    ).plan;
+    expect(joinBringOver(twice, sets, fileId, "firms", ["conm"])).toBeNull();
+  });
+
+  it("puts back a brought column the file lost without growing the Bring over", () => {
+    const { plan, fileId, stepId } = bring("list");
+    const column = plan.outputs[0]?.columns.find((item) => item.columnId === `${stepId}:0`);
+    const lost = removeOutputColumn(plan, fileId, column?.id ?? "");
+    const back = joinBringOver(lost, sets, fileId, "firms", ["tic"]);
+    expect(back?.added).toBe(1);
+    expect(back?.plan.cards.find((card) => card.id === "cases")?.steps[0]).toMatchObject({
+      columns: ["tic"],
+    });
   });
 });

@@ -119,14 +119,19 @@ export function BringDialog({
   );
 
   const [columns, setColumns] = useState<string[]>(initial);
-  const [way, setWay] = useState<Way | null>(null);
   const [left, setLeft] = useState("");
   const [right, setRight] = useState("");
   // A link whose name match ends with an online-only step cannot run here, so a Bring over
   // from it is not offered: the page keeps such steps already saved, and makes no new one.
   const runsHere = (link: (typeof links)[number]) =>
     !(OFFLINE && link.rule.kind === "name_match" && link.rule.nameMatch?.depth?.ai != null);
-  const [chosenLink, setLinkId] = useState(links.find(runsHere)?.id ?? "");
+  // Exactly one accepted link between the two cards is the way the user drew for them, so it
+  // is listed first and chosen; a proposed link is a suggestion and never chosen for them.
+  const accepted = links.filter((link) => link.status === "confirmed");
+  const only = accepted.length === 1 ? accepted[0] : undefined;
+  const drawn = only !== undefined && runsHere(only) ? only : undefined;
+  const [way, setWay] = useState<Way | null>(drawn === undefined ? null : "link");
+  const [chosenLink, setLinkId] = useState(drawn?.id ?? links.find(runsHere)?.id ?? "");
   // Offline, the plan can change while the dialog is open (a pushed plan), so the chosen link
   // must still be there and run here. The hosted dialog keeps its choice as it always has.
   const linkId =
@@ -140,6 +145,14 @@ export function BringDialog({
     after: "365",
     ends: true,
   });
+  const offered = WAYS.filter((item) => item.way !== "link" || links.length > 0);
+  const ways =
+    drawn === undefined
+      ? offered
+      : [
+          ...offered.filter((item) => item.way === "link"),
+          ...offered.filter((item) => item.way !== "link"),
+        ];
   const [several, setSeveral] = useState<SeveralPartners | null>(null);
   const [allRows, setAllRows] = useState<"new_card" | "in_place" | null>(null);
   // The AI step's matcher, kept for the Bring over this dialog makes.
@@ -336,7 +349,7 @@ export function BringDialog({
       </Question>
 
       <Question title="How do the rows pair?">
-        {WAYS.filter((item) => item.way !== "link" || links.length > 0).map((item) => (
+        {ways.map((item) => (
           <Choice
             key={item.way}
             name="pairing"

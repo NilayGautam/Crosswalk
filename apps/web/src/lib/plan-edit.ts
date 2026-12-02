@@ -563,6 +563,66 @@ export function bringOverOntoFile(
   };
 }
 
+/**
+ * Puts columns of another card on a file by growing the one accepted Bring
+ * over from that card that already sits on the file's card, so the dialog is
+ * not asked again. Null when the dialog must ask: no such Bring over or more
+ * than one, one that counts partners, a column whose name the file's card
+ * already has, or a column that is not on the far card. All or none of the
+ * columns join.
+ */
+export function joinBringOver(
+  plan: Plan,
+  datasets: readonly PlanDataset[],
+  fileId: string,
+  cardId: string,
+  columnIds: string[],
+): { plan: Plan; added: number } | null {
+  const file = plan.outputs.find((item) => item.id === fileId);
+  if (file === undefined || file.cardId === null || file.cardId === cardId) {
+    return null;
+  }
+  const near = file.cardId;
+  const steps = (plan.cards.find((card) => card.id === near)?.steps ?? []).filter(
+    (step) => step.tool === "bring_over" && step.far === cardId,
+  );
+  const step = steps[0];
+  if (
+    steps.length !== 1 ||
+    step === undefined ||
+    step.tool !== "bring_over" ||
+    step.status !== "confirmed" ||
+    step.multiple === "count"
+  ) {
+    return null;
+  }
+  let next = plan;
+  let columns = step.columns;
+  const onFile: string[] = [];
+  for (const columnId of columnIds) {
+    const far = resolveColumn(new PlanReader(plan, datasets).final(cardId), columnId);
+    if (far === undefined) {
+      return null;
+    }
+    const at = columns.indexOf(far.id);
+    if (at >= 0) {
+      onFile.push(`${step.id}:${at}`);
+      continue;
+    }
+    const taken = liveColumns(new PlanReader(next, datasets).final(near)).some(
+      (column) => nameKey(column.name) === nameKey(far.name),
+    );
+    if (taken) {
+      return null;
+    }
+    columns = [...columns, far.id];
+    onFile.push(`${step.id}:${columns.length - 1}`);
+    next = updateStep(next, near, step.id, { ...step, columns });
+  }
+  const put = addOutputColumns(next, datasets, fileId, near, onFile);
+  return { plan: put.plan, added: put.added };
+}
+
 /** The file without this column, its sort on that column, or its card once no column is left. */
 function withoutColumn(file: OutputFile, id: string): OutputFile {
   const removed = file.columns.find((column) => column.id === id);

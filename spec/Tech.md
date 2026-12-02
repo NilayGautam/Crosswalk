@@ -204,6 +204,8 @@ Each tool on the toolbar writes one kind of Plan part, and each kind of step is 
   Then it asks which other identifiers in both cards confirm a match, and how the name and identifiers combine.
   Each way of combining shows measured counts of pairs found, rows with several partners, and rows with none.
   Folded under "More options": a card of pairs the person has already checked, under "Pairs you have already checked", with its column of names like each side's and an optional verdict column, with plain words saying these pairs are applied first and that a "never" pair stops a match; and where each row's match decision is kept: in the run's folder only, the default, or also as two columns on the card, the match source and the match reason, which can then go into an output file like any column.
+- The Bring over dialog, when exactly one accepted link joins the two cards, lists "Through a link already drawn" first and chooses it with that link; with none, several, or only proposed links it starts with no way chosen.
+- Putting a column of another card on an output file appends it to the one accepted Bring over step from that card on the file's card, with no dialog, when that step does not count partners and the column's name is free on the file's card; otherwise the dialog opens.
 - When a Bring over keeps every partner, its dialog asks whether to make a new card or grow the card in place, with measured counts and a small before-and-after picture for each, and a warning on growing in place that later steps and outputs will count one row per pair.
   Clicking a name match's line opens the same settings.
 - A Bring over that counts partners writes a blank, never 0, for a row with no partner.

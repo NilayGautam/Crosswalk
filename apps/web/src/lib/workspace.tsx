@@ -14,7 +14,7 @@ import { createContext, type ReactNode, useContext, useMemo } from "react";
 import { useStore } from "zustand";
 import { create } from "zustand/react";
 import { OFFLINE } from "./mode";
-import { addLink, addOutputColumns, addOutputFile, toggleMark } from "./plan-edit";
+import { addLink, addOutputColumns, addOutputFile, joinBringOver, toggleMark } from "./plan-edit";
 import type { PlanState, PlanStore } from "./plan-store";
 import { TOOLS, type ToolId } from "./tools";
 
@@ -169,6 +169,17 @@ export function WorkspaceProvider({
       const result = addOutputColumns(plan, planDatasets, fileId, cardId, columnIds);
       const file = plan.outputs.find((item) => item.id === fileId);
       if (result.needsBringOver && file?.cardId) {
+        const joined = joinBringOver(plan, planDatasets, fileId, cardId, columnIds);
+        if (joined !== null) {
+          change(() => joined.plan);
+          const name = file.fileName;
+          ui().announce(
+            joined.added === 0
+              ? `${name} has those columns already.`
+              : `Brought ${joined.added === 1 ? "1 column" : `${joined.added} columns`} over onto ${name} through its Bring over.`,
+          );
+          return;
+        }
         ui().openPanel({
           kind: "bring",
           near: file.cardId,

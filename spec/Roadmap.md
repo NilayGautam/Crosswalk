@@ -202,6 +202,7 @@ The output pane:
 - [x] Output cards have the shape of dataset cards and are styled to read clearly as output.
 - [x] No output card exists until the user makes one, with the Output tool or the pane's "New file" control.
 - [x] An output card is made from one card's rows, set by the first column put on it, and a column from another card opens the Bring over dialog.
+- [x] A later column from the same card joins the file's one Bring over from that card in one click, and the dialog lists and chooses the one accepted link first (part 1 of linked columns filling the output; part 2, a link's own answer to several partners, and part 3, a match set in the dialog saved as a link, are planned and not built).
 - [x] An output card shows its file name and format, its columns in order, and in plain words what one row is, with no preview of values.
 - [x] A canvas can make several files, and the estimate and the run cover every one, written together in one run folder.
 
@@ -428,3 +429,7 @@ Each one is written into the spec as if decided, and should be confirmed or chan
 20. **Missing is never zero.**
     Decided by you.
     Counting partners leaves a row with no partner blank, so a row outside another file's coverage is never counted as 0.
+21. **A later column from the same card joins the existing Bring over.**
+    Decided by you.
+    Putting a further column of a card on a file joins the one accepted Bring over from that card on the file's card, without the dialog, when its name is free there and the Bring over does not count partners.
+    Where the several-partners question should be answered once, on the link, and a match set in the dialog saved as a link, are the next parts, not built yet.
