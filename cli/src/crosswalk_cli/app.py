@@ -157,7 +157,10 @@ def crosswalk(
         bool,
         typer.Option(
             "--online",
-            help="Work online, on the Crosswalk website, as the requested mode. A newer release may still ask first.",
+            help=(
+                "Work online, on the Crosswalk website, as the requested mode. "
+                "A newer release may still ask first."
+            ),
         ),
     ] = False,
     new: Annotated[
