@@ -23,7 +23,7 @@ import { expect, type Locator, type Page, test } from "@playwright/test";
 import { FAKE_ANTHROPIC_PORT, SERVER_URL } from "../playwright.config";
 import { waitForOutput } from "./cli";
 import { FakeAnthropic } from "./fake-anthropic";
-import { FakeTypeSafe } from "./fake-typesafe";
+import { FakeOpenRouter } from "./fake-openrouter";
 import {
   expectNoAccessibilityViolations,
   openCanvas,
@@ -37,23 +37,23 @@ test.afterEach(stopCommands);
 
 // Stand-ins for both AI providers, which the command is pointed at: a draw must ask neither.
 let claude: FakeAnthropic;
-let typesafe: FakeTypeSafe;
+let openrouter: FakeOpenRouter;
 const before = {
   anthropic: process.env.CROSSWALK_ANTHROPIC_URL,
-  typesafe: process.env.CROSSWALK_TYPESAFE_URL,
+  openrouter: process.env.CROSSWALK_OPENROUTER_URL,
 };
 test.beforeAll(async () => {
   claude = await FakeAnthropic.start();
-  typesafe = await FakeTypeSafe.start();
+  openrouter = await FakeOpenRouter.start();
   process.env.CROSSWALK_ANTHROPIC_URL = `http://127.0.0.1:${FAKE_ANTHROPIC_PORT}`;
-  process.env.CROSSWALK_TYPESAFE_URL = FakeTypeSafe.url;
+  process.env.CROSSWALK_OPENROUTER_URL = FakeOpenRouter.url;
 });
 test.afterAll(async () => {
   await claude.close();
-  await typesafe.close();
+  await openrouter.close();
   for (const [name, value] of [
     ["CROSSWALK_ANTHROPIC_URL", before.anthropic],
-    ["CROSSWALK_TYPESAFE_URL", before.typesafe],
+    ["CROSSWALK_OPENROUTER_URL", before.openrouter],
   ] as const) {
     if (value === undefined) {
       delete process.env[name];
@@ -518,7 +518,7 @@ test("See sample pairs opens real pairs on the person's computer before any run"
   expect(files.filter((file) => file.endsWith(".txt"))).toEqual([namedFile]);
   // Neither AI provider was reached at all, on an account with no key.
   expect(claude.arrived).toEqual([]);
-  expect(typesafe.arrived).toEqual([]);
+  expect(openrouter.arrived).toEqual([]);
   // Looking writes no run, and keeps every file it wrote.
   expect(readdirSync(canvasFolder)).not.toContain("runs");
   expect(readdirSync(samples).sort()).toEqual([...files].sort());

@@ -115,4 +115,3 @@ export const MODEL_REGISTRY: ModelRegistry = {
     },
   ],
 };
-

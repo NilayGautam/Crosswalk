@@ -354,7 +354,10 @@ def test_with_the_ai_step_the_stage_only_offers_names() -> None:
 
     def ask(questions):
         asked.extend(questions)
-        return [AiPick("1", 0.9, None, "jev-latest", "System 1") for _ in questions]
+        return [
+            AiPick("1", 0.9, None, "perplexity/pplx-decider-v1.3:free", "System 1")
+            for _ in questions
+        ]
 
     far = [*PEOPLE, "GLOBEX INTERNATIONAL"]
     alone = decide(["Bob Smith", "Globex Intl"], far, lexical("people"))
