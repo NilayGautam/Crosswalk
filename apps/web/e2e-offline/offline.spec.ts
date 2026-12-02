@@ -666,6 +666,22 @@ test.describe("the offline page", () => {
     expect(measures()).toBe(before);
   });
 
+  test("a chosen link that another window removes while the dialog is open cannot be confirmed", async ({
+    page,
+  }) => {
+    const first = linkedPlan(false);
+    const canvas = await openCanvas(page, "canvas", first, { pushed: true });
+    await page.getByRole("toolbar").getByRole("button", { name: "Bring over" }).click();
+    await page.getByRole("button", { name: /^sector Text/ }).click();
+    await page.getByRole("button", { name: /^cases\.csv 120 rows/ }).click();
+    await expect(page.getByRole("radio", { name: /^Through a link already drawn/ })).toBeChecked();
+    await page.getByRole("radio", { name: /^Take the first/ }).check();
+    const bring = page.getByRole("button", { name: "Bring over", exact: true }).last();
+    await expect(bring).toBeEnabled();
+    canvas.push({ ...first, links: [] });
+    await expect(bring).toBeDisabled();
+  });
+
   test("a saved link that ends with an online-only step is not offered to a new Bring over", async ({
     page,
   }) => {
