@@ -30,6 +30,8 @@ export async function startServer(config: Config, dataDir?: string): Promise<Run
     keys: new KeyStore(database.db, new KeySealer(config.aiKeySecret)),
     anthropic: (credentials) =>
       anthropicClient(credentials, { baseURL: config.anthropicBaseUrl ?? undefined }),
+    openrouter: fetch,
+    openrouterKeyUrl: config.openrouterKeyUrl ?? undefined,
     trustedOrigins: config.trustedOrigins,
     googleSignIn: config.google !== null,
     emailVerification,

@@ -4,7 +4,7 @@ import { MODEL_REGISTRY, registryFor } from "@crosswalk/contract/models";
 import { describe, expect, it } from "vitest";
 import { accuracyLine, auditOptions, choiceFor, groupLines, withAuditChoice } from "./audit";
 
-const SYSTEM_ONE = { provider: "typesafe" as const, model: "jev-latest" };
+const DECIDER = { provider: "openrouter" as const, model: "perplexity/pplx-decider-v1.3:free" };
 const HAIKU = { provider: "anthropic" as const, model: "claude-haiku-5-5" };
 
 const step: AuditedStep = {
@@ -13,7 +13,7 @@ const step: AuditedStep = {
   label: "Bring over 1 from firms.csv onto cases.csv",
   tool: "name_match",
   reach: "ai",
-  matcher: SYSTEM_ONE,
+  matcher: DECIDER,
   judgeable: true,
 };
 
@@ -21,7 +21,7 @@ describe("choosing an audit", () => {
   it("keeps the seed and the other run choices", () => {
     const plan = {
       ...emptyPlan(),
-      runChoices: { aiSteps: { b1: { ...SYSTEM_ONE, columns: [] } } },
+      runChoices: { aiSteps: { b1: { ...DECIDER, columns: [] } } },
     };
     const wide = choiceFor("wide", step, undefined, MODEL_REGISTRY, () => 42);
     expect(wide).toEqual({ kind: "wide", judge: HAIKU, seed: 42 });
@@ -143,8 +143,8 @@ describe("the accuracy in the output pane", () => {
     expect(accuracyLine({ ...judged, state: "waiting" })).toMatch(
       /^Waiting for your verdicts on 120 sampled rows\. .*b1-wide-42\.csv.*crosswalk audit/,
     );
-    expect(accuracyLine({ ...judged, state: "failed", error: "TypeSafe did not answer." })).toBe(
-      "The audit stopped: TypeSafe did not answer.",
+    expect(accuracyLine({ ...judged, state: "failed", error: "OpenRouter did not answer." })).toBe(
+      "The audit stopped: OpenRouter did not answer.",
     );
     expect(accuracyLine({ ...judged, state: "none", groups: [] })).toBe("Not audited.");
   });

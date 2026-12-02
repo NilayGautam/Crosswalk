@@ -5,6 +5,7 @@ import {
   everyStepAgreed,
   modelGroups,
   modelLabel,
+  passedOn,
   rowsAskedLine,
   sendSteps,
   withModelChoice,
@@ -126,17 +127,19 @@ describe("the columns each AI step would send, on the estimate screen", () => {
 
 describe("the model each AI step uses, on the estimate screen", () => {
   const opus = findModel("anthropic", "claude-opus-5-5");
-  const systemOne = findModel("typesafe", "jev-latest");
+  const decider = findModel("openrouter", "perplexity/pplx-decider-v1.3:free");
 
   it("groups the models the person has keys for by tier, with each provider", () => {
     expect(
       modelGroups(MODEL_REGISTRY).map((group) => [group.label, group.options.map((o) => o.label)]),
     ).toEqual([
-      ["System 1 models", ["TypeSafe System One, TypeSafe"]],
+      ["System 1 models", ["Perplexity Decider V1.3 (free), OpenRouter"]],
       ["Cheaper LLMs", ["Claude Haiku 5.5, Anthropic", "Claude Sonnet 5.5, Anthropic"]],
       ["More expensive LLMs", ["Claude Opus 5.5, Anthropic"]],
     ]);
-    expect(modelGroups(registryFor(["typesafe"])).map((group) => group.tier)).toEqual(["system1"]);
+    expect(modelGroups(registryFor(["openrouter"])).map((group) => group.tier)).toEqual([
+      "system1",
+    ]);
     expect(modelGroups(registryFor([]))).toEqual([]);
   });
 
@@ -145,12 +148,14 @@ describe("the model each AI step uses, on the estimate screen", () => {
     expect(expensive?.options[0]?.hint).toBe(
       "$4.00 in and $20.00 out per million tokens, about 1,000 requests per 1,000 rows, describes each decision in full",
     );
-    const [system1] = modelGroups(registryFor(["typesafe"]));
-    expect(system1?.options[0]?.hint).toMatch(/^Price per request not confirmed yet, about 1,000/);
+    const [system1] = modelGroups(registryFor(["openrouter"]));
+    expect(system1?.options[0]?.hint).toBe(
+      "Free, 50 requests a day, about 1,000 requests per 1,000 rows",
+    );
   });
 
   it("sets the step's provider and model without changing what it sends", () => {
-    if (opus === undefined || systemOne === undefined) {
+    if (opus === undefined || decider === undefined) {
       throw new Error("Expected both models in the registry.");
     }
     const sending = chosen(emptyPlan(), ["firm", "tokens"], ["sector", "value"]);
@@ -162,8 +167,8 @@ describe("the model each AI step uses, on the estimate screen", () => {
     });
     expect(planSchema.safeParse(withOpus).success).toBe(true);
     expect(everyStepAgreed(sendSteps([STEP], withOpus.runChoices))).toBe(true);
-    const switched = withModelChoice(withOpus, STEP, systemOne);
-    expect(switched.runChoices?.aiSteps.c1?.provider).toBe("typesafe");
+    const switched = withModelChoice(withOpus, STEP, decider);
+    expect(switched.runChoices?.aiSteps.c1?.provider).toBe("openrouter");
     expect(withModelChoice(emptyPlan(), STEP, opus).runChoices?.aiSteps.c1?.columns).toEqual([]);
   });
 
@@ -171,9 +176,28 @@ describe("the model each AI step uses, on the estimate screen", () => {
     expect(modelLabel(MODEL_REGISTRY, "anthropic", "claude-opus-5-5")).toBe(
       "Claude Opus 5.5, Anthropic",
     );
-    expect(modelLabel(null, "typesafe", "jev-latest")).toBe("TypeSafe System One, TypeSafe");
+    expect(modelLabel(null, "openrouter", "perplexity/pplx-decider-v1.3:free")).toBe(
+      "Perplexity Decider V1.3 (free), OpenRouter",
+    );
     expect(modelLabel(registryFor([]), "anthropic", "gone-model")).toBe("Anthropic, gone-model");
     expect(modelLabel(MODEL_REGISTRY, null, null)).toBeNull();
+  });
+
+  it("says OpenRouter passes the columns on to Perplexity when the Decider is chosen", () => {
+    expect(passedOn(MODEL_REGISTRY, "openrouter", "perplexity/pplx-decider-v1.3:free")).toBe(
+      "OpenRouter passes these columns on to Perplexity, which makes this model.",
+    );
+    // An audit's judge sends the sampled rows, and says so in its own words.
+    expect(
+      passedOn(
+        MODEL_REGISTRY,
+        "openrouter",
+        "perplexity/pplx-decider-v1.3:free",
+        "the sampled rows",
+      ),
+    ).toBe("OpenRouter passes the sampled rows on to Perplexity, which makes this model.");
+    expect(passedOn(MODEL_REGISTRY, "anthropic", "claude-haiku-5-5")).toBeNull();
+    expect(passedOn(MODEL_REGISTRY, null, null)).toBeNull();
   });
 });
 
@@ -206,25 +230,25 @@ describe("an Extract step on the estimate screen", () => {
       shape: { columns: 2, categories: 0 },
     });
     const ids = groups.flatMap((group) => group.options.map((option) => option.model.id));
-    expect(ids).not.toContain("jev-latest");
+    expect(ids).not.toContain("perplexity/pplx-decider-v1.3:free");
     const haiku = groups
       .flatMap((group) => group.options)
       .find((option) => option.key.endsWith("haiku-5-5"));
     // 1,000 requests of 350 + 2 x 40 tokens in and 60 out, at $0.10 and $0.50 a million.
     expect(haiku?.hint).toContain("1,000 requests for this step, about $0.07");
     const sector = EXTRACT.columns.filter((column) => !column.confidential);
-    const onSystemOne = {
+    const onDecider = {
       aiSteps: {
         x1: {
-          provider: "typesafe" as const,
-          model: "jev-latest",
+          provider: "openrouter" as const,
+          model: "perplexity/pplx-decider-v1.3:free",
           columns: [{ columnId: "sector", send: "value" as const }],
         },
       },
     };
-    const [step] = sendSteps([{ ...EXTRACT, columns: sector }], onSystemOne);
+    const [step] = sendSteps([{ ...EXTRACT, columns: sector }], onDecider);
     expect(step?.waiting).toBe(
-      "TypeSafe System One only chooses among answers, so it cannot find a field. Choose a model that writes its answer.",
+      "Perplexity Decider V1.3 (free) only chooses among answers, so it cannot find a field. Choose a model that writes its answer.",
     );
   });
 

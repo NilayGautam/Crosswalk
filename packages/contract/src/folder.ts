@@ -545,7 +545,7 @@ export const runKeysSchema = z
         workspaceId: z.string().min(1).max(WORKSPACE_ID_MAX_LENGTH).nullable(),
       })
       .optional(),
-    typesafe: z.object({ apiKey: z.string().min(1).max(KEY_MAX_LENGTH) }).optional(),
+    openrouter: z.object({ apiKey: z.string().min(1).max(KEY_MAX_LENGTH) }).optional(),
   })
   .strict();
 export type RunKeys = z.infer<typeof runKeysSchema>;

@@ -49,7 +49,7 @@ from crosswalk_runtime.templates.match import (
 )
 
 NOW = dt.datetime(2026, 11, 29, 18, 0, 0)
-KEY = "ts-made-up-key-for-the-matcher-7d1e5b4c"
+KEY = "sk-or-v1-made-up-key-for-the-matcher-7d1e5b4c"
 SECRET_NAME = "Quillfeather Zantovic Holdingss"
 
 
@@ -67,7 +67,12 @@ def depth(match_at: float | None = None, candidates: int = 3) -> dict[str, Any]:
 class Asked:
     """A made-up ask: answers each question with what `answer` gives, and keeps every question."""
 
-    def __init__(self, answer=lambda question: AiPick("1", 0.9, None, "jev-latest", "System 1")):
+    def __init__(
+        self,
+        answer=lambda question: AiPick(
+            "1", 0.9, None, "perplexity/pplx-decider-v1.3:free", "System 1"
+        ),
+    ):
         self.answer = answer
         self.questions: list[AiQuestion] = []
 
@@ -147,7 +152,11 @@ def test_none_is_no_match_and_a_reason_is_written_when_the_model_gives_none() ->
         ["ORBITAL HOLDINGS", "ORBITAL HOLDING"],
         Asked(
             lambda question: AiPick(
-                "none" if question.nearRow == 0 else "2", 0.8, None, "jev-latest", "System 1"
+                "none" if question.nearRow == 0 else "2",
+                0.8,
+                None,
+                "perplexity/pplx-decider-v1.3:free",
+                "System 1",
             )
         ),
     )
@@ -257,8 +266,8 @@ def test_an_estimate_of_the_matcher_is_priced_from_the_registry() -> None:
     assert priced.cost == pytest.approx(
         (priced.input_tokens * 0.1 + priced.output_tokens * 0.5) / 1_000_000
     )
-    system_one = registry().find("typesafe", "jev-latest")
-    assert estimate_match(system_one, 10, 5, 1).cost is None
+    decider = registry().find("openrouter", "perplexity/pplx-decider-v1.3:free")
+    assert estimate_match(decider, 10, 5, 1).cost == 0
 
 
 # Carried out on files, as the person runs it, with a fake provider.
@@ -289,7 +298,7 @@ def folder_of(tmp_path: Path, people=PEOPLE, firms=FIRMS) -> Path:
 
 def ai_plan(
     *,
-    model: tuple[str, str] | None = ("typesafe", "jev-latest"),
+    model: tuple[str, str] | None = ("openrouter", "perplexity/pplx-decider-v1.3:free"),
     send: dict[str, str] | None = None,
     marks: list[dict[str, Any]] | None = None,
     note: str = "",
@@ -384,7 +393,7 @@ class Clients:
 
 
 def keys() -> AiKeys:
-    return AiKeys({"typesafe": ProviderKey(KEY)})
+    return AiKeys({"openrouter": ProviderKey(KEY)})
 
 
 def written(folder: Path, done: dict[str, Any]) -> list[str]:
@@ -417,20 +426,20 @@ def test_a_run_asks_the_ai_about_each_distinct_question_once_through_the_gate(
     assert asked == {
         "stepId": "b1",
         "cardId": "people",
-        "provider": "typesafe",
-        "model": "jev-latest",
+        "provider": "openrouter",
+        "model": "perplexity/pplx-decider-v1.3:free",
         "questions": 2,
         "asked": 2,
         "cached": 0,
         "inputTokens": 200,
         "outputTokens": 10,
-        "cost": None,
+        "cost": 0,
         "estimated": False,
     }
     kept = pl.read_parquet(folder / str(done["folder"]) / "decisions" / "b1.parquet")
     ai_rows = kept.filter(pl.col("source") == "ai")
     assert ai_rows.get_column("reason").to_list() == ["System 1 chose candidate 1"] * 3
-    assert ai_rows.get_column("model").to_list() == ["jev-latest"] * 3
+    assert ai_rows.get_column("model").to_list() == ["perplexity/pplx-decider-v1.3:free"] * 3
     assert ai_rows.get_column("confidence").to_list() == [0.8] * 3
 
 
@@ -539,7 +548,9 @@ def test_a_confidential_name_goes_only_as_tokens_or_the_step_is_refused(tmp_path
     for path in [*runs[0].glob("*.json"), *runs[0].glob("*.txt")]:
         assert SECRET_NAME.lower() not in path.read_text(encoding="utf-8").lower()
 
-    clients = Clients(answer=lambda row: Answer("none", 0.9, None, "jev-latest"))
+    clients = Clients(
+        answer=lambda row: Answer("none", 0.9, None, "perplexity/pplx-decider-v1.3:free")
+    )
     as_tokens = ai_plan(
         marks=marks,
         send={
@@ -561,7 +572,7 @@ def test_an_unreadable_answer_from_the_provider_is_no_match_not_a_failure(tmp_pa
     folder = folder_of(tmp_path)
 
     def unreadable(row: dict[str, Any]) -> Answer:
-        raise Unreadable("TypeSafe answered with a choice the step did not offer.")
+        raise Unreadable("OpenRouter answered with a choice the step did not offer.")
 
     done = run(
         ai_plan(),
@@ -582,12 +593,12 @@ def test_a_run_without_the_key_it_needs_asks_for_it_and_never_shows_one(tmp_path
     folder = folder_of(tmp_path)
     with pytest.raises(AiError) as missing:
         run(ai_plan(), DATASETS, folder, folder / "crosswalk" / "panel", NOW, ai_keys=AiKeys())
-    assert "was not handed your TypeSafe key" in str(missing.value)
+    assert "was not handed your OpenRouter key" in str(missing.value)
 
 
 def test_the_providers_a_plan_needs_include_its_ai_name_matches() -> None:
-    assert providers_needed(ai_plan()) == {"typesafe"}
-    assert providers_needed(ai_plan(by_link=True)) == {"typesafe"}
+    assert providers_needed(ai_plan()) == {"openrouter"}
+    assert providers_needed(ai_plan(by_link=True)) == {"openrouter"}
     plain = ai_plan()
     plain["cards"][0]["steps"][0]["pairing"]["rule"]["nameMatch"]["depth"]["ai"] = None
     assert providers_needed(plain) == frozenset()

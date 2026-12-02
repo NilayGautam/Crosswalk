@@ -25,7 +25,7 @@ import { formatCount } from "./format";
 export const MATCHER_KINDS: Record<ModelTier, { title: string; hint: string }> = {
   system1: {
     title: "System 1 matches",
-    hint: "TypeSafe's System One. Fast and cheap: it answers each name with a choice and a confidence, and gives no written reason.",
+    hint: "Perplexity's Decider V1.3. Free: it answers each name with a choice and a confidence, and gives no written reason. A crosswalk command installed before OpenRouter was added cannot run it; install the command again to update it.",
   },
   cheaper: {
     title: "Cheaper models that explain each decision",
@@ -69,7 +69,14 @@ export function costLine(model: RunModel, names: number | null, shape: MatchShap
   if (estimate.cost === null) {
     return `${requests}. Its price per request is not confirmed yet.`;
   }
-  return `${requests}, ${costWords(estimate.cost)}.`;
+  const perDay = model.freeRequestsPerDay;
+  if (perDay === undefined) {
+    return `${requests}, ${costWords(estimate.cost)}.`;
+  }
+  const days = Math.ceil(estimate.requests / perDay);
+  return days > 1
+    ? `${requests}, free; ${formatCount(perDay)} a day, so it takes ${formatCount(days)} days of pressing Run.`
+    : `${requests}, free; ${formatCount(perDay)} a day.`;
 }
 
 /** One matcher the panel offers. */

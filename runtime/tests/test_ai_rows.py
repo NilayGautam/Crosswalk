@@ -20,8 +20,8 @@ from conftest import card, dataset, frame, output, plan, write_csv
 from crosswalk_runtime import PlanError, estimate, run
 from crosswalk_runtime.ai import AiError, AiKeys, Answer, Prompt, ProviderKey, providers_needed
 from crosswalk_runtime.ai.base import Unreadable
+from crosswalk_runtime.ai.openrouter import OpenRouterClient
 from crosswalk_runtime.ai.registry import estimate_rows, registry
-from crosswalk_runtime.ai.typesafe import TypeSafeClient
 from crosswalk_runtime.audit import score_sheet
 from crosswalk_runtime.engine import Engine, carry_out, prepare
 from crosswalk_runtime.outbound import Outbound
@@ -45,14 +45,16 @@ REPO = Path(__file__).resolve().parents[2]
 SHARED = json.loads((REPO / "packages" / "contract" / "fixtures" / "ai-steps.json").read_text())
 NOW = dt.datetime(2026, 11, 29, 18, 0, 0)
 ANTHROPIC_KEY = "sk-ant-made-up-key-for-classify-3f9a1c"
-TYPESAFE_KEY = "ts-made-up-key-for-classify-7d1e5b4c"
+OPENROUTER_KEY = "sk-or-v1-made-up-key-for-classify-7d1e5b4c"
 HAIKU = {"provider": "anthropic", "model": "claude-haiku-5-5"}
 OPUS = {"provider": "anthropic", "model": "claude-opus-5-5"}
 SECRET = "Quillfeather Zantovic"
 
 
 def keys() -> AiKeys:
-    return AiKeys({"anthropic": ProviderKey(ANTHROPIC_KEY), "typesafe": ProviderKey(TYPESAFE_KEY)})
+    return AiKeys(
+        {"anthropic": ProviderKey(ANTHROPIC_KEY), "openrouter": ProviderKey(OPENROUTER_KEY)}
+    )
 
 
 class FakeModel:
@@ -401,9 +403,10 @@ def test_a_second_run_asks_nothing_and_an_interrupted_one_resumes(tmp_path: Path
     done = run(
         ai_plan(), DATASETS, folder, work, NOW, ai_keys=keys(), ai_clients=again, cache=False
     )
-    # The two answers kept before the failure are not paid for again.
-    assert sorted(row["party"] for row in again.rows) == sorted([SECRET, "Zed LLC"])
-    assert (done["aiSteps"][0]["asked"], done["aiSteps"][0]["cached"]) == (2, 2)
+    # Every answer that came back is kept, the one after the failure too, so only the failed
+    # row is asked again, as pressing Run after OpenRouter's daily limit must.
+    assert [row["party"] for row in again.rows] == [SECRET]
+    assert (done["aiSteps"][0]["asked"], done["aiSteps"][0]["cached"]) == (1, 3)
     third = Clients(by_party)
     run(ai_plan(), DATASETS, folder, work, NOW, ai_keys=keys(), ai_clients=third, cache=False)
     assert third.rows == []
@@ -479,11 +482,14 @@ def test_extract_refuses_a_column_sent_as_tokens_and_a_confidential_one(tmp_path
     assert clients.rows == []
 
 
-def test_extract_cannot_use_system_one_which_only_chooses(tmp_path: Path) -> None:
+def test_extract_cannot_use_a_decision_model_which_only_chooses(tmp_path: Path) -> None:
     folder = parties_folder(tmp_path)
     with pytest.raises(PlanError) as refused:
         run(
-            ai_plan(extract_step(), model={"provider": "typesafe", "model": "jev-latest"}),
+            ai_plan(
+                extract_step(),
+                model={"provider": "openrouter", "model": "perplexity/pplx-decider-v1.3:free"},
+            ),
             DATASETS,
             folder,
             folder / "crosswalk" / "panel",
@@ -492,7 +498,7 @@ def test_extract_cannot_use_system_one_which_only_chooses(tmp_path: Path) -> Non
             ai_clients=Clients(lambda row: answer("x")),
         )
     assert "only chooses among answers it is offered" in str(refused.value)
-    client = TypeSafeClient(ProviderKey(TYPESAFE_KEY))
+    client = OpenRouterClient(ProviderKey(OPENROUTER_KEY))
     with pytest.raises(AiError):
         client.decide(step_prompt(extract_step()), object())  # type: ignore[arg-type]
     client.close()

@@ -72,7 +72,7 @@ function matching(marked = false): Plan {
   };
 }
 
-const model = (provider: "anthropic" | "typesafe", id: string): RunModel => {
+const model = (provider: "anthropic" | "openrouter", id: string): RunModel => {
   const found = findModel(provider, id);
   if (found === undefined) {
     throw new Error(id);
@@ -112,7 +112,7 @@ describe("the Which matcher? panel", () => {
       "More expensive models that explain each decision",
     ]);
     expect(groups.map((group) => group.options.map((option) => option.label))).toEqual([
-      ["TypeSafe System One, TypeSafe"],
+      ["Perplexity Decider V1.3 (free), OpenRouter"],
       ["Claude Haiku 5.5, Anthropic", "Claude Sonnet 5.5, Anthropic"],
       ["Claude Opus 5.5, Anthropic"],
     ]);
@@ -123,8 +123,12 @@ describe("the Which matcher? panel", () => {
 
   it("gives each model its typical requests for this match and its estimated cost", () => {
     const [system1, cheaper] = matcherGroups(MODEL_REGISTRY, 1000, shape);
+    // The free Decider allows 50 requests a day, so 1,000 names take 20 days of pressing Run.
     expect(system1?.options[0]?.line).toBe(
-      "About 1,000 requests for this match. Its price per request is not confirmed yet.",
+      "About 1,000 requests for this match, free; 50 a day, so it takes 20 days of pressing Run.",
+    );
+    expect(costLine(model("openrouter", "perplexity/pplx-decider-v1.3:free"), 30, shape)).toBe(
+      "About 30 requests for this match, free; 50 a day.",
     );
     expect(cheaper?.options[0]?.line).toMatch(
       /^About 1,000 requests for this match, about \$\d+\.\d\d\.$/,
@@ -143,7 +147,7 @@ describe("the Which matcher? panel", () => {
   it("shows a model without a key, saying which key it needs", () => {
     const groups = matcherGroups(registryFor(["anthropic"]), 10, shape);
     expect(groups[0]?.options[0]?.needsKey).toBe(
-      "Needs your TypeSafe key, which you can add on the AI keys page.",
+      "Needs your OpenRouter key, which you can add on the AI keys page.",
     );
     expect(groups[1]?.options[0]?.needsKey).toBeNull();
     // While the keys are read, nothing says a key is missing.
@@ -153,16 +157,24 @@ describe("the Which matcher? panel", () => {
 
 describe("choosing the matcher", () => {
   it("writes the run choices of that Bring over, which the estimate screen shows", () => {
-    const plan = withMatcher(matching(), datasets, ["b1"], model("typesafe", "jev-latest"));
+    const plan = withMatcher(
+      matching(),
+      datasets,
+      ["b1"],
+      model("openrouter", "perplexity/pplx-decider-v1.3:free"),
+    );
     expect(plan.runChoices?.aiSteps.b1).toEqual({
-      provider: "typesafe",
-      model: "jev-latest",
+      provider: "openrouter",
+      model: "perplexity/pplx-decider-v1.3:free",
       columns: [],
     });
-    expect(chosenMatcher(plan, "b1")).toEqual({ provider: "typesafe", model: "jev-latest" });
+    expect(chosenMatcher(plan, "b1")).toEqual({
+      provider: "openrouter",
+      model: "perplexity/pplx-decider-v1.3:free",
+    });
     expect(chosenMatcher(plan, "b2")).toBeNull();
     const [step] = sendSteps(aiStepsOf(plan, datasets), plan.runChoices);
-    expect(step?.model).toBe("jev-latest");
+    expect(step?.model).toBe("perplexity/pplx-decider-v1.3:free");
     expect(step?.rows.map((row) => [row.columnId, row.card, row.evidence])).toEqual([
       ["near:party", "cases.csv", false],
       ["far:name", "firms.csv", false],
@@ -172,14 +184,19 @@ describe("choosing the matcher", () => {
   });
 
   it("keeps what each column sends, and changes only the model", () => {
-    const once = withMatcher(matching(), datasets, ["b1"], model("typesafe", "jev-latest"));
+    const once = withMatcher(
+      matching(),
+      datasets,
+      ["b1"],
+      model("openrouter", "perplexity/pplx-decider-v1.3:free"),
+    );
     const sent = {
       ...once,
       runChoices: {
         aiSteps: {
           b1: {
-            provider: "typesafe" as const,
-            model: "jev-latest",
+            provider: "openrouter" as const,
+            model: "perplexity/pplx-decider-v1.3:free",
             columns: [{ columnId: "near:party", send: "value" as const }],
           },
         },
@@ -226,10 +243,27 @@ describe("what the estimate counted for an AI name match", () => {
     expect(askedLine({ ...report, questions: 1, cost: 0.0001 })).toBe(
       "This estimate found 1 distinct name to ask the AI about, less than $0.01 with the model it was made with.",
     );
+    expect(
+      askedLine({
+        ...report,
+        provider: "openrouter",
+        model: "perplexity/pplx-decider-v1.3:free",
+        cost: 0,
+      }),
+    ).toBe(
+      "This estimate found 1,240 distinct names to ask the AI about, at no cost with the model it was made with.",
+    );
     expect(askedLine({ ...report, provider: null, model: null, cost: null })).toBe(
       "This estimate found 1,240 distinct names to ask the AI about. Choose a model to see the cost.",
     );
-    expect(askedLine({ ...report, provider: "typesafe", model: "jev-latest", cost: null })).toBe(
+    expect(
+      askedLine({
+        ...report,
+        provider: "anthropic",
+        model: "claude-haiku-5-5",
+        cost: null,
+      }),
+    ).toBe(
       "This estimate found 1,240 distinct names to ask the AI about. Its price per request is not confirmed yet, so the cost is not shown.",
     );
     expect(askedLine(undefined)).toBeNull();

@@ -99,7 +99,7 @@ async function unsealFor(
     if (provider === "anthropic") {
       aiKeys.anthropic = { apiKey: credentials.apiKey, workspaceId: credentials.workspaceId };
     } else {
-      aiKeys.typesafe = { apiKey: credentials.apiKey };
+      aiKeys.openrouter = { apiKey: credentials.apiKey };
     }
   }
   return { aiKeys };

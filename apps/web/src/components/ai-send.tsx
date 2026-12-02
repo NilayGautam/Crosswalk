@@ -9,6 +9,7 @@ import {
   askedLine,
   modelGroups,
   modelLabel,
+  passedOn,
   rowsAskedLine,
   SEND_LABELS,
   type SendChoice,
@@ -71,9 +72,9 @@ export function AiSendList({
     <>
       <h4 className="double-rule mt-5 pb-1.5 text-sm font-bold">What each AI step sends</h4>
       <p className="mt-2 text-sm">
-        These columns leave your computer for the AI provider, and nothing else does. Choose for
-        each one. A token stands for a value, so the AI can tell equal values apart from others
-        without reading them.
+        These columns leave your computer for the AI provider, which for OpenRouter passes them on
+        to the model's maker, and nothing else does. Choose for each one. A token stands for a
+        value, so the AI can tell equal values apart from others without reading them.
       </p>
       <ul aria-label="What each AI step sends" className="flex flex-col">
         {shown.map((shownStep, index) => {
@@ -104,6 +105,9 @@ export function AiSendList({
                 <p className="text-xs text-mute">
                   {modelLabel(registry, step.provider, step.model)}
                 </p>
+              )}
+              {passedOn(registry, step.provider, step.model) !== null && (
+                <p className="text-xs text-mute">{passedOn(registry, step.provider, step.model)}</p>
               )}
               {step.asked !== null && <p className="mt-1 text-sm">{step.asked}</p>}
               <ModelChooser

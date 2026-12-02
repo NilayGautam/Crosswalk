@@ -12,7 +12,7 @@ import {
   positionSchema,
 } from "./index";
 import { planV1Schema, upgradePlan } from "./legacy";
-import { planSchema } from "./plan";
+import { acceptsRetiredProvider, planSchema } from "./plan";
 
 /**
  * A canvas as the command saves it on the user's machine.
@@ -122,7 +122,9 @@ export function upgradeCanvas(canvas: StoredCanvas): CanvasFile {
  * `pnpm --filter @crosswalk/contract schema`.
  */
 export function canvasJsonSchema(): Record<string, unknown> {
-  return z.toJSONSchema(canvasFileSchema.meta({ title: "Crosswalk canvas" }));
+  return z.toJSONSchema(canvasFileSchema.meta({ title: "Crosswalk canvas" }), {
+    override: acceptsRetiredProvider,
+  });
 }
 
 /** canvas.json as it was saved before Canvas tools, for the command to read it. */

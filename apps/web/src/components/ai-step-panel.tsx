@@ -141,7 +141,7 @@ export function AiStepPanel({
     >
       <Question
         title={`It reads ${plural(picked.length, "column")}`}
-        hint="Their values go to the AI provider you choose on the estimate screen, and only once you agree there."
+        hint="Their values go to the AI provider you choose on the estimate screen, and only once you agree there. OpenRouter passes them on to the maker of the model you choose."
       >
         <ColumnsChosen
           columns={live.map((item) => ({ id: item.id, name: columnName(item.name) }))}

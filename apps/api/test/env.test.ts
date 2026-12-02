@@ -9,6 +9,21 @@ function folder(): string {
 }
 
 describe("loadConfig", () => {
+  it("takes a stand-in for OpenRouter's key check only on this machine", () => {
+    // Every saved OpenRouter key is sent to this address when it is checked.
+    const dataDir = folder();
+    const local = "http://127.0.0.1:8897/api/v1/key";
+    expect(
+      loadConfig({ CROSSWALK_DATA_DIR: dataDir, CROSSWALK_OPENROUTER_KEY_URL: local })
+        .openrouterKeyUrl,
+    ).toBe(local);
+    for (const elsewhere of ["https://keys.example.com/api/v1/key", "file:///etc/key", "nope"]) {
+      expect(() =>
+        loadConfig({ CROSSWALK_DATA_DIR: dataDir, CROSSWALK_OPENROUTER_KEY_URL: elsewhere }),
+      ).toThrow("CROSSWALK_OPENROUTER_KEY_URL must be an http address on this machine.");
+    }
+  });
+
   it("keeps the embedded database and makes its secrets in the data folder by default", () => {
     const dataDir = folder();
     const config = loadConfig({ CROSSWALK_DATA_DIR: dataDir });

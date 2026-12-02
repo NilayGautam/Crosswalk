@@ -24,7 +24,7 @@ from typing import Any, Protocol
 from crosswalk_runtime.errors import PlanError
 from crosswalk_runtime.outbound import SEND_TOKENS, Outbound
 
-PROVIDER_NAMES = {"anthropic": "Anthropic", "typesafe": "TypeSafe"}
+PROVIDER_NAMES = {"anthropic": "Anthropic", "openrouter": "OpenRouter"}
 
 # How many times a call is tried when the provider is busy or fails on its side.
 ATTEMPTS = 8
@@ -116,6 +116,9 @@ class Answer:
     output_tokens: int = 0
     # Every probability the provider gave, by choice, when it gave them.
     probabilities: Mapping[str, float] = field(default_factory=dict)
+    # What the provider said this answer cost, in dollars, when it says. It is not kept in
+    # the cache: an answer read from there costs nothing again.
+    cost: float | None = None
 
     def to_json(self) -> dict[str, Any]:
         return {

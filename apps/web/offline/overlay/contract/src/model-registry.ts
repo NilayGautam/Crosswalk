@@ -9,7 +9,10 @@ export const MODEL_REGISTRY_VERSION = 0;
 
 export const TIER_LABELS: Record<ModelTier, string> = { system1: "", cheaper: "", expensive: "" };
 
-export const MODEL_PROVIDER_NAMES: Record<ModelProvider, string> = { anthropic: "", typesafe: "" };
+export const MODEL_PROVIDER_NAMES: Record<ModelProvider, string> = {
+  anthropic: "",
+  openrouter: "",
+};
 
 export const MATCH_PROMPT = {
   baseTokens: 0,

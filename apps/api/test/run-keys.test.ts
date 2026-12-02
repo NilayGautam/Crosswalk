@@ -28,7 +28,7 @@ afterEach(async () => {
 });
 
 const ANTHROPIC_KEY = "sk-ant-api03-test-key-that-is-long-enough-0001";
-const TYPESAFE_KEY = "ts-test-key-that-is-long-enough-000000001";
+const OPENROUTER_KEY = "sk-or-v1-test-key-that-is-long-enough-000000001";
 
 async function userIdOf(browser: Browser): Promise<string> {
   const response = await browser.fetch("/api/me");
@@ -77,7 +77,7 @@ function aiMatch(ids: Ids, stepId: string, number: number) {
  */
 function matching(
   ids: Ids,
-  provider: "anthropic" | "typesafe" | "openai",
+  provider: "anthropic" | "openrouter" | "openai",
   model: string,
   stepId = "b1",
 ): Plan {
@@ -109,7 +109,7 @@ function matching(
   };
 }
 
-/** Two AI name matches, one on Anthropic and one on TypeSafe. */
+/** Two AI name matches, one on Anthropic and one on OpenRouter. */
 function bothProviders(ids: Ids): Plan {
   const plan = matching(ids, "anthropic", "claude-haiku-5-5");
   const [cases, firms] = plan.cards;
@@ -123,8 +123,8 @@ function bothProviders(ids: Ids): Plan {
       aiSteps: {
         ...plan.runChoices?.aiSteps,
         b2: {
-          provider: "typesafe",
-          model: "jev-latest",
+          provider: "openrouter",
+          model: "perplexity/pplx-decider-v1.3:free",
           columns: [
             { columnId: "near:name", send: "tokens" },
             { columnId: "far:name", send: "tokens" },
@@ -165,15 +165,15 @@ describe("handing a run the keys its AI steps use", () => {
   it("unseals only the providers the plan's AI steps use", async () => {
     const { browser, sessionId, command, ids, userId } = await connected();
     await server.keys.put(userId, "anthropic", { apiKey: ANTHROPIC_KEY, workspaceId: null });
-    await server.keys.put(userId, "typesafe", { apiKey: TYPESAFE_KEY, workspaceId: null });
+    await server.keys.put(userId, "openrouter", { apiKey: OPENROUTER_KEY, workspaceId: null });
 
     const response = await start(browser, sessionId, {
       kind: "run",
-      plan: matching(ids, "typesafe", "jev-latest"),
+      plan: matching(ids, "openrouter", "perplexity/pplx-decider-v1.3:free"),
     });
     expect(response.status).toBe(201);
     const sent = await command.nextCommand(0);
-    expect(keysOf(sent)).toEqual({ typesafe: { apiKey: TYPESAFE_KEY } });
+    expect(keysOf(sent)).toEqual({ openrouter: { apiKey: OPENROUTER_KEY } });
   });
 
   it("unseals both providers when two steps use one each, with the Anthropic workspace", async () => {
@@ -182,13 +182,13 @@ describe("handing a run the keys its AI steps use", () => {
       apiKey: ANTHROPIC_KEY,
       workspaceId: "wrkspc_abc123",
     });
-    await server.keys.put(userId, "typesafe", { apiKey: TYPESAFE_KEY, workspaceId: null });
+    await server.keys.put(userId, "openrouter", { apiKey: OPENROUTER_KEY, workspaceId: null });
     expect(
       (await start(browser, sessionId, { kind: "run", plan: bothProviders(ids) })).status,
     ).toBe(201);
     expect(keysOf(await command.nextCommand(0))).toEqual({
       anthropic: { apiKey: ANTHROPIC_KEY, workspaceId: "wrkspc_abc123" },
-      typesafe: { apiKey: TYPESAFE_KEY },
+      openrouter: { apiKey: OPENROUTER_KEY },
     });
   });
 
@@ -219,13 +219,13 @@ describe("handing a run the keys its AI steps use", () => {
     await server.keys.put(userId, "anthropic", { apiKey: ANTHROPIC_KEY, workspaceId: null });
     const response = await start(browser, sessionId, {
       kind: "run",
-      plan: matching(ids, "typesafe", "jev-latest"),
+      plan: matching(ids, "openrouter", "perplexity/pplx-decider-v1.3:free"),
     });
     expect(response.status).toBe(409);
     const body = (await response.json()) as { error: string; code: string };
     expect(body.code).toBe("ai_key_missing");
     expect(body.error).toBe(
-      "This run's AI steps use TypeSafe, and you have no TypeSafe key. Add one on the AI keys page, then press Run again.",
+      "This run's AI steps use OpenRouter, and you have no OpenRouter key. Add one on the AI keys page, then press Run again.",
     );
     expect(JSON.stringify(body)).not.toContain(ANTHROPIC_KEY);
     expect(command.commands).toEqual([]);
@@ -308,8 +308,8 @@ describe("handing a run the keys its AI steps use", () => {
 describe("a run's audits", () => {
   it("are refused until each AI name match chooses one, and never for an estimate", async () => {
     const { browser, sessionId, command, ids, userId } = await connected();
-    await server.keys.put(userId, "typesafe", { apiKey: TYPESAFE_KEY, workspaceId: null });
-    const plan = matching(ids, "typesafe", "jev-latest");
+    await server.keys.put(userId, "openrouter", { apiKey: OPENROUTER_KEY, workspaceId: null });
+    const plan = matching(ids, "openrouter", "perplexity/pplx-decider-v1.3:free");
     const unchosen: Plan = {
       ...plan,
       runChoices: { aiSteps: plan.runChoices?.aiSteps ?? {} },
@@ -328,9 +328,9 @@ describe("a run's audits", () => {
   it("hand the judge's key too, and refuse a judge that is the matcher", async () => {
     const { browser, sessionId, command, ids, userId } = await connected();
     await server.keys.put(userId, "anthropic", { apiKey: ANTHROPIC_KEY, workspaceId: null });
-    await server.keys.put(userId, "typesafe", { apiKey: TYPESAFE_KEY, workspaceId: null });
-    const plan = matching(ids, "typesafe", "jev-latest");
-    const judged = (judge: { provider: "anthropic" | "typesafe"; model: string }): Plan => ({
+    await server.keys.put(userId, "openrouter", { apiKey: OPENROUTER_KEY, workspaceId: null });
+    const plan = matching(ids, "openrouter", "perplexity/pplx-decider-v1.3:free");
+    const judged = (judge: { provider: "anthropic" | "openrouter"; model: string }): Plan => ({
       ...plan,
       runChoices: {
         aiSteps: plan.runChoices?.aiSteps ?? {},
@@ -339,11 +339,11 @@ describe("a run's audits", () => {
     });
     const same = await start(browser, sessionId, {
       kind: "run",
-      plan: judged({ provider: "typesafe", model: "jev-latest" }),
+      plan: judged({ provider: "openrouter", model: "perplexity/pplx-decider-v1.3:free" }),
     });
     expect(same.status).toBe(409);
     expect(((await same.json()) as { error: string }).error).toMatch(
-      /would be judged by TypeSafe System One, the model that made its matches/,
+      /would be judged by Perplexity Decider V1.3 \(free\), the model that made its matches/,
     );
     const response = await start(browser, sessionId, {
       kind: "run",
@@ -352,7 +352,7 @@ describe("a run's audits", () => {
     expect(response.status).toBe(201);
     expect(keysOf(await command.nextCommand(0))).toEqual({
       anthropic: { apiKey: ANTHROPIC_KEY, workspaceId: null },
-      typesafe: { apiKey: TYPESAFE_KEY },
+      openrouter: { apiKey: OPENROUTER_KEY },
     });
   });
 });
@@ -435,15 +435,17 @@ describe("the models the estimate screen offers", () => {
       rowPrompt: MODEL_REGISTRY.rowPrompt,
     });
 
-    await server.keys.put(userId, "typesafe", { apiKey: TYPESAFE_KEY, workspaceId: null });
-    const typesafe = await models(browser);
-    expect(typesafe.models.map((model) => model.id)).toEqual(["jev-latest"]);
+    await server.keys.put(userId, "openrouter", { apiKey: OPENROUTER_KEY, workspaceId: null });
+    const openrouter = await models(browser);
+    expect(openrouter.models.map((model) => model.id)).toEqual([
+      "perplexity/pplx-decider-v1.3:free",
+    ]);
 
     await server.keys.put(userId, "anthropic", { apiKey: ANTHROPIC_KEY, workspaceId: null });
     const both = await models(browser);
     expect(both).toEqual(MODEL_REGISTRY);
     expect(JSON.stringify(both)).not.toContain(ANTHROPIC_KEY);
-    expect(JSON.stringify(both)).not.toContain(TYPESAFE_KEY);
+    expect(JSON.stringify(both)).not.toContain(OPENROUTER_KEY);
   });
 
   it("are another user's own, never the keys of someone else", async () => {

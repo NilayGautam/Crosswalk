@@ -11,11 +11,12 @@ or pickled, so a key cannot reach run.json, log.txt, the cache, or an error.
 
 from __future__ import annotations
 
+import threading
 from collections.abc import Iterator, Mapping, MutableMapping
 from typing import Any, NoReturn
 
 # The providers the server hands keys for, as runKeysSchema names them.
-KEY_PROVIDERS = ("anthropic", "typesafe")
+KEY_PROVIDERS = ("anthropic", "openrouter")
 # The field of the run command that carries them.
 FIELD = "aiKeys"
 _MOST = 500
@@ -24,16 +25,20 @@ _MOST = 500
 class ProviderKey:
     """One provider's key, and for Anthropic the workspace it is used in. Never shown."""
 
-    __slots__ = ("_secret", "workspace_id")
+    __slots__ = ("_secret", "spent", "workspace_id")
 
     _secret: str
     workspace_id: str | None
+    # Set when the provider says the key's allowance is used up. A run is handed its keys
+    # afresh, so this holds for the rest of one run, across every step that uses the key.
+    spent: threading.Event
 
     def __init__(self, secret: str, workspace_id: str | None = None) -> None:
         if not isinstance(secret, str) or not 0 < len(secret) <= _MOST:
             raise ValueError("An AI key handed to the run is not in the expected form.")
         object.__setattr__(self, "_secret", secret)
         object.__setattr__(self, "workspace_id", workspace_id)
+        object.__setattr__(self, "spent", threading.Event())
 
     def reveal(self) -> str:
         """The key itself, for the one client that sends it to its provider."""

@@ -563,8 +563,8 @@ describe("runResultSchema", () => {
     const asked = {
       stepId: "b1",
       cardId: "cases",
-      provider: "typesafe",
-      model: "jev-latest",
+      provider: "openrouter",
+      model: "perplexity/pplx-decider-v1.3:free",
       questions: 12,
       asked: 10,
       cached: 2,

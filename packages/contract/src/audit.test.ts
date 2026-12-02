@@ -31,7 +31,7 @@ const datasets = [
   { id: "firms", name: "firms.csv", columns: ["name", "code"] },
 ];
 
-const SYSTEM_ONE = { provider: "typesafe" as const, model: "jev-latest" };
+const DECIDER = { provider: "openrouter" as const, model: "perplexity/pplx-decider-v1.3:free" };
 const HAIKU = { provider: "anthropic" as const, model: "claude-haiku-5-5" };
 const OPUS = { provider: "anthropic" as const, model: "claude-opus-5-5" };
 
@@ -90,7 +90,7 @@ function matching(reach: "rules" | "fuzzy" | "ai", choices?: Plan["runChoices"])
   };
 }
 
-const matcher = (model: { provider: "anthropic" | "typesafe"; model: string } = SYSTEM_ONE) => ({
+const matcher = (model: { provider: "anthropic" | "openrouter"; model: string } = DECIDER) => ({
   b1: { ...model, columns: [{ columnId: "near:party", send: "value" as const }] },
 });
 
@@ -105,7 +105,7 @@ describe("which name matches choose an audit", () => {
         label: LABEL,
         tool: "name_match",
         reach: "ai",
-        matcher: SYSTEM_ONE,
+        matcher: DECIDER,
         judgeable: true,
       },
     ]);
@@ -133,6 +133,22 @@ describe("which name matches choose an audit", () => {
     ]);
   });
 
+  it("reads a plan saved with TypeSafe as its matcher and judge as asking for both again", () => {
+    // OpenRouter replaced TypeSafe; a canvas saved before then still opens and asks again.
+    const saved = matching("ai", {
+      aiSteps: { b1: { provider: "typesafe", model: "jev-latest", columns: [] } },
+      audits: {
+        b1: { kind: "wide", judge: { provider: "typesafe", model: "jev-latest" }, seed: 7 },
+      },
+    } as unknown as Plan["runChoices"]);
+    const plan = planSchema.parse(saved);
+    expect(plan.runChoices?.aiSteps.b1).toEqual({ provider: null, model: null, columns: [] });
+    expect(plan.runChoices?.audits?.b1?.judge).toBeNull();
+    expect(auditProblems(plan, datasets)).toEqual([
+      `${LABEL} has no judge chosen for its audit. Choose one on the estimate screen.`,
+    ]);
+  });
+
   it("refuses a judge that is the matcher itself, in plain words", () => {
     const plan = matching("ai", {
       aiSteps: matcher(HAIKU),
@@ -150,13 +166,13 @@ describe("which name matches choose an audit", () => {
   });
 
   it("starts each audit with a judge of another model, of another tier when it can", () => {
-    expect(defaultJudge("deep", SYSTEM_ONE)).toEqual(OPUS);
-    expect(defaultJudge("wide", SYSTEM_ONE)).toEqual(HAIKU);
+    expect(defaultJudge("deep", DECIDER)).toEqual(OPUS);
+    expect(defaultJudge("wide", DECIDER)).toEqual(HAIKU);
     // The expensive tier is the matcher's own, so another tier comes first.
     expect(defaultJudge("deep", OPUS)).toEqual(HAIKU);
     expect(defaultJudge("wide", HAIKU)).toEqual(OPUS);
     const alone = { ...MODEL_REGISTRY, models: MODEL_REGISTRY.models.slice(0, 1) };
-    expect(defaultJudge("wide", SYSTEM_ONE, alone)).toBeNull();
+    expect(defaultJudge("wide", DECIDER, alone)).toBeNull();
   });
 
   it("asks for the judges' keys too", () => {
@@ -206,8 +222,12 @@ describe("what an audit samples and costs", () => {
       rows: 0,
       cost: 0,
     });
-    const systemOne = findModel("typesafe", "jev-latest") ?? null;
-    expect(estimateAudit({ kind: "wide" }, "ai", sizes, systemOne, shape).cost).toBeNull();
+    const decider = findModel("openrouter", "perplexity/pplx-decider-v1.3:free");
+    if (decider === undefined) {
+      throw new Error("The registry has the Decider.");
+    }
+    const unpriced = { ...decider, price: { per: "request" as const, perRequest: null } };
+    expect(estimateAudit({ kind: "wide" }, "ai", sizes, unpriced, shape).cost).toBeNull();
   });
 
   it("counts the groups at most from an estimate, which asks the AI nothing", () => {
@@ -219,8 +239,8 @@ describe("what an audit samples and costs", () => {
     const asked = {
       stepId: "b1",
       cardId: "cases",
-      provider: "typesafe",
-      model: "jev-latest",
+      provider: "openrouter",
+      model: "perplexity/pplx-decider-v1.3:free",
       questions: 6,
       asked: 0,
       cached: 0,

@@ -7,6 +7,8 @@ export const FORBIDDEN = [
   "Anthropic",
   "Claude",
   "TypeSafe",
+  "OpenRouter",
+  "Perplexity",
   "System 1",
   "System One",
   "AI key",
@@ -35,12 +37,12 @@ export const ONLINE_ADDRESSES = [
 const AI_WORD = /(?<![A-Za-z0-9_$])AI(?![A-Za-z0-9_$])/g;
 
 /**
- * A saved plan names its AI steps' providers as "anthropic" and "typesafe", and
- * the page must still read such a plan. Only those two lowercase words, as
+ * A saved plan names its AI steps' providers as "anthropic" and "openrouter", or the retired "typesafe", and
+ * the page must still read such a plan. Only those three lowercase words, as
  * a whole quoted word or an object key, are let through.
  */
 function isSavedPlanField(text, at, needle) {
-  if (needle !== "anthropic" && needle !== "typesafe") {
+  if (needle !== "anthropic" && needle !== "openrouter" && needle !== "typesafe") {
     return false;
   }
   const word = text.slice(at, at + needle.length);

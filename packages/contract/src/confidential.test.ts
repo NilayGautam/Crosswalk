@@ -138,17 +138,17 @@ describe("the columns each AI step would send", () => {
     expect(planProblems(tokens, datasets)).toContain(
       "Step 1 on firms.csv (Extract) reads the text of sector, which a token would hide. Send its values, or do not send it.",
     );
-    const systemOne = extracting({
+    const decider = extracting({
       aiSteps: {
         c1: {
-          provider: "typesafe",
-          model: "jev-latest",
+          provider: "openrouter",
+          model: "perplexity/pplx-decider-v1.3:free",
           columns: [{ columnId: "sector", send: "value" }],
         },
       },
     });
-    expect(planProblems(systemOne, datasets)).toContain(
-      "Step 1 on firms.csv (Extract) finds a field in each row, which TypeSafe System One cannot do: it only chooses among answers it is offered. Choose a model that writes its answer.",
+    expect(planProblems(decider, datasets)).toContain(
+      "Step 1 on firms.csv (Extract) finds a field in each row, which Perplexity Decider V1.3 (free) cannot do: it only chooses among answers it is offered. Choose a model that writes its answer.",
     );
   });
 
@@ -337,8 +337,8 @@ describe("the columns each AI step would send", () => {
       {
         aiSteps: {
           b1: {
-            provider: "typesafe",
-            model: "jev-latest",
+            provider: "openrouter",
+            model: "perplexity/pplx-decider-v1.3:free",
             columns: [{ columnId: "near:party", send: "tokens" }],
           },
         },

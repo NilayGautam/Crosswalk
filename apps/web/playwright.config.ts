@@ -6,8 +6,8 @@ const here = dirname(fileURLToPath(import.meta.url));
 const PORT = 8899;
 /** Where the tests' stand-in for the Anthropic API listens while a test needs it. */
 export const FAKE_ANTHROPIC_PORT = 8898;
-/** Where the tests' stand-in for TypeSafe's System One listens, for the command's AI steps. */
-export const FAKE_TYPESAFE_PORT = 8897;
+/** Where the tests' stand-in for OpenRouter listens, for the key check and the command's AI steps. */
+export const FAKE_OPENROUTER_PORT = 8897;
 const dataDir = join(here, "test-results", "server-data");
 
 export const SERVER_URL = `http://localhost:${PORT}`;
@@ -40,6 +40,7 @@ export default defineConfig({
       CROSSWALK_DATA_DIR: dataDir,
       CROSSWALK_WEB_DIST: join(here, "out"),
       CROSSWALK_ANTHROPIC_BASE_URL: `http://localhost:${FAKE_ANTHROPIC_PORT}`,
+      CROSSWALK_OPENROUTER_KEY_URL: `http://127.0.0.1:${FAKE_OPENROUTER_PORT}/api/v1/key`,
       CROSSWALK_MAIL_OUTBOX: OUTBOX,
     },
   },

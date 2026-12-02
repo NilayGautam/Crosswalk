@@ -241,9 +241,19 @@ Decided with the user on 2026-11-29:
   Every other row goes through the rest of the pipeline the person chose for that match.
 - The person chooses how deep the pipeline goes: fuzzy matching on raw names, fuzzy matching on cleaned names, or either of those followed by an AI step.
   A fuzzy step can make matches only when the person chose to stop at fuzzy matching, at a similarity they set; otherwise fuzzy only finds candidates.
-- Choosing an AI step opens a second screen with three kinds of matcher: System 1 models (TypeSafe's System One), cheaper LLMs, and more expensive LLMs, which give a full description of each decision.
+- Choosing an AI step opens a second screen with three kinds of matcher: System 1 models, cheaper LLMs, and more expensive LLMs, which give a full description of each decision.
   Each kind says how many requests a match of this size usually takes and estimates the cost before anything is sent.
-- The first providers are Anthropic and TypeSafe, for the matcher and the auditor.
+- The first providers were Anthropic and TypeSafe, for the matcher and the auditor.
+
+Decided with the user on 2026-12-01:
+
+- OpenRouter replaces TypeSafe everywhere in Crosswalk; System 1 matches use Perplexity's Decider V1.3, free on OpenRouter.
+  Saved TypeSafe keys are deleted, and a canvas that chose TypeSafe asks for a matcher again.
+- The Claude models stay matcher choices beside it.
+- A match bigger than the free daily limit stops at the limit; pressing Run the next day asks only the names still unanswered.
+- No Sonar and no web search for name matching.
+- Each person adds their own OpenRouter key and judges for themselves whether a provider's data policy suits their data; the send screen names everyone who receives the values, OpenRouter and Perplexity for the Decider.
+- OpenRouter is the only System 1 provider for now; TypeSafe's API and other providers may be offered beside it later.
 - See examples comes first, for rule matches, and asks how many matches, unmatched rows, or both to show, on the person's own machine.
 
 - [x] Name match template: clean, match exactly, retrieve candidates, AI picks only from candidates.
@@ -265,10 +275,10 @@ Decided with the user on 2026-11-29:
 - [x] The AI matcher chooses among close name candidates for names the rules left without a partner, and uses the confirming identifiers from the name match settings as evidence.
       Chosen on the "Which matcher?" panel among System 1 matches and cheaper and more expensive models that explain each decision, each with its typical requests and estimated cost.
 - [x] AI client with retries, bounded concurrency, and a versioned, checkpointed cache.
-      Anthropic through its SDK and TypeSafe's System One as the research pipeline calls it; no step uses them until the AI matcher.
+      Anthropic through its SDK, and decision models such as Perplexity's Decider through OpenRouter, which took TypeSafe's place.
 - [x] The key handed to the linked CLI for one run and held in memory only.
 - [x] Model registry, limited to the providers the user has keys for.
-      TypeSafe's price per request is not confirmed yet, and the Anthropic prices still need checking before a release.
+      The Decider is free through OpenRouter, and the Anthropic prices still need checking before a release.
 - [x] Confidential columns and datasets, sending a column as tokens, and the outbound gate, with tests that try to leak a value.
       Nothing calls a provider yet: the AI client and the AI steps come next, and each call goes through the gate.
 - [x] The estimate screen lists the columns each AI step would send and asks for each.

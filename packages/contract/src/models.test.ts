@@ -37,16 +37,12 @@ describe("the model registry", () => {
       expect(MODEL_PROVIDERS).toContain(model.provider);
       expect(MODEL_TIERS).toContain(model.tier);
       expect(model.requestsPer1000Rows).toBeGreaterThan(0);
-      if (model.provider === "typesafe") {
-        expect(model.price.per).toBe("request");
-      } else {
-        expect(model.price.per).toBe("tokens");
-      }
+      expect(model.price.per).toBe("tokens");
     }
   });
 
-  it("offers TypeSafe's System One, and Anthropic's cheaper and more expensive models", () => {
-    expect(findModel("typesafe", "jev-latest")?.tier).toBe("system1");
+  it("offers Perplexity's Decider through OpenRouter, and Anthropic's cheaper and more expensive models", () => {
+    expect(findModel("openrouter", "perplexity/pplx-decider-v1.3:free")?.tier).toBe("system1");
     expect(findModel("anthropic", "claude-haiku-5-5")?.tier).toBe("cheaper");
     expect(findModel("anthropic", "claude-sonnet-5-5")?.tier).toBe("cheaper");
     expect(findModel("anthropic", "claude-opus-5-5")?.tier).toBe("expensive");
@@ -61,10 +57,10 @@ describe("the model registry", () => {
     expect(new Set(anthropic.models.map((model) => model.provider))).toEqual(
       new Set(["anthropic"]),
     );
-    expect(registryFor(["typesafe", "openai"]).models.map((model) => model.id)).toEqual([
-      "jev-latest",
+    expect(registryFor(["openrouter", "openai"]).models.map((model) => model.id)).toEqual([
+      "perplexity/pplx-decider-v1.3:free",
     ]);
-    expect(registryFor(["anthropic", "typesafe"]).models).toEqual(MODEL_REGISTRY.models);
+    expect(registryFor(["anthropic", "openrouter"]).models).toEqual(MODEL_REGISTRY.models);
   });
 
   it("groups models by tier, in tier order, leaving out empty tiers", () => {
@@ -73,7 +69,7 @@ describe("the model registry", () => {
       "cheaper",
       "expensive",
     ]);
-    expect(modelsByTier(registryFor(["typesafe"])).map((group) => group.label)).toEqual([
+    expect(modelsByTier(registryFor(["openrouter"])).map((group) => group.label)).toEqual([
       "System 1 models",
     ]);
   });
@@ -81,7 +77,10 @@ describe("the model registry", () => {
 
 describe("the estimate of an AI name match", () => {
   const model = (id: string) => {
-    const found = findModel(id === "jev-latest" ? "typesafe" : "anthropic", id);
+    const found = findModel(
+      id === "perplexity/pplx-decider-v1.3:free" ? "openrouter" : "anthropic",
+      id,
+    );
     if (found === undefined) {
       throw new Error(id);
     }
@@ -121,10 +120,18 @@ describe("the estimate of an AI name match", () => {
     expect(opus.cost).toBeCloseTo((opus.inputTokens * 4 + opus.outputTokens * 20) / 1e6, 10);
   });
 
-  it("prices System One per request, and not at all while its price is not confirmed", () => {
-    const systemOne = model("jev-latest");
-    expect(estimateMatch(systemOne, 100, shape).cost).toBeNull();
-    const priced = { ...systemOne, price: { per: "request" as const, perRequest: 0.002 } };
+  it("prices the free Decider at nothing, under OpenRouter's daily limit for free models", () => {
+    // OpenRouter's limits page: a free model allows 50 requests a day without bought credits.
+    const decider = model("perplexity/pplx-decider-v1.3:free");
+    expect(estimateMatch(decider, 100, shape).cost).toBe(0);
+    expect(decider.freeRequestsPerDay).toBe(50);
+  });
+
+  it("prices a model per request, and not at all while its price is not confirmed", () => {
+    const decider = model("perplexity/pplx-decider-v1.3:free");
+    const unpriced = { ...decider, price: { per: "request" as const, perRequest: null } };
+    expect(estimateMatch(unpriced, 100, shape).cost).toBeNull();
+    const priced = { ...decider, price: { per: "request" as const, perRequest: 0.002 } };
     expect(estimateMatch(priced, 100, shape).cost).toBeCloseTo(0.2, 10);
   });
 });
@@ -150,7 +157,10 @@ describe("the estimate of a Classify or Extract step", () => {
     });
     const opus = estimateRows(model("claude-opus-5-5"), 10, { columns: 1, categories: 0 });
     expect(opus.outputTokens).toBe(10 * ROW_PROMPT.outputTokens.explains);
-    expect(estimateRows(model("jev-latest"), 10, { columns: 1, categories: 2 }).cost).toBeNull();
+    expect(
+      estimateRows(model("perplexity/pplx-decider-v1.3:free"), 10, { columns: 1, categories: 2 })
+        .cost,
+    ).toBe(0);
     expect(estimateRows(model("claude-haiku-5-5"), 0, { columns: 3, categories: 2 })).toEqual({
       requests: 0,
       inputTokens: 0,
@@ -161,7 +171,7 @@ describe("the estimate of a Classify or Extract step", () => {
 
   it("says which models can write an answer, as Extract needs", () => {
     expect(MODEL_REGISTRY.models.filter((item) => !item.writesText).map((item) => item.id)).toEqual(
-      ["jev-latest"],
+      ["perplexity/pplx-decider-v1.3:free"],
     );
   });
 });
@@ -176,7 +186,7 @@ describe("AI keys on the run command", () => {
   };
   const aiKeys = {
     anthropic: { apiKey: "sk-ant-test-0000000000000000", workspaceId: null },
-    typesafe: { apiKey: "ts-test-00000000000000000000" },
+    openrouter: { apiKey: "or-test-00000000000000000000" },
   };
 
   it("are taken on a run", () => {

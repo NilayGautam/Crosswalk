@@ -26,7 +26,8 @@ const SCREENS = join(import.meta.dirname, "..", "test-results", "offline-screens
 const NOW = "2026-11-30T12:00:00.000Z";
 
 /** Copy that names an AI, as a person reads it on a page. */
-const AI_WORDS = /\bAI\b|Anthropic|Claude|TypeSafe|System (?:1|One)|\bchat\b/i;
+const AI_WORDS =
+  /\bAI\b|Anthropic|Claude|TypeSafe|OpenRouter|Perplexity|System (?:1|One)|\bchat\b/i;
 
 const PROFILE = { nullRate: 0, distinctCount: 3, uniqueRate: 1, shape: "6 digits" };
 const CANVAS_DATASETS = [

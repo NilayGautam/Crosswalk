@@ -429,9 +429,7 @@ def decide_rows(
         cached=len(first) - counted.asked,
         inputTokens=counted.input_tokens,
         outputTokens=counted.output_tokens,
-        cost=None
-        if model is None
-        else model.cost(counted.input_tokens, counted.output_tokens, counted.asked),
+        cost=counted.cost(model),
         answered=sum(1 for item in rows if item["decision"] == ANSWERED),
         blank=sum(1 for item in rows if item["decision"] == BLANK),
     )

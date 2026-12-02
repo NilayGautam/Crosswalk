@@ -12,7 +12,7 @@ import type {
  * describes and reads. They sit apart so that the offline page, which holds
  * no AI, is built with an empty registry in their place.
  */
-export const MODEL_REGISTRY_VERSION = 3;
+export const MODEL_REGISTRY_VERSION = 4;
 
 export const TIER_LABELS: Record<ModelTier, string> = {
   system1: "System 1 models",
@@ -22,7 +22,7 @@ export const TIER_LABELS: Record<ModelTier, string> = {
 
 export const MODEL_PROVIDER_NAMES: Record<ModelProvider, string> = {
   anthropic: "Anthropic",
-  typesafe: "TypeSafe",
+  openrouter: "OpenRouter",
 };
 
 /*
@@ -34,15 +34,20 @@ export const MODEL_PROVIDER_NAMES: Record<ModelProvider, string> = {
  * above a name match's). They still need checking against
  * https://platform.claude.com/docs/en/about-claude/pricing before a release.
  *
- * TypeSafe's per-request price for System One is not published where
- * Crosswalk can read it, so it is null until it is confirmed with TypeSafe.
+ * Perplexity's Decider V1.3 is free through OpenRouter, as OpenRouter's
+ * decision models list showed on 2026-12-01. OpenRouter allows a free model
+ * 50 requests a day, or 1,000 once $10 of credits were bought; Crosswalk
+ * names the smaller figure, which every account has.
  */
 const PRICES = {
   "claude-opus-5-5": { per: "tokens", inputPerMillion: 4, outputPerMillion: 20 },
   "claude-sonnet-5-5": { per: "tokens", inputPerMillion: 2, outputPerMillion: 10 },
   "claude-haiku-5-5": { per: "tokens", inputPerMillion: 0.1, outputPerMillion: 0.5 },
-  "jev-latest": { per: "request", perRequest: null },
+  "perplexity/pplx-decider-v1.3:free": { per: "tokens", inputPerMillion: 0, outputPerMillion: 0 },
 } as const satisfies Record<string, ModelPrice>;
+
+/** OpenRouter's daily limit for a free model, for an account that has not bought credits. */
+const FREE_REQUESTS_PER_DAY = 50;
 
 /** One request per distinct name the rules left without a partner. */
 const ONE_PER_NAME = 1000;
@@ -67,13 +72,15 @@ export const MODEL_REGISTRY: ModelRegistry = {
   rowPrompt: ROW_PROMPT,
   models: [
     {
-      provider: "typesafe",
-      id: "jev-latest",
-      name: "TypeSafe System One",
+      provider: "openrouter",
+      id: "perplexity/pplx-decider-v1.3:free",
+      name: "Perplexity Decider V1.3 (free)",
       tier: "system1",
       explains: false,
       writesText: false,
-      price: PRICES["jev-latest"],
+      price: PRICES["perplexity/pplx-decider-v1.3:free"],
+      freeRequestsPerDay: FREE_REQUESTS_PER_DAY,
+      maker: "Perplexity",
       requestsPer1000Rows: ONE_PER_NAME,
     },
     {

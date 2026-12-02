@@ -14,6 +14,8 @@ const REQUIRED_MARKERS = [
   "Anthropic",
   "Claude",
   "TypeSafe",
+  "OpenRouter",
+  "Perplexity",
   "System 1",
   "System One",
   "AI key",
@@ -54,7 +56,8 @@ describe("the offline scan", () => {
   it("lets through the provider words a saved plan holds, and names of code", () => {
     expect(
       scanned({
-        "plan.js": 'z.object({anthropic:z.string(),typesafe:z.string()});["anthropic","typesafe"]',
+        "plan.js":
+          'z.object({anthropic:z.string(),openrouter:z.string(),typesafe:z.string()});["anthropic","openrouter","typesafe"]',
         "names.js": "const aiStepsOf = 1; const mapAI = 2; const AiStepPanel = 3;",
         "session.js": 'fetch("/api/sessions/"+id+"/plan");const at=`/api/sessions/`+id',
       }),

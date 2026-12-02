@@ -47,6 +47,9 @@ function dollars(amount: number): string {
 
 /** A model's price in plain words, or that it is not confirmed yet. */
 export function priceLabel(model: RunModel): string {
+  if (model.freeRequestsPerDay !== undefined) {
+    return `Free, ${model.freeRequestsPerDay.toLocaleString("en-US")} requests a day`;
+  }
   const price = model.price;
   if (price.per === "request") {
     return price.perRequest === null
@@ -105,6 +108,9 @@ function rowCostWords(model: RunModel, questions: number | null, shape: RowShape
   }
   const estimate = estimateRows(model, questions, shape);
   const requests = `${estimate.requests.toLocaleString("en-US")} ${estimate.requests === 1 ? "request" : "requests"} for this step`;
+  if (model.freeRequestsPerDay !== undefined) {
+    return `${requests}, free`;
+  }
   return estimate.cost === null ? requests : `${requests}, ${costWords(estimate.cost)}`;
 }
 
@@ -121,6 +127,27 @@ export function modelLabel(
     registry === null ? findModel(provider, model) : findModel(provider, model, registry);
   const providerName = MODEL_PROVIDER_NAMES[provider as ModelProvider] ?? provider;
   return found === undefined ? `${providerName}, ${model}` : `${found.name}, ${providerName}`;
+}
+
+/**
+ * Who else a step's columns reach, in plain words, when its model is reached
+ * through OpenRouter: OpenRouter passes them on to the model's maker. Null
+ * for a model its provider makes, or while none is chosen.
+ */
+export function passedOn(
+  registry: ModelRegistry | null,
+  provider: string | null,
+  model: string | null,
+  what = "these columns",
+): string | null {
+  if (provider === null || model === null) {
+    return null;
+  }
+  const found =
+    registry === null ? findModel(provider, model) : findModel(provider, model, registry);
+  return found?.maker === undefined
+    ? null
+    : `OpenRouter passes ${what} on to ${found.maker}, which makes this model.`;
 }
 
 /** How the estimate screen offers a column to an AI step: its values, its tokens, or nothing. */
@@ -297,7 +324,7 @@ export function askedLine(report: AiMatchReport | undefined): string | null {
   if (report.cost === null) {
     return `This estimate found ${names} to ask the AI about. Its price per request is not confirmed yet, so the cost is not shown.`;
   }
-  return `This estimate found ${names} to ask the AI about, ${costWords(report.cost)} with the model it was made with.`;
+  return `This estimate found ${names} to ask the AI about, ${estimatedCost(report.cost)} with the model it was made with.`;
 }
 
 /**
@@ -320,5 +347,10 @@ export function rowsAskedLine(report: AiStepReport | undefined): string | null {
   if (report.cost === null) {
     return `This estimate found ${rows} to ask the AI about. Its price per request is not confirmed yet, so the cost is not shown.${empty}`;
   }
-  return `This estimate found ${rows} to ask the AI about, ${costWords(report.cost)} with the model it was made with.${empty}`;
+  return `This estimate found ${rows} to ask the AI about, ${estimatedCost(report.cost)} with the model it was made with.${empty}`;
+}
+
+/** A free model's estimate costs exactly nothing, which "about $0.00" would leave in doubt. */
+function estimatedCost(cost: number): string {
+  return cost === 0 ? "at no cost" : costWords(cost);
 }
