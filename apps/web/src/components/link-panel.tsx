@@ -61,12 +61,12 @@ const KINDS: { kind: MatchKind; label: string; hint: string }[] = [
 const LINK_SEVERAL_CHOICES: { value: "first" | "list"; label: string; hint: string }[] = [
   {
     value: "first",
-    label: "The first partner",
+    label: "The first partner's value",
     hint: "The first, in the other card's order. Rows stay as they are.",
   },
   {
     value: "list",
-    label: "Every partner, listed in one cell",
+    label: "Every partner's value, listed in one cell",
     hint: "Every partner's value in one cell, one per line.",
   },
 ];
@@ -382,7 +382,10 @@ function LinkForm({ link }: { link: Link }) {
           </Question>
         )}
 
-        <Question title={`When a row of ${leftName} has more than one partner, what comes over?`}>
+        <Question
+          title={`When a row of ${leftName} has more than one partner, what comes over?`}
+          hint="To count partners or keep each as its own row, use Bring over."
+        >
           {LINK_SEVERAL_CHOICES.map((item) => (
             <Choice
               key={item.value}

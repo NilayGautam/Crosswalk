@@ -381,7 +381,7 @@ test.describe("a link's answer to several partners", () => {
   }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await signUp(page);
-    const { sessionId } = await openCanvas(page, "Panel", {
+    const { sessionId, terminal } = await openCanvas(page, "Panel", {
       "cases.csv": CASES,
       "firms.csv": FIRMS,
     });
@@ -391,7 +391,7 @@ test.describe("a link's answer to several partners", () => {
     const question = page.getByRole("group", { name: /more than one partner, what comes over\?/ });
     await expect(question).toBeVisible();
     await expect(question.getByRole("radio", { checked: true })).toHaveCount(0);
-    await question.getByRole("radio", { name: /^The first partner/ }).check();
+    await question.getByRole("radio", { name: /^The first partner's value/ }).check();
     await page.getByRole("button", { name: "Done" }).click();
 
     await page.keyboard.press("o");
@@ -405,11 +405,38 @@ test.describe("a link's answer to several partners", () => {
     expect(made.links[0]?.several).toBe("first");
 
     await page.locator("[data-link-id]").first().click();
-    await page.getByRole("radio", { name: /^Every partner, listed in one cell/ }).check();
+    await page.getByRole("radio", { name: /^Every partner's value, listed in one cell/ }).check();
     await page.getByRole("button", { name: "Done" }).click();
     const changed = await savedPlan(page, sessionId, (p) =>
       p.cards.some((c) => c.steps.some((s) => s.tool === "bring_over" && s.multiple === "list")),
     );
     expect(changed.links[0]?.several).toBe("list");
+    // The file the run writes has the columns the one clicks brought, paired through the link.
+    expect(await writeFile(page, terminal.folder, "output.csv")).toBe(
+      ["case_id,tic,sic", "C-1,AAA,111", "C-2,BBB,222", "C-3,,", ""].join("\n"),
+    );
+  });
+
+  test("a first Bring over made in the dialog through the link is the link's answer", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await signUp(page);
+    const { sessionId } = await openCanvas(page, "Panel", {
+      "cases.csv": CASES,
+      "firms.csv": FIRMS,
+    });
+    await page.keyboard.press("l");
+    await row(page, "Dataset cases.csv", "gvkey").click();
+    await row(page, "Dataset firms.csv", "gvkey").click();
+    await page.getByRole("button", { name: "Done" }).click();
+    await page.keyboard.press("o");
+    await row(page, "Dataset cases.csv", "case_id").click();
+    await row(page, "Dataset firms.csv", "tic").click();
+    const bring = dialog(page);
+    await bring.getByRole("radio", { name: /^Take the first/ }).check();
+    await bring.getByRole("button", { name: "Bring over" }).click();
+    const plan = await savedPlan(page, sessionId, (p) => brings(p).length === 1);
+    expect(plan.links[0]?.several).toBe("first");
   });
 });

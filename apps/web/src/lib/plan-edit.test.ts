@@ -1,5 +1,7 @@
 import {
   columnsUsed,
+  DEFAULT_AI_MATCH,
+  DEFAULT_NAME_MATCH,
   defaultRule,
   emptyPlan,
   liveColumns,
@@ -22,6 +24,7 @@ import {
   bringThroughLink,
   freeFileName,
   joinBringOver,
+  linkRunsHere,
   moveOutputColumn,
   rejectFile,
   rejectPart,
@@ -781,6 +784,49 @@ describe("a link's answer to several partners", () => {
     expect(bringThroughLink(twice, sets, fileId, "firms", ["tic"])).toBeNull();
   });
 
+  it("asks the dialog when the file's card has a Bring over from that card, or a name it already has", () => {
+    // Captain's choice on the review of this change: open the dialog in both cases.
+    const { plan, fileId } = drawn("first");
+    const through = bringThroughLink(plan, sets, fileId, "firms", ["tic"])?.plan ?? plan;
+    expect(bringThroughLink(through, sets, fileId, "firms", ["conm"])).toBeNull();
+    expect(bringThroughLink(plan, sets, fileId, "firms", ["gvkey"])).toBeNull();
+  });
+
+  it("is not stopped for good by a counting Bring over, which the join does not count", () => {
+    const counted = addBringOver(
+      drawn("first").plan,
+      {
+        near: "cases",
+        far: "firms",
+        columns: [],
+        pairing: { kind: "columns", left: "gvkey", right: "gvkey", rule: defaultRule("exact") },
+        multiple: "count",
+        allRows: "in_place",
+      },
+      "cases.csv",
+      "firms.csv",
+    );
+    const file = addOutputFile(counted.plan);
+    const put = addOutputColumns(file.plan, sets, file.id, "cases", ["case_id"]).plan;
+    const first = joinBringOver(put, sets, file.id, "firms", ["tic"]);
+    expect(first).toBeNull();
+    const own = addBringOver(
+      put,
+      {
+        near: "cases",
+        far: "firms",
+        columns: ["tic"],
+        pairing: { kind: "columns", left: "gvkey", right: "gvkey", rule: defaultRule("exact") },
+        multiple: "first",
+        allRows: "in_place",
+      },
+      "cases.csv",
+      "firms.csv",
+    );
+    const onFile = addOutputColumns(own.plan, sets, file.id, "cases", own.columnIds).plan;
+    expect(joinBringOver(onFile, sets, file.id, "firms", ["conm"])?.names).toEqual(["conm"]);
+  });
+
   it("changes the Bring overs through the link when the answer changes, and no others", () => {
     const { plan, fileId, linkId } = drawn("first");
     const through = bringThroughLink(plan, sets, fileId, "firms", ["tic"])?.plan ?? plan;
@@ -809,5 +855,35 @@ describe("a link's answer to several partners", () => {
       "first",
     ]);
     expect(changed.links[0]?.several).toBe("list");
+  });
+});
+
+describe("a link used for a new Bring over on the offline page", () => {
+  // CROS-63 part 2: a link whose name match ends with an AI step cannot run offline.
+  const { rule } = { rule: defaultRule("name_match") };
+  const made = (ai: boolean) => {
+    const base = addLink(
+      emptyPlan(),
+      { cardId: "cases", columnId: "conm" },
+      { cardId: "firms", columnId: "conm" },
+      {
+        ...rule,
+        nameMatch: {
+          ...(rule.nameMatch ?? DEFAULT_NAME_MATCH),
+          depth: { fuzzy: null, ai: ai ? DEFAULT_AI_MATCH : null },
+        },
+      },
+    );
+    const link = base.plan.links[0];
+    if (link === undefined) {
+      throw new Error("no link");
+    }
+    return link;
+  };
+
+  it("runs offline without an AI step, and only online with one", () => {
+    expect(linkRunsHere(made(false), true)).toBe(true);
+    expect(linkRunsHere(made(true), true)).toBe(false);
+    expect(linkRunsHere(made(true), false)).toBe(true);
   });
 });

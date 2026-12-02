@@ -447,8 +447,13 @@ Each one is written into the spec as if decided, and should be confirmed or chan
 21. **A later column from the same card joins the existing Bring over.**
     Decided by you.
     Putting a further column of a card on a file joins the one accepted Bring over from that card on the file's card, without the dialog, when its name is on no card it would reach and the Bring over does not count partners.
-    The several-partners question is now answered once, on the link, and a column of another card then comes through the one accepted answered link in one click; a match set in the dialog saved as a link is the next part, not built yet.
+    A match set in the dialog saved as a link is the next part, not built yet.
 22. **No labeled pairs shape a match, for now.**
     Decided by you.
     The note is the only thing a person writes that shapes the AI matcher, and Claude Opus 5.5 turns it into the matcher's instructions when the person asks.
     Labeled sample pairs are a later roadmap item, built only once you approve its plan.
+23. **A link answers for its columns.**
+    Decided by you.
+    The several-partners question is answered once, on the link, with the first partner's value or every partner's value listed in one cell, neither recommended; to count partners or keep each as its own row, use Bring over.
+    A first or list Bring over made in the dialog through the link, onto its left card, sets the link's answer, and changing the answer changes those Bring overs.
+    A column of another card then comes through the one accepted answered link in one click, only when the file's card has no Bring over from that card that brings columns and the column's name is free there; otherwise the dialog opens.

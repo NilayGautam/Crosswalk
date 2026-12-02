@@ -176,7 +176,8 @@ A Bring over step sits on the card that receives the columns, called the **near*
 The card the columns come from is the **far** card.
 
 - Its settings are the far card, the columns brought over, the pairing, and what to do with several partners.
-- The pairing is chosen by the user for each Bring over, and nothing is recommended.
+- The pairing is chosen by the user for each Bring over, and nothing is recommended, except that a column put on a file comes through the one accepted link that has an answer (below) with no dialog.
+  A first or list Bring over through a link, onto its left card, takes the link's `several` as its `multiple`, and one made in the dialog sets it.
   It is one of: exact, cleaned ID (`normalized_id`), the built-in name match (`name_match`), within a date window (`time_aware`), or a link already drawn between the two cards, whose kind and settings are then used.
   The canvas starts the dialog with a link chosen only when it is the only link joining the two cards, it is accepted, and it runs on the page.
   It may add a column to the existing accepted Bring over of the same far card, a step or the Bring over that made the card, instead of making another (see Output files); it never changes the pairing.
@@ -282,6 +283,7 @@ These change what one row is, so each makes a new card.
 - A column from another card cannot be put on it directly: the canvas opens the Bring over dialog, and the confirmed result is a Bring over step on the file's card whose columns then go on the file.
   When the file's card already has exactly one accepted Bring over from that card, a step on it or the Bring over that made it, that does not count partners, and the column's name is not a name the card has from the state the Bring over runs on through its last step, or that any card made from the card after the Bring over has (following the cards made from those), the canvas instead appends the column to that Bring over's `columns` and puts it on the file, with no dialog and no new step.
   A Bring over that runs only online is left as it is on the offline page, and the dialog opens.
+  When the file's card has no Bring over from that card that brings columns, exactly one accepted link joins the two cards, drawn from the file's card, has `several`, runs on the page, and no column's name is on the file's card, the column comes through the link as a new Bring over with the link's answer, with no dialog; otherwise the dialog opens.
 - Its columns are the card's columns it lists, in its order, each under the card's name for it or under a name given for this file only.
   File column names must be unique, trimmed and ignoring case.
 - Its rows are sorted by its `order`, a stable sort, with blanks last in both directions.

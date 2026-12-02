@@ -601,8 +601,7 @@ export function bringOverOntoFile(
  * Puts columns of another card on a file by growing the one accepted Bring
  * over from that card that the file's card already has, a step on it or the
  * Bring over that made it, so the dialog is not asked again. Null when the
- * dialog must ask: no such Bring over or more than one, one that counts
- * partners or runs only online (`onlineOnly`, by id), a column the Bring over
+ * dialog must ask: no such Bring over or more than one (a counting one is not counted), one that runs only online (`onlineOnly`, by id), a column the Bring over
  * does not bring whose name the file's card has from the state the Bring over
  * runs on through its last step or any card made from it after the Bring over
  * has, or a column that is not on the far card. All or none of the columns join. A column the Bring
@@ -622,7 +621,9 @@ export function joinBringOver(
   }
   const near = file.cardId;
   const card = plan.cards.find((item) => item.id === near);
-  const found = bringOvers(plan).filter((item) => item.cardId === near && item.far === cardId);
+  const found = bringOvers(plan).filter(
+    (item) => item.cardId === near && item.far === cardId && item.multiple !== "count",
+  );
   const bring = found[0];
   if (
     card === undefined ||
@@ -630,7 +631,6 @@ export function joinBringOver(
     bring === undefined ||
     (bring.derived ? card.status : card.steps.find((step) => step.id === bring.id)?.status) !==
       "confirmed" ||
-    bring.multiple === "count" ||
     onlineOnly.has(bring.id)
   ) {
     return null;
@@ -720,6 +720,14 @@ export function joinBringOver(
 }
 
 /**
+ * Whether a link can be used for a new Bring over on this page: offline, a name
+ * match that ends with an AI step cannot run, so no new Bring over uses it.
+ */
+export function linkRunsHere(link: Link, offline: boolean): boolean {
+  return !(offline && link.rule.kind === "name_match" && link.rule.nameMatch?.depth?.ai != null);
+}
+
+/**
  * Puts columns of another card on a file through the one accepted link that
  * joins the file's card (the link's left) and that card, when the link has an
  * answer to what comes over for several partners and runs here (`runsHere`):
@@ -733,12 +741,21 @@ export function bringThroughLink(
   cardId: string,
   columnIds: string[],
   runsHere: (link: Link) => boolean = () => true,
-): ReturnType<typeof addBringOver> | null {
+): (ReturnType<typeof addBringOver> & { number: number }) | null {
   const file = plan.outputs.find((item) => item.id === fileId);
   if (file === undefined || file.cardId === null || file.cardId === cardId) {
     return null;
   }
   const near = file.cardId;
+  // A card that has a Bring over from this one that brings columns is joined or asked about,
+  // never given a second one in a click.
+  if (
+    bringOvers(plan).some(
+      (item) => item.cardId === near && item.far === cardId && item.multiple !== "count",
+    )
+  ) {
+    return null;
+  }
   const between = plan.links.filter(
     (link) =>
       (link.left.cardId === near && link.right.cardId === cardId) ||
@@ -758,6 +775,11 @@ export function bringThroughLink(
   ) {
     return null;
   }
+  // A name the file's card already has would have the new column replace it, so the dialog asks.
+  const taken = new Set(liveColumns(reader.final(near)).map((column) => nameKey(column.name)));
+  if (columnIds.some((columnId) => taken.has(nameKey(resolveColumn(far, columnId)?.name ?? "")))) {
+    return null;
+  }
   const choice: BringChoice = {
     near,
     far: cardId,
@@ -766,7 +788,15 @@ export function bringThroughLink(
     multiple: link.several,
     allRows: "in_place",
   };
-  return bringOverOntoFile(plan, datasets, fileId, choice, reader.name(near), reader.name(cardId));
+  const made = bringOverOntoFile(
+    plan,
+    datasets,
+    fileId,
+    choice,
+    reader.name(near),
+    reader.name(cardId),
+  );
+  return { ...made, number: link.number };
 }
 
 /** The file without this column, its sort on that column, or its card once no column is left. */

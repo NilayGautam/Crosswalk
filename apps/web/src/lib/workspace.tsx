@@ -21,6 +21,7 @@ import {
   addOutputFile,
   bringThroughLink,
   joinBringOver,
+  linkRunsHere,
   toggleMark,
 } from "./plan-edit";
 import type { PlanState, PlanStore } from "./plan-store";
@@ -194,22 +195,13 @@ export function WorkspaceProvider({
           return;
         }
         // A link whose name match ends with an AI step cannot run offline, so it is not used here.
-        const through = bringThroughLink(
-          plan,
-          planDatasets,
-          fileId,
-          cardId,
-          columnIds,
-          (link) =>
-            !(OFFLINE && link.rule.kind === "name_match" && link.rule.nameMatch?.depth?.ai != null),
+        const through = bringThroughLink(plan, planDatasets, fileId, cardId, columnIds, (link) =>
+          linkRunsHere(link, OFFLINE),
         );
         if (through !== null) {
           change(() => through.plan);
-          const link = plan.links.find(
-            (item) => item.left.cardId === file.cardId && item.right.cardId === cardId,
-          );
           ui().announce(
-            `Brought ${columnIds.length === 1 ? "1 column" : `${columnIds.length} columns`} of ${reader().name(cardId)} over onto ${file.fileName}, through link ${link?.number}.`,
+            `Brought ${columnIds.length === 1 ? "1 column" : `${columnIds.length} columns`} of ${reader().name(cardId)} over onto ${file.fileName}, through link ${through.number}.`,
           );
           return;
         }

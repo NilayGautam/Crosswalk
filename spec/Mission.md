@@ -188,7 +188,8 @@ A second deliverable can be a second output card on the same canvas, or a second
   The first column put on it sets which card that is.
   A column from another card brings up the Bring over dialog, which asks how its rows pair.
   When the file's card already has exactly one accepted Bring over from that card that brings columns, first, list, or every partner but never a count, and the column's name is not one that the file's card has from where that Bring over runs, or that a card made from it after the Bring over has, so no existing column or file changes, the column joins that Bring over in one click and the dialog does not open.
-  When there is no such Bring over, a column of another card comes through the Link in one click, with no dialog, when exactly one accepted Link joins the two cards, is drawn from the file's card to the column's card, has an answer to several partners, and runs on this page; this makes a Bring over with the Link's answer.
+  When there is no such Bring over, a column of another card comes through the Link in one click, with no dialog, when exactly one accepted Link joins the two cards, is drawn from the file's card to the column's card, has an answer to several partners, and runs on this page, the file's card has no Bring over from that card that brings columns, and no column's name is one the file's card already has; this makes a Bring over with the Link's answer.
+  A counting Bring over is not one of those that bring columns.
   Otherwise the dialog opens, and a new Bring over is added.
 - An output card shows the file's name and format, its columns in order, and, in plain words, what one row is.
   It shows no preview of values.

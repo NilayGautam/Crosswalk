@@ -474,8 +474,9 @@ export const linkSchema = z.object({
   /**
    * What comes over when a left-card row has more than one partner through
    * this link: the first, or all in one cell. Null or absent until answered.
-   * The runtime does not read it; Bring overs through the link carry it as
-   * their own `multiple`.
+   * The runtime does not read it. Only first and list Bring overs through the
+   * link onto its left card follow it, as their own `multiple`; a counting or
+   * every-partner Bring over, or one onto the right card, keeps its own.
    */
   several: z.enum(LINK_SEVERAL).nullable().optional(),
   /** The user's words about what makes this match tricky. Shown, never executed. */
