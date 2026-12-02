@@ -240,6 +240,26 @@ test.describe("the dialog opens when existing output would change", () => {
     expect(written).toContain("case_id,tic,conm");
     expect(written).toContain("C-1,AAA,Alpha Inc");
   });
+
+  test("a Stack made before the Bring over does not stop the one click", async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await signUp(page);
+    const { sessionId } = await openCanvas(page, "Panel", {
+      "cases.csv": CASES,
+      "firms.csv": FIRMS,
+    });
+    await page.keyboard.press("a");
+    await card(page, "Dataset cases.csv").locator("header button").first().click();
+    await card(page, "Dataset firms.csv").locator("header button").first().click();
+    await dialog(page).getByRole("button", { name: "Make the card" }).click();
+    await page.keyboard.press("o");
+    await row(page, "Dataset cases.csv", "case_id").click();
+    await bringTic(page);
+    await row(page, "Dataset firms.csv", "sic").click();
+    await expect(dialog(page)).toHaveCount(0);
+    const plan = await savedPlan(page, sessionId, (p) => brings(p)[0]?.columns.length === 2);
+    expect(brings(plan)).toHaveLength(1);
+  });
 });
 
 test.describe("the Bring over dialog's way of pairing", () => {
