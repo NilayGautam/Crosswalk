@@ -28,6 +28,7 @@ import {
 import { NormalizeFields } from "./bring-dialog";
 import { JoinCheckWarning, useJoinCheck, withJoinCheck } from "./join-check";
 import { MatchEvidence } from "./match-evidence";
+import { MatchInstructions } from "./match-instructions";
 import { NameMatchSettings } from "./name-match";
 import { Check, Choice, Counts, Input, MeasuredNote, Pick, Question, ToolPanel } from "./panel";
 import { Chip, ProposedControls } from "./plan-ui";
@@ -372,13 +373,17 @@ function LinkForm({ link }: { link: Link }) {
 
         <div className="mt-4 flex flex-col gap-1">
           <label htmlFor={`note-${link.id}`} className="text-xs font-semibold">
-            Note
+            {rule.kind === "name_match" ? "What counts as a match" : "Note"}
           </label>
           <textarea
             id={`note-${link.id}`}
             value={link.note}
             rows={2}
-            placeholder="What makes this link tricky, in your words."
+            placeholder={
+              rule.kind === "name_match"
+                ? "For example: the same active ingredient, whatever the brand."
+                : "What makes this link tricky, in your words."
+            }
             onChange={(event) =>
               change((current) =>
                 updateLink(current, link.id, { note: event.target.value.slice(0, 2000) }),
@@ -386,6 +391,9 @@ function LinkForm({ link }: { link: Link }) {
             }
             className="border border-ink bg-leaf px-2 py-1.5 text-sm"
           />
+          {!OFFLINE && rule.kind === "name_match" && rule.nameMatch?.depth?.ai != null && (
+            <MatchInstructions link={link} matcher={chosenMatcher(plan, using[0] ?? null)} />
+          )}
         </div>
       </fieldset>
     </ToolPanel>

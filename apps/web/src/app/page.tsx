@@ -54,7 +54,10 @@ export default function HomePage() {
               finished file back. It joins datasets, brings columns across, and builds new tables.
               Your files are read on your computer. Crosswalk's server sees only names, column
               profiles, and counts, and cell values go to an AI provider only for an AI step you
-              approve; OpenRouter passes them on to the maker of the model you chose.
+              approve; OpenRouter passes them on to the maker of the model you chose. The note on a
+              name match goes to Anthropic only when you ask Claude to write the matcher's
+              instructions from it, and those instructions then go to the matcher with every
+              question, as your note does today.
             </p>
             {/* Hidden, keeping its place, until it is known whether someone is signed in. */}
             <div
@@ -144,6 +147,9 @@ export default function HomePage() {
               </Leader>
               <Leader short label="Cell values for an AI step you approve">
                 sent to the AI provider you choose, and by OpenRouter to the model's maker
+              </Leader>
+              <Leader short label="The note on a name match">
+                sent to Anthropic only when you ask Claude to write the matcher's instructions
               </Leader>
               <Leader short label="Your canvases and finished files">
                 kept in your folder

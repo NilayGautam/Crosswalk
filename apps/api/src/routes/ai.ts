@@ -1,5 +1,6 @@
 import Anthropic from "@anthropic-ai/sdk";
 import {
+  audienceOfTier,
   bracketed,
   checkFormula,
   type Formula,
@@ -17,18 +18,21 @@ import {
   historyFor,
   isProvider,
   type KeyRefusalCode,
+  type MatchInstructionsAnswer,
+  matchInstructionsBodySchema,
   type PutKeyResponse,
   putKeyBodySchema,
 } from "@crosswalk/contract/ai";
 import type { CanvasFile } from "@crosswalk/contract/canvas";
 import type { MeasureCount } from "@crosswalk/contract/folder";
-import { registryFor } from "@crosswalk/contract/models";
+import { findModel, registryFor } from "@crosswalk/contract/models";
 import type { Context } from "hono";
 import { Hono } from "hono";
 import { streamSSE } from "hono/streaming";
 import { type AnthropicCredentials, needsWorkspace } from "../ai/anthropic";
 import { type MeasureJoin, runChat } from "../ai/chat";
 import type { KeyStore } from "../ai/keys";
+import { linkColumns, WriterFailed, writeInstructions } from "../ai/match-writer";
 import { checkOpenRouterKey, type OpenRouterFetch } from "../ai/openrouter";
 import type { ChatDataset, FormulaCard, FormulaChecker } from "../ai/plan-editor";
 import type { Database } from "../db/client";
@@ -227,6 +231,24 @@ function saveTurn(session: LiveSession, entries: ChatEntry[], requested: string[
   }));
 }
 
+/** A dataset as the model may see it: names, types, and shapes only. */
+function chatDataset(dataset: CanvasFile["datasets"][number]): ChatDataset {
+  return {
+    id: dataset.id,
+    name: dataset.name,
+    path: dataset.path,
+    rowCount: dataset.rowCount,
+    confidential: dataset.confidential,
+    columns: dataset.columns.map((column) => ({
+      name: column.name,
+      type: column.type,
+      shape: column.shape,
+      nullRate: column.nullRate,
+      uniqueRate: column.uniqueRate,
+    })),
+  };
+}
+
 export function aiRoutes(deps: AiRouteDeps) {
   const { db, keys } = deps;
   const routes = new Hono<AppEnv>();
@@ -358,20 +380,7 @@ export function aiRoutes(deps: AiRouteDeps) {
     }
 
     // Names, types, and shapes only: no cell value ever reaches the server, so none can reach the model.
-    const datasets: ChatDataset[] = canvas.datasets.map((dataset) => ({
-      id: dataset.id,
-      name: dataset.name,
-      path: dataset.path,
-      rowCount: dataset.rowCount,
-      confidential: dataset.confidential,
-      columns: dataset.columns.map((column) => ({
-        name: column.name,
-        type: column.type,
-        shape: column.shape,
-        nullRate: column.nullRate,
-        uniqueRate: column.uniqueRate,
-      })),
-    }));
+    const datasets: ChatDataset[] = canvas.datasets.map(chatDataset);
     const history = historyFor(canvas.chat);
     const client = deps.anthropic(credentials);
 
@@ -439,6 +448,80 @@ export function aiRoutes(deps: AiRouteDeps) {
       }
       await writing;
     });
+  });
+
+  // Writes a matcher's instructions from a link's note. Nothing is saved here: the browser
+  // saves the answer in the plan, which is shown before any run. Nothing is logged or kept.
+  routes.post("/sessions/:sessionId/match-instructions", async (c) => {
+    const refused = await refuseCli(c, "Instructions are written");
+    if (refused !== null) {
+      return refused;
+    }
+    const userId = c.get("userId");
+    const session = deps.hub.get(userId, c.req.param("sessionId"));
+    if (session === null) {
+      return c.json({ error: NO_SESSION }, 404);
+    }
+    const parsed = matchInstructionsBodySchema.safeParse(await readJson(c));
+    if (!parsed.success) {
+      return c.json({ error: firstIssue(parsed.error) }, 400);
+    }
+    const body = parsed.data;
+    const canvas = session.canvas;
+    if (canvas === null || session.stage !== "canvas") {
+      return c.json({ error: "Send the datasets onto the canvas first." }, 409);
+    }
+    if (body.revision !== canvas.revision) {
+      return c.json(
+        {
+          error:
+            "The plan changed in another window. Wait a moment for it to arrive, then write the instructions again.",
+          code: "plan_moved",
+        },
+        409,
+      );
+    }
+    const link = canvas.plan.links.find((item) => item.id === body.linkId);
+    const matcher = findModel(body.provider, body.model);
+    if (link === undefined || link.rule.nameMatch === null || matcher === undefined) {
+      return c.json({ error: "That link or matcher is no longer there." }, 404);
+    }
+    if (link.note.trim() === "") {
+      return c.json({ error: "Write a note on the link first." }, 409);
+    }
+    let credentials: AnthropicCredentials | null;
+    try {
+      credentials = await keys.get(userId, "anthropic");
+    } catch {
+      return c.json(
+        {
+          error: "Your Anthropic key could not be read. Add it again on the AI keys page.",
+          code: "no_key",
+        },
+        409,
+      );
+    }
+    if (credentials === null) {
+      return c.json({ error: NO_KEY, code: "no_key" }, 409);
+    }
+    // Names, types, and shapes only: no cell value ever reaches the server, so none can reach the model.
+    const datasets = canvas.datasets.map(chatDataset);
+    try {
+      const written = await writeInstructions({
+        client: deps.anthropic(credentials),
+        note: link.note,
+        audience: audienceOfTier(matcher.tier),
+        columns: linkColumns(canvas.plan, link, datasets),
+        signal: c.req.raw.signal,
+      });
+      const answer: MatchInstructionsAnswer = { written };
+      return c.json(answer);
+    } catch (error) {
+      return c.json(
+        { error: error instanceof WriterFailed ? error.message : chatErrorMessage(error) },
+        502,
+      );
+    }
   });
 
   return routes;

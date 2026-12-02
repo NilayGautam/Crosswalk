@@ -185,6 +185,14 @@ export const aiMatchReportSchema = z.object({
   /** In US dollars, or null when the price is not confirmed or no model is chosen. */
   cost: z.number().min(0).nullable(),
   estimated: z.boolean(),
+  /**
+   * The instructions as the matcher was sent them, the model that wrote them
+   * from the person's note, and the writer's version. Left out when the
+   * matcher was sent the note as written, and in a result saved before them.
+   */
+  instructions: z.string().max(10_000).nullable().optional(),
+  writerModel: z.string().max(100).nullable().optional(),
+  writerVersion: z.string().max(20).nullable().optional(),
 });
 export type AiMatchReport = z.infer<typeof aiMatchReportSchema>;
 

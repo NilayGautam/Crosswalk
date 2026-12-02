@@ -31,7 +31,14 @@ from crosswalk_runtime.plan import (
 )
 from crosswalk_runtime.table import RunLog, State, free_name, text_frame
 from crosswalk_runtime.templates import reshape, rows
-from crosswalk_runtime.templates.ai_match import AiRun, MatchColumns, asking, counting, match_prompt
+from crosswalk_runtime.templates.ai_match import (
+    AiRun,
+    MatchColumns,
+    asking,
+    counting,
+    match_prompt,
+    written_for,
+)
 from crosswalk_runtime.templates.ai_rows import RowColumns, add_columns, decide_rows, step_problems
 from crosswalk_runtime.templates.bring import (
     bring,
@@ -839,8 +846,10 @@ class Engine:
         choices = run_choices(self.plan) if ai is not None else {}
         choice = choices.get(made_by)
         note = None
+        written = None
         if ai is not None:
             note = None if _link is None else _link.get("note") or None
+            written = None if choice is None else written_for(ai, choice)
             # The answers depend on the model, what is sent, and the note, and an
             # estimate asks nothing, so neither shares its decisions with the other.
             part["ai"] = {
@@ -850,6 +859,9 @@ class Engine:
                 "note": note,
                 "asked": self.ai is not None,
             }
+            # Only when there are instructions, so a decision made without them keeps its key.
+            if written is not None:
+                part["ai"]["written"] = written
 
         def read_columns() -> MatchColumns:
             near_ids = list(
@@ -886,9 +898,9 @@ class Engine:
             if columns is None:
                 return None
             if self.ai is None:
-                return counting(step, card_id, columns, choice, candidates, report)
-            prompt = match_prompt(candidates, note)
-            return asking(step, card_id, columns, choices, prompt, self.ai, report)
+                return counting(step, card_id, columns, choice, candidates, report, written)
+            prompt = match_prompt(candidates, note, written)
+            return asking(step, card_id, columns, choices, prompt, self.ai, report, written)
 
         def compute() -> Result:
             pairs = (

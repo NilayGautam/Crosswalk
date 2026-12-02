@@ -80,6 +80,8 @@ class Prompt:
     brief: bool = False
     # "choice" for one of `choices`, or "text" for an answer the AI writes.
     answer: str = CHOICE
+    # The version of the writer whose instructions this prompt holds, when it holds any.
+    writer_version: str | None = None
 
     @property
     def writes(self) -> bool:
@@ -100,6 +102,9 @@ class Prompt:
             parts["brief"] = True
         if self.writes:
             parts["answer"] = TEXT
+        # Written instructions are in the text already; the version tells which writer made them.
+        if self.writer_version is not None:
+            parts["writer_version"] = self.writer_version
         return parts
 
 

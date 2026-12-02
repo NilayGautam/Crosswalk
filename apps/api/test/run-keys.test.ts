@@ -432,6 +432,7 @@ describe("the models the estimate screen offers", () => {
       version: MODEL_REGISTRY.version,
       models: [],
       matchPrompt: MODEL_REGISTRY.matchPrompt,
+      matchWriter: MODEL_REGISTRY.matchWriter,
       rowPrompt: MODEL_REGISTRY.rowPrompt,
     });
 

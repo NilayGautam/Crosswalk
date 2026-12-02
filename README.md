@@ -291,6 +291,9 @@ When a reply ends, the server sends it to the command, which saves the conversat
 An OpenRouter key is used by AI name matching through Perplexity's Decider V1.3, which is free on OpenRouter for up to 50 requests a day.
 It is checked when you save it, by reading the key's own details from OpenRouter, which costs nothing.
 OpenRouter passes the values a name match sends on to Perplexity, which makes the model.
+The note on a name match goes to Anthropic, through Crosswalk's server and your own Anthropic key, only when you press "Write instructions from this note", so that Claude Opus 5.5 can write the matcher's instructions from it, for that matcher in particular.
+It goes with the names and profiles of the matched columns and no cell value.
+Those instructions then go to the matcher, and through OpenRouter to its maker, with every question, as your note does when it is sent as written.
 A match bigger than the day's free requests stops at the limit; pressing Try again the next day asks only the names still unanswered.
 A `crosswalk` command installed before OpenRouter was added cannot run it; install the command again to update it.
 

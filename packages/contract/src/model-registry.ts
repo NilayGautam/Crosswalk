@@ -1,5 +1,6 @@
 import type {
   MatchPromptFigures,
+  MatchWriterFigures,
   ModelPrice,
   ModelProvider,
   ModelRegistry,
@@ -66,8 +67,11 @@ export const ROW_PROMPT: RowPromptFigures = {
   outputTokens: { explains: 300, short: 60 },
 };
 
+export const MATCH_WRITER: MatchWriterFigures = { inputTokens: 1800, outputTokens: 3000 };
+
 export const MODEL_REGISTRY: ModelRegistry = {
   version: MODEL_REGISTRY_VERSION,
+  matchWriter: MATCH_WRITER,
   matchPrompt: MATCH_PROMPT,
   rowPrompt: ROW_PROMPT,
   models: [

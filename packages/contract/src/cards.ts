@@ -10,6 +10,8 @@ import {
   type CardOrigin,
   keptDecisions,
   LEXICAL_VERSION,
+  type Link,
+  MATCH_WRITER_VERSION,
   type MatchRule,
   orientedPairing,
   type Plan,
@@ -975,6 +977,23 @@ function insertAfter(
   return { columns, redirects };
 }
 
+/** What is wrong with the instructions written from a link's note, which a run would send. */
+export function writtenProblems(link: Link, label: string): string[] {
+  const written = Object.values(link.rule.nameMatch?.depth?.ai?.written ?? {});
+  const problems: string[] = [];
+  if (written.some((item) => item.note !== link.note)) {
+    problems.push(
+      `${label} has matcher instructions that were written from an earlier note. Write them again, or put the note back.`,
+    );
+  }
+  if (written.some((item) => item.writerVersion !== MATCH_WRITER_VERSION)) {
+    problems.push(
+      `${label} has matcher instructions written in a way this version of Crosswalk does not know. Write them again.`,
+    );
+  }
+  return problems;
+}
+
 /** What is wrong with a match rule by itself. */
 export function ruleProblems(rule: MatchRule, label: string): string[] {
   const problems: string[] = [];
@@ -1100,6 +1119,9 @@ export function planProblems(
       }
     }
     for (const problem of ruleProblems(link.rule, label)) {
+      say(problem);
+    }
+    for (const problem of writtenProblems(link, label)) {
       say(problem);
     }
     for (const problem of reader.reviewedProblems(link.rule, label)) {
