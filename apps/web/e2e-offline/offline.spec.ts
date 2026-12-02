@@ -1,9 +1,23 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { emptyPlan, type Plan, type StoredPlan } from "@crosswalk/contract";
+import {
+  DEFAULT_AI_MATCH,
+  DEFAULT_NAME_MATCH,
+  emptyPlan,
+  type MatchRule,
+  type Plan,
+  type StoredPlan,
+} from "@crosswalk/contract";
 import type { RunRecord, RunResult, SessionView } from "@crosswalk/contract/folder";
 import { expect, type Page, test } from "@playwright/test";
-import { addOutputColumns, addOutputFile, addStep } from "../src/lib/plan-edit";
+import {
+  addBringOver,
+  addLink,
+  addOutputColumns,
+  addOutputFile,
+  addStep,
+  toggleMark,
+} from "../src/lib/plan-edit";
 
 const SESSION = "offline-session";
 /** Where the pictures a person reviews are saved. */
@@ -130,6 +144,63 @@ function onlineOnlyPlan(): Plan {
   return step.plan;
 }
 
+/** The cases and firms cards linked by their names, by the rules alone or ending with an online-only step. */
+function linkedPlan(online: boolean): Plan {
+  const rule: MatchRule = {
+    kind: "name_match",
+    normalize: null,
+    confirmWith: null,
+    nameMatch: {
+      ...DEFAULT_NAME_MATCH,
+      depth: online ? { fuzzy: null, ai: DEFAULT_AI_MATCH } : DEFAULT_NAME_MATCH.depth,
+    },
+    window: null,
+  };
+  return addLink(
+    rulesPlan(),
+    { cardId: "cases", columnId: "firm_name" },
+    { cardId: "firms", columnId: "name" },
+    rule,
+  ).plan;
+}
+
+/** A saved plan whose Bring over, through an online-only link, made a card of its own. */
+function bringOverCardPlan(): Plan {
+  const plan = linkedPlan(true);
+  const link = plan.links[0];
+  if (link === undefined) {
+    throw new Error("The fixture has no link.");
+  }
+  return addBringOver(
+    plan,
+    {
+      near: "cases",
+      far: "firms",
+      columns: ["name"],
+      pairing: { kind: "link", linkId: link.id },
+      multiple: "all",
+      allRows: "new_card",
+    },
+    "cases.csv",
+    "firms.csv",
+  ).plan;
+}
+
+/** A saved Extract step that reads a confidential column's text, which hosted advice would tell a person to unmark. */
+function confidentialExtractPlan(): Plan {
+  const step = addStep(rulesPlan(), "cases", {
+    tool: "extract",
+    name: "judge",
+    field: "the judge's name",
+    valueType: "text",
+    columns: ["case_id"],
+    note: "",
+    keepDecisions: "run_folder",
+    promptVersion: "1",
+  });
+  return toggleMark(step.plan, "cases", "case_id");
+}
+
 function estimateResult(): RunResult {
   return {
     files: [
@@ -157,11 +228,13 @@ function estimateResult(): RunResult {
 interface Canvas {
   /** Every request the page made to a canvas address, as "METHOD path". */
   requests: string[];
+  /** What the approval page sent, once it has. */
+  approved: { name: string | null; confidentialKeys: string[] } | null;
 }
 
 /** Answers the canvas's addresses the way the command's page server will, from a plan held here. */
 async function openCanvas(page: Page, stage: SessionView["stage"], plan: Plan): Promise<Canvas> {
-  const canvas: Canvas = { requests: [] };
+  const canvas: Canvas = { requests: [], approved: null };
   let stored: StoredPlan = { plan, revision: 1, updatedAt: NOW };
   let latest: RunRecord | null = null;
   const json = (body: unknown, status = 200) => ({
@@ -215,7 +288,25 @@ async function openCanvas(page: Page, stage: SessionView["stage"], plan: Plan): 
       return route.fulfill(json({ run: latest }));
     }
     if (path === "/approve" && method === "POST") {
+      canvas.approved = request.postDataJSON() as Canvas["approved"];
       return route.fulfill(json({}));
+    }
+    if (path === "/measure") {
+      return route.fulfill(json({ answer: { ok: true, counts: [] } }));
+    }
+    if (path === "/pairs") {
+      return route.fulfill(
+        json({
+          answer: {
+            ok: true,
+            fileName: "pairs.csv",
+            pairs: 3,
+            total: 120,
+            opened: false,
+            asText: false,
+          },
+        }),
+      );
     }
     return route.fulfill(json({ error: "Not found." }, 404));
   });
@@ -309,23 +400,76 @@ test.describe("the offline page", () => {
     await page.screenshot({ path: join(SCREENS, "written.png") });
   });
 
-  test("the tool panels a rules plan opens name no AI", async ({ page }) => {
-    await openCanvas(page, "canvas", rulesPlan());
+  test("approving sends the name and the confidential marks, and the page says nothing of sending", async ({
+    page,
+  }) => {
+    const canvas = await openCanvas(page, "approve", emptyPlan());
+    await page.getByRole("checkbox", { name: "Confidential: cases.csv" }).check();
+    await page.getByRole("button", { name: "Put on the canvas" }).click();
+    await expect.poll(() => canvas.approved).not.toBeNull();
+    expect(canvas.approved?.name).toBe("cases-2026");
+    expect(canvas.approved?.confidentialKeys).toEqual(["cases.csv"]);
+    await expectNoAiWords(page);
+  });
+
+  test("the Link and Bring over panels open on a rules link, with sample pairs, and name no AI", async ({
+    page,
+  }) => {
+    const canvas = await openCanvas(page, "canvas", linkedPlan(false));
     const toolbar = page.getByRole("toolbar");
-    for (const name of [
-      "Link",
-      "Clean",
-      "Formula",
-      "Keep",
-      "Dedupe",
-      "Sample",
-      "Count",
-      "Confidential",
-      "Output",
-    ]) {
-      await toolbar.getByRole("button", { name }).click();
-      await expectNoAiWords(page);
-    }
+    await toolbar.getByRole("button", { name: /^Link \(/ }).click();
+    await expectNoAiWords(page);
+    await toolbar.getByRole("button", { name: "Bring over" }).click();
+    await page.getByRole("button", { name: /^name Text/ }).click();
+    await page.getByRole("button", { name: /^cases\.csv 120 rows/ }).click();
+    await page.getByRole("radio", { name: /^Through a link already drawn/ }).check();
+    await expect(page.getByText("How do the rows pair?")).toBeVisible();
+    await page
+      .getByRole("radio", { name: /Link 1/ })
+      .first()
+      .check();
+    await expectNoAiWords(page);
+    await page.getByRole("button", { name: /See sample pairs/ }).click();
+    await expect(page.getByText(/pairs\.csv/)).toBeVisible();
+    await expectNoAiWords(page);
+    expect(canvas.requests.some((request) => request.endsWith("/pairs"))).toBe(true);
+  });
+
+  test("a saved link that ends with an online-only step is not offered to a new Bring over", async ({
+    page,
+  }) => {
+    await openCanvas(page, "canvas", linkedPlan(true));
+    await page.getByRole("toolbar").getByRole("button", { name: "Bring over" }).click();
+    await page.getByRole("button", { name: /^name Text/ }).click();
+    await page.getByRole("button", { name: /^cases\.csv 120 rows/ }).click();
+    await page.getByRole("radio", { name: /^Through a link already drawn/ }).check();
+    const link = page.getByRole("radio", { name: /Link 1/ });
+    await expect(link).toBeDisabled();
+    await expect(
+      page.getByText(/runs only online, so it cannot be brought over here/),
+    ).toBeVisible();
+    await expectNoAiWords(page);
+    await page.screenshot({ path: join(SCREENS, "online-link.png") });
+  });
+
+  test("a saved Bring over that made a card is marked online only, and Run waits", async ({
+    page,
+  }) => {
+    await openCanvas(page, "canvas", bringOverCardPlan());
+    const card = page.getByRole("article", { name: /^Card cases\.csv with firms\.csv/ });
+    await expect(card.getByText("Online only", { exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Run", exact: true })).toBeDisabled();
+    await expectNoAiWords(page);
+    await card.screenshot({ path: join(SCREENS, "online-card.png") });
+  });
+
+  test("the run footer for an online-only plan gives no advice about sending or confidential marks", async ({
+    page,
+  }) => {
+    await openCanvas(page, "canvas", confidentialExtractPlan());
+    await expect(page.getByRole("list", { name: "Steps that run only online" })).toBeVisible();
+    await expect(page.getByText(/confidential mark off/)).toHaveCount(0);
+    await expect(page.getByText(/cannot be sent/)).toHaveCount(0);
   });
 
   test("a canvas with a step that runs only online opens, marks the step, and Run waits", async ({

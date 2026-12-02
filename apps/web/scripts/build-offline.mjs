@@ -19,6 +19,7 @@ import {
 } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { scanOffline } from "./offline-scan.mjs";
 
 const web = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const repo = resolve(web, "../..");
@@ -55,6 +56,20 @@ function copyTree(from, to, skip) {
  * and takes the dead branch's text with it.
  */
 const OFFLINE_IMPORT = /^import \{ OFFLINE \} from "(?:@\/lib|\.)\/mode";\n/m;
+
+/** Fails when a file still reads the mode, since its branches would then stay in the page. */
+function checkInlined(dir) {
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const path = join(dir, entry.name);
+    if (entry.isDirectory()) {
+      checkInlined(path);
+    } else if (/\.tsx?$/.test(entry.name) && entry.name !== "mode.ts") {
+      if (/from "(?:@\/lib|\.)\/mode"/.test(readFileSync(path, "utf8"))) {
+        throw new Error(`${path} imports the mode in a form the build does not rewrite.`);
+      }
+    }
+  }
+}
 
 function inlineOffline(dir) {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
@@ -102,7 +117,11 @@ export async function buildOffline() {
   cpSync(join(web, "offline/next.config.ts"), join(stage, "web/next.config.ts"));
 
   inlineOffline(join(stage, "web/src"));
+  checkInlined(join(stage, "web/src"));
   await reword();
+
+  // The hosted client stays beside its stand-in so the stand-in can borrow its types.
+  cpSync(join(stage, "web/src/lib/api-online.ts"), join(stage, "web/src/lib/api-online.hosted.ts"));
 
   const overlay = join(web, "offline/overlay");
   if (existsSync(overlay)) {
@@ -143,10 +162,19 @@ export async function buildOffline() {
   const run = spawnSync(next, ["build"], {
     cwd: join(stage, "web"),
     stdio: "inherit",
-    env: { ...process.env, CROSSWALK_OFFLINE: "1", NEXT_PUBLIC_CROSSWALK_OFFLINE: "1" },
+    env: process.env,
   });
   if (run.status !== 0) {
     throw new Error("The offline page did not build.");
+  }
+  // Nothing is published until the export has been read for AI words and online requests.
+  const hits = scanOffline(join(stage, "web/out"));
+  if (hits.length > 0) {
+    const shown = hits
+      .slice(0, 10)
+      .map((hit) => `  ${hit.word}: ${hit.file}`)
+      .join("\n");
+    throw new Error(`The offline page holds ${hits.length} forbidden mention(s):\n${shown}`);
   }
   cpSync(join(stage, "web/out"), out, { recursive: true });
   rmSync(stage, { recursive: true, force: true });

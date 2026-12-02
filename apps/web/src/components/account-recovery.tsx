@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { type FormEvent, useEffect, useState } from "react";
-import { api } from "@/lib/api";
+import { onlineApi } from "@/lib/api-online";
 import {
   explainSendError,
   MIN_PASSWORD,
@@ -109,7 +109,7 @@ export function VerifyEmail() {
             <EmailRequest
               label="Send a new link"
               busyLabel="Sending"
-              send={(email) => api.sendVerificationEmail(email, verifyEmailPath(next))}
+              send={(email) => onlineApi.sendVerificationEmail(email, verifyEmailPath(next))}
               onSent={setSentTo}
             />
           </>
@@ -180,7 +180,7 @@ export function ForgotPassword() {
       <EmailRequest
         label="Send the link"
         busyLabel="Sending"
-        send={(email) => api.requestPasswordReset(email)}
+        send={(email) => onlineApi.requestPasswordReset(email)}
         onSent={setSentTo}
       />
     </AuthPanel>
@@ -227,7 +227,7 @@ export function ResetPassword() {
     }
     setBusy(true);
     try {
-      await api.resetPassword(resetToken, password);
+      await onlineApi.resetPassword(resetToken, password);
       // Every session was ended with the old password, so the new one is used to log in.
       router.replace("/login/?reset=done");
     } catch (error) {

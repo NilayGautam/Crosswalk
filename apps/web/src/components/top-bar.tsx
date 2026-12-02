@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { type ReactNode, useState } from "react";
-import type { Account } from "@/lib/api";
+import type { Account } from "@/lib/api-online";
 import { OFFLINE } from "@/lib/mode";
 import { useSession } from "@/lib/session";
 import { Logo } from "./logo";

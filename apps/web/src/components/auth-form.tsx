@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { type FormEvent, useEffect, useState } from "react";
-import { api } from "@/lib/api";
+import { onlineApi } from "@/lib/api-online";
 import {
   explainAuthError,
   explainSendError,
@@ -51,7 +51,7 @@ function useResend(email: string, next: string) {
     setSent(false);
     setProblem(null);
     try {
-      await api.sendVerificationEmail(email, verifyEmailPath(next));
+      await onlineApi.sendVerificationEmail(email, verifyEmailPath(next));
       setSent(true);
     } catch (error) {
       setProblem(explainSendError(error));
@@ -153,7 +153,7 @@ export function AuthForm({ mode }: { mode: "login" | "signup" }) {
 
   useEffect(() => {
     let current = true;
-    api
+    onlineApi
       .config()
       .then((config) => {
         if (current) {
@@ -188,14 +188,19 @@ export function AuthForm({ mode }: { mode: "login" | "signup" }) {
     const address = email.trim();
     try {
       if (signingUp) {
-        const created = await api.signUp(name.trim(), address, password, verifyEmailPath(next));
+        const created = await onlineApi.signUp(
+          name.trim(),
+          address,
+          password,
+          verifyEmailPath(next),
+        );
         if (created.token === null) {
           // The account waits for its address to be confirmed before anyone is signed in.
           setCheckEmail(address);
           return;
         }
       } else {
-        await api.signIn(address, password);
+        await onlineApi.signIn(address, password);
       }
       await refresh();
     } catch (error) {
@@ -213,7 +218,7 @@ export function AuthForm({ mode }: { mode: "login" | "signup" }) {
     setProblem(null);
     setBusy(true);
     try {
-      window.location.assign(await api.googleSignInUrl(next));
+      window.location.assign(await onlineApi.googleSignInUrl(next));
     } catch (error) {
       setProblem(error instanceof Error ? error.message : "Google sign-in did not start.");
       setBusy(false);

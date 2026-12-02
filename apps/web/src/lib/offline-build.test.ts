@@ -5,21 +5,58 @@ import { beforeAll, describe, expect, it } from "vitest";
 // @ts-expect-error The build scripts are plain modules with no types.
 import { buildOffline } from "../../scripts/build-offline.mjs";
 // @ts-expect-error The build scripts are plain modules with no types.
-import { FORBIDDEN, scanOffline } from "../../scripts/offline-scan.mjs";
+import { scanOffline } from "../../scripts/offline-scan.mjs";
 
 // Intent: the offline copy mentions no AI anywhere in its built files (CROS-57, part 1).
 
+// What the approved plan says a built file must never hold, typed here and not read from the scanner.
+const REQUIRED_MARKERS = [
+  "Anthropic",
+  "Claude",
+  "TypeSafe",
+  "System 1",
+  "System One",
+  "AI key",
+  "claude-",
+  "anthropic-workspace-id",
+];
+
+function scanned(files: Record<string, string>): { file: string; word: string }[] {
+  const dir = mkdtempSync(join(tmpdir(), "offline-scan-"));
+  for (const [name, text] of Object.entries(files)) {
+    writeFileSync(join(dir, name), text);
+  }
+  return scanOffline(dir);
+}
+
 describe("the offline scan", () => {
-  it("finds each forbidden word and the word AI in page copy", () => {
-    const dir = mkdtempSync(join(tmpdir(), "offline-scan-"));
-    for (const [index, word] of FORBIDDEN.entries()) {
-      writeFileSync(join(dir, `w${index}.html`), `<p>before ${word} after</p>`);
-    }
-    writeFileSync(join(dir, "copy.txt"), "Ask an AI to help");
-    writeFileSync(join(dir, "name.js"), "const aiStepsOf = 1; const mapAI = 2;");
-    // "AI key" holds the word AI too, so it is found twice.
-    const hits = scanOffline(dir) as { file: string; word: string }[];
-    expect(hits.map((hit) => hit.word).sort()).toEqual([...FORBIDDEN, "AI", "AI"].sort());
+  it.each(REQUIRED_MARKERS)("finds %s, in any letter case, in a page and a script", (marker) => {
+    expect(scanned({ "a.html": `<p>x ${marker} y</p>` }).map((hit) => hit.word)).toContain(marker);
+    expect(scanned({ "a.js": `f("${marker.toUpperCase()}")` })).not.toEqual([]);
+  });
+
+  it.each([
+    ["a heading with only the word", "<h2>AI</h2>"],
+    ["a string with only the word", 'label:"AI"'],
+    ["the word in a sentence", "<p>Ask an AI to help</p>"],
+    ["lowercase claude with no dash", "<p>claude</p>"],
+    ["an account address", 'fetch("/api/me")'],
+    ["an AI keys address", "fetch(`/api/ai-keys/`+p)"],
+    ["a models address", 'fetch("/api/ai-models")'],
+    ["a sign-in address", 'post("/api/auth/sign-in/email")'],
+    ["a devices address", 'fetch("/api/devices")'],
+  ])("finds %s", (_name, text) => {
+    expect(scanned({ "a.js": text })).not.toEqual([]);
+  });
+
+  it("lets through the provider words a saved plan holds, and names of code", () => {
+    expect(
+      scanned({
+        "plan.js": 'z.object({anthropic:z.string(),typesafe:z.string()});["anthropic","typesafe"]',
+        "names.js": "const aiStepsOf = 1; const mapAI = 2; const AiStepPanel = 3;",
+        "session.js": 'fetch("/api/sessions/"+id+"/plan")',
+      }),
+    ).toEqual([]);
   });
 });
 

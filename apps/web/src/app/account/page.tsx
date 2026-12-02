@@ -18,7 +18,8 @@ import {
 } from "react";
 import { Page } from "@/components/top-bar";
 import { Button, Problem, Skeleton } from "@/components/ui";
-import { ApiError, api } from "@/lib/api";
+import { ApiError } from "@/lib/api";
+import { onlineApi } from "@/lib/api-online";
 import { timeAgo } from "@/lib/format";
 import { useAccount } from "@/lib/session";
 
@@ -60,7 +61,7 @@ export default function AccountPage() {
 
   const load = useCallback(async () => {
     try {
-      setKeys(await api.aiKeys());
+      setKeys(await onlineApi.aiKeys());
       setProblem(null);
     } catch (error) {
       setProblem(message(error));
@@ -144,7 +145,7 @@ function KeyRow({
     setBusy(true);
     setError(null);
     try {
-      await api.removeAiKey(provider);
+      await onlineApi.removeAiKey(provider);
       onChanged(null);
       setNote(null);
       close();
@@ -292,7 +293,7 @@ function KeyForm({
     setError(null);
     setWorkspaceError(null);
     try {
-      const saved = await api.putAiKey(provider, value, trimmed === "" ? null : trimmed);
+      const saved = await onlineApi.putAiKey(provider, value, trimmed === "" ? null : trimmed);
       setValue("");
       onSaved(saved.key, saved.note);
     } catch (caught) {

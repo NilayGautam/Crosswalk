@@ -1,6 +1,8 @@
 /**
- * True in the offline build of the page, which holds no AI and no account.
- * The bundler replaces the variable with its value, so every branch that
- * tests it is left out of the page it does not belong to.
+ * True only in the offline build of the page, which holds no AI and no account.
+ * The offline build stages its own copy of this file with the value true and
+ * rewrites each importer to a constant of its own (scripts/build-offline.mjs),
+ * so the branches this guards, and the words in them, are left out of that
+ * page. In the hosted app it is false and nothing is left out.
  */
-export const OFFLINE = process.env.NEXT_PUBLIC_CROSSWALK_OFFLINE === "1";
+export const OFFLINE = false;

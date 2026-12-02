@@ -1,10 +1,11 @@
 "use client";
 
-import { aiStepsOf, planProblems, proposedCount } from "@crosswalk/contract";
+import { aiStepProblems, planProblems, proposedCount } from "@crosswalk/contract";
 import type { RunRecord } from "@crosswalk/contract/folder";
 import { useEffect, useMemo, useState } from "react";
 import { plural } from "@/lib/format";
 import { OFFLINE } from "@/lib/mode";
+import { useOnlineOnly } from "@/lib/online-only";
 import { addOutputFile } from "@/lib/plan-edit";
 import type { RunFlow } from "@/lib/run-flow";
 import { useCanvasUi, usePlan, usePlanChange, useWorkspace } from "@/lib/workspace";
@@ -23,13 +24,19 @@ export function useRunBlockers(): {
 } {
   const { planDatasets } = useWorkspace();
   const plan = usePlan((state) => state.plan);
+  const steps = useOnlineOnly().steps;
   return useMemo(() => {
+    // Advice on what an online-only step may send cannot unblock a run here, and
+    // would tell a person to take a confidential mark off, so it is left out.
+    const sendAdvice = new Set(OFFLINE ? aiStepProblems(steps, plan.runChoices) : []);
     // With no file yet, the empty pane says how to make one, so that is not listed as a problem.
     const problems = planProblems(plan, planDatasets).filter(
-      (problem) => plan.outputs.length > 0 || !problem.startsWith("Make an output file"),
+      (problem) =>
+        !sendAdvice.has(problem) &&
+        (plan.outputs.length > 0 || !problem.startsWith("Make an output file")),
     );
     const proposed = proposedCount(plan);
-    const onlineOnly = OFFLINE ? aiStepsOf(plan, planDatasets).map((step) => step.label) : [];
+    const onlineOnly = steps.map((step) => step.label);
     const reason =
       plan.outputs.length === 0
         ? "Make a file first, with the Output tool or New file."
@@ -41,7 +48,7 @@ export function useRunBlockers(): {
               ? `Fix the ${problems.length === 1 ? "problem" : `${problems.length} problems`} above first.`
               : null;
     return { problems, proposed, onlineOnly, reason };
-  }, [plan, planDatasets]);
+  }, [plan, planDatasets, steps]);
 }
 
 /**

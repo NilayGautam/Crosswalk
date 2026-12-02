@@ -4,7 +4,8 @@ import { newProposals, type Plan } from "@crosswalk/contract";
 import { CHAT_TEXT_MAX, type ChatDone, type ChatEntry } from "@crosswalk/contract/ai";
 import Link from "next/link";
 import { type FormEvent, type KeyboardEvent, useEffect, useRef, useState } from "react";
-import { ApiError, api, at, postStream } from "@/lib/api";
+import { ApiError, at } from "@/lib/api";
+import { onlineApi, postStream } from "@/lib/api-online";
 import { loadChatOpen, mergeChatPlan, readEvents, saveChatOpen } from "@/lib/chat";
 import { plural } from "@/lib/format";
 import { useWorkspace } from "@/lib/workspace";
@@ -74,7 +75,7 @@ export function ChatPanel({
   // biome-ignore lint/correctness/useExhaustiveDependencies: each signal is a reason to read it again
   useEffect(() => {
     let current = true;
-    api
+    onlineApi
       .chat(sessionId)
       .then((saved) => {
         if (current && !sendingRef.current) {
@@ -95,7 +96,7 @@ export function ChatPanel({
       return;
     }
     let current = true;
-    api
+    onlineApi
       .aiKeys()
       .then((keys) => {
         if (current) {

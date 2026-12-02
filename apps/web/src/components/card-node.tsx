@@ -1,7 +1,6 @@
 "use client";
 
 import {
-  aiStepsOf,
   CARD_HEADER_HEIGHT,
   CARD_MAX_VISIBLE_ROWS,
   CARD_ROW_HEIGHT,
@@ -26,7 +25,7 @@ import {
   profileLines,
   typeLabel,
 } from "@/lib/format";
-import { OFFLINE } from "@/lib/mode";
+import { useOnlineOnly } from "@/lib/online-only";
 import {
   acceptPart,
   rejectPart,
@@ -123,6 +122,7 @@ export function CardView({ data, dragging }: NodeProps<CardNode>) {
   const picked = useCanvasUi((state) => state.picked);
   const panel = useCanvasUi((state) => state.panel);
   const currentFileId = useCanvasUi((state) => state.currentFileId);
+  const onlineCard = useOnlineOnly().ids.has(cardId);
   const outputs = usePlan((state) => state.plan.outputs);
   const marks = usePlan((state) => state.plan.marks);
   const updateNodeInternals = useUpdateNodeInternals();
@@ -369,6 +369,11 @@ export function CardView({ data, dragging }: NodeProps<CardNode>) {
                 >
                   {name}
                 </span>
+                {onlineCard && (
+                  <span className="shrink-0 border border-ink px-1 text-[0.6875rem] leading-4 font-semibold">
+                    Online only
+                  </span>
+                )}
                 {cardMarked && (
                   <span className="shrink-0 text-ink" title="Confidential">
                     <ToolIcon tool="confidential" size={13} />
@@ -802,13 +807,7 @@ function StepList({
   const reader = useReader();
   const change = usePlanChange();
   const [asking, setAsking] = useState<string | null>(null);
-  const plan = usePlan((state) => state.plan);
-  const { planDatasets } = useWorkspace();
-  // Steps the offline page opens but cannot run.
-  const onlineOnly = useMemo(
-    () => new Set(OFFLINE ? aiStepsOf(plan, planDatasets).map((step) => step.stepId) : []),
-    [plan, planDatasets],
-  );
+  const onlineOnly = useOnlineOnly().ids;
   if (steps.length === 0) {
     return null;
   }

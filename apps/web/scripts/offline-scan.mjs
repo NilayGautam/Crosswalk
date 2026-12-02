@@ -2,7 +2,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { extname, join } from "node:path";
 
-/** Words that must never reach the offline page, wherever they appear. */
+/** Words that must never reach the offline page, wherever they appear, in any letter case. */
 export const FORBIDDEN = [
   "Anthropic",
   "Claude",
@@ -14,9 +14,35 @@ export const FORBIDDEN = [
   "anthropic-workspace-id",
 ];
 
-// The word AI as page copy. Built scripts also hold minified names, so only
-// an AI set off by a space is read as copy: a name never has one beside it.
-const AI_WORD = / AI\b|\bAI /g;
+/** Addresses of the online-only requests: the offline page has no code that calls them. */
+export const ONLINE_ADDRESSES = [
+  "/api/ai-keys",
+  "/api/ai-models",
+  "/api/auth",
+  "/api/config",
+  "/api/devices",
+  "/api/me",
+  "/api/sessions/",
+];
+
+// The word AI as copy: standing alone, whatever sits around it. A name such as
+// aiStepsOf or mapAI has a letter or digit beside it, so it is not copy.
+const AI_WORD = /(?<![A-Za-z0-9_$])AI(?![A-Za-z0-9_$])/g;
+
+/**
+ * A saved plan names its AI steps' providers as "anthropic" and "typesafe", and
+ * the page must still read such a plan. Only those two lowercase words, as
+ * a whole quoted word or an object key, are let through.
+ */
+function isSavedPlanField(text, at, needle) {
+  if (needle !== "anthropic" && needle !== "typesafe") {
+    return false;
+  }
+  const word = text.slice(at, at + needle.length);
+  const before = text[at - 1];
+  const after = text[at + needle.length];
+  return word === needle && /["'`{,]/.test(before ?? "") && /["'`:]/.test(after ?? "");
+}
 
 function* files(dir) {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
@@ -38,7 +64,21 @@ export function scanOffline(dir) {
       continue;
     }
     const text = readFileSync(file, "utf8");
+    const lower = text.toLowerCase();
     for (const word of FORBIDDEN) {
+      const needle = word.toLowerCase();
+      for (let at = lower.indexOf(needle); at !== -1; at = lower.indexOf(needle, at + 1)) {
+        if (isSavedPlanField(text, at, needle)) {
+          continue;
+        }
+        hits.push({ file, word, context: text.slice(Math.max(0, at - 50), at + 60) });
+      }
+    }
+    for (const word of ONLINE_ADDRESSES) {
+      // The canvas's own session address is /api/sessions/<id>, built from a prefix.
+      if (word === "/api/sessions/") {
+        continue;
+      }
       for (let at = text.indexOf(word); at !== -1; at = text.indexOf(word, at + 1)) {
         hits.push({ file, word, context: text.slice(Math.max(0, at - 50), at + 60) });
       }

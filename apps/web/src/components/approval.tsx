@@ -285,7 +285,7 @@ function DatasetRow({
           </label>{" "}
           <span id={hintId} className="text-mute">
             {OFFLINE
-              ? "The mark stays on the canvas, so this column stays protected if the canvas is opened online."
+              ? "The mark covers every column of this file and stays on the canvas, so it stays protected if the canvas is opened online."
               : "Its cell values are never sent to an AI model. A step can send a token for each value instead, if you choose that."}
           </span>
         </p>

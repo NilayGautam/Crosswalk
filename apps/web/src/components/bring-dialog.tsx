@@ -122,7 +122,11 @@ export function BringDialog({
   const [way, setWay] = useState<Way | null>(null);
   const [left, setLeft] = useState("");
   const [right, setRight] = useState("");
-  const [linkId, setLinkId] = useState(links[0]?.id ?? "");
+  // A link whose name match ends with an online-only step cannot run here, so a Bring over
+  // from it is not offered: the page keeps such steps already saved, and makes no new one.
+  const runsHere = (link: (typeof links)[number]) =>
+    !(OFFLINE && link.rule.kind === "name_match" && link.rule.nameMatch?.depth?.ai != null);
+  const [linkId, setLinkId] = useState(links.find(runsHere)?.id ?? "");
   const [normalize, setNormalize] = useState<Normalize>(DEFAULT_NORMALIZE);
   const [nameMatch, setNameMatch] = useState<NameMatch>(DEFAULT_NAME_MATCH);
   const [dates, setDates] = useState({
@@ -347,6 +351,7 @@ export function BringDialog({
                         className="choice"
                         name="bring-link"
                         checked={linkId === link.id}
+                        disabled={!runsHere(link)}
                         onChange={() => setLinkId(link.id)}
                       />
                       <Chip
@@ -360,6 +365,8 @@ export function BringDialog({
                       />
                       <span>
                         Link {link.number}, {kindWords(link.rule.kind)}
+                        {!runsHere(link) &&
+                          " (runs only online, so it cannot be brought over here)"}
                       </span>
                     </label>
                   ))}

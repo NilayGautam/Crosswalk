@@ -10,7 +10,8 @@ import {
   useMemo,
   useState,
 } from "react";
-import { type Account, ApiError, api } from "./api";
+import { ApiError } from "./api";
+import { type Account, onlineApi } from "./api-online";
 import { OFFLINE } from "./mode";
 
 /** Offline there is no account: the command that serves the page is the only owner. */
@@ -39,7 +40,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       return;
     }
     try {
-      setState({ status: "signed-in", account: await api.me() });
+      setState({ status: "signed-in", account: await onlineApi.me() });
     } catch (error) {
       if (error instanceof ApiError && error.status === 401) {
         setState({ status: "signed-out" });
@@ -57,7 +58,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   }, [refresh]);
 
   const signOut = useCallback(async () => {
-    await api.signOut();
+    await onlineApi.signOut();
     setState({ status: "signed-out" });
   }, []);
 
