@@ -404,6 +404,7 @@ test.describe("a link's answer to several partners", () => {
     const question = page.getByRole("group", { name: /more than one partner, what comes over\?/ });
     await expect(question).toBeVisible();
     await expect(question.getByRole("radio", { checked: true })).toHaveCount(0);
+    await question.scrollIntoViewIfNeeded();
     await page.screenshot({ path: join(SCREENS, "link-several-question-1440.png") });
     await question.getByRole("radio", { name: /^The first partner's value/ }).check();
     await page.getByRole("button", { name: "Done" }).click();
@@ -449,6 +450,7 @@ test.describe("a link's answer to several partners", () => {
     await row(page, "Dataset firms.csv", "tic").click();
     const bring = dialog(page);
     await expect(bring).toContainText("becomes link 1's answer, and its other Bring overs");
+    await bring.getByText(/becomes link 1's answer/).scrollIntoViewIfNeeded();
     await page.screenshot({ path: join(SCREENS, "bring-hint-link-answer-1440.png") });
     await bring.getByRole("radio", { name: /^Take the first/ }).check();
     await bring.getByRole("button", { name: "Bring over" }).click();
