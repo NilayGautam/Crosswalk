@@ -155,6 +155,9 @@ Bring over asks how the rows of the two cards pair: exactly, by a cleaned identi
 The dialog lists a Link first and chooses it when it is the only Link joining the two cards, it is accepted, and it runs on this page, and the user can still choose another way; with two or more Links it lists the Link choice first and chooses none.
 It asks once per Bring over: a later column of the same card put on a file joins the Bring over that file's card already has from that card, without asking again (see Output files).
 It also asks what to do when several rows match: take the first, keep them all as extra rows, count them, or list them in one cell.
+A Link asks the first of these once, on its own panel: "When a row of the left card has more than one partner, what comes over?", with the first partner or every partner listed in one cell, and neither recommended.
+Answering it settles the Link's several-partners warning.
+A Bring over through an answered Link, from the Link's left card, takes that answer, and changing the answer changes the first and list Bring overs through the Link.
 Keeping them all changes what one row is, so the dialog then asks, every time, whether to make a new card with one row per pair beside the card the columns were dragged onto, or to grow that card in place to one row per pair.
 Growing it in place warns that later steps and outputs built on that card will now count one row per pair.
 Each choice shows a small picture of the rows before and after, and counts the command measured on the user's machine: the card's rows now, the rows it would have, the rows with more than one partner, and the rows with none.
@@ -185,6 +188,7 @@ A second deliverable can be a second output card on the same canvas, or a second
   The first column put on it sets which card that is.
   A column from another card brings up the Bring over dialog, which asks how its rows pair.
   When the file's card already has exactly one accepted Bring over from that card that brings columns, first, list, or every partner but never a count, and the column's name is not one that the file's card has from where that Bring over runs, or that a card made from it after the Bring over has, so no existing column or file changes, the column joins that Bring over in one click and the dialog does not open.
+  When there is no such Bring over, a column of another card comes through the Link in one click, with no dialog, when exactly one accepted Link joins the two cards, is drawn from the file's card to the column's card, has an answer to several partners, and runs on this page; this makes a Bring over with the Link's answer.
   Otherwise the dialog opens, and a new Bring over is added.
 - An output card shows the file's name and format, its columns in order, and, in plain words, what one row is.
   It shows no preview of values.

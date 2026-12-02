@@ -55,6 +55,8 @@ export const DERIVED_TOOLS = ["split", "count", "spread", "stack", "bring_over"]
 export type DerivedTool = (typeof DERIVED_TOOLS)[number];
 
 export const SEVERAL_PARTNERS = ["first", "all", "count", "list"] as const;
+/** The answers a link can hold: the two that keep a row a row. */
+export const LINK_SEVERAL = ["first", "list"] as const;
 export type SeveralPartners = (typeof SEVERAL_PARTNERS)[number];
 
 export const IDENTIFIER_MODES = [
@@ -469,6 +471,13 @@ export const linkSchema = z.object({
   left: cardColumnRefSchema,
   right: cardColumnRefSchema,
   rule: matchRuleSchema,
+  /**
+   * What comes over when a left-card row has more than one partner through
+   * this link: the first, or all in one cell. Null or absent until answered.
+   * The runtime does not read it; Bring overs through the link carry it as
+   * their own `multiple`.
+   */
+  several: z.enum(LINK_SEVERAL).nullable().optional(),
   /** The user's words about what makes this match tricky. Shown, never executed. */
   note,
 });

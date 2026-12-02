@@ -15,7 +15,14 @@ import { createContext, type ReactNode, useContext, useMemo } from "react";
 import { useStore } from "zustand";
 import { create } from "zustand/react";
 import { OFFLINE } from "./mode";
-import { addLink, addOutputColumns, addOutputFile, joinBringOver, toggleMark } from "./plan-edit";
+import {
+  addLink,
+  addOutputColumns,
+  addOutputFile,
+  bringThroughLink,
+  joinBringOver,
+  toggleMark,
+} from "./plan-edit";
 import type { PlanState, PlanStore } from "./plan-store";
 import { TOOLS, type ToolId } from "./tools";
 
@@ -183,6 +190,26 @@ export function WorkspaceProvider({
             joined.added === 0
               ? `${name} has those columns already.`
               : `Brought ${joined.names.map(columnName).join(", ")} of ${source} over onto ${name}, match ${joined.number}.`,
+          );
+          return;
+        }
+        // A link whose name match ends with an AI step cannot run offline, so it is not used here.
+        const through = bringThroughLink(
+          plan,
+          planDatasets,
+          fileId,
+          cardId,
+          columnIds,
+          (link) =>
+            !(OFFLINE && link.rule.kind === "name_match" && link.rule.nameMatch?.depth?.ai != null),
+        );
+        if (through !== null) {
+          change(() => through.plan);
+          const link = plan.links.find(
+            (item) => item.left.cardId === file.cardId && item.right.cardId === cardId,
+          );
+          ui().announce(
+            `Brought ${columnIds.length === 1 ? "1 column" : `${columnIds.length} columns`} of ${reader().name(cardId)} over onto ${file.fileName}, through link ${link?.number}.`,
           );
           return;
         }

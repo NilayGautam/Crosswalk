@@ -19,6 +19,7 @@ import {
   addOutputFile,
   addStep,
   bringOverOntoFile,
+  bringThroughLink,
   freeFileName,
   joinBringOver,
   moveOutputColumn,
@@ -28,6 +29,7 @@ import {
   removeOutputColumn,
   removeStep,
   renameOutputColumn,
+  setLinkSeveral,
   toggleMark,
   toggleRestore,
   undoStep,
@@ -714,5 +716,98 @@ describe("a later column joins the Bring over already on the file's card", () =>
       "case_id",
       `${made.cardId}:1`,
     ]);
+  });
+});
+
+describe("a link's answer to several partners", () => {
+  const sets: PlanDataset[] = [
+    { id: "cases", name: "cases.csv", columns: ["case_id", "gvkey"] },
+    { id: "firms", name: "firms.csv", columns: ["gvkey", "tic", "conm"] },
+  ];
+  // CROS-63 part 2: one click through an answered link, drawn from the file's card.
+  const drawn = (several: "first" | "list" | null, from = "cases", to = "firms") => {
+    const made = addLink(
+      emptyPlan(),
+      { cardId: from, columnId: "gvkey" },
+      { cardId: to, columnId: "gvkey" },
+      defaultRule("exact"),
+    );
+    const answered =
+      several === null ? made.plan : setLinkSeveral(made.plan, made.id ?? "", several);
+    const file = addOutputFile(answered);
+    const put = addOutputColumns(file.plan, sets, file.id, "cases", ["case_id"]).plan;
+    return { plan: put, fileId: file.id, linkId: made.id ?? "" };
+  };
+
+  it("puts a column on the file through the link with the link's answer, then a second joins the same Bring over", () => {
+    const { plan, fileId, linkId } = drawn("list");
+    const first = bringThroughLink(plan, sets, fileId, "firms", ["tic"]);
+    expect(first).not.toBeNull();
+    const step = first?.plan.cards.find((card) => card.id === "cases")?.steps[0];
+    expect(step).toMatchObject({
+      tool: "bring_over",
+      multiple: "list",
+      pairing: { kind: "link", linkId },
+      columns: ["tic"],
+    });
+    const second = joinBringOver(first?.plan ?? plan, sets, fileId, "firms", ["conm"]);
+    expect(second?.names).toEqual(["conm"]);
+    expect(second?.plan.cards.find((card) => card.id === "cases")?.steps).toHaveLength(1);
+    expect(planProblems(second?.plan ?? plan, sets)).toEqual([]);
+  });
+
+  it("asks the dialog while the link has no answer, is proposed, or is drawn from the other card", () => {
+    const open = drawn(null);
+    expect(bringThroughLink(open.plan, sets, open.fileId, "firms", ["tic"])).toBeNull();
+    const proposed = drawn("first");
+    const asProposed = {
+      ...proposed.plan,
+      links: proposed.plan.links.map((link) => ({ ...link, status: "proposed" as const })),
+    };
+    expect(bringThroughLink(asProposed, sets, proposed.fileId, "firms", ["tic"])).toBeNull();
+    const reverse = drawn("first", "firms", "cases");
+    expect(bringThroughLink(reverse.plan, sets, reverse.fileId, "firms", ["tic"])).toBeNull();
+  });
+
+  it("asks the dialog when the link does not run here, or two links join the cards", () => {
+    const { plan, fileId } = drawn("first");
+    expect(bringThroughLink(plan, sets, fileId, "firms", ["tic"], () => false)).toBeNull();
+    const twice = addLink(
+      plan,
+      { cardId: "cases", columnId: "case_id" },
+      { cardId: "firms", columnId: "conm" },
+      defaultRule("exact"),
+    ).plan;
+    expect(bringThroughLink(twice, sets, fileId, "firms", ["tic"])).toBeNull();
+  });
+
+  it("changes the Bring overs through the link when the answer changes, and no others", () => {
+    const { plan, fileId, linkId } = drawn("first");
+    const through = bringThroughLink(plan, sets, fileId, "firms", ["tic"])?.plan ?? plan;
+    const own = addBringOver(
+      through,
+      {
+        near: "cases",
+        far: "firms",
+        columns: ["conm"],
+        pairing: {
+          kind: "columns",
+          left: "gvkey",
+          right: "gvkey",
+          rule: defaultRule("exact"),
+        },
+        multiple: "first",
+        allRows: "in_place",
+      },
+      "cases.csv",
+      "firms.csv",
+    ).plan;
+    const changed = setLinkSeveral(own, linkId, "list");
+    const steps = changed.cards.find((card) => card.id === "cases")?.steps ?? [];
+    expect(steps.map((step) => step.tool === "bring_over" && step.multiple)).toEqual([
+      "list",
+      "first",
+    ]);
+    expect(changed.links[0]?.several).toBe("list");
   });
 });

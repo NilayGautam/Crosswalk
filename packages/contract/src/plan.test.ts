@@ -579,3 +579,21 @@ describe("runResultSchema", () => {
     ).toBe(false);
   });
 });
+
+describe("a link's answer to several partners", () => {
+  // CROS-63 part 2: first or list, null until answered, and a plan saved before it still reads.
+  const withSeveral = (several: unknown) => {
+    const plan = emptyPlan();
+    plan.links.push({ ...link("l1", 1), ...(several === undefined ? {} : { several }) });
+    return plan;
+  };
+
+  it("reads first, list, null and an absent answer, and refuses another", () => {
+    expect(planSchema.parse(withSeveral("first")).links[0]?.several).toBe("first");
+    expect(planSchema.parse(withSeveral("list")).links[0]?.several).toBe("list");
+    expect(planSchema.parse(withSeveral(null)).links[0]?.several).toBeNull();
+    expect(planSchema.parse(withSeveral(undefined)).links[0]?.several).toBeUndefined();
+    expect(planSchema.safeParse(withSeveral("all")).success).toBe(false);
+    expect(planSchema.safeParse(withSeveral("count")).success).toBe(false);
+  });
+});

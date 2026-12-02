@@ -20,6 +20,7 @@ This file describes the Plan of the Canvas tools phase in `spec/Roadmap.md`: car
   The tools whose steps sit on a card are Clean, Formula, Bring over, Classify, Extract, Keep, Dedupe, and Sample.
 - **Links**: each says that a column on one card and a column on another identify the same thing, with a number, a colour, a match kind, its cleaning settings, and a nuance note.
   A link changes no rows by itself; it is measured for evidence and can be chosen as the pairing of a Bring over.
+  It also holds `several`, `first`, `list` or null until answered: what a Bring over through it takes when a row of the link's left card has more than one partner. The runtime does not read it.
 - **Output files**: an ordered list.
   Each has a file name, a format, the one card its rows come from, its columns in order (each a column of that card, with an optional name for the file), and the order of its rows.
 - **Marks**: confidential marks, each on a whole card or on one of its columns.

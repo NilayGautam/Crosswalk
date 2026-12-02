@@ -369,11 +369,42 @@ export function addLink(
 export function updateLink(
   plan: Plan,
   id: string,
-  change: Partial<Pick<Link, "rule" | "note">>,
+  change: Partial<Pick<Link, "rule" | "note" | "several">>,
 ): Plan {
   return {
     ...plan,
     links: plan.links.map((link) => (link.id === id ? { ...link, ...change } : link)),
+  };
+}
+
+/**
+ * Answers what comes over when a row of the link's left card has several
+ * partners, and moves every Bring over onto the left card through the link to
+ * that answer, so the two never disagree. A Bring over that counts or keeps
+ * every partner has a different shape and keeps its own choice.
+ */
+export function setLinkSeveral(plan: Plan, linkId: string, several: "first" | "list"): Plan {
+  const link = plan.links.find((item) => item.id === linkId);
+  if (link === undefined) {
+    return plan;
+  }
+  const follows = (step: Step) =>
+    step.tool === "bring_over" &&
+    step.pairing.kind === "link" &&
+    step.pairing.linkId === linkId &&
+    (step.multiple === "first" || step.multiple === "list");
+  return {
+    ...updateLink(plan, linkId, { several }),
+    cards: plan.cards.map((card) =>
+      card.id === link.left.cardId && card.steps.some(follows)
+        ? {
+            ...card,
+            steps: card.steps.map((step) =>
+              step.tool === "bring_over" && follows(step) ? { ...step, multiple: several } : step,
+            ),
+          }
+        : card,
+    ),
   };
 }
 
@@ -686,6 +717,56 @@ export function joinBringOver(
     .slice(after.length - put.added)
     .map((item) => resolveColumn(state, item.columnId)?.name ?? "");
   return { plan: put.plan, added: put.added, names: addedNames, number: bring.number };
+}
+
+/**
+ * Puts columns of another card on a file through the one accepted link that
+ * joins the file's card (the link's left) and that card, when the link has an
+ * answer to what comes over for several partners and runs here (`runsHere`):
+ * a Bring over as the dialog would make it, with that answer. Null when the
+ * dialog must ask.
+ */
+export function bringThroughLink(
+  plan: Plan,
+  datasets: readonly PlanDataset[],
+  fileId: string,
+  cardId: string,
+  columnIds: string[],
+  runsHere: (link: Link) => boolean = () => true,
+): ReturnType<typeof addBringOver> | null {
+  const file = plan.outputs.find((item) => item.id === fileId);
+  if (file === undefined || file.cardId === null || file.cardId === cardId) {
+    return null;
+  }
+  const near = file.cardId;
+  const between = plan.links.filter(
+    (link) =>
+      (link.left.cardId === near && link.right.cardId === cardId) ||
+      (link.left.cardId === cardId && link.right.cardId === near),
+  );
+  const link = between[0];
+  const reader = new PlanReader(plan, datasets);
+  const far = reader.final(cardId);
+  if (
+    between.length !== 1 ||
+    link === undefined ||
+    link.status !== "confirmed" ||
+    link.left.cardId !== near ||
+    link.several == null ||
+    !runsHere(link) ||
+    columnIds.some((columnId) => resolveColumn(far, columnId) === undefined)
+  ) {
+    return null;
+  }
+  const choice: BringChoice = {
+    near,
+    far: cardId,
+    columns: columnIds.map((columnId) => resolveColumn(far, columnId)?.id ?? columnId),
+    pairing: { kind: "link", linkId: link.id },
+    multiple: link.several,
+    allRows: "in_place",
+  };
+  return bringOverOntoFile(plan, datasets, fileId, choice, reader.name(near), reader.name(cardId));
 }
 
 /** The file without this column, its sort on that column, or its card once no column is left. */

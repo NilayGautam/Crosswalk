@@ -16,7 +16,7 @@ import { readDays } from "@/lib/format";
 import { chosenMatcher, withMatcher } from "@/lib/matcher";
 import { useMeasure } from "@/lib/measure";
 import { OFFLINE } from "@/lib/mode";
-import { acceptPart, rejectPart, removeLink, updateLink } from "@/lib/plan-edit";
+import { acceptPart, rejectPart, removeLink, setLinkSeveral, updateLink } from "@/lib/plan-edit";
 import {
   columnName,
   useCanvasUi,
@@ -55,6 +55,19 @@ const KINDS: { kind: MatchKind; label: string; hint: string }[] = [
     kind: "time_aware",
     label: "Time-aware",
     hint: "The link only holds within a window around a date.",
+  },
+];
+
+const LINK_SEVERAL_CHOICES: { value: "first" | "list"; label: string; hint: string }[] = [
+  {
+    value: "first",
+    label: "The first partner",
+    hint: "The first, in the other card's order. Rows stay as they are.",
+  },
+  {
+    value: "list",
+    label: "Every partner, listed in one cell",
+    hint: "Every partner's value in one cell, one per line.",
   },
 ];
 
@@ -359,11 +372,28 @@ function LinkForm({ link }: { link: Link }) {
                 measured={measured}
                 rows={["nearRows", "matchedRows", "multipleRows", "unmatchedRows"]}
               />
-              <JoinCheckWarning found={joinCheck} measured={measured} settled={false} />
+              <JoinCheckWarning
+                found={joinCheck}
+                measured={measured}
+                settled={link.several != null}
+              />
               <MeasuredNote />
             </div>
           </Question>
         )}
+
+        <Question title={`When a row of ${leftName} has more than one partner, what comes over?`}>
+          {LINK_SEVERAL_CHOICES.map((item) => (
+            <Choice
+              key={item.value}
+              name={`several-${link.id}`}
+              label={item.label}
+              hint={item.hint}
+              checked={link.several === item.value}
+              onChange={() => change((current) => setLinkSeveral(current, link.id, item.value))}
+            />
+          ))}
+        </Question>
 
         <SamplePairs
           near={link.left.cardId}

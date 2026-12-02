@@ -154,7 +154,14 @@ export function BringDialog({
           ...offered.filter((item) => item.way === "link"),
           ...offered.filter((item) => item.way !== "link"),
         ];
-  const [several, setSeveral] = useState<SeveralPartners | null>(null);
+  // A link's answer to several partners is what a Bring over through it takes, when the near
+  // card is the link's left card, until the person chooses another.
+  const linkAnswer =
+    way === "link"
+      ? (links.find((link) => link.id === linkId && link.left.cardId === near)?.several ?? null)
+      : null;
+  const [chosenSeveral, setSeveral] = useState<SeveralPartners | null>(null);
+  const several = chosenSeveral ?? linkAnswer;
   const [allRows, setAllRows] = useState<"new_card" | "in_place" | null>(null);
   // The AI step's matcher, kept for the Bring over this dialog makes.
   const [matcher, setMatcher] = useState<RunModel | null>(null);
@@ -488,7 +495,7 @@ export function BringDialog({
             <JoinCheckWarning
               found={joinCheck}
               measured={measured}
-              settled={several !== null && several !== "first"}
+              settled={linkAnswer !== null || (several !== null && several !== "first")}
             />
             <MeasuredNote />
           </div>
@@ -504,6 +511,13 @@ export function BringDialog({
             label={item.label}
             hint={item.hint}
             checked={several === item.value}
+            // The other of first and list would disagree with the link's answer, which
+            // the link's panel changes for every Bring over through it.
+            disabled={
+              linkAnswer !== null &&
+              (item.value === "first" || item.value === "list") &&
+              item.value !== linkAnswer
+            }
             onChange={() => setSeveral(item.value)}
           />
         ))}

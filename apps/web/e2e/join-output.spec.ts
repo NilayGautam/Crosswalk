@@ -373,3 +373,43 @@ test.describe("the Bring over dialog's way of pairing", () => {
     await expect(bring.getByRole("button", { name: "Bring over" })).toBeDisabled();
   });
 });
+
+test.describe("a link's answer to several partners", () => {
+  // CROS-63 part 2: the link asks once; each linked column then takes one click.
+  test("is asked on the link, brings columns in one click, and a changed answer reaches the Bring over", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await signUp(page);
+    const { sessionId } = await openCanvas(page, "Panel", {
+      "cases.csv": CASES,
+      "firms.csv": FIRMS,
+    });
+    await page.keyboard.press("l");
+    await row(page, "Dataset cases.csv", "gvkey").click();
+    await row(page, "Dataset firms.csv", "gvkey").click();
+    const question = page.getByRole("group", { name: /more than one partner, what comes over\?/ });
+    await expect(question).toBeVisible();
+    await expect(question.getByRole("radio", { checked: true })).toHaveCount(0);
+    await question.getByRole("radio", { name: /^The first partner/ }).check();
+    await page.getByRole("button", { name: "Done" }).click();
+
+    await page.keyboard.press("o");
+    await row(page, "Dataset cases.csv", "case_id").click();
+    await row(page, "Dataset firms.csv", "tic").click();
+    await expect(dialog(page)).toHaveCount(0);
+    await row(page, "Dataset firms.csv", "sic").click();
+    await expect(dialog(page)).toHaveCount(0);
+    const made = await savedPlan(page, sessionId, (p) => brings(p)[0]?.columns.length === 2);
+    expect(brings(made)).toHaveLength(1);
+    expect(made.links[0]?.several).toBe("first");
+
+    await page.locator("[data-link-id]").first().click();
+    await page.getByRole("radio", { name: /^Every partner, listed in one cell/ }).check();
+    await page.getByRole("button", { name: "Done" }).click();
+    const changed = await savedPlan(page, sessionId, (p) =>
+      p.cards.some((c) => c.steps.some((s) => s.tool === "bring_over" && s.multiple === "list")),
+    );
+    expect(changed.links[0]?.several).toBe("list");
+  });
+});
