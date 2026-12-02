@@ -1,4 +1,6 @@
-"""Looking for a newer release, at the start of an Online run.
+"""Looking for a newer release, at every start before Online or Offline is chosen.
+
+`--offline` and `--show` never look.
 
 The newest release number is read from where GitHub redirects the "latest
 release" page, the same lookup the install line makes, so no API call and no
@@ -48,7 +50,6 @@ def applies(server: str, *, version: str = __version__) -> bool:
 def newer_release(
     current: str = __version__,
     *,
-    url: str = f"{RELEASES}/latest",
     transport: httpx.BaseTransport | None = None,
 ) -> str | None:
     """The newest release's number when it is higher than `current`, else None.
@@ -66,8 +67,10 @@ def newer_release(
                 transport=transport,
                 timeout=LIMIT_SECONDS,
             ) as client:
-                where = client.get(url).headers.get("location", "")
-        except (httpx.HTTPError, ValueError):
+                where = client.get(f"{RELEASES}/latest").headers.get("location", "")
+        except Exception:
+            # Whatever httpx raises for a proxy or certificate setting, a thread's traceback
+            # must not reach the terminal: no answer means the start goes on.
             return
         tag = _TAG.search(where)
         if tag:

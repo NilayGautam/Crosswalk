@@ -449,7 +449,7 @@ How this is built so far:
 - If the server stops knowing the computer's token, the command clears it and links the computer through the browser again.
   Unlinking is done from the web app's Your computers page, which also stops a command running on that computer.
 - `--show` prints exactly what would be sent and contacts nobody, after the same choice of files, and `--no-browser` prints the pages to open instead of opening them.
-- At every start, in an interactive terminal, the command first asks Online or Offline, on the answer last used in this folder (kept in `crosswalk/last-mode`, written only when `crosswalk/` is Crosswalk's own folder) and on Online the first time.
+- At every start, in an interactive terminal, after the update check and its question, the command asks Online or Offline, on the answer last used in this folder (kept in `crosswalk/last-mode`, written only when `crosswalk/` is Crosswalk's own folder) and on Online the first time.
   `--offline` and `--online` answer it, cannot be used together, and `--offline` cannot be used with `--server`.
   When the terminal is not interactive there is no question and the mode is Online; an interactive `--show` asks, and on Offline prints that nothing is sent, and a piped `--show` prints the scan as before.
 

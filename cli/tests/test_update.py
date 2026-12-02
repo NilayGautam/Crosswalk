@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import threading
 import time
 from pathlib import Path
 
@@ -43,6 +44,19 @@ def test_an_answer_that_cannot_be_read_goes_on_without_a_message():
         lambda request: httpx.Response(302, headers={"location": TAG.format("banana")})
     )
     assert update.newer_release("0.6.1", transport=odd) is None
+
+
+def test_a_setting_httpx_cannot_use_prints_no_thread_traceback(monkeypatch):
+    # A SOCKS proxy without its library or an unreadable certificate file raise ImportError or
+    # OSError, not an httpx error.
+    thrown: list[object] = []
+    monkeypatch.setattr(threading, "excepthook", thrown.append)
+
+    def refuses(request: httpx.Request) -> httpx.Response:
+        raise ImportError("socksio is not installed")
+
+    assert update.newer_release("0.6.1", transport=httpx.MockTransport(refuses)) is None
+    assert thrown == []
 
 
 def test_the_request_names_only_the_command_and_its_version():

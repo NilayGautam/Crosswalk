@@ -52,7 +52,7 @@ UPDATE_CHOICES = (
     (
         "update",
         "Update and work Online",
-        "Shows the install line to run, then crosswalk starts again.",
+        "Shows the install line; run it, then run crosswalk again.",
     ),
     ("offline", "Work Offline on {current}", "No AI, no sign-in, nothing downloaded."),
 )
@@ -374,60 +374,24 @@ def choose_canvas(
     raise EOFError("The terminal closed before a canvas was chosen.")
 
 
-def choose_mode(default: str, keys: Iterable[str], console: Console) -> str:
-    """Show Online and Offline and follow the keys until Enter. Gives "online" or "offline".
+def _choose_one(
+    header: str,
+    choices: Sequence[tuple[str, str, str]],
+    cursor: int,
+    keys: Iterable[str],
+    console: Console,
+    ended: str,
+) -> str:
+    """Show the (value, label, note) choices under `header` and follow the keys until Enter.
 
-    The cursor starts on `default`. Raises EOFError when the keys end before Enter.
+    The cursor starts on row `cursor`. Gives the chosen value; raises EOFError(`ended`)
+    when the keys end before Enter.
     """
-    cursor = next((index for index, item in enumerate(MODE_CHOICES) if item[0] == default), 0)
-    label_width = max(len(item[1]) for item in MODE_CHOICES)
-
-    def drawn() -> Group:
-        width = console.size.width
-        lines = [Text(MODE_HEADER, style="bold"), Text(HEADER_KEYS, style="dim")]
-        for index, (_, label, note) in enumerate(MODE_CHOICES):
-            line = Text.assemble(
-                ">" if index == cursor else " ", " ", label.ljust(label_width), "  ", (note, "dim")
-            )
-            if index == cursor:
-                line.stylize("reverse")
-            lines.append(line)
-        for line in lines:
-            line.no_wrap = True
-            line.truncate(width, overflow="ellipsis")
-        return Group(*lines)
-
-    with Live(drawn(), console=console, auto_refresh=False, transient=True) as live:
-        for key in keys:
-            if key == "enter":
-                return MODE_CHOICES[cursor][0]
-            if key in ("down", "end"):
-                cursor = len(MODE_CHOICES) - 1
-            elif key in ("up", "home"):
-                cursor = 0
-            else:
-                continue
-            live.update(drawn(), refresh=True)
-    raise EOFError("The terminal closed before a mode was chosen.")
-
-
-def choose_update(current: str, newest: str, keys: Iterable[str], console: Console) -> str:
-    """Offer the newer release: "update" (chosen at first) or "offline" on this version.
-
-    Raises EOFError when the keys end before Enter.
-    """
-    choices = [(key, label.format(current=current), note) for key, label, note in UPDATE_CHOICES]
     label_width = max(len(item[1]) for item in choices)
-    cursor = 0
 
     def drawn() -> Group:
         width = console.size.width
-        lines = [
-            Text(
-                f"crosswalk {newest} is out, and Online needs it. You have {current}.", style="bold"
-            ),
-            Text(HEADER_KEYS, style="dim"),
-        ]
+        lines = [Text(header, style="bold"), Text(HEADER_KEYS, style="dim")]
         for index, (_, label, note) in enumerate(choices):
             line = Text.assemble(
                 ">" if index == cursor else " ", " ", label.ljust(label_width), "  ", (note, "dim")
@@ -451,7 +415,39 @@ def choose_update(current: str, newest: str, keys: Iterable[str], console: Conso
             else:
                 continue
             live.update(drawn(), refresh=True)
-    raise EOFError("The terminal closed before the update question was answered.")
+    raise EOFError(ended)
+
+
+def choose_mode(default: str, keys: Iterable[str], console: Console) -> str:
+    """Show Online and Offline and follow the keys until Enter. Gives "online" or "offline".
+
+    The cursor starts on `default`. Raises EOFError when the keys end before Enter.
+    """
+    cursor = next((index for index, item in enumerate(MODE_CHOICES) if item[0] == default), 0)
+    return _choose_one(
+        MODE_HEADER,
+        MODE_CHOICES,
+        cursor,
+        keys,
+        console,
+        "The terminal closed before a mode was chosen.",
+    )
+
+
+def choose_update(current: str, newest: str, keys: Iterable[str], console: Console) -> str:
+    """Offer the newer release: "update" (chosen at first) or "offline" on this version.
+
+    Raises EOFError when the keys end before Enter.
+    """
+    choices = [(key, label.format(current=current), note) for key, label, note in UPDATE_CHOICES]
+    return _choose_one(
+        f"crosswalk {newest} is out, and Online needs it. You have {current}.",
+        choices,
+        0,
+        keys,
+        console,
+        "The terminal closed before the update question was answered.",
+    )
 
 
 @dataclass(frozen=True)

@@ -1,6 +1,8 @@
 """The `crosswalk` command.
 
-It is the only thing a person types. It first asks whether to work Online or
+It is the only thing a person types. At every start it first looks for a newer
+release (update.py) and, when one is out, asks whether to update or work Offline.
+It then asks whether to work Online or
 Offline. Offline serves the canvas from this computer with no account, no
 network and no AI (offline.py). Online links the computer when it needs to,
 lets the person choose a saved canvas or a new one, scans the folder, lets
@@ -9,9 +11,9 @@ waits for the server's commands until it is stopped.
 
 The command is the source of truth: it saves the canvas in the data folder's
 crosswalk/ folder, and the server only passes on what the browser asks for.
-Choosing Online or Offline, choosing the canvas, choosing the files, and saying which row of a table
-holds its column names when its first row may be data, are the only things
-it asks in the terminal, and only when a person is there to press keys. The
+Answering the update question, choosing Online or Offline, choosing the canvas, choosing the files,
+and saying which row of a table holds its column names when its first row may be data, are the only
+things it asks in the terminal, and only when a person is there to press keys. The
 row chosen is saved with the dataset, so a resumed canvas does not ask again.
 """
 
