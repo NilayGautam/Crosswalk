@@ -771,9 +771,24 @@ def test_a_second_ctrl_c_skips_every_remaining_writer_wait(
     for name in ("MeasureWorker", "ExamplesWorker", "PairsWorker"):
         monkeypatch.setattr(getattr(cli, name), "busy", property(lambda self: True))
         monkeypatch.setattr(getattr(cli, name), "join", refuse_to_wait)
+    held: list = []
+    real_settled = cli.OfflineConnection.settled
+
+    def settled(self) -> bool:
+        held.append(self.canvas)
+        return real_settled(self)
+
+    monkeypatch.setattr(cli.OfflineConnection, "settled", settled)
     pressing(monkeypatch, ["down", "enter"], asked=False)
-    result = run(monkeypatch, Server([]), ["--all"])
-    assert result.exit_code == 130, result.output
+    try:
+        result = run(monkeypatch, Server([]), ["--all"])
+        assert result.exit_code == 130, result.output
+        # Held writers keep the canvas locked until the process ends, as in the real command.
+        [canvas] = held
+        assert in_use(canvas.path) is True
+    finally:
+        for canvas in held:
+            canvas.release(even_if_kept=True)
 
 
 def test_an_interactive_show_asks_for_the_mode_and_offline_prints_no_scan(
