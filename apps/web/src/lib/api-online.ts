@@ -1,5 +1,12 @@
 import type { PublicConfig } from "@crosswalk/contract";
-import type { AiKeySummary, AiProvider, ChatEntry, PutKeyResponse } from "@crosswalk/contract/ai";
+import type {
+  AiKeySummary,
+  AiProvider,
+  ChatEntry,
+  MatchInstructionsAnswer,
+  MatchInstructionsBody,
+  PutKeyResponse,
+} from "@crosswalk/contract/ai";
 import type { SessionSummary } from "@crosswalk/contract/folder";
 import type { ModelRegistry } from "@crosswalk/contract/models";
 import { ApiError, at, call, request } from "./api";
@@ -67,6 +74,10 @@ export const onlineApi = {
   sessions: async () => (await request<{ sessions: SessionSummary[] }>("/api/sessions")).sessions,
   chat: async (sessionId: string) =>
     (await request<{ entries: ChatEntry[] }>(at(sessionId, "/chat"))).entries,
+
+  /** Asks Claude to write a matcher's instructions from a link's note; saves nothing. */
+  matchInstructions: (sessionId: string, body: MatchInstructionsBody) =>
+    request<MatchInstructionsAnswer>(at(sessionId, "/match-instructions"), "POST", body),
 
   aiKeys: async () => (await request<{ keys: AiKeySummary[] }>("/api/ai-keys")).keys,
   putAiKey: (provider: AiProvider, key: string, workspaceId: string | null) =>

@@ -287,6 +287,7 @@ An AI may shape a plan in exactly three ways:
   A computed column is written as a formula, like one in a spreadsheet, that the user can read.
 - **Prompts.**
   The instructions an AI matching or classifying step is given, including the user's nuance note.
+  For an AI name match the user can have Claude Opus 5.5 write the matcher's instructions from the note, for that matcher in particular, and read them before anything runs.
 
 The same plan always produces the same script.
 When no template fits a request, Crosswalk says so plainly, does the part it can, and records the request so a template can be added.
@@ -340,6 +341,10 @@ It holds them only while the command is running, to show the canvas and to help 
 Cell values go to exactly one place, and only when the user says so: an AI provider, during an AI step.
 OpenRouter, a provider that reaches other makers' models, passes them on to the model's maker, and Crosswalk names that maker before anything is sent.
 Before any AI step runs, Crosswalk shows exactly which columns it would send and asks.
+
+The note on a name match goes to Anthropic, through Crosswalk's server and the user's own Anthropic key, only when the user presses the button that writes the matcher's instructions from it, with the names and profiles of the matched columns and no cell value.
+The written instructions then go to the matcher, and through OpenRouter to the model's maker, with every question, as the note does when it is sent as written.
+The note is not a cell value, so the send screen's column choices do not change.
 
 - **Confidential** is about cell values: a confidential column's values never leave the user's machine, for any AI step.
   An AI step that needs them cannot run until the user removes the mark.

@@ -31,6 +31,7 @@ export const ROW_PROMPT = {
 export const MODEL_REGISTRY: ModelRegistry = {
   version: MODEL_REGISTRY_VERSION,
   matchPrompt: MATCH_PROMPT,
+  matchWriter: { inputTokens: 0, outputTokens: 0 },
   rowPrompt: ROW_PROMPT,
   models: [],
 };

@@ -294,6 +294,9 @@ Decided with the user on 2026-12-01:
 - [x] See examples: after a step that made a judgment, the user asks for a number of examples of matches, unmatched rows, or both, drawn seeded and shown on their machine with the reason for each, never changing the output.
       Built for rule matches: the output pane's See examples opens a file of them on the user's computer; AI reasons come with the AI matcher.
 - [x] See sample pairs: every link and Bring over, proposed or drawn, opens up to 20 seeded pairs on the user's computer before any run, paired by the rules alone with no AI or key, never changing the plan. Only the plan, the pairing asked for, and the file's name and counts pass through the server; the pairs' values stay on the computer.
+- [x] Instructions written from the note: on a name match link, "Write instructions from this note" has Claude Opus 5.5 turn the link's note into saved, versioned instructions for the AI matcher the link uses, written for that matcher: short and literal for a System 1 model, fuller for a smarter one.
+      They are kept in the plan beside the matcher's name, shown before any run, and replace the matcher's fixed definition of "the same" and the raw note; an edited note makes them out of date and a run waits until they are written again.
+      Only the person's note and the matched columns' names and profiles go to Anthropic, never a cell value, and no labeled pair is used.
 - [x] Reviewed pairs: a name match can take a card of pairs the user already trusts (this name is that one, or this name is never that one), applied before any rule or AI.
 - [x] How deep a name match goes: rules only, or fuzzy matching on raw or cleaned names for the rows the rules left without a partner, matching the closest name at a similarity the person sets, with its candidates and score kept in the decisions.
       Fuzzy matching that only finds candidates waits for the AI matcher, whose choice is shown switched off.
@@ -369,8 +372,8 @@ Decided with the user on 2026-12-01:
 - Re-running a plan when a source file changes.
 - Outside research, such as looking up a company's subsidiaries in public filings.
   Not planned, since it breaks "no scraping or crawling" and few users need it; see open decision 18.
-- Labeled sample pairs: a person answers yes or no on a few pairs before the AI step.
-  Built only once the captain approves its plan, since users do not train sample matches in the current product.
+- Labeled sample pairs: before the AI step, a person answers yes or no on a few seeded pairs from their own files, and the writing model uses those answers with the note to write the matcher's instructions.
+  Planned, not built: it needs its own approved plan, and until then no labeled pair shapes a match.
 - An other-names list step for names that cleaning and fuzzy matching cannot reach: renames, tickers, brands, acronyms, and subsidiaries, taken from public lists such as GLEIF and RxNorm.
 
 ## Open decisions
@@ -443,3 +446,7 @@ Each one is written into the spec as if decided, and should be confirmed or chan
     Decided by you.
     Putting a further column of a card on a file joins the one accepted Bring over from that card on the file's card, without the dialog, when its name is on no card it would reach and the Bring over does not count partners.
     Where the several-partners question should be answered once, on the link, and a match set in the dialog saved as a link, are the next parts, not built yet.
+22. **No labeled pairs shape a match, for now.**
+    Decided by you.
+    The note is the only thing a person writes that shapes the AI matcher, and Claude Opus 5.5 turns it into the matcher's instructions when the person asks.
+    Labeled sample pairs are a later roadmap item, built only once you approve its plan.

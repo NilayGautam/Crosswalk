@@ -1,5 +1,18 @@
-import { type DatasetCard, emptyPlan, type Plan, type StoredPlan } from "@crosswalk/contract";
-import type { AiKeySummary, ChatDone, ChatEntry, PutKeyResponse } from "@crosswalk/contract/ai";
+import {
+  type DatasetCard,
+  DEFAULT_FUZZY,
+  emptyPlan,
+  type Plan,
+  type StoredPlan,
+} from "@crosswalk/contract";
+import type {
+  AiKeySummary,
+  ChatDone,
+  ChatEntry,
+  MatchInstructionsAnswer,
+  PutKeyResponse,
+} from "@crosswalk/contract/ai";
+import { sql } from "drizzle-orm";
 import { afterEach, describe, expect, it } from "vitest";
 import type { OpenRouterFetch } from "../src/ai/openrouter";
 import { sse } from "./anthropic";
@@ -1054,5 +1067,211 @@ describe("the chat", () => {
       body: JSON.stringify({ message: "hi", plan: emptyPlan(), revision: 0 }),
     });
     expect(untrusted.status).toBe(403);
+  });
+});
+
+describe("writing a matcher's instructions from a link's note", () => {
+  const NOTE = "Same active ingredient, whatever the brand or the maker.";
+  const DECIDER = { provider: "openrouter", model: "perplexity/pplx-decider-v1.3:free" };
+  const HAIKU = { provider: "anthropic", model: "claude-haiku-5-5" };
+
+  /** A canvas with one name match link carrying the note, an AI step, and one cell no model may see. */
+  async function project(options: { key?: boolean; note?: string } = {}) {
+    const browser = await signedIn();
+    const send = cliFetch(server, await linkCli(server, browser));
+    const cards = [card("drugs.csv", ["brand", "ndc"]), card("products.csv", ["product", "ndc"])];
+    const plan: Plan = {
+      ...emptyPlan(),
+      links: [
+        {
+          id: "link-1",
+          status: "confirmed",
+          createdBy: "user",
+          number: 1,
+          color: 0,
+          left: { cardId: "id-drugs.csv", columnId: "brand" },
+          right: { cardId: "id-products.csv", columnId: "product" },
+          rule: {
+            kind: "name_match",
+            normalize: null,
+            confirmWith: null,
+            window: null,
+            nameMatch: {
+              expectExact: false,
+              clean: { case: true, punctuation: true, legalSuffixes: true, spaces: true },
+              identifiers: [{ left: "ndc", right: "ndc" }],
+              identifierMode: "name_no_conflict",
+              keepDecisions: "run_folder",
+              reviewed: null,
+              depth: {
+                fuzzy: { ...DEFAULT_FUZZY, candidates: 5, matchAt: null },
+                ai: { promptVersion: "1" },
+              },
+            },
+          },
+          note: options.note ?? NOTE,
+        },
+      ],
+    };
+    const canvas = savedCanvas({
+      datasets: cards.map((item, index) => ({ ...placed(item.key, []), ...item, x: index * 400 })),
+      plan,
+    });
+    const { command, opened } = await FakeCommand.start(send, { canvas, datasets: cards });
+    if (options.key !== false) {
+      expect((await browser.json("/api/ai-keys/anthropic", "PUT", { key: KEY })).status).toBe(200);
+    }
+    return { browser, sessionId: opened.sessionId, command };
+  }
+
+  const written = (fields: object) => (call: Call) =>
+    call.url.includes("/v1/models")
+      ? MODELS()
+      : new Response(
+          JSON.stringify({
+            id: "msg_1",
+            type: "message",
+            role: "assistant",
+            model: "claude-opus-5-5",
+            content: [{ type: "text", text: JSON.stringify(fields) }],
+            stop_reason: "end_turn",
+            stop_sequence: null,
+            usage: { input_tokens: 1800, output_tokens: 900 },
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+
+  const FIELDS = {
+    sameWhen: "Two names are the same entity when they name the same active ingredient.",
+    notSame: ["A combination product", "A different ingredient with a similar name"],
+    identifiers: "",
+    unsure: "Choose none when the names do not show the ingredient.",
+  };
+
+  it("writes for the matcher's audience, from the note and the columns, never a cell", async () => {
+    const fake = fakeAnthropic(written(FIELDS));
+    server = await startTestServer({ anthropicFetch: fake.fetch });
+    const { browser, sessionId } = await project();
+
+    const system1 = await browser.json(`/api/sessions/${sessionId}/match-instructions`, "POST", {
+      linkId: "link-1",
+      ...DECIDER,
+      revision: 0,
+    });
+    expect(system1.status).toBe(200);
+    const answer = (await system1.json()) as MatchInstructionsAnswer;
+    expect(answer.written).toMatchObject({
+      writerVersion: "1",
+      model: "claude-opus-5-5",
+      audience: "system1",
+      note: NOTE,
+      sameWhen: FIELDS.sameWhen,
+      notSame: FIELDS.notSame,
+    });
+
+    const smarter = await browser.json(`/api/sessions/${sessionId}/match-instructions`, "POST", {
+      linkId: "link-1",
+      ...HAIKU,
+      revision: 0,
+    });
+    expect(((await smarter.json()) as MatchInstructionsAnswer).written.audience).toBe("smarter");
+
+    const [first, second] = fake.calls.filter((call) => call.url.includes("/v1/messages"));
+    const asked = (call: Call | undefined) => JSON.stringify(call?.body);
+    expect(first?.body).toMatchObject({
+      model: "claude-opus-5-5",
+      max_tokens: 8000,
+      output_config: { effort: "high" },
+    });
+    expect(asked(first)).toContain("System 1 model");
+    expect(asked(first)).not.toContain("smarter model that reasons");
+    expect(asked(second)).toContain("smarter model that reasons");
+    expect(asked(second)).not.toContain("System 1 model");
+    // The note and the matched columns' names and profiles go, and nothing else of the files.
+    expect(asked(first)).toContain(NOTE);
+    expect(asked(first)).toContain('\\"brand\\" on the card \\"drugs.csv\\"');
+    expect(asked(first)).toContain("text, 3 to 8 characters");
+    expect(asked(first)).toContain('near identifier: \\"ndc\\"');
+  });
+
+  it("keeps nothing: the instructions come back to the browser, which saves them in the plan", async () => {
+    const fake = fakeAnthropic(written(FIELDS));
+    server = await startTestServer({ anthropicFetch: fake.fetch });
+    const { browser, sessionId, command } = await project();
+    const response = await browser.json(`/api/sessions/${sessionId}/match-instructions`, "POST", {
+      linkId: "link-1",
+      ...DECIDER,
+      revision: 0,
+    });
+    expect(response.status).toBe(200);
+    expect(command.changes).toEqual([]);
+    const tables = await server.db.execute<{ tablename: string }>(
+      sql`select tablename from pg_tables where schemaname = 'public'`,
+    );
+    for (const { tablename } of tables.rows) {
+      const rows = await server.db.execute(sql.raw(`select * from "${tablename}"`));
+      expect(JSON.stringify(rows.rows)).not.toContain("active ingredient");
+    }
+  });
+
+  it("says so, and sends nothing, with no Anthropic key, no note, or a moved plan", async () => {
+    const fake = fakeAnthropic(written(FIELDS));
+    server = await startTestServer({ anthropicFetch: fake.fetch });
+    const keyless = await project({ key: false });
+    const body = { linkId: "link-1", ...DECIDER, revision: 0 };
+    const noKey = await keyless.browser.json(
+      `/api/sessions/${keyless.sessionId}/match-instructions`,
+      "POST",
+      body,
+    );
+    expect(noKey.status).toBe(409);
+    expect(await noKey.json()).toMatchObject({ code: "no_key" });
+    await server.close();
+
+    server = await startTestServer({ anthropicFetch: fake.fetch });
+    const blank = await project({ note: "  " });
+    const noNote = await blank.browser.json(
+      `/api/sessions/${blank.sessionId}/match-instructions`,
+      "POST",
+      body,
+    );
+    expect(noNote.status).toBe(409);
+    const moved = await blank.browser.json(
+      `/api/sessions/${blank.sessionId}/match-instructions`,
+      "POST",
+      { ...body, revision: 5 },
+    );
+    expect(moved.status).toBe(409);
+    expect(await moved.json()).toMatchObject({ code: "plan_moved" });
+    expect(fake.calls.filter((call) => call.url.includes("/v1/messages"))).toEqual([]);
+  });
+
+  it("answers with a sentence and saves nothing when Claude declines or fails", async () => {
+    const declined = fakeAnthropic((call) =>
+      call.url.includes("/v1/models")
+        ? MODELS()
+        : new Response(
+            JSON.stringify({
+              id: "msg_1",
+              type: "message",
+              role: "assistant",
+              model: "claude-opus-5-5",
+              content: [],
+              stop_reason: "refusal",
+              stop_sequence: null,
+              usage: { input_tokens: 10, output_tokens: 0 },
+            }),
+            { status: 200, headers: { "content-type": "application/json" } },
+          ),
+    );
+    server = await startTestServer({ anthropicFetch: declined.fetch });
+    const { browser, sessionId } = await project();
+    const response = await browser.json(`/api/sessions/${sessionId}/match-instructions`, "POST", {
+      linkId: "link-1",
+      ...DECIDER,
+      revision: 0,
+    });
+    expect(response.status).toBe(502);
+    expect(((await response.json()) as { error: string }).error).toContain("declined");
   });
 });

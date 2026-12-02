@@ -6,12 +6,26 @@ import {
   emptyPlan,
   type Plan,
   planProblems,
+  type WrittenMatch,
 } from "@crosswalk/contract";
 import type { AiMatchReport, MeasureCount } from "@crosswalk/contract/folder";
-import { findModel, MODEL_REGISTRY, type RunModel, registryFor } from "@crosswalk/contract/models";
+import {
+  findModel,
+  MODEL_REGISTRY,
+  type RunModel,
+  registryFor,
+  writerCost,
+} from "@crosswalk/contract/models";
 import { describe, expect, it } from "vitest";
 import { askedLine, sendSteps } from "./ai-send";
-import { chosenMatcher, costLine, matcherGroups, unmatchedNames, withMatcher } from "./matcher";
+import {
+  chosenMatcher,
+  costLine,
+  matcherGroups,
+  unmatchedNames,
+  withMatcher,
+  withWritten,
+} from "./matcher";
 
 const datasets = [
   { id: "cases", name: "cases.csv", columns: ["party", "state"] },
@@ -267,5 +281,94 @@ describe("what the estimate counted for an AI name match", () => {
       "This estimate found 1,240 distinct names to ask the AI about. Its price per request is not confirmed yet, so the cost is not shown.",
     );
     expect(askedLine(undefined)).toBeNull();
+  });
+});
+
+describe("instructions written from a link's note", () => {
+  const DECIDER = { provider: "openrouter", model: "perplexity/pplx-decider-v1.3:free" };
+  const HAIKU = { provider: "anthropic", model: "claude-haiku-5-5" };
+  const written = (note: string): WrittenMatch => ({
+    writerVersion: "1",
+    model: "claude-opus-5-5",
+    audience: "system1",
+    note,
+    sameWhen: "Two names are the same entity when they name the same ingredient.",
+    notSame: ["A combination product"],
+    identifiers: "",
+    unsure: "",
+  });
+  /** The matching plan, with a name match link that carries the note and an AI step. */
+  function linked(note: string): Plan {
+    const base = matching();
+    const rule = {
+      kind: "name_match" as const,
+      normalize: null,
+      confirmWith: null,
+      nameMatch: {
+        ...DEFAULT_NAME_MATCH,
+        depth: { fuzzy: { ...DEFAULT_FUZZY, matchAt: null }, ai: DEFAULT_AI_MATCH },
+      },
+      window: null,
+    };
+    return {
+      ...base,
+      links: [
+        {
+          id: "l1",
+          status: "confirmed",
+          createdBy: "user",
+          number: 1,
+          color: 0,
+          left: { cardId: "cases", columnId: "party" },
+          right: { cardId: "firms", columnId: "name" },
+          rule,
+          note,
+        },
+      ],
+    };
+  }
+
+  it("are kept for each matcher apart, in the link's AI step", () => {
+    const once = withWritten(
+      linked("Same ingredient."),
+      "l1",
+      DECIDER,
+      written("Same ingredient."),
+    );
+    const both = withWritten(once, "l1", HAIKU, {
+      ...written("Same ingredient."),
+      audience: "smarter",
+    });
+    const kept = both.links[0]?.rule.nameMatch?.depth?.ai?.written;
+    expect(Object.keys(kept ?? {}).sort()).toEqual([
+      "anthropic/claude-haiku-5-5",
+      "openrouter/perplexity/pplx-decider-v1.3:free",
+    ]);
+    expect(kept?.["anthropic/claude-haiku-5-5"]?.audience).toBe("smarter");
+    expect(kept?.["openrouter/perplexity/pplx-decider-v1.3:free"]?.audience).toBe("system1");
+  });
+
+  it("make the plan a problem to run once the note is edited, and not before", () => {
+    const fresh = withWritten(
+      linked("Same ingredient."),
+      "l1",
+      DECIDER,
+      written("Same ingredient."),
+    );
+    const noFile = "Make an output file: nothing would be written.";
+    expect(planProblems(fresh, datasets)).toEqual([noFile]);
+    const edited = {
+      ...fresh,
+      links: fresh.links.map((link) => ({ ...link, note: "Same ingredient or a salt of it." })),
+    };
+    expect(planProblems(edited, datasets)).toContain(
+      "Link 1 has matcher instructions that were written from an earlier note. Write them again, or put the note back.",
+    );
+  });
+
+  it("cost cents, from the registry's token figures and Opus 5.5's price", () => {
+    const opus = model("anthropic", "claude-opus-5-5");
+    // 1,800 tokens in at $4 and 3,000 out at $20 per million tokens.
+    expect(writerCost(opus, MODEL_REGISTRY.matchWriter)).toBeCloseTo(0.0672, 6);
   });
 });

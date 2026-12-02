@@ -38,7 +38,13 @@ from crosswalk_runtime.ai.claude import system_text
 from crosswalk_runtime.ai.registry import estimate_match, registry
 from crosswalk_runtime.outbound import Outbound
 from crosswalk_runtime.plan import rule_problems
-from crosswalk_runtime.templates.ai_match import INSTRUCTIONS, NOTE_INTRO, match_prompt
+from crosswalk_runtime.templates.ai_match import (
+    ANSWER,
+    INSTRUCTIONS,
+    LAYOUT,
+    NOTE_INTRO,
+    match_prompt,
+)
 from crosswalk_runtime.templates.match import (
     NOT_A_CANDIDATE,
     AiPick,
@@ -304,8 +310,12 @@ def ai_plan(
     note: str = "",
     by_link: bool = False,
     audit: dict[str, Any] | None = None,
+    written: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    settings = {**name_match(identifiers=[("state", "state")]), "depth": depth()}
+    ai_depth = depth()
+    if written is not None:
+        ai_depth["ai"] = {"promptVersion": "1", "written": written}
+    settings = {**name_match(identifiers=[("state", "state")]), "depth": ai_depth}
     match_rule = rule("name_match", names=settings)
     links = []
     if by_link:
@@ -602,3 +612,101 @@ def test_the_providers_a_plan_needs_include_its_ai_name_matches() -> None:
     plain = ai_plan()
     plain["cards"][0]["steps"][0]["pairing"]["rule"]["nameMatch"]["depth"]["ai"] = None
     assert providers_needed(plain) == frozenset()
+
+
+# Instructions written from the note by Claude, for the matcher that reads them.
+
+DECIDER = "openrouter/perplexity/pplx-decider-v1.3:free"
+NOTE = "A parent company is not the same firm."
+WRITTEN = {
+    "writerVersion": "1",
+    "model": "claude-opus-5-5",
+    "audience": "system1",
+    "note": NOTE,
+    "sameWhen": "Two names are the same entity when they name the same operating company.",
+    "notSame": ["A parent holding company", "A subsidiary"],
+    "identifiers": "",
+    "unsure": "Choose none when the names do not show which company it is.",
+}
+
+
+def test_without_written_instructions_the_prompt_is_the_one_the_spec_quotes() -> None:
+    # The text spec/Tech.md quotes, word for word, so saved AI caches still answer.
+    quoted = (
+        'The row holds one name from the near file, in the columns whose names start with "near:", '
+        "and the close names found for it in the far file, in the columns that start with "
+        '"candidate 1:", "candidate 2:", and so on, the closest first. Beside each name are its '
+        "identifiers, such as a state, a ticker, or a CUSIP, as evidence: an identifier that "
+        "agrees makes the two more likely the same entity, one that disagrees makes them less "
+        "likely, and a blank one says nothing. A candidate is the same entity only when both "
+        "names refer to the same organization or person, not to a related one such as a parent, "
+        "a subsidiary, or another with a similar name. Choose the number of the one candidate "
+        "that is the same entity, or none when no candidate is. Never choose a number that has "
+        "no candidate in the row."
+    )
+    prompt = match_prompt(3, NOTE)
+    assert quoted == INSTRUCTIONS
+    assert prompt.instructions == f"{quoted}\n\n{NOTE_INTRO} {NOTE}"
+    assert "writer_version" not in prompt.parts()
+
+
+def test_written_instructions_replace_the_definition_and_the_raw_note_and_join_the_key() -> None:
+    prompt = match_prompt(3, NOTE, WRITTEN)
+    assert prompt.instructions == (
+        f"{LAYOUT} Two names are the same entity when they name the same operating company. "
+        "Not the same entity: A parent holding company; A subsidiary. "
+        "Choose none when the names do not show which company it is. "
+        f"{ANSWER}"
+    )
+    assert NOTE not in prompt.instructions
+    assert "same organization or person" not in prompt.instructions
+    assert prompt.parts()["writer_version"] == "1"
+    assert prompt.parts() != match_prompt(3, NOTE).parts()
+
+
+def test_a_run_sends_the_written_instructions_not_the_note_and_asks_nothing_when_run_again(
+    tmp_path: Path,
+) -> None:
+    folder = folder_of(tmp_path)
+    work = folder / "crosswalk" / "panel"
+    clients = Clients()
+    plan = ai_plan(by_link=True, note=NOTE, written={DECIDER: WRITTEN})
+    done = run(plan, DATASETS, folder, work, NOW, ai_keys=keys(), ai_clients=clients)
+    sent = clients.made[0].prompts[0].instructions
+    assert "Two names are the same entity when they name the same operating company." in sent
+    assert NOTE not in sent
+    [asked] = done["aiMatches"]
+    assert asked["instructions"] == sent
+    assert (asked["writerModel"], asked["writerVersion"]) == ("claude-opus-5-5", "1")
+
+    again = Clients()
+    run(plan, DATASETS, folder, work, NOW, ai_keys=keys(), ai_clients=again)
+    assert again.payloads == []
+
+    # A matcher with no instructions of its own is sent the note as written, as before.
+    other = ai_plan(by_link=True, note=NOTE, written={"anthropic/claude-haiku-5-5": WRITTEN})
+    raw = Clients()
+    done = run(other, DATASETS, folder, work, NOW, ai_keys=keys(), ai_clients=raw)
+    assert raw.made[0].prompts[0].instructions.endswith(f"{NOTE_INTRO} {NOTE}")
+    assert "instructions" not in done["aiMatches"][0]
+
+
+def test_instructions_written_from_an_earlier_note_stop_the_run(tmp_path: Path) -> None:
+    folder = folder_of(tmp_path)
+    drawn = ai_plan(by_link=True, note="Another note.", written={DECIDER: WRITTEN})
+    clients = Clients()
+    with pytest.raises(PlanError) as refused:
+        run(
+            drawn,
+            DATASETS,
+            folder,
+            folder / "crosswalk" / "panel",
+            NOW,
+            ai_keys=keys(),
+            ai_clients=clients,
+        )
+    assert (
+        "Link 1 has matcher instructions that were written from an earlier note. "
+        "Write them again, or put the note back."
+    ) in str(refused.value)
+    assert clients.payloads == []

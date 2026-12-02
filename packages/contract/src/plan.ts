@@ -284,6 +284,49 @@ export type Fuzzy = z.infer<typeof fuzzySchema>;
 export const AI_MATCH_PROMPT_VERSION = "1";
 
 /**
+ * The version of the instructions writer: the prompt that turns a link's note
+ * into a matcher's instructions. Written instructions name the version that
+ * wrote them, and it joins the matcher's cache key whenever they are sent.
+ */
+export const MATCH_WRITER_VERSION = "1";
+
+/**
+ * Who reads written instructions, which decides how they are written: a
+ * System 1 model decides fast from a short, concrete definition, and a
+ * smarter model can follow a fuller one with its exceptions.
+ */
+export const MATCH_AUDIENCES = ["system1", "smarter"] as const;
+export type MatchAudience = (typeof MATCH_AUDIENCES)[number];
+
+/** The audience a matcher of this tier is written for. */
+export function audienceOfTier(tier: string): MatchAudience {
+  return tier === "system1" ? "system1" : "smarter";
+}
+
+/** The key a matcher's written instructions are kept under. */
+export function matcherKey(provider: string, model: string): string {
+  return `${provider}/${model}`;
+}
+
+/**
+ * What a model wrote from a link's note to define "the same" for one matcher.
+ * `note` is the note it was written from, so an edited note is seen to have
+ * left the instructions out of date.
+ */
+export const writtenMatchSchema = z.object({
+  writerVersion: z.string().min(1).max(20),
+  /** The model that wrote them. */
+  model: z.string().min(1).max(100),
+  audience: z.enum(MATCH_AUDIENCES),
+  note,
+  sameWhen: z.string().min(1).max(400),
+  notSame: z.array(z.string().min(1).max(200)).max(5),
+  identifiers: z.string().max(400),
+  unsure: z.string().max(300),
+});
+export type WrittenMatch = z.infer<typeof writtenMatchSchema>;
+
+/**
  * An AI step at the end of a name match: the model chooses among the close
  * names the fuzzy step found, for the rows still without a partner. The
  * model, and what each column sends, are the Bring over's run choices
@@ -291,6 +334,12 @@ export const AI_MATCH_PROMPT_VERSION = "1";
  */
 export const aiMatchSchema = z.object({
   promptVersion: z.string().min(1).max(20),
+  /**
+   * Instructions written from the link's note, one for each matcher that
+   * will read them (by `matcherKey`). Left out in a plan saved before they
+   * existed, which keeps sending the note as written.
+   */
+  written: z.record(z.string().min(1).max(200), writtenMatchSchema).optional(),
 });
 export type AiMatch = z.infer<typeof aiMatchSchema>;
 

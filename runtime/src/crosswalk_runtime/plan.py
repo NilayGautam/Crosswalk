@@ -43,6 +43,8 @@ ORIGIN_LABELS = {
 # The AI matcher's prompt version: AI_MATCH_PROMPT_VERSION in plan.ts and PROMPT_VERSION
 # in ai_match.py.
 AI_MATCH_PROMPT_VERSION = "1"
+# The version of the instructions writer: MATCH_WRITER_VERSION in plan.ts.
+MATCH_WRITER_VERSION = "1"
 # The lexical matching stage's version (templates/lexical.py): LEXICAL_VERSION in plan.ts.
 LEXICAL_VERSION = "1"
 # The prompt versions of Classify and Extract: CLASSIFY_PROMPT_VERSION and
@@ -351,6 +353,26 @@ def rule_problems(rule: Raw, label: str) -> list[str]:
     return problems
 
 
+def written_problems(link: Raw, label: str) -> list[str]:
+    """What is wrong with the instructions written from a link's note, as `writtenProblems` says."""
+    name_match = link["rule"].get("nameMatch")
+    depth = None if name_match is None else name_match.get("depth")
+    ai = None if depth is None else depth.get("ai")
+    written = [] if ai is None else list((ai.get("written") or {}).values())
+    problems: list[str] = []
+    if any(item["note"] != link["note"] for item in written):
+        problems.append(
+            f"{label} has matcher instructions that were written from an earlier note. "
+            "Write them again, or put the note back."
+        )
+    if any(item["writerVersion"] != MATCH_WRITER_VERSION for item in written):
+        problems.append(
+            f"{label} has matcher instructions written in a way this version of Crosswalk "
+            "does not know. Write them again."
+        )
+    return problems
+
+
 def _same_columns(a: Raw, b: Raw) -> bool:
     def side(ref: Raw) -> tuple[str, str]:
         return (str(ref["cardId"]), str(ref["columnId"]))
@@ -381,6 +403,8 @@ def _static_problems(plan: Plan, datasets: Mapping[str, Dataset]) -> list[str]:
         if link["left"]["cardId"] == link["right"]["cardId"]:
             say(f"{label} joins a card to itself.")
         for problem in rule_problems(link["rule"], label):
+            say(problem)
+        for problem in written_problems(link, label):
             say(problem)
         name_match = link["rule"].get("nameMatch")
         reviewed = None if name_match is None else name_match.get("reviewed")

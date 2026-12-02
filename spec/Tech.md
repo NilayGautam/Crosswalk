@@ -293,6 +293,7 @@ No AI takes part in compiling.
 - **Prompts.**
   An AI matching or classifying template has a fixed prompt with marked places for the user's nuance note and for instructions the planning model writes.
   The prompt text is part of the Plan, shown to the user, and part of the cache key.
+  For an AI name match the instructions the planning model writes are written by Claude Opus 5.5 from the link's note, on the user's request and for one matcher, as the AI matcher section says.
 
 ### When no template fits
 
@@ -807,7 +808,7 @@ An AI step at the end of a name match chooses among the close names the fuzzy st
 - An estimate, a measure, and the check on made-up rows ask nothing.
   An estimate counts the distinct questions a run would ask and prices them with `estimate_match`, and its decisions and Bring over are cached apart from a run's, so a run never reuses an estimate's unasked rows.
 - The prompt is fixed and versioned (`AI_MATCH_PROMPT_VERSION` in `plan.ts`, `PROMPT_VERSION` in `ai_match.py`, both "1").
-  Its only part the person writes is the note on the link, which ends the instructions as "The person who set up this match noted: <note>".
+  Its only part the person writes is the note on the link, which ends the instructions as "The person who set up this match noted: <note>", unless instructions were written from it for the matcher, below.
   The question is `same_entity`, the choices are `1` to the number of candidates and `none`, and the task and instructions are:
 
 > Decide which of the numbered candidate names, if any, is the same entity as the near name.
@@ -819,6 +820,20 @@ An AI step at the end of a name match chooses among the close names the fuzzy st
 > Never choose a number that has no candidate in the row.
 
 - The command hands the run the keys it holds for that run, and the runtime passes them only to the client that calls the provider.
+
+Instructions written from the note:
+
+- When the person presses "Write instructions from this note" on a name match link that has an AI step and a chosen matcher, the server calls Claude Opus 5.5 (`WRITER_MODEL` in `apps/api/src/ai/match-writer.ts`, the chat's model) with the person's Anthropic key, at effort high and `max_tokens` 8000, with the chat's server-side fallback, and a structured answer.
+  The route is `POST /sessions/:sessionId/match-instructions` with `{ linkId, provider, model, revision }`; the server reads the note and the columns from the canvas it holds, answers the written fields, and saves and logs nothing, and the browser saves them in the plan as an ordinary change.
+- The writer is told which matcher reads the instructions, from its tier in the model registry: for a System 1 model (`system1`) it writes a short, concrete, literal definition with at most three exceptions, and for any other model a fuller one with the principle behind "the same" and how to weigh the identifiers.
+  It sees the note and the matched columns' names, types, and profiles, never a cell value or a confidential column, and is told to use only the note, to write no example names, and never to tell the matcher to choose outside the candidates.
+- The result is kept in the link's `depth.ai.written`, by `provider/model` of the matcher, as `{ writerVersion, model, audience, note, sameWhen, notSame, identifiers, unsure }`, with `writerVersion` `MATCH_WRITER_VERSION` ("1") and `note` the note it was written from.
+  A plan whose written instructions name an earlier note, or a writer version Crosswalk does not know, has a problem and cannot run until they are written again or the note is put back.
+- For a matcher with written instructions, the runtime sends the fixed layout lines, the written definition (`sameWhen`, "Not the same entity: <notSame, separated by semicolons>.", then `identifiers` and `unsure` when they are not empty), and the fixed lines that give the answer and forbid a number with no candidate; the definition that "the same" means the same organization or person and the raw note are left out.
+  `Prompt.parts()` adds `writer_version` only for such a prompt, and the written text is in the instructions, so it is in the cache key; a matcher with none, a link with no written block, and every plan saved before them send exactly the prompt above, so saved answers still count.
+  `AI_MATCH_PROMPT_VERSION` stays "1".
+- The audit judge keeps reading the raw note, so a writer that misread the note shows up as lower measured accuracy.
+- `run.json` records for each AI match, when instructions were written, the instructions as sent (`instructions`), the writer's model (`writerModel`) and its version (`writerVersion`).
 
 How it is shown:
 

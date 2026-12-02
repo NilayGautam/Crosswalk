@@ -819,6 +819,73 @@
                                                     "type": "string",
                                                     "minLength": 1,
                                                     "maxLength": 20
+                                                  },
+                                                  "written": {
+                                                    "type": "object",
+                                                    "propertyNames": {
+                                                      "type": "string",
+                                                      "minLength": 1,
+                                                      "maxLength": 200
+                                                    },
+                                                    "additionalProperties": {
+                                                      "type": "object",
+                                                      "properties": {
+                                                        "writerVersion": {
+                                                          "type": "string",
+                                                          "minLength": 1,
+                                                          "maxLength": 20
+                                                        },
+                                                        "model": {
+                                                          "type": "string",
+                                                          "minLength": 1,
+                                                          "maxLength": 100
+                                                        },
+                                                        "audience": {
+                                                          "type": "string",
+                                                          "enum": [
+                                                            "system1",
+                                                            "smarter"
+                                                          ]
+                                                        },
+                                                        "note": {
+                                                          "type": "string",
+                                                          "maxLength": 2000
+                                                        },
+                                                        "sameWhen": {
+                                                          "type": "string",
+                                                          "minLength": 1,
+                                                          "maxLength": 400
+                                                        },
+                                                        "notSame": {
+                                                          "maxItems": 5,
+                                                          "type": "array",
+                                                          "items": {
+                                                            "type": "string",
+                                                            "minLength": 1,
+                                                            "maxLength": 200
+                                                          }
+                                                        },
+                                                        "identifiers": {
+                                                          "type": "string",
+                                                          "maxLength": 400
+                                                        },
+                                                        "unsure": {
+                                                          "type": "string",
+                                                          "maxLength": 300
+                                                        }
+                                                      },
+                                                      "required": [
+                                                        "writerVersion",
+                                                        "model",
+                                                        "audience",
+                                                        "note",
+                                                        "sameWhen",
+                                                        "notSame",
+                                                        "identifiers",
+                                                        "unsure"
+                                                      ],
+                                                      "additionalProperties": false
+                                                    }
                                                   }
                                                 },
                                                 "required": [
@@ -1612,6 +1679,73 @@
                                                       "type": "string",
                                                       "minLength": 1,
                                                       "maxLength": 20
+                                                    },
+                                                    "written": {
+                                                      "type": "object",
+                                                      "propertyNames": {
+                                                        "type": "string",
+                                                        "minLength": 1,
+                                                        "maxLength": 200
+                                                      },
+                                                      "additionalProperties": {
+                                                        "type": "object",
+                                                        "properties": {
+                                                          "writerVersion": {
+                                                            "type": "string",
+                                                            "minLength": 1,
+                                                            "maxLength": 20
+                                                          },
+                                                          "model": {
+                                                            "type": "string",
+                                                            "minLength": 1,
+                                                            "maxLength": 100
+                                                          },
+                                                          "audience": {
+                                                            "type": "string",
+                                                            "enum": [
+                                                              "system1",
+                                                              "smarter"
+                                                            ]
+                                                          },
+                                                          "note": {
+                                                            "type": "string",
+                                                            "maxLength": 2000
+                                                          },
+                                                          "sameWhen": {
+                                                            "type": "string",
+                                                            "minLength": 1,
+                                                            "maxLength": 400
+                                                          },
+                                                          "notSame": {
+                                                            "maxItems": 5,
+                                                            "type": "array",
+                                                            "items": {
+                                                              "type": "string",
+                                                              "minLength": 1,
+                                                              "maxLength": 200
+                                                            }
+                                                          },
+                                                          "identifiers": {
+                                                            "type": "string",
+                                                            "maxLength": 400
+                                                          },
+                                                          "unsure": {
+                                                            "type": "string",
+                                                            "maxLength": 300
+                                                          }
+                                                        },
+                                                        "required": [
+                                                          "writerVersion",
+                                                          "model",
+                                                          "audience",
+                                                          "note",
+                                                          "sameWhen",
+                                                          "notSame",
+                                                          "identifiers",
+                                                          "unsure"
+                                                        ],
+                                                        "additionalProperties": false
+                                                      }
                                                     }
                                                   },
                                                   "required": [
@@ -2644,6 +2778,73 @@
                                     "type": "string",
                                     "minLength": 1,
                                     "maxLength": 20
+                                  },
+                                  "written": {
+                                    "type": "object",
+                                    "propertyNames": {
+                                      "type": "string",
+                                      "minLength": 1,
+                                      "maxLength": 200
+                                    },
+                                    "additionalProperties": {
+                                      "type": "object",
+                                      "properties": {
+                                        "writerVersion": {
+                                          "type": "string",
+                                          "minLength": 1,
+                                          "maxLength": 20
+                                        },
+                                        "model": {
+                                          "type": "string",
+                                          "minLength": 1,
+                                          "maxLength": 100
+                                        },
+                                        "audience": {
+                                          "type": "string",
+                                          "enum": [
+                                            "system1",
+                                            "smarter"
+                                          ]
+                                        },
+                                        "note": {
+                                          "type": "string",
+                                          "maxLength": 2000
+                                        },
+                                        "sameWhen": {
+                                          "type": "string",
+                                          "minLength": 1,
+                                          "maxLength": 400
+                                        },
+                                        "notSame": {
+                                          "maxItems": 5,
+                                          "type": "array",
+                                          "items": {
+                                            "type": "string",
+                                            "minLength": 1,
+                                            "maxLength": 200
+                                          }
+                                        },
+                                        "identifiers": {
+                                          "type": "string",
+                                          "maxLength": 400
+                                        },
+                                        "unsure": {
+                                          "type": "string",
+                                          "maxLength": 300
+                                        }
+                                      },
+                                      "required": [
+                                        "writerVersion",
+                                        "model",
+                                        "audience",
+                                        "note",
+                                        "sameWhen",
+                                        "notSame",
+                                        "identifiers",
+                                        "unsure"
+                                      ],
+                                      "additionalProperties": false
+                                    }
                                   }
                                 },
                                 "required": [

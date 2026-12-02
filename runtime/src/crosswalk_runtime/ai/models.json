@@ -1,5 +1,9 @@
 {
   "version": 4,
+  "matchWriter": {
+    "inputTokens": 1800,
+    "outputTokens": 3000
+  },
   "matchPrompt": {
     "baseTokens": 400,
     "tokensPerCandidate": 15,

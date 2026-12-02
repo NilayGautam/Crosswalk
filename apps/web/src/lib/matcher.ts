@@ -1,9 +1,11 @@
 import {
   type AiStepChoice,
   aiStepsOf,
+  matcherKey,
   type Plan,
   type PlanDataset,
   type RunChoices,
+  type WrittenMatch,
 } from "@crosswalk/contract";
 import type { MeasureCount } from "@crosswalk/contract/folder";
 import {
@@ -169,4 +171,34 @@ export function chosenMatcher(
   return chosen?.provider == null || chosen.model == null
     ? null
     : { provider: chosen.provider, model: chosen.model };
+}
+
+/**
+ * A link's name match with instructions written for one matcher saved in its
+ * AI step. A link with no AI step is left as it is.
+ */
+export function withWritten(
+  plan: Plan,
+  linkId: string,
+  matcher: { provider: string; model: string },
+  written: WrittenMatch,
+): Plan {
+  return {
+    ...plan,
+    links: plan.links.map((link) => {
+      const match = link.rule.nameMatch;
+      const ai = match?.depth?.ai;
+      if (link.id !== linkId || match == null || match.depth == null || ai == null) {
+        return link;
+      }
+      const kept = { ...ai.written, [matcherKey(matcher.provider, matcher.model)]: written };
+      return {
+        ...link,
+        rule: {
+          ...link.rule,
+          nameMatch: { ...match, depth: { ...match.depth, ai: { ...ai, written: kept } } },
+        },
+      };
+    }),
+  };
 }

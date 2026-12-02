@@ -114,9 +114,20 @@ export interface RowPromptFigures {
   outputTokens: { explains: number; short: number };
 }
 
+/**
+ * What writing a matcher's instructions from a note takes, in tokens, for the
+ * cost shown beside the button: about this much goes in and comes out at
+ * effort high. They are arithmetic from the writer's prompt, not measured.
+ */
+export interface MatchWriterFigures {
+  inputTokens: number;
+  outputTokens: number;
+}
+
 export interface ModelRegistry {
   version: number;
   models: RunModel[];
+  matchWriter: MatchWriterFigures;
   matchPrompt: MatchPromptFigures;
   rowPrompt: RowPromptFigures;
 }
@@ -130,6 +141,7 @@ export function registryFor(
   return {
     version: registry.version,
     models: registry.models.filter((model) => keyed.has(model.provider)),
+    matchWriter: registry.matchWriter,
     matchPrompt: registry.matchPrompt,
     rowPrompt: registry.rowPrompt,
   };
@@ -257,4 +269,9 @@ export function estimateRows(
     outputTokens,
     cost: costOf(model, requests, inputTokens, outputTokens),
   };
+}
+
+/** What writing a matcher's instructions costs on this model, or null when its price is not confirmed. */
+export function writerCost(model: RunModel, figures: MatchWriterFigures): number | null {
+  return costOf(model, 1, figures.inputTokens, figures.outputTokens);
 }

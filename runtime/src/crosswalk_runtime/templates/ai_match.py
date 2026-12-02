@@ -47,30 +47,69 @@ PROMPT_VERSION = AI_MATCH_PROMPT_VERSION
 TEMPLATE_VERSION = "1"
 QUESTION = "same_entity"
 TASK = "Decide which of the numbered candidate names, if any, is the same entity as the near name."
-INSTRUCTIONS = (
+# The layout of a question and how identifiers count as evidence, which no note changes.
+LAYOUT = (
     'The row holds one name from the near file, in the columns whose names start with "near:", '
     "and the close names found for it in the far file, in the columns that start with "
     '"candidate 1:", "candidate 2:", and so on, the closest first. Beside each name are its '
     "identifiers, such as a state, a ticker, or a CUSIP, as evidence: an identifier that agrees "
     "makes the two more likely the same entity, one that disagrees makes them less likely, and a "
-    "blank one says nothing. A candidate is the same entity only when both names refer to the "
+    "blank one says nothing."
+)
+# What "the same" means when nobody has written a definition from the person's note.
+DEFINITION = (
+    "A candidate is the same entity only when both names refer to the "
     "same organization or person, not to a related one such as a parent, a subsidiary, or another "
-    "with a similar name. Choose the number of the one candidate that is the same entity, or none "
+    "with a similar name."
+)
+# How the answer is given, and the rule that keeps it among the candidates.
+ANSWER = (
+    "Choose the number of the one candidate that is the same entity, or none "
     "when no candidate is. Never choose a number that has no candidate in the row."
 )
+INSTRUCTIONS = f"{LAYOUT} {DEFINITION} {ANSWER}"
 NOTE_INTRO = "The person who set up this match noted:"
 # How a reason names a System 1 model, which gives none of its own.
 SYSTEM_ONE = "System 1"
 
 
-def match_prompt(candidates: int, note: str | None = None) -> Prompt:
+def written_for(ai: Mapping[str, Any], choice: StepChoice) -> Mapping[str, Any] | None:
+    """The instructions written for this matcher, or None when there are none for it."""
+    kept = ai.get("written") or {}
+    return kept.get(f"{choice.provider}/{choice.model}")
+
+
+def written_definition(written: Mapping[str, Any]) -> str:
+    """The definition of "the same" a writing model made from the person's note, as prose."""
+    lines = [str(written["sameWhen"]).strip()]
+    not_same = [str(item).strip() for item in written.get("notSame", [])]
+    if not_same:
+        lines.append("Not the same entity: " + "; ".join(not_same) + ".")
+    identifiers = str(written.get("identifiers", "")).strip()
+    if identifiers:
+        lines.append(identifiers)
+    unsure = str(written.get("unsure", "")).strip()
+    if unsure:
+        lines.append(unsure)
+    return " ".join(lines)
+
+
+def match_prompt(
+    candidates: int, note: str | None = None, written: Mapping[str, Any] | None = None
+) -> Prompt:
     """The matcher's prompt for a fuzzy step that finds up to `candidates` close names.
 
-    The choices are the candidates' numbers and "none". The person's note on
-    the link, when there is one, ends the instructions.
+    The choices are the candidates' numbers and "none". With instructions
+    written from the person's note for this matcher, they replace the fixed
+    definition of "the same" and the raw note is left out; the layout and the
+    rule that an answer is one of the candidates stay. Otherwise the person's
+    note on the link, when there is one, ends the instructions as they wrote it.
     """
-    written = (note or "").strip()
-    instructions = INSTRUCTIONS if written == "" else f"{INSTRUCTIONS}\n\n{NOTE_INTRO} {written}"
+    text = (note or "").strip()
+    if written is not None:
+        instructions = f"{LAYOUT} {written_definition(written)} {ANSWER}"
+    else:
+        instructions = INSTRUCTIONS if text == "" else f"{INSTRUCTIONS}\n\n{NOTE_INTRO} {text}"
     choices = {
         str(number): f"Candidate {number} is the same entity as the near name."
         for number in range(1, max(1, candidates) + 1)
@@ -83,6 +122,7 @@ def match_prompt(candidates: int, note: str | None = None) -> Prompt:
         choices=choices,
         prompt_version=PROMPT_VERSION,
         template_version=TEMPLATE_VERSION,
+        writer_version=None if written is None else str(written["writerVersion"]),
     )
 
 
@@ -128,10 +168,29 @@ def who_chose(provider: str, model: str) -> str:
 
 
 def _report(
-    step: AiStep, card_id: str, choice: StepChoice | None, questions: int
+    step: AiStep,
+    card_id: str,
+    choice: StepChoice | None,
+    questions: int,
+    written: Mapping[str, Any] | None = None,
+    prompt: Prompt | None = None,
 ) -> dict[str, Any]:
-    """aiMatchReportSchema in folder.ts: counts and money only, never a value."""
+    """aiMatchReportSchema in folder.ts: counts and money only, never a value.
+
+    Written instructions are the person's own words, not a value, so a report
+    that has them keeps what the matcher was sent, who wrote it, and the version.
+    """
+    kept = (
+        {}
+        if written is None or prompt is None
+        else {
+            "instructions": prompt.instructions,
+            "writerModel": str(written["model"]),
+            "writerVersion": str(written["writerVersion"]),
+        }
+    )
     return {
+        **kept,
         "stepId": step.step_id,
         "cardId": card_id,
         "provider": None if choice is None else choice.provider,
@@ -153,6 +212,7 @@ def counting(
     choice: StepChoice | None,
     candidates: int,
     report: dict[str, Any],
+    written: Mapping[str, Any] | None = None,
 ) -> Ask:
     """An ask that sends nothing: it counts the distinct questions and prices them.
 
@@ -170,7 +230,16 @@ def counting(
             )
             for question in questions
         }
-        report.update(_report(step, card_id, choice, len(distinct)))
+        report.update(
+            _report(
+                step,
+                card_id,
+                choice,
+                len(distinct),
+                written,
+                match_prompt(candidates, None, written),
+            )
+        )
         found = (
             None
             if choice is None or choice.provider is None or choice.model is None
@@ -196,6 +265,7 @@ def asking(
     prompt: Prompt,
     ai: AiRun,
     report: dict[str, Any],
+    written: Mapping[str, Any] | None = None,
 ) -> Ask:
     """An ask that sends each distinct question through the gate to the step's model.
 
@@ -226,7 +296,7 @@ def asking(
         first: dict[str, int] = {}
         for at, text in enumerate(texts):
             first.setdefault(text, at)
-        report.update(_report(step, card_id, choice, len(first)), estimated=False)
+        report.update(_report(step, card_id, choice, len(first), written, prompt), estimated=False)
         counted = Counted(ai.clients(choice.provider, choice.model, ai.keys))
         cache = AnswerCache(ai.work, choice.provider, choice.model)
         try:

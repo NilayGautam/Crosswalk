@@ -201,3 +201,23 @@ export interface ChatDone {
   /** Parts of the request no template can do yet, recorded as template requests. */
   requested: string[];
 }
+
+/**
+ * A request to write a matcher's instructions from a link's note. The server
+ * reads the note and the columns from the canvas it holds, never from the
+ * browser, so the instructions are written from what the plan says.
+ */
+export const matchInstructionsBodySchema = z.object({
+  linkId: z.string().min(1).max(100),
+  /** The matcher the instructions are for; the server decides from its tier who reads them. */
+  provider: z.string().min(1).max(50),
+  model: z.string().min(1).max(200),
+  /** The revision the browser's plan was saved at, as the chat asks it. */
+  revision: z.number().int().min(0),
+});
+export type MatchInstructionsBody = z.infer<typeof matchInstructionsBodySchema>;
+
+/** What `POST /sessions/:id/match-instructions` answers; the browser saves it in the plan. */
+export interface MatchInstructionsAnswer {
+  written: import("./plan").WrittenMatch;
+}
