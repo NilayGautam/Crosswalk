@@ -279,7 +279,7 @@ These change what one row is, so each makes a new card.
 - An output file is made from exactly one card, set by the first column put on it.
   Its rows are that card's rows, as the card stands after all its steps.
 - A column from another card cannot be put on it directly: the canvas opens the Bring over dialog, and the confirmed result is a Bring over step on the file's card whose columns then go on the file.
-  When the file's card already has exactly one accepted Bring over from that card, a step on it or the Bring over that made it, that does not count partners, and the column's name is not a name on the card as it stands after all its steps, the canvas instead appends the column to that Bring over's `columns` and puts it on the file, with no dialog and no new step.
+  When the file's card already has exactly one accepted Bring over from that card, a step on it or the Bring over that made it, that does not count partners, and the column's name is not a name the card has at any point, after any of its steps or in the card it starts from, the canvas instead appends the column to that Bring over's `columns` and puts it on the file, with no dialog and no new step.
   A Bring over that runs only online is left as it is on the offline page, and the dialog opens.
 - Its columns are the card's columns it lists, in its order, each under the card's name for it or under a name given for this file only.
   File column names must be unique, trimmed and ignoring case.

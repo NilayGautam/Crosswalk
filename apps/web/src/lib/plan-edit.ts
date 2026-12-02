@@ -604,7 +604,17 @@ export function joinBringOver(
   }
   const reader = new PlanReader(plan, datasets);
   const far = reader.final(cardId);
-  const taken = new Set(liveColumns(reader.final(near)).map((column) => nameKey(column.name)));
+  // A name the card has at any point, not only at the end, is taken: appending a column of that
+  // name to a Bring over that runs earlier would redirect the column a later step renamed away.
+  const states = [
+    ...Array.from({ length: card.steps.length + 1 }, (_, count) => reader.at(near, count)),
+    ...(card.origin.kind === "bring_over" ? [reader.after(card.origin.from)] : []),
+  ];
+  const taken = new Set(
+    states.flatMap((state) =>
+      state === null ? [] : liveColumns(state).map((column) => nameKey(column.name)),
+    ),
+  );
   const brought = bring.columns.map((id) => resolveColumn(far, id)?.id ?? id);
   const columns = [...bring.columns];
   const onFile: string[] = [];

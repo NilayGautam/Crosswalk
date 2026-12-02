@@ -608,6 +608,30 @@ describe("a later column joins the Bring over already on the file's card", () =>
     expect(joinBringOver(twice, sets, fileId, "firms", ["naics"])).toBeNull();
   });
 
+  it("asks the dialog when a later Clean renamed away the name the column would take", () => {
+    const { plan, fileId } = bring("first");
+    const renamed = addStep(plan, "cases", {
+      tool: "clean",
+      column: "conm",
+      ops: { ...TRIM, rename: "old_conm" },
+      restored: [],
+    }).plan;
+    expect(names(renamed, "cases")).not.toContain("conm");
+    expect(joinBringOver(renamed, sets, fileId, "firms", ["conm"])).toBeNull();
+  });
+
+  it("asks the dialog on a derived card when the source card had the name", () => {
+    const made = addBringOver(
+      emptyPlan(),
+      { ...choice(["tic"], "all", "cases"), allRows: "new_card" as const },
+      "cases.csv",
+      "firms.csv",
+    );
+    const file = addOutputFile(made.plan);
+    const first = addOutputColumns(file.plan, sets, file.id, made.cardId, ["case_id"]).plan;
+    expect(joinBringOver(first, sets, file.id, "firms", ["conm"])).toBeNull();
+  });
+
   it("leaves a Bring over that runs only online unchanged", () => {
     const { plan, fileId, stepId } = bring("first");
     expect(joinBringOver(plan, sets, fileId, "firms", ["sic"], new Set([stepId]))).toBeNull();
