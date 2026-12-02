@@ -17,6 +17,7 @@ import {
   addOutputColumns,
   addOutputFile,
   addStep,
+  setLinkSeveral,
   toggleMark,
 } from "../src/lib/plan-edit";
 
@@ -709,6 +710,29 @@ test.describe("the offline page", () => {
       .poll(() => here.requests.filter((request) => request.startsWith("PUT")).length)
       .toBe(1);
   });
+
+  // CROS-63 part 2: an answered link brings a column in one click only when it runs on this page.
+  for (const online of [false, true]) {
+    test(`a column comes through an answered link ${online ? "that ends with an online-only step, which opens the dialog and changes nothing" : "that runs here, in one click"}`, async ({
+      page,
+    }) => {
+      const base = linkedPlan(online);
+      const answered = setLinkSeveral(base, base.links[0]?.id ?? "", "first");
+      const canvas = await openCanvas(page, "canvas", answered);
+      await page.getByRole("toolbar").getByRole("button", { name: "Output" }).click();
+      await page.getByRole("button", { name: /^sector Text/ }).click();
+      if (online) {
+        await expect(page.getByRole("dialog")).toBeVisible();
+        await page.waitForTimeout(800);
+        expect(canvas.requests.filter((request) => request.startsWith("PUT"))).toEqual([]);
+      } else {
+        await expect(page.getByRole("dialog")).toHaveCount(0);
+        await expect
+          .poll(() => canvas.requests.filter((request) => request.startsWith("PUT")).length)
+          .toBe(1);
+      }
+    });
+  }
 
   test("a later column opens the dialog and changes nothing when the saved Bring over runs only online", async ({
     page,
