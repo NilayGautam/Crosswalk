@@ -584,8 +584,11 @@ describe("a link's answer to several partners", () => {
   // CROS-63 part 2: first or list, null until answered, and a plan saved before it still reads.
   const withSeveral = (several: unknown) => {
     const plan = emptyPlan();
-    plan.links.push({ ...link("l1", 1), ...(several === undefined ? {} : { several }) });
-    return plan;
+    // Typed as unknown on purpose: the schema, not the compiler, must refuse a wrong answer.
+    return {
+      ...plan,
+      links: [{ ...link("l1", 1), ...(several === undefined ? {} : { several }) }],
+    };
   };
 
   it("reads first, list, null and an absent answer, and refuses another", () => {
