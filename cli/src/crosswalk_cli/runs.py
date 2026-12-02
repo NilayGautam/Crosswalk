@@ -552,6 +552,10 @@ class MeasureWorker:
         self._threads = [*(item for item in self._threads if item.is_alive()), thread]
         thread.start()
 
+    @property
+    def busy(self) -> bool:
+        return any(thread.is_alive() for thread in self._threads)
+
     def join(self, timeout: float | None = None) -> None:
         for thread in list(self._threads):
             thread.join(timeout)
@@ -740,6 +744,10 @@ class ExamplesWorker:
         self._threads = [*(item for item in self._threads if item.is_alive()), thread]
         thread.start()
 
+    @property
+    def busy(self) -> bool:
+        return any(thread.is_alive() for thread in self._threads)
+
     def join(self, timeout: float | None = None) -> None:
         for thread in list(self._threads):
             thread.join(timeout)
@@ -835,6 +843,10 @@ class PairsWorker:
         )
         self._threads = [*(item for item in self._threads if item.is_alive()), thread]
         thread.start()
+
+    @property
+    def busy(self) -> bool:
+        return any(thread.is_alive() for thread in self._threads)
 
     def join(self, timeout: float | None = None) -> None:
         for thread in list(self._threads):

@@ -1,8 +1,9 @@
 """The real command, offline: no outbound connection and no AI, watched from the first import.
 
 The command runs in a fresh interpreter, so nothing another test imported counts. A stand-in page
-folder is served, and its tab is played by an HTTP client: enter, approve, save a plan, run it, and
-read the files that were written.
+folder is served, and its tab is played by an HTTP client: enter, approve, save a plan, estimate
+it, run it, and read the files that were written. Any connection beyond this computer is refused
+as well as recorded.
 """
 
 from __future__ import annotations
@@ -36,6 +37,8 @@ def test_the_command_runs_a_plan_offline_with_no_outbound_connection_and_no_ai(
     assert done.returncode == 0, done.stderr
     result = json.loads(done.stdout.split("RESULT ", 1)[1])
     assert result == {
+        "estimate": "estimated",
+        "estimate_error": None,
         "state": "succeeded",
         "error": None,
         "exit": 130,

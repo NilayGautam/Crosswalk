@@ -68,7 +68,7 @@ ASK_SECONDS = 120.0
 # The most a request may carry, which a canvas's plan stays well under.
 MOST_BODY = 20 * 1024 * 1024
 HEARTBEAT_SECONDS = 20.0
-CLOSE_GRACE_SECONDS = 1.0
+CLOSE_GRACE_SECONDS = 2.0
 CANVAS_NAME_MAX = 80
 RUN_FOLDER = re.compile(r"^\d{4}-\d{2}-\d{2}-\d{6}(-\d+)?$")
 EXAMPLE_KINDS = ("match", "no_match", "both", "audited")
@@ -313,6 +313,7 @@ class Session:
         self.stage = "approve" if canvas is None or self._has_marks() else "canvas"
         self._lock = threading.RLock()
         self._stopping = False
+        self._wanted = self._told = 0
         self._listeners: list[queue.Queue[str | None]] = []
 
     # What the page reads
@@ -367,15 +368,23 @@ class Session:
         with self._lock:
             self._stopping = True
 
-    def has_listeners(self) -> bool:
+    def told_the_end(self) -> bool:
+        """Whether every tab open at close has read the latest run again since being told."""
         with self._lock:
-            return bool(self._listeners)
+            return self._told >= self._wanted
 
     def close(self) -> None:
-        """Ends every open event stream, once a change being saved has finished."""
+        """Tells every open tab to read the run again, then ends its stream.
+
+        A change being saved finishes first. The tabs read the final status
+        from `latest_run`, so the page has to stay until they have.
+        """
         with self._lock:
             self._stopping = True
-            for events in list(self._listeners):
+            tabs = list(self._listeners)
+            self._wanted, self._told = len(tabs), 0
+            for events in tabs:
+                events.put("runs")
                 events.put(None)
 
     # Changes
@@ -688,7 +697,9 @@ class Session:
         return 201, {"run": record}
 
     def latest_run(self) -> Reply:
-        return 200, {"run": self.run}
+        with self._lock:
+            self._told += 1
+            return 200, {"run": self.run}
 
     def report(self, body: dict[str, Any]) -> None:
         """Takes what the worker says of a run, unless of another run or after the run's end."""
@@ -782,12 +793,13 @@ class PageServer:
         self.session.close()
         # Each tab reads the final status it was just told of before the page goes.
         deadline = time.monotonic() + CLOSE_GRACE_SECONDS
-        while self.session.has_listeners() and time.monotonic() < deadline:
+        while not self.session.told_the_end() and time.monotonic() < deadline:
             time.sleep(0.02)
-        self._http.shutdown()
-        self._http.server_close()
         if self._thread is not None:
+            # shutdown() waits for a serving loop, which an unstarted listener never ran.
+            self._http.shutdown()
             self._thread.join(2.0)
+        self._http.server_close()
 
     def set_cookie(self) -> str:
         return f"{self.cookie_name}={self._token}; Path=/; HttpOnly; SameSite=Strict"

@@ -17,7 +17,7 @@ from crosswalk_cli import picker
 from crosswalk_cli.datasets import DatasetCard, Header, NotRead, find_files
 from crosswalk_cli.offline import PageServer
 from crosswalk_cli.profile import ColumnProfile
-from crosswalk_cli.workspace import Workspace
+from crosswalk_cli.workspace import Workspace, in_use
 from test_app import READY, STOP, Server, link, run, stream
 
 
@@ -290,8 +290,8 @@ def folder(tmp_path: Path, monkeypatch) -> Path:
 def pressing(monkeypatch, keys: list[str], *, asked: bool = True) -> list[str]:
     """Make the terminal interactive, with these keys pressed. Gives the keys not yet read.
 
-    Enter first answers the Online or Offline question, which is asked at every start
-    except with --show, which only prints what Online would send.
+    Enter first answers the Online or Offline question, which every start asks, --show
+    included; pass asked=False when a test supplies that answer itself.
     """
     left = ["enter", *keys] if asked else list(keys)
 
@@ -713,10 +713,42 @@ def test_ctrl_c_refuses_new_work_before_the_streams_close(
     assert seen == {"refusing": True, "served": 403}
 
 
+@pytest.mark.parametrize("writing", [True, False])
+def test_the_canvas_stays_held_while_a_writer_is_still_going(
+    folder: Path, monkeypatch, offline_page: Path, writing: bool
+):
+    """Examples, measures and pairs write files; letting the canvas go under them would let a
+    second crosswalk open it mid-write."""
+    open_then_stop(monkeypatch, [])
+    monkeypatch.setattr(cli.ExamplesWorker, "busy", property(lambda self: writing))
+    monkeypatch.setattr(cli.ExamplesWorker, "join", lambda self, timeout=None: None)
+    held: list = []
+    real_settled = cli.OfflineConnection.settled
+
+    def settled(self) -> bool:
+        held.append(self.canvas)
+        return real_settled(self)
+
+    monkeypatch.setattr(cli.OfflineConnection, "settled", settled)
+    pressing(monkeypatch, ["down", "enter"], asked=False)
+    result = run(monkeypatch, Server([]), ["--all"])
+    assert result.exit_code == 130, result.output
+    [canvas] = held
+    try:
+        assert in_use(canvas.path) is writing
+    finally:
+        canvas.release()
+
+
 def test_an_interactive_show_asks_for_the_mode_and_offline_prints_no_scan(
     folder: Path, monkeypatch
 ):
     pressing(monkeypatch, ["down", "enter"], asked=False)
+
+    def scanned(*args, **kwargs):
+        raise AssertionError("the folder was scanned")
+
+    monkeypatch.setattr(cli, "_scan_folder", scanned)
     result = CliRunner().invoke(cli.app, ["--show"])
     assert result.exit_code == 0, result.output
     assert "nothing to show" in " ".join(result.output.split())

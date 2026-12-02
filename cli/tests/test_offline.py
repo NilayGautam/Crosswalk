@@ -356,18 +356,53 @@ def test_stopping_waits_for_a_measure_being_handed_to_the_worker() -> None:
     assert worker.stopping_began_during_handover is False
 
 
-def test_the_page_stays_until_every_open_tab_has_been_told_the_end(page) -> None:
+def test_both_open_tabs_can_read_the_final_run_after_stopping_begins(page) -> None:
     server, _ = page
-    tab = server.session.subscribe()
+    cookie = enter(server)
+    seen: dict[int, Any] = {}
+    connected = threading.Barrier(3)
+
+    def tab(number: int) -> None:
+        connection = http.client.HTTPConnection("127.0.0.1", server.port, timeout=10)
+        connection.request(
+            "GET",
+            "/api/sessions/s1/events",
+            headers={"Host": f"127.0.0.1:{server.port}", "Cookie": cookie},
+        )
+        stream = connection.getresponse()
+        connected.wait(5)
+        while True:
+            line = stream.readline()
+            if not line:
+                return
+            if line.strip() == b"event: runs" or line.strip() == b"data: runs":
+                status, _, content = ask(
+                    server, "GET", "/api/sessions/s1/runs/latest", cookie=cookie
+                )
+                if status == 200:
+                    seen[number] = json.loads(content)["run"]
+
+    tabs = [threading.Thread(target=tab, args=(n,), daemon=True) for n in (1, 2)]
+    for thread in tabs:
+        thread.start()
+    connected.wait(5)
+    deadline = time.monotonic() + 3
+    while len(server.session._listeners) < 2 and time.monotonic() < deadline:
+        time.sleep(0.01)
+    server.session.run = {"id": "r1", "state": "stopped", "error": None}
+    server.stop()
+    for thread in tabs:
+        thread.join(3)
+    assert {n: run and run["state"] for n, run in seen.items()} == {1: "stopped", 2: "stopped"}
+
+
+def test_stopping_a_page_whose_listener_never_started_returns() -> None:
+    server = PageServer(Session("s1", open_body(), FakeHost()), Path())
     stopped = threading.Event()
 
     def stop() -> None:
         server.stop()
         stopped.set()
 
-    server.session.publish("runs")
     threading.Thread(target=stop, daemon=True).start()
-    assert stopped.wait(0.3) is False
-    assert [tab.get(timeout=1), tab.get(timeout=1)] == ["runs", None]
-    server.session.unsubscribe(tab)
     assert stopped.wait(3)

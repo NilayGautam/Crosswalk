@@ -305,7 +305,7 @@ def _crosswalk(
         stopped = True
     finally:
         connection.close()
-        if connection.canvas is not None:
+        if connection.canvas is not None and connection.settled():
             connection.canvas.release()
     if stopped:
         errors.print("Stopped. The canvas is no longer connected.")
@@ -529,6 +529,10 @@ class Connection:
 
     def close(self) -> None:
         """Whatever the connection still holds, let go once the command is ending."""
+
+    def settled(self) -> bool:
+        """Whether no work that writes files is still going, so the canvas may be let go."""
+        return True
 
     def interrupted(self) -> None:
         """After Ctrl+C: stop the work going on before its next step, and wait for that.
@@ -775,9 +779,6 @@ class OutOfStep(SessionGone):
     """The server may hold the canvas as it was before a change this command saved."""
 
 
-EXIT_WAIT_SECONDS = 30.0
-
-
 class OfflineConnection(Connection):
     """One canvas held open by a page server on this computer, until Ctrl+C.
 
@@ -840,9 +841,18 @@ class OfflineConnection(Connection):
             self.page.session.refuse_new_work()
         super().interrupted()
         # What the page asked for that writes files, such as examples, is finished before the
-        # canvas is let go.
-        for worker in (self.measures, self.examples, self.pairs):
-            worker.join(EXIT_WAIT_SECONDS)
+        # canvas is let go. A second Ctrl+C ends the wait, and then the canvas stays held until
+        # the process ends, so nothing else opens it while a file is still being written.
+        try:
+            for worker in (self.measures, self.examples, self.pairs):
+                worker.join()
+        except KeyboardInterrupt:
+            console.show_cursor(True)
+
+    def settled(self) -> bool:
+        return not any(
+            worker.busy for worker in (self.worker, self.measures, self.examples, self.pairs)
+        )
 
     def close(self) -> None:
         if self.page is not None:

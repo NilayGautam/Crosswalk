@@ -20,6 +20,7 @@ def connect(self, address):
     host = address[0] if isinstance(address, tuple) else str(address)
     if host not in LOOPBACK and not str(host).startswith("/"):
         reached.append(str(address))
+        raise ConnectionRefusedError(str(address))
     return real_connect(self, address)
 
 
@@ -30,6 +31,7 @@ real_lookup = socket.getaddrinfo
 def lookup(host, *args, **kwargs):
     if host not in LOOPBACK:
         reached.append(str(host))
+        raise socket.gaierror(str(host))
     return real_lookup(host, *args, **kwargs)
 
 
@@ -93,16 +95,24 @@ def tab(self):
     plan = json.loads(plan_text.replace("DATASET", dataset))
     saved, _ = call("PUT", f"{base}/plan", {"plan": plan, "revision": 0}, cookie)
     assert saved.status == 200, saved.status
-    started, body = call("POST", f"{base}/runs", {"kind": "run", "plan": plan}, cookie)
-    assert started.status == 201, (started.status, body)
-    deadline = time.monotonic() + 60
-    while time.monotonic() < deadline:
-        _, latest = call("GET", f"{base}/runs/latest", None, cookie)
-        if latest["run"]["state"] in ("succeeded", "failed"):
-            break
-        time.sleep(0.1)
-    result["state"] = latest["run"]["state"]
-    result["error"] = latest["run"]["error"]
+
+    def go(kind):
+        started, body = call("POST", f"{base}/runs", {"kind": kind, "plan": plan}, cookie)
+        assert started.status == 201, (started.status, body)
+        deadline = time.monotonic() + 60
+        while time.monotonic() < deadline:
+            _, latest = call("GET", f"{base}/runs/latest", None, cookie)
+            if latest["run"]["state"] in ("estimated", "succeeded", "failed"):
+                break
+            time.sleep(0.1)
+        return latest["run"]
+
+    estimate = go("estimate")
+    result["estimate"] = estimate["state"]
+    result["estimate_error"] = estimate["error"]
+    run = go("run")
+    result["state"] = run["state"]
+    result["error"] = run["error"]
     raise KeyboardInterrupt
 
 
