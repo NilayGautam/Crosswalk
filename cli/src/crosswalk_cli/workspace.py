@@ -183,6 +183,7 @@ class CanvasFolder:
         self.path = path
         self.canvas = canvas
         self._lock: int | None = lock
+        self._kept = False
 
     @classmethod
     def open(cls, path: Path) -> CanvasFolder:
@@ -195,7 +196,13 @@ class CanvasFolder:
             raise
         return cls(path, canvas, lock)
 
-    def release(self) -> None:
+    def keep_until_exit(self) -> None:
+        """Makes release() a no-op, so the lock lasts until the process ends."""
+        self._kept = True
+
+    def release(self, *, even_if_kept: bool = False) -> None:
+        if self._kept and not even_if_kept:
+            return
         if self._lock is not None:
             with contextlib.suppress(OSError):
                 (self.path / LOCK).unlink()

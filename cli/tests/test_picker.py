@@ -713,13 +713,24 @@ def test_ctrl_c_refuses_new_work_before_the_streams_close(
     assert seen == {"refusing": True, "served": 403}
 
 
+@pytest.mark.parametrize("saved", [False, True])
 @pytest.mark.parametrize("writing", [True, False])
 def test_the_canvas_stays_held_while_a_writer_is_still_going(
-    folder: Path, monkeypatch, offline_page: Path, writing: bool
+    folder: Path, monkeypatch, offline_page: Path, writing: bool, saved: bool
 ):
     """Examples, measures and pairs write files; letting the canvas go under them would let a
-    second crosswalk open it mid-write."""
-    open_then_stop(monkeypatch, [])
+    second crosswalk open it mid-write. A canvas opened from the list is held like a new one."""
+    if saved:
+        open_then_stop(monkeypatch, [])
+        pressing(monkeypatch, ["down", "enter"], asked=False)
+        run(monkeypatch, Server([]), ["--all"])
+
+        def browser(url: str) -> bool:
+            raise KeyboardInterrupt
+
+        monkeypatch.setattr(cli.webbrowser, "open", browser)
+    else:
+        open_then_stop(monkeypatch, [])
     monkeypatch.setattr(cli.ExamplesWorker, "busy", property(lambda self: writing))
     monkeypatch.setattr(cli.ExamplesWorker, "join", lambda self, timeout=None: None)
     held: list = []
@@ -730,14 +741,31 @@ def test_the_canvas_stays_held_while_a_writer_is_still_going(
         return real_settled(self)
 
     monkeypatch.setattr(cli.OfflineConnection, "settled", settled)
-    pressing(monkeypatch, ["down", "enter"], asked=False)
+    # Offline, then Enter on the canvas list to open the saved one.
+    pressing(monkeypatch, ["down", "enter", *(["enter"] if saved else [])], asked=False)
     result = run(monkeypatch, Server([]), ["--all"])
     assert result.exit_code == 130, result.output
     [canvas] = held
     try:
         assert in_use(canvas.path) is writing
     finally:
-        canvas.release()
+        canvas.release(even_if_kept=True)
+
+
+def test_a_second_ctrl_c_skips_every_remaining_writer_wait(
+    folder: Path, monkeypatch, offline_page: Path
+):
+    open_then_stop(monkeypatch, [])
+    waited: list[str] = []
+    monkeypatch.setattr(cli.Connection, "interrupted", lambda self: True)
+    for name in ("MeasureWorker", "ExamplesWorker", "PairsWorker"):
+        monkeypatch.setattr(
+            getattr(cli, name), "join", lambda self, timeout=None, name=name: waited.append(name)
+        )
+    pressing(monkeypatch, ["down", "enter"], asked=False)
+    result = run(monkeypatch, Server([]), ["--all"])
+    assert result.exit_code == 130, result.output
+    assert waited == []
 
 
 def test_an_interactive_show_asks_for_the_mode_and_offline_prints_no_scan(

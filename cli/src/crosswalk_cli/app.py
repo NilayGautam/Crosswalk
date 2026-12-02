@@ -305,8 +305,12 @@ def _crosswalk(
         stopped = True
     finally:
         connection.close()
-        if connection.canvas is not None and connection.settled():
-            connection.canvas.release()
+        if connection.canvas is not None:
+            if connection.settled():
+                connection.canvas.release()
+            else:
+                # Released by the process ending, the one thing a writer cannot outlive.
+                connection.canvas.keep_until_exit()
     if stopped:
         errors.print("Stopped. The canvas is no longer connected.")
         raise typer.Exit(130)
@@ -534,14 +538,15 @@ class Connection:
         """Whether no work that writes files is still going, so the canvas may be let go."""
         return True
 
-    def interrupted(self) -> None:
+    def interrupted(self) -> bool:
         """After Ctrl+C: stop the work going on before its next step, and wait for that.
 
-        The canvas is told at once. A second Ctrl+C ends the command without waiting.
+        The canvas is told at once. A second Ctrl+C ends the command without waiting, and
+        gives True so that nothing else is waited for either.
         """
         doing = self.worker.doing
         if doing is None:
-            return
+            return False
         self.screen.say(
             f"Stopping the {doing} before its next step. Press Ctrl+C again to stop at once.",
             kind="problem",
@@ -552,6 +557,8 @@ class Connection:
                 self.worker.join(0.1)
         except KeyboardInterrupt:
             console.show_cursor(True)
+            return True
+        return False
 
     def run(self) -> None:
         first = True
@@ -834,12 +841,13 @@ class OfflineConnection(Connection):
         """Until Ctrl+C, which arrives here as KeyboardInterrupt."""
         threading.Event().wait()
 
-    def interrupted(self) -> None:
+    def interrupted(self) -> bool:
         # No new work is taken from the page, then the work going on is stopped and reported
         # while the page still has its streams, and only then does the page go.
         if self.page is not None:
             self.page.session.refuse_new_work()
-        super().interrupted()
+        if super().interrupted():
+            return True
         # What the page asked for that writes files, such as examples, is finished before the
         # canvas is let go. A second Ctrl+C ends the wait, and then the canvas stays held until
         # the process ends, so nothing else opens it while a file is still being written.
@@ -848,6 +856,8 @@ class OfflineConnection(Connection):
                 worker.join()
         except KeyboardInterrupt:
             console.show_cursor(True)
+            return True
+        return False
 
     def settled(self) -> bool:
         return not any(

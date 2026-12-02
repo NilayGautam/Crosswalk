@@ -313,7 +313,8 @@ class Session:
         self.stage = "approve" if canvas is None or self._has_marks() else "canvas"
         self._lock = threading.RLock()
         self._stopping = False
-        self._wanted = self._told = 0
+        self._wanted = 0
+        self._told = 0
         self._listeners: list[queue.Queue[str | None]] = []
 
     # What the page reads
@@ -368,23 +369,29 @@ class Session:
         with self._lock:
             self._stopping = True
 
+    def has_listeners(self) -> bool:
+        with self._lock:
+            return bool(self._listeners)
+
     def told_the_end(self) -> bool:
-        """Whether every tab open at close has read the latest run again since being told."""
+        """Whether the tabs open at close have each read the latest run once since being told.
+
+        A tab reads it once per `runs` event, and its stream stays open until then, so it has no
+        reconnect that would read it again in the meantime.
+        """
         with self._lock:
             return self._told >= self._wanted
 
     def close(self) -> None:
-        """Tells every open tab to read the run again, then ends its stream.
-
-        A change being saved finishes first. The tabs read the final status
-        from `latest_run`, so the page has to stay until they have.
-        """
+        """Tells every open tab to read the run again. A change being saved finishes first."""
         with self._lock:
             self._stopping = True
-            tabs = list(self._listeners)
-            self._wanted, self._told = len(tabs), 0
-            for events in tabs:
-                events.put("runs")
+            self._wanted, self._told = len(self._listeners), 0
+            self.publish("runs")
+
+    def end_streams(self) -> None:
+        with self._lock:
+            for events in list(self._listeners):
                 events.put(None)
 
     # Changes
@@ -698,7 +705,8 @@ class Session:
 
     def latest_run(self) -> Reply:
         with self._lock:
-            self._told += 1
+            if self._stopping:
+                self._told += 1
             return 200, {"run": self.run}
 
     def report(self, body: dict[str, Any]) -> None:
@@ -795,8 +803,12 @@ class PageServer:
         deadline = time.monotonic() + CLOSE_GRACE_SECONDS
         while not self.session.told_the_end() and time.monotonic() < deadline:
             time.sleep(0.02)
-        if self._thread is not None:
-            # shutdown() waits for a serving loop, which an unstarted listener never ran.
+        self.session.end_streams()
+        deadline = time.monotonic() + CLOSE_GRACE_SECONDS
+        while self.session.has_listeners() and time.monotonic() < deadline:
+            time.sleep(0.02)
+        if self._thread is not None and self._thread.ident is not None:
+            # shutdown() waits for a serving loop, which a thread never started never ran.
             self._http.shutdown()
             self._thread.join(2.0)
         self._http.server_close()

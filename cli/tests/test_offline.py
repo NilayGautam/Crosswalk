@@ -356,48 +356,81 @@ def test_stopping_waits_for_a_measure_being_handed_to_the_worker() -> None:
     assert worker.stopping_began_during_handover is False
 
 
-def test_both_open_tabs_can_read_the_final_run_after_stopping_begins(page) -> None:
+def test_a_slow_second_tab_still_gets_the_stop_report(page) -> None:
     server, _ = page
     cookie = enter(server)
+    session = server.session
+    session.run = {"id": "r1", "state": "running", "kind": "run", "error": None}
+    session.report(
+        {"runId": "r1", "state": "failed", "step": "", "result": None, "error": "Stopped."}
+    )
     seen: dict[int, Any] = {}
+    read_at: dict[int, float] = {}
     connected = threading.Barrier(3)
 
-    def tab(number: int) -> None:
-        connection = http.client.HTTPConnection("127.0.0.1", server.port, timeout=10)
-        connection.request(
-            "GET",
-            "/api/sessions/s1/events",
-            headers={"Host": f"127.0.0.1:{server.port}", "Cookie": cookie},
-        )
-        stream = connection.getresponse()
+    def tab(number: int, delay: float, reads: int) -> None:
+        stream = http.client.HTTPConnection("127.0.0.1", server.port, timeout=10)
+        headers = {"Host": f"127.0.0.1:{server.port}", "Cookie": cookie}
+        stream.request("GET", "/api/sessions/s1/events", headers=headers)
+        events = stream.getresponse()
         connected.wait(5)
+        fetch = http.client.HTTPConnection("127.0.0.1", server.port, timeout=10)
         while True:
-            line = stream.readline()
+            line = events.readline()
             if not line:
                 return
-            if line.strip() == b"event: runs" or line.strip() == b"data: runs":
-                status, _, content = ask(
-                    server, "GET", "/api/sessions/s1/runs/latest", cookie=cookie
-                )
-                if status == 200:
-                    seen[number] = json.loads(content)["run"]
+            if line.strip() == b"event: runs":
+                time.sleep(delay)
+                for _ in range(reads):
+                    fetch.request("GET", "/api/sessions/s1/runs/latest", headers=headers)
+                    reply = fetch.getresponse()
+                    seen[number] = json.loads(reply.read())["run"]
+                read_at[number] = time.monotonic()
 
-    tabs = [threading.Thread(target=tab, args=(n,), daemon=True) for n in (1, 2)]
+    tabs = [
+        threading.Thread(target=tab, args=(1, 0, 1), daemon=True),
+        threading.Thread(target=tab, args=(2, 0.6, 1), daemon=True),
+    ]
     for thread in tabs:
         thread.start()
     connected.wait(5)
     deadline = time.monotonic() + 3
-    while len(server.session._listeners) < 2 and time.monotonic() < deadline:
+    while len(session._listeners) < 2 and time.monotonic() < deadline:
         time.sleep(0.01)
-    server.session.run = {"id": "r1", "state": "stopped", "error": None}
     server.stop()
+    stopped_at = time.monotonic()
     for thread in tabs:
         thread.join(3)
-    assert {n: run and run["state"] for n, run in seen.items()} == {1: "stopped", 2: "stopped"}
+    assert {n: run["state"] for n, run in seen.items()} == {1: "failed", 2: "failed"}
+    assert seen[2]["error"] == "Stopped."
+    assert read_at[2] <= stopped_at
 
 
 def test_stopping_a_page_whose_listener_never_started_returns() -> None:
     server = PageServer(Session("s1", open_body(), FakeHost()), Path())
+    stopped = threading.Event()
+
+    def stop() -> None:
+        server.stop()
+        stopped.set()
+
+    threading.Thread(target=stop, daemon=True).start()
+    assert stopped.wait(3)
+
+
+def test_stopping_after_the_serving_thread_failed_to_start_returns() -> None:
+    server = PageServer(Session("s1", open_body(), FakeHost()), Path())
+    real_start = threading.Thread.start
+
+    def interrupted(self) -> None:
+        raise KeyboardInterrupt
+
+    threading.Thread.start = interrupted  # type: ignore[method-assign]
+    try:
+        with pytest.raises(KeyboardInterrupt):
+            server.start()
+    finally:
+        threading.Thread.start = real_start  # type: ignore[method-assign]
     stopped = threading.Event()
 
     def stop() -> None:
