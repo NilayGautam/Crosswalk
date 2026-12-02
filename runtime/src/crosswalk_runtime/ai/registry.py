@@ -1,6 +1,6 @@
 """The model registry, as the runtime reads it.
 
-models.json is a copy of MODEL_REGISTRY in packages/contract/src/models.ts,
+models.json is a copy of MODEL_REGISTRY in packages/contract/src/model-registry.ts,
 written by `pnpm --filter @crosswalk/contract schema`; a contract test checks
 it is the same. Prices and figures are changed there, never here.
 """

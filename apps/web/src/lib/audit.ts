@@ -27,6 +27,7 @@ import {
 } from "@crosswalk/contract/models";
 import { formatCount, plural } from "./format";
 import { costWords } from "./matcher";
+import { OFFLINE } from "./mode";
 
 /** The plan with this audit chosen for one name match, every other choice kept. */
 export function withAuditChoice(plan: Plan, stepId: string, choice: AuditChoice): Plan {
@@ -82,18 +83,14 @@ export function choiceFor(
   };
 }
 
-/** How an audit kind is described on the estimate screen. */
-export function auditHint(kind: AuditKind, reach: AuditedStep["reach"]): string {
+/** What an audit judged by a model would sample, as the estimate screen says it. */
+function judgedHint(kind: AuditKind, reach: AuditedStep["reach"]): string {
   if (reach === "row") {
     switch (kind) {
       case "deep":
         return `${formatCount(AUDIT_PER_GROUP.deep)} rows from those the AI answered and from those it left blank, judged by a more expensive model.`;
       case "wide":
         return `${formatCount(AUDIT_PER_GROUP.wide)} rows from those the AI answered and from those it left blank, judged by a cheaper model.`;
-      case "none":
-        return "Its answers are not checked, and the output pane says so.";
-      default:
-        break;
     }
   }
   switch (kind) {
@@ -101,8 +98,21 @@ export function auditHint(kind: AuditKind, reach: AuditedStep["reach"]): string 
       return `${formatCount(AUDIT_PER_GROUP.deep)} rows from the AI's matches and from the rows with no match, judged by a more expensive model.`;
     case "wide":
       return `${formatCount(AUDIT_PER_GROUP.wide)} rows from every group, judged by a cheaper model.`;
-    case "custom":
+    default:
       return "The rows from each group you set, judged by the model you choose.";
+  }
+}
+
+/** How an audit kind is described on the estimate screen. */
+export function auditHint(kind: AuditKind, reach: AuditedStep["reach"]): string {
+  if (isJudged(kind)) {
+    // The offline page offers no judged audit.
+    return OFFLINE ? "" : judgedHint(kind, reach);
+  }
+  if (reach === "row" && kind === "none") {
+    return "Its answers are not checked, and the output pane says so.";
+  }
+  switch (kind) {
     case "by_hand":
       return "A verdict sheet of sampled rows opens on your computer, for you to fill in.";
     case "none":
@@ -130,7 +140,12 @@ export function auditCostLine(
   }
   const rows = `At most ${plural(estimate.rows, "row")}`;
   if (!isJudged(kind)) {
-    return `${rows} in the sheet. No AI is asked, so it costs nothing.`;
+    return OFFLINE
+      ? `${rows} in the sheet, so it costs nothing.`
+      : `${rows} in the sheet. No AI is asked, so it costs nothing.`;
+  }
+  if (OFFLINE) {
+    return "";
   }
   if (judge === null) {
     return `${rows}. Choose a judge to see the cost.`;
@@ -157,7 +172,11 @@ export function auditOptions(
   choice: AuditChoice | undefined,
   registry: ModelRegistry | null,
 ): AuditOption[] {
-  return auditKindsFor(step.reach, step.judgeable).map((kind) => {
+  // The offline page offers only the audits nobody judges: by hand, or none.
+  const kinds = auditKindsFor(step.reach, step.judgeable).filter(
+    (kind) => !OFFLINE || !isJudged(kind),
+  );
+  return kinds.map((kind) => {
     const planned =
       choice?.kind === kind
         ? choice

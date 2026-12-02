@@ -5,6 +5,7 @@ import type { NotRead, SessionView } from "@crosswalk/contract/folder";
 import { type FormEvent, type ReactNode, useId, useState } from "react";
 import { api } from "@/lib/api";
 import { headerNote, plural } from "@/lib/format";
+import { OFFLINE } from "@/lib/mode";
 import { Button, Field, Problem } from "./ui";
 
 const REASONS: Record<NotRead["reason"], string> = {
@@ -29,7 +30,7 @@ export function FolderName({ children }: { children: ReactNode }) {
 /** What the approval step's page is called, for a new canvas or one picked up again. */
 export function approvalTitle(view: SessionView): string {
   if (view.canvas !== null) {
-    return `Send the changed files to ${view.canvas.name}`;
+    return `${OFFLINE ? "Put the changed files on" : "Send the changed files to"} ${view.canvas.name}`;
   }
   return view.scan.datasets.length === 0 ? "Nothing here could be read" : "Name the canvas";
 }
@@ -198,8 +199,8 @@ export function Approval({ view, onSent }: { view: SessionView; onSent: () => Pr
       <div className="flex flex-col items-start gap-3">
         {!view.connected && (
           <Problem>
-            The crosswalk command for this canvas is not connected, so nothing can be sent. Start
-            crosswalk in the folder again.
+            The crosswalk command for this canvas is not connected, so nothing can be{" "}
+            {OFFLINE ? "put on the canvas" : "sent"}. Start crosswalk in the folder again.
           </Problem>
         )}
         {sendProblem !== null && <Problem>{sendProblem}</Problem>}
@@ -208,10 +209,10 @@ export function Approval({ view, onSent }: { view: SessionView; onSent: () => Pr
           kind="primary"
           className="min-h-11"
           busy={sending}
-          busyLabel="Sending"
+          busyLabel={OFFLINE ? "Putting them on" : "Sending"}
           disabled={!view.connected}
         >
-          Send
+          {OFFLINE ? "Put on the canvas" : "Send"}
         </Button>
       </div>
     </form>
@@ -283,8 +284,9 @@ function DatasetRow({
             Confidential
           </label>{" "}
           <span id={hintId} className="text-mute">
-            Its cell values are never sent to an AI model. A step can send a token for each value
-            instead, if you choose that.
+            {OFFLINE
+              ? "The mark covers every column of this file and stays on the canvas, so it stays protected if the canvas is opened online."
+              : "Its cell values are never sent to an AI model. A step can send a token for each value instead, if you choose that."}
           </span>
         </p>
       </div>
@@ -302,7 +304,11 @@ export function NotReadList({ items }: { items: NotRead[] }) {
         <h2 id="not-read-heading" className="text-lg font-bold">
           Not read
         </h2>
-        <p className="text-sm text-mute">Only their names and why they were left out are sent.</p>
+        <p className="text-sm text-mute">
+          {OFFLINE
+            ? "Only their names and why they were left out are shown."
+            : "Only their names and why they were left out are sent."}
+        </p>
       </div>
       <ul>
         {items.map((item) => (

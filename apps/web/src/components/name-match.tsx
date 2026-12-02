@@ -42,6 +42,7 @@ import {
 } from "@/lib/depth";
 import { unmatchedNames } from "@/lib/matcher";
 import { useMeasure } from "@/lib/measure";
+import { OFFLINE } from "@/lib/mode";
 import { moveReviewed, pairsCards, startReviewed } from "@/lib/reviewed";
 import { columnName, usePlan, useReader, useWorkspace } from "@/lib/workspace";
 import { MatchEvidence } from "./match-evidence";
@@ -168,7 +169,7 @@ export function NameMatchSettings({
       pairing={pairing(current)}
       rule={current}
       hint={
-        place.rung === "ai"
+        !OFFLINE && place.rung === "ai"
           ? "Cleaning stays on with an AI step: it decides which rows reach the AI and which close names it is offered. Both names are cleaned the same way, in this order."
           : undefined
       }
@@ -181,7 +182,7 @@ export function NameMatchSettings({
         title="How far should matching go?"
         hint="Each choice also does the ones above it. A later step only looks at the rows the steps before it left without a partner."
       >
-        {RUNGS.map((rung) => {
+        {RUNGS.filter((rung) => !OFFLINE || rung !== "ai" || place.rung === "ai").map((rung) => {
           const disabled = (rung === "close" || rung === "ai") && byIdentifiers;
           return (
             <Choice
@@ -252,7 +253,14 @@ export function NameMatchSettings({
         </Question>
       )}
 
-      {place.rung === "ai" && fuzzy !== null && (
+      {OFFLINE && place.rung === "ai" && (
+        <p role="note" className="border border-ink bg-leaf px-3 py-2 text-xs">
+          This match has a step that runs only online. A Bring over that uses this link cannot run
+          here until the step is taken out, by choosing another way to match above.
+        </p>
+      )}
+
+      {!OFFLINE && place.rung === "ai" && fuzzy !== null && (
         <>
           <MatcherChoice
             names={unmatchedNames(count)}

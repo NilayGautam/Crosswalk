@@ -4,6 +4,8 @@ import { planProblems, proposedCount } from "@crosswalk/contract";
 import type { RunRecord } from "@crosswalk/contract/folder";
 import { useEffect, useMemo, useState } from "react";
 import { plural } from "@/lib/format";
+import { OFFLINE } from "@/lib/mode";
+import { useOnlineOnly } from "@/lib/online-only";
 import { addOutputFile } from "@/lib/plan-edit";
 import type { RunFlow } from "@/lib/run-flow";
 import { useCanvasUi, usePlan, usePlanChange, useWorkspace } from "@/lib/workspace";
@@ -13,25 +15,37 @@ import { RunActions, RunView } from "./run-view";
 import { Button, Problem, Skeleton } from "./ui";
 
 /** Everything that stops a plan from running, in plain words. */
-export function useRunBlockers(): { problems: string[]; proposed: number; reason: string | null } {
+export function useRunBlockers(): {
+  problems: string[];
+  proposed: number;
+  /** Steps that run only online, which an offline page cannot run: always empty online. */
+  onlineOnly: string[];
+  reason: string | null;
+} {
   const { planDatasets } = useWorkspace();
   const plan = usePlan((state) => state.plan);
+  const steps = useOnlineOnly().steps;
   return useMemo(() => {
+    // Advice on what an online-only step may send cannot unblock a run here, and
+    // would tell a person to take a confidential mark off, so it is left out.
     // With no file yet, the empty pane says how to make one, so that is not listed as a problem.
-    const problems = planProblems(plan, planDatasets).filter(
+    const problems = planProblems(plan, planDatasets, { skipAiSteps: OFFLINE }).filter(
       (problem) => plan.outputs.length > 0 || !problem.startsWith("Make an output file"),
     );
     const proposed = proposedCount(plan);
+    const onlineOnly = steps.map((step) => step.label);
     const reason =
       plan.outputs.length === 0
         ? "Make a file first, with the Output tool or New file."
         : proposed > 0
           ? `Accept or reject the ${proposed === 1 ? "dashed part" : `${proposed} dashed parts`} first.`
-          : problems.length > 0
-            ? `Fix the ${problems.length === 1 ? "problem" : `${problems.length} problems`} above first.`
-            : null;
-    return { problems, proposed, reason };
-  }, [plan, planDatasets]);
+          : onlineOnly.length > 0
+            ? `Run waits: ${onlineOnly.length === 1 ? "a step runs" : `${onlineOnly.length} steps run`} only online. Take ${onlineOnly.length === 1 ? "it" : "them"} out to run here.`
+            : problems.length > 0
+              ? `Fix the ${problems.length === 1 ? "problem" : `${problems.length} problems`} above first.`
+              : null;
+    return { problems, proposed, onlineOnly, reason };
+  }, [plan, planDatasets, steps]);
 }
 
 /**
@@ -191,7 +205,7 @@ function PlanError() {
 }
 
 function RunFooter({ run, bodyShown }: { run: RunFlow; bodyShown: boolean }) {
-  const { problems, reason: planReason } = useRunBlockers();
+  const { problems, onlineOnly, reason: planReason } = useRunBlockers();
   const reason =
     planReason ?? (run.going ? "An estimate or run is going. Wait for it to finish." : null);
   const className = `border-t-[3px] border-double border-ink bg-leaf px-4 pt-3 pb-3.5 sm:px-6 ${
@@ -206,6 +220,21 @@ function RunFooter({ run, bodyShown }: { run: RunFlow; bodyShown: boolean }) {
   }
   return (
     <footer className={className}>
+      {onlineOnly.length > 0 && (
+        <div className="mb-3">
+          <h3 className="text-xs font-semibold">Online only</h3>
+          <ul
+            aria-label="Steps that run only online"
+            className="mt-1 flex max-h-28 flex-col gap-1 overflow-y-auto text-xs font-medium max-md:max-h-20"
+          >
+            {onlineOnly.map((label) => (
+              <li key={label} className="border border-ink bg-wash px-2 py-1">
+                {label}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
       {problems.length > 0 && (
         <div className="mb-3">
           <h3 className="text-xs font-semibold">

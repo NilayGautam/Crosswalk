@@ -1,5 +1,4 @@
-import type { Plan, PublicConfig, StoredPlan } from "@crosswalk/contract";
-import type { AiKeySummary, AiProvider, ChatEntry, PutKeyResponse } from "@crosswalk/contract/ai";
+import type { Plan, StoredPlan } from "@crosswalk/contract";
 import type {
   ExamplesAnswer,
   ExamplesRequest,
@@ -9,10 +8,8 @@ import type {
   PairsBody,
   RunKind,
   RunRecord,
-  SessionSummary,
   SessionView,
 } from "@crosswalk/contract/folder";
-import type { ModelRegistry } from "@crosswalk/contract/models";
 import type { SaveResult } from "./plan-store";
 
 /** An error whose message is written for the person using the app. */
@@ -56,7 +53,7 @@ function parse(text: string): unknown {
 }
 
 /** Sends a request and answers with its response, or throws the ApiError its body describes. */
-async function call(
+export async function call(
   path: string,
   method: string,
   body: unknown,
@@ -85,7 +82,7 @@ async function call(
   return response;
 }
 
-async function request<T>(
+export async function request<T>(
   path: string,
   method = "GET",
   body?: unknown,
@@ -95,68 +92,12 @@ async function request<T>(
   return parse(await response.text()) as T;
 }
 
-/** Posts a request whose answer is a server-sent event stream, and answers with the response. */
-export function postStream(path: string, body: unknown, signal: AbortSignal): Promise<Response> {
-  return call(path, "POST", body, { signal });
-}
-
 /** The address of a live session, or of one of its parts. */
 export function at(sessionId: string, part = ""): string {
   return `/api/sessions/${encodeURIComponent(sessionId)}${part}`;
 }
 
-export interface Account {
-  id: string;
-  name: string;
-  email: string;
-}
-
-export interface Device {
-  id: string;
-  label: string;
-  linkedAt: string;
-  lastUsedAt: string;
-  current: boolean;
-}
-
 export const api = {
-  config: () => request<PublicConfig>("/api/config"),
-  me: () => request<Account>("/api/me"),
-
-  /**
-   * Makes an account. The answer has no token when the address must be
-   * confirmed first: the emailed link signs the person in and opens callbackURL.
-   */
-  signUp: (name: string, email: string, password: string, callbackURL: string) =>
-    request<{ token: string | null }>("/api/auth/sign-up/email", "POST", {
-      name,
-      email,
-      password,
-      callbackURL,
-    }),
-  sendVerificationEmail: (email: string, callbackURL: string) =>
-    request<unknown>("/api/auth/send-verification-email", "POST", { email, callbackURL }),
-  /** Answers the same whether or not the address has an account. */
-  requestPasswordReset: (email: string) =>
-    request<unknown>("/api/auth/request-password-reset", "POST", { email }),
-  resetPassword: (token: string, newPassword: string) =>
-    request<unknown>("/api/auth/reset-password", "POST", { token, newPassword }),
-  signIn: (email: string, password: string) =>
-    request<unknown>("/api/auth/sign-in/email", "POST", { email, password }),
-  signOut: () => request<unknown>("/api/auth/sign-out", "POST", {}),
-  googleSignInUrl: async (callbackURL: string) => {
-    const result = await request<{ url?: string }>("/api/auth/sign-in/social", "POST", {
-      provider: "google",
-      callbackURL,
-      disableRedirect: true,
-    });
-    if (result.url === undefined) {
-      throw new ApiError("Google sign-in did not start. Try again.", 500);
-    }
-    return result.url;
-  },
-
-  sessions: async () => (await request<{ sessions: SessionSummary[] }>("/api/sessions")).sessions,
   session: (sessionId: string) => request<SessionView>(at(sessionId)),
   approve: (sessionId: string, name: string | null, confidentialKeys: string[]) =>
     request<unknown>(at(sessionId, "/approve"), "POST", { name, confidentialKeys }),
@@ -214,32 +155,8 @@ export const api = {
     }
   },
 
-  chat: async (sessionId: string) =>
-    (await request<{ entries: ChatEntry[] }>(at(sessionId, "/chat"))).entries,
-
   latestRun: async (sessionId: string) =>
     (await request<{ run: RunRecord | null }>(at(sessionId, "/runs/latest"))).run,
   startRun: async (sessionId: string, kind: RunKind, plan: Plan, resume: string | null = null) =>
     (await request<{ run: RunRecord }>(at(sessionId, "/runs"), "POST", { kind, plan, resume })).run,
-
-  aiKeys: async () => (await request<{ keys: AiKeySummary[] }>("/api/ai-keys")).keys,
-  putAiKey: (provider: AiProvider, key: string, workspaceId: string | null) =>
-    request<PutKeyResponse>(`/api/ai-keys/${provider}`, "PUT", {
-      key,
-      ...(workspaceId === null ? {} : { workspaceId }),
-    }),
-  removeAiKey: (provider: AiProvider) => request<unknown>(`/api/ai-keys/${provider}`, "DELETE"),
-  /** The run-time models of the providers the user has a key for. */
-  aiModels: () => request<ModelRegistry>("/api/ai-models"),
-
-  devices: async () => (await request<{ devices: Device[] }>("/api/devices")).devices,
-  unlinkDevice: (id: string) => request<unknown>(`/api/devices/${id}`, "DELETE"),
-
-  deviceRequest: (userCode: string) =>
-    request<{ user_code: string; status: string }>(
-      `/api/auth/device?user_code=${encodeURIComponent(userCode)}`,
-    ),
-  approveDevice: (userCode: string) =>
-    request<unknown>("/api/auth/device/approve", "POST", { userCode }),
-  denyDevice: (userCode: string) => request<unknown>("/api/auth/device/deny", "POST", { userCode }),
 };

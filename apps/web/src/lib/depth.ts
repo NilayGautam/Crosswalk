@@ -13,6 +13,7 @@ import {
 } from "@crosswalk/contract";
 import type { MeasureCount } from "@crosswalk/contract/folder";
 import { formatCount } from "./format";
+import { OFFLINE } from "./mode";
 
 /**
  * How far a name match goes, as the settings ask it: a ladder in pipeline
@@ -45,10 +46,15 @@ export const RUNG_WORDS: Record<Rung, { label: string; hint: string }> = {
     label: "Also close names",
     hint: "A row still without a partner takes the closest name when it is similar enough and clearly ahead of the next. Each match says why, such as a nickname or word order. This can pair names that are not the same.",
   },
-  ai: {
-    label: "Also ask an AI",
-    hint: "An AI chooses among the closest names for each row still without a partner.",
-  },
+  ai: OFFLINE
+    ? {
+        label: "Also a step that runs only online",
+        hint: "This match has a further step that runs only online. Choose another way to run it here.",
+      }
+    : {
+        label: "Also ask an AI",
+        hint: "An AI chooses among the closest names for each row still without a partner.",
+      },
 };
 
 /** Where a name match stands on the ladder, and, when it does not fit a rung exactly, why and how to make it fit. */
@@ -86,7 +92,9 @@ export function rungOf(settings: NameMatch): RungOf {
         }
       : fits(rung);
   if (depth.ai !== null) {
-    return settings.expectExact ? uncleaned("ai", "asking the AI") : spellingOnly("ai");
+    return settings.expectExact
+      ? uncleaned("ai", OFFLINE ? "its online-only step" : "asking the AI")
+      : spellingOnly("ai");
   }
   if (depth.fuzzy !== null) {
     if (settings.expectExact) {
@@ -295,7 +303,9 @@ export const SCORER_WORDS: Record<ScorerName, { label: string; hint: string }> =
   },
   initials: {
     label: "Initials",
-    hint: "M. agrees with Maria. A name that agrees in part by an initial never makes a match; it only offers the name to an AI step.",
+    hint: OFFLINE
+      ? "M. agrees with Maria. A name that agrees in part by an initial never makes a match."
+      : "M. agrees with Maria. A name that agrees in part by an initial never makes a match; it only offers the name to an AI step.",
   },
   nicknames: {
     label: "Nicknames",

@@ -373,13 +373,13 @@ Prices are updated from the providers' published pricing, never guessed.
 
 How this is built so far:
 
-- `MODEL_REGISTRY` in `packages/contract/src/models.ts`, with `MODEL_REGISTRY_VERSION`, is the one file.
+- `MODEL_REGISTRY` in `packages/contract/src/model-registry.ts`, with `MODEL_REGISTRY_VERSION`, is the one file.
   `pnpm --filter @crosswalk/contract schema` writes the runtime's copy, `runtime/src/crosswalk_runtime/ai/models.json`, and a contract test checks the two are the same.
 - Its providers are Anthropic and TypeSafe.
   Each model has its provider, id, display name, tier, whether it explains its decisions in full, its price, and the requests a name match usually makes per 1,000 rows.
 - The tiers are the estimate screen's three kinds of matcher: `system1` for TypeSafe's System One (`jev-latest`), `cheaper` for Claude Haiku 5.5 and Claude Sonnet 5.5, and `expensive` for Claude Opus 5.5, the one that describes each decision in full.
 - An LLM is priced per million input and output tokens, and System One per request.
-  The prices are kept in one place in `models.ts`, with where they came from: Anthropic's standard rates as its model table listed them on 2026-11-03, still to be checked against its pricing page before a release.
+  The prices are kept in one place in `model-registry.ts`, with where they came from: Anthropic's standard rates as its model table listed them on 2026-11-03, still to be checked against its pricing page before a release.
   TypeSafe's price per request is null until it is confirmed, and the estimate screen says so rather than guessing.
 - A name match usually makes one request per distinct name the rules left without a partner, so every model says 1,000 requests per 1,000 rows.
 - Speed and tested templates are still to come.

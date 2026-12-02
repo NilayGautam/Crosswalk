@@ -2,7 +2,7 @@
 
 import { MATCH_PROMPT, type ModelRegistry, ROW_PROMPT } from "@crosswalk/contract/models";
 import { useEffect, useState } from "react";
-import { api } from "./api";
+import { onlineApi } from "./api-online";
 
 /**
  * The models the person may choose for an AI step, read once `wanted`:
@@ -16,7 +16,7 @@ export function useModels(wanted: boolean): ModelRegistry | null {
       return;
     }
     let current = true;
-    api
+    onlineApi
       .aiModels()
       .then((found) => {
         if (current) {

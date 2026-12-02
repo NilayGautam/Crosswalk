@@ -8,6 +8,7 @@ import { Canvas } from "@/components/canvas";
 import { FolderStatus } from "@/components/folder-status";
 import { Page, TopBar } from "@/components/top-bar";
 import { Button, Problem, Skeleton } from "@/components/ui";
+import { OFFLINE } from "@/lib/mode";
 import { useAccount } from "@/lib/session";
 import { useLiveSession } from "@/lib/use-session";
 
@@ -50,9 +51,11 @@ function CanvasPage() {
             Open a terminal in the data folder and run <code className="font-mono">crosswalk</code>,
             or use the link it printed.
           </p>
-          <Link href="/canvases/" className="link font-medium">
-            Go to your canvases
-          </Link>
+          {!OFFLINE && (
+            <Link href="/canvases/" className="link font-medium">
+              Go to your canvases
+            </Link>
+          )}
         </div>
       </Page>
     );
@@ -74,9 +77,11 @@ function CanvasPage() {
           <p role="status" className="text-sm text-mute">
             Looking for the canvas every few seconds.
           </p>
-          <Link href="/canvases/" className="link font-medium">
-            Go to your canvases
-          </Link>
+          {!OFFLINE && (
+            <Link href="/canvases/" className="link font-medium">
+              Go to your canvases
+            </Link>
+          )}
         </div>
       </Page>
     );
@@ -122,9 +127,10 @@ function CanvasPage() {
             </>
           ) : (
             <>
-              The command in <FolderName>{view.folderName}</FolderName> found these files. They go
-              onto the canvas only when you press Send. Their names and a profile of each column are
-              sent, never a cell value.
+              The command in <FolderName>{view.folderName}</FolderName> found these files.{" "}
+              {OFFLINE
+                ? "They go onto the canvas only when you press Put on the canvas. Nothing leaves this computer."
+                : "They go onto the canvas only when you press Send. Their names and a profile of each column are sent, never a cell value."}
             </>
           )
         }

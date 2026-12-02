@@ -5,7 +5,8 @@ import { useSearchParams } from "next/navigation";
 import { type FormEvent, Suspense, useEffect, useState } from "react";
 import { Page } from "@/components/top-bar";
 import { Button, Field, Problem } from "@/components/ui";
-import { ApiError, api } from "@/lib/api";
+import { ApiError } from "@/lib/api";
+import { onlineApi } from "@/lib/api-online";
 import { formatUserCode } from "@/lib/format";
 import { useAccount } from "@/lib/session";
 
@@ -41,7 +42,7 @@ function DeviceFlow() {
       return;
     }
     let current = true;
-    api
+    onlineApi
       .deviceRequest(checkingCode)
       .then((request) => {
         if (!current) {
@@ -76,10 +77,10 @@ function DeviceFlow() {
     setProblem(null);
     try {
       if (link) {
-        await api.approveDevice(code);
+        await onlineApi.approveDevice(code);
         setStep({ name: "linked" });
       } else {
-        await api.denyDevice(code);
+        await onlineApi.denyDevice(code);
         setStep({ name: "refused" });
       }
     } catch (error) {

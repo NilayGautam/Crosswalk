@@ -18,6 +18,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { plural, readWhole } from "@/lib/format";
 import { unmatchedNames, withMatcher } from "@/lib/matcher";
 import { useMeasure } from "@/lib/measure";
+import { OFFLINE } from "@/lib/mode";
 import { addBringOver, type BringChoice, bringOverOntoFile } from "@/lib/plan-edit";
 import {
   columnName,
@@ -121,7 +122,15 @@ export function BringDialog({
   const [way, setWay] = useState<Way | null>(null);
   const [left, setLeft] = useState("");
   const [right, setRight] = useState("");
-  const [linkId, setLinkId] = useState(links[0]?.id ?? "");
+  // A link whose name match ends with an online-only step cannot run here, so a Bring over
+  // from it is not offered: the page keeps such steps already saved, and makes no new one.
+  const runsHere = (link: (typeof links)[number]) =>
+    !(OFFLINE && link.rule.kind === "name_match" && link.rule.nameMatch?.depth?.ai != null);
+  const [chosenLink, setLinkId] = useState(links.find(runsHere)?.id ?? "");
+  // Offline, the plan can change while the dialog is open (a pushed plan), so the chosen link
+  // must still be there and run here. The hosted dialog keeps its choice as it always has.
+  const linkId =
+    !OFFLINE || links.some((link) => link.id === chosenLink && runsHere(link)) ? chosenLink : "";
   const [normalize, setNormalize] = useState<Normalize>(DEFAULT_NORMALIZE);
   const [nameMatch, setNameMatch] = useState<NameMatch>(DEFAULT_NAME_MATCH);
   const [dates, setDates] = useState({
@@ -210,7 +219,7 @@ export function BringDialog({
   // A name match that ends with an AI step, its own or its link's, chooses its matcher here.
   const paired = pairing === null ? null : orientedPairing(plan, pairing, near, far);
   const aiMatch = paired?.rule.kind === "name_match" ? paired.rule.nameMatch : null;
-  const matchesByAi = aiMatch?.depth?.ai != null && aiMatch.depth.fuzzy !== null;
+  const matchesByAi = !OFFLINE && aiMatch?.depth?.ai != null && aiMatch.depth.fuzzy !== null;
   const matcherProps = {
     chosen: matcher === null ? null : { provider: matcher.provider, model: matcher.id },
     onChoose: setMatcher,
@@ -346,6 +355,7 @@ export function BringDialog({
                         className="choice"
                         name="bring-link"
                         checked={linkId === link.id}
+                        disabled={!runsHere(link)}
                         onChange={() => setLinkId(link.id)}
                       />
                       <Chip
@@ -359,6 +369,8 @@ export function BringDialog({
                       />
                       <span>
                         Link {link.number}, {kindWords(link.rule.kind)}
+                        {!runsHere(link) &&
+                          " (runs only online, so it cannot be brought over here)"}
                       </span>
                     </label>
                   ))}

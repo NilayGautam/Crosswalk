@@ -13,6 +13,7 @@ import {
 import { createContext, type ReactNode, useContext, useMemo } from "react";
 import { useStore } from "zustand";
 import { create } from "zustand/react";
+import { OFFLINE } from "./mode";
 import { addLink, addOutputColumns, addOutputFile, toggleMark } from "./plan-edit";
 import type { PlanState, PlanStore } from "./plan-store";
 import { TOOLS, type ToolId } from "./tools";
@@ -234,6 +235,9 @@ export function WorkspaceProvider({
           return;
         case "classify":
         case "extract":
+          if (OFFLINE) {
+            return;
+          }
           if (panel?.kind !== tool || panel.cardId !== cardId) {
             ui().openPanel({ kind: tool, cardId, columns: [] });
           }
@@ -360,6 +364,9 @@ export function WorkspaceProvider({
           return;
         case "classify":
         case "extract": {
+          if (OFFLINE) {
+            return;
+          }
           const columns =
             panel?.kind === tool && panel.cardId === cardId
               ? toggle(panel.columns, column.id)

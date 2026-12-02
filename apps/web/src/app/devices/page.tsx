@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Page } from "@/components/top-bar";
 import { Button, Problem, Skeleton } from "@/components/ui";
-import { api, type Device } from "@/lib/api";
+import { type Device, onlineApi } from "@/lib/api-online";
 import { timeAgo } from "@/lib/format";
 import { useAccount } from "@/lib/session";
 
@@ -18,7 +18,7 @@ export default function DevicesPage() {
 
   const load = useCallback(async () => {
     try {
-      setDevices(await api.devices());
+      setDevices(await onlineApi.devices());
       setProblem(null);
     } catch (error) {
       setProblem(message(error));
@@ -89,7 +89,7 @@ function DeviceRow({ device, onChanged }: { device: Device; onChanged: () => Pro
     setBusy(true);
     setError(null);
     try {
-      await api.unlinkDevice(device.id);
+      await onlineApi.unlinkDevice(device.id);
       await onChanged();
     } catch (caught) {
       setError(message(caught));

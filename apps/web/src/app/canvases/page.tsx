@@ -7,7 +7,7 @@ import { useEffect, useState } from "react";
 import { LinkSteps } from "@/components/link-steps";
 import { Page } from "@/components/top-bar";
 import { Problem } from "@/components/ui";
-import { api, type Device } from "@/lib/api";
+import { type Device, onlineApi } from "@/lib/api-online";
 import { plural } from "@/lib/format";
 import { useAccount } from "@/lib/session";
 
@@ -59,9 +59,9 @@ function usePart<T>(signedIn: boolean, read: () => Promise<T>): Part<T> {
 export default function CanvasesPage() {
   const account = useAccount();
   const signedIn = account !== null;
-  const sessions = usePart<SessionSummary[]>(signedIn, api.sessions);
-  const keys = usePart<AiKeySummary[]>(signedIn, api.aiKeys);
-  const devices = usePart<Device[]>(signedIn, api.devices);
+  const sessions = usePart<SessionSummary[]>(signedIn, onlineApi.sessions);
+  const keys = usePart<AiKeySummary[]>(signedIn, onlineApi.aiKeys);
+  const devices = usePart<Device[]>(signedIn, onlineApi.devices);
 
   return (
     <Page

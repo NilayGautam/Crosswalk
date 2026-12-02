@@ -14,6 +14,7 @@ import {
 } from "@crosswalk/contract";
 import { useState } from "react";
 import { plural, readNumber, readWhole } from "@/lib/format";
+import { OFFLINE } from "@/lib/mode";
 import { addDerivedCard, addStep, lastStep, newId } from "@/lib/plan-edit";
 import {
   columnName,
@@ -129,7 +130,7 @@ export function ToolPanels({ panel }: { panel: Panel | null }) {
       return <StackPanel cards={panel.cards} />;
     case "classify":
     case "extract":
-      return (
+      return OFFLINE ? null : (
         <AiStepPanel
           key={`${panel.kind}:${panel.cardId}`}
           tool={panel.kind}
