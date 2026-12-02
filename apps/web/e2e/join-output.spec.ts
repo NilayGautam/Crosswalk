@@ -57,6 +57,20 @@ async function bringTic(page: Page) {
   await expect(dialog(page)).toHaveCount(0);
 }
 
+/** Makes a Bring over of one firms column onto cases through the tool, exactly on gvkey. */
+async function bringVia(page: Page, column: string, several: RegExp) {
+  await page.keyboard.press("b");
+  await row(page, "Dataset firms.csv", column).click();
+  await card(page, "Dataset cases.csv").locator("header button").first().click();
+  const bring = dialog(page);
+  await bring.getByLabel("Exactly").check();
+  await bring.getByLabel("Key in cases.csv").selectOption({ label: "gvkey" });
+  await bring.getByLabel("Key in firms.csv").selectOption({ label: "gvkey" });
+  await bring.getByRole("radio", { name: several }).check();
+  await bring.getByRole("button", { name: "Bring over" }).click();
+  await expect(dialog(page)).toHaveCount(0);
+}
+
 async function writeFile(page: Page, folder: string, name: string): Promise<string> {
   await files(page).getByRole("button", { name: "Run", exact: true }).click();
   await expect(files(page).getByRole("heading", { name: "The estimate" })).toBeVisible();
@@ -216,6 +230,45 @@ test.describe("the dialog opens when existing output would change", () => {
     await expect(dialog(page)).toBeVisible();
     await dialog(page).getByRole("button", { name: "Cancel" }).click();
     expect(await files(page).getByRole("article").allInnerTexts()).toEqual(before);
+  });
+
+  test("a counting Bring over is not one to grow, so the dialog opens", async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await signUp(page);
+    const { sessionId } = await openCanvas(page, "Panel", {
+      "cases.csv": CASES,
+      "firms.csv": FIRMS,
+    });
+    await page.keyboard.press("o");
+    await row(page, "Dataset cases.csv", "case_id").click();
+    await bringVia(page, "tic", /^Count them/);
+    await page.keyboard.press("o");
+    await row(page, "Dataset firms.csv", "sic").click();
+    await expect(dialog(page)).toBeVisible();
+    await dialog(page).getByRole("button", { name: "Cancel" }).click();
+    const plan = await savedPlan(page, sessionId, (p) => brings(p).length === 1);
+    expect(brings(plan).map((item) => item.columns.length)).toEqual([1]);
+  });
+
+  test("two Bring overs from the same card are not one to grow, so the dialog opens", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await signUp(page);
+    const { sessionId } = await openCanvas(page, "Panel", {
+      "cases.csv": CASES,
+      "firms.csv": FIRMS,
+    });
+    await page.keyboard.press("o");
+    await row(page, "Dataset cases.csv", "case_id").click();
+    await bringVia(page, "sic", /^Take the first/);
+    await bringVia(page, "naics", /^Take the first/);
+    await page.keyboard.press("o");
+    await row(page, "Dataset firms.csv", "tic").click();
+    await expect(dialog(page)).toBeVisible();
+    await dialog(page).getByRole("button", { name: "Cancel" }).click();
+    const plan = await savedPlan(page, sessionId, (p) => brings(p).length === 2);
+    expect(brings(plan).map((item) => item.columns.length)).toEqual([1, 1]);
   });
 
   test("a name renamed away before the Bring over joins in one click", async ({ page }) => {
