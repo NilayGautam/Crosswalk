@@ -6,6 +6,7 @@
   Its stack was chosen to match the one I already know from nilaygautam.com, and it depends on nothing in that site.
 - It is a hosted web app with accounts, plus a command line tool on the user's machine.
   Until the deployment phase, the whole thing runs on one laptop, started with one command.
+  The command also has an Offline mode that needs neither the account nor the hosted site (see "Offline mode" under The CLI).
 - Local-first.
   The command is the source of truth for a canvas and saves it in the data folder.
   The server only relays a live session, from memory, and keeps nothing about a canvas.
@@ -443,7 +444,7 @@ How this is built so far:
 - `--show` prints exactly what would be sent and contacts nobody, after the same choice of files, and `--no-browser` prints the pages to open instead of opening them.
 - At every start, in an interactive terminal, the command first asks Online or Offline, on the answer last used in this folder (kept in `crosswalk/last-mode`, written only when `crosswalk/` is Crosswalk's own folder) and on Online the first time.
   `--offline` and `--online` answer it, cannot be used together, and `--offline` cannot be used with `--server`.
-  When the terminal is not interactive, or with `--show`, there is no question and the mode is Online; `--offline --show` prints that nothing is sent.
+  When the terminal is not interactive there is no question and the mode is Online; an interactive `--show` asks, and on Offline prints that nothing is sent, and a piped `--show` prints the scan as before.
 
 ### Offline mode
 
@@ -456,9 +457,10 @@ How this is built so far:
 - The page is the web app's static AI-free build (`apps/web/scripts/build-offline.mjs`), which scans its output for AI words.
   `scripts/build-offline-page.sh` copies it into the command's package, and the wheel includes it (`artifacts` in `cli/pyproject.toml`).
   The release job builds it before the wheels and checks the built command serves it.
-- `crosswalk_runtime.estimate` and `run` take `offline=True`, which refuses a plan with an AI step (an AI name match, Classify, Extract, or an audit judged by an AI) before reading anything, and the command checks the same first.
+- `crosswalk_runtime.estimate` and `run` take `offline=True`, which refuses a plan with an AI step (an AI name match, Classify or Extract) before reading anything, and the page session checks the same first.
+  An audit judged by an AI runs only on an AI step, so it needs no check of its own, and a choice left for a removed step is ignored.
   `crosswalk_runtime.ai` loads its provider clients lazily, so offline never imports `anthropic`.
-- The canvas shows the plan's AI steps marked online-only, and Run waits.
+- The canvas shows the plan's AI steps marked online-only, and Run waits until they are removed or the user chooses Online.
   Plan problems the web app finds before a run show as a failed run from the runtime's own check, and evidence for the chat is not sent, since there is no chat.
 
 ### The canvas folder

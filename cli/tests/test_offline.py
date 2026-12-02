@@ -1,13 +1,14 @@
 """The offline page server: who it answers, what it serves, and how the canvas changes through it.
 
-Source: the captain's ask for an offline mode that opens a localhost tab, with the plan's rule that
-only the person's own tab may reach it.
+Only the person's own tab may reach the server.
 """
 
 from __future__ import annotations
 
 import http.client
 import json
+import threading
+import time
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -27,6 +28,9 @@ NOW = "2026-11-28T10:00:00.000Z"
 CARD = {
     "key": "people.csv",
     "name": "people.csv",
+    "path": "people.csv",
+    "sheet": None,
+    "format": "csv",
     "columns": [{"name": "id"}, {"name": "firm"}, {"name": "state"}],
 }
 
@@ -298,3 +302,72 @@ def test_once_stopping_begins_no_change_is_taken_and_a_saved_one_stays(page) -> 
     assert "stopping" in json.loads(body)["error"]
     assert [change["kind"] for change in host.saved] == ["create"]
     assert ask(server, "GET", "/api/sessions/s1", cookie=cookie)[0] == 200
+
+
+class SlowWorker:
+    """A worker whose hand-over is held open, to see what shutdown does meanwhile."""
+
+    def __init__(self) -> None:
+        self.stopping_began_during_handover: bool | None = None
+        self.began: threading.Thread | None = None
+        self.session: Session | None = None
+
+    def submit(self, command: dict[str, Any], report) -> None:
+        assert self.session is not None
+        began = threading.Thread(target=self.session.refuse_new_work)
+        began.start()
+        began.join(0.3)
+        # Shutdown has to wait for a job being handed over, or it would miss it.
+        self.stopping_began_during_handover = not began.is_alive()
+        self.began = began
+
+
+def started_session() -> tuple[Session, SlowWorker]:
+    host = FakeHost()
+    worker = SlowWorker()
+    host.worker = host.measures = worker
+    session = Session("s1", open_body(), host)
+    worker.session = session
+    session.approve({"name": "sample", "confidentialKeys": []})
+    return session, worker
+
+
+def test_stopping_waits_for_a_run_being_handed_to_the_worker() -> None:
+    session, worker = started_session()
+    plan = {"version": 2, "cards": [], "links": [], "outputs": [], "marks": []}
+    assert session.start_run({"kind": "run", "plan": plan})[0] == 201
+    assert worker.stopping_began_during_handover is False
+    worker.began.join(2)
+    assert session.start_run({"kind": "run", "plan": plan}) == (
+        409,
+        {"error": "crosswalk is stopping, so nothing more can be changed."},
+    )
+
+
+def test_stopping_waits_for_a_measure_being_handed_to_the_worker() -> None:
+    session, worker = started_session()
+    plan = {"version": 2, "cards": [], "links": [], "outputs": [], "marks": []}
+    threading.Thread(
+        target=lambda: session.measure({"plan": plan, "what": "rows"}), daemon=True
+    ).start()
+    deadline = time.monotonic() + 3
+    while worker.stopping_began_during_handover is None and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert worker.stopping_began_during_handover is False
+
+
+def test_the_page_stays_until_every_open_tab_has_been_told_the_end(page) -> None:
+    server, _ = page
+    tab = server.session.subscribe()
+    stopped = threading.Event()
+
+    def stop() -> None:
+        server.stop()
+        stopped.set()
+
+    server.session.publish("runs")
+    threading.Thread(target=stop, daemon=True).start()
+    assert stopped.wait(0.3) is False
+    assert [tab.get(timeout=1), tab.get(timeout=1)] == ["runs", None]
+    server.session.unsubscribe(tab)
+    assert stopped.wait(3)

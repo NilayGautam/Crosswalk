@@ -28,6 +28,7 @@ import queue
 import re
 import secrets
 import threading
+import time
 import uuid
 from collections.abc import Callable, Mapping, Sequence
 from http import HTTPStatus
@@ -67,6 +68,7 @@ ASK_SECONDS = 120.0
 # The most a request may carry, which a canvas's plan stays well under.
 MOST_BODY = 20 * 1024 * 1024
 HEARTBEAT_SECONDS = 20.0
+CLOSE_GRACE_SECONDS = 1.0
 CANVAS_NAME_MAX = 80
 RUN_FOLDER = re.compile(r"^\d{4}-\d{2}-\d{2}-\d{6}(-\d+)?$")
 EXAMPLE_KINDS = ("match", "no_match", "both", "audited")
@@ -365,6 +367,10 @@ class Session:
         with self._lock:
             self._stopping = True
 
+    def has_listeners(self) -> bool:
+        with self._lock:
+            return bool(self._listeners)
+
     def close(self) -> None:
         """Ends every open event stream, once a change being saved has finished."""
         with self._lock:
@@ -529,8 +535,6 @@ class Session:
     # Questions the command answers from the files
 
     def _ask(self, worker: Any, command: dict[str, Any], timed_out: str) -> Reply:
-        if self._stopping:
-            return STOPPING
         answered = threading.Event()
         answers: list[dict[str, Any]] = []
 
@@ -538,7 +542,11 @@ class Session:
             answers.append(body)
             answered.set()
 
-        worker.submit(command, answer)
+        # Admitting and handing over are one step under the lock, so stopping cannot fall between.
+        with self._lock:
+            if self._stopping:
+                return STOPPING
+            worker.submit(command, answer)
         if not answered.wait(ASK_SECONDS):
             return 504, {"error": timed_out}
         return 200, {"answer": answers[0]}
@@ -676,7 +684,7 @@ class Session:
             }
             self.publish("runs")
             record = dict(run)
-        self.host.worker.submit(command, self.report)
+            self.host.worker.submit(command, self.report)
         return 201, {"run": record}
 
     def latest_run(self) -> Reply:
@@ -772,6 +780,10 @@ class PageServer:
 
     def stop(self) -> None:
         self.session.close()
+        # Each tab reads the final status it was just told of before the page goes.
+        deadline = time.monotonic() + CLOSE_GRACE_SECONDS
+        while self.session.has_listeners() and time.monotonic() < deadline:
+            time.sleep(0.02)
         self._http.shutdown()
         self._http.server_close()
         if self._thread is not None:

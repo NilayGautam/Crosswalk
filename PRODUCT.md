@@ -35,7 +35,7 @@ Matching recipes are tested code, not code an AI writes fresh each time, and eve
 
 ## Operating Context
 
-- The user installs the `crosswalk` command, links it to their account with a short code, and runs it in a folder of datasets.
+- The user installs the `crosswalk` command and runs it in a folder of datasets; Online they first link it to their account with a short code.
 - The command asks Online or Offline. Offline needs no account, no internet and no AI, and opens the canvas in a browser tab on the user's own computer.
 - Each dataset appears on a canvas as a card that lists its columns.
 - Datasets are CSV, TSV, Excel, Parquet, and Stata files, often licensed, often with hundreds of columns.

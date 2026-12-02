@@ -1,4 +1,4 @@
-"""The offline lock and lazy AI loading (CROS-57: offline mode has no AI anywhere)."""
+"""The offline lock and lazy AI loading: offline mode has no AI and no network anywhere."""
 
 from __future__ import annotations
 

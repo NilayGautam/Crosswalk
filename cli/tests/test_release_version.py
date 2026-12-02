@@ -87,6 +87,9 @@ def test_a_change_to_the_web_app_or_the_contract_publishes_a_release_for_the_off
         "apps/web/package.json",
         "packages/contract/package.json",
         "tsconfig.base.json",
+        ".nvmrc",
+        "package.json",
+        "pnpm-workspace.yaml",
         "pnpm-lock.yaml",
     ],
 )

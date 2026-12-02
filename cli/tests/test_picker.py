@@ -340,7 +340,7 @@ def test_a_terminal_nobody_types_in_sends_every_readable_file(folder: Path, monk
 
 
 def test_show_prints_only_the_chosen_files(folder: Path, monkeypatch):
-    pressing(monkeypatch, ["space", "enter"], asked=False)
+    pressing(monkeypatch, ["space", "enter"])
     result = CliRunner().invoke(cli.app, ["--show"])
     assert result.exit_code == 0, result.output
     body = json.loads(result.output[result.output.index("{") :])
@@ -499,8 +499,7 @@ def test_the_opening_screen_is_drawn_only_on_a_terminal():
     assert "Welcome!" in shown and "data" in shown
 
 
-# Online or Offline, asked at every start (the captain's ask: "prompted with whether they want to
-# use an online mode or an off-line mode").
+# Online or Offline, asked at every start.
 
 
 def choose(keys: list[str], default: str = "online") -> str:
@@ -712,3 +711,20 @@ def test_ctrl_c_refuses_new_work_before_the_streams_close(
     assert result.exit_code == 130
     # Refusing starts in OfflineConnection.interrupted, before the base class's stopping.
     assert seen == {"refusing": True, "served": 403}
+
+
+def test_an_interactive_show_asks_for_the_mode_and_offline_prints_no_scan(
+    folder: Path, monkeypatch
+):
+    pressing(monkeypatch, ["down", "enter"], asked=False)
+    result = CliRunner().invoke(cli.app, ["--show"])
+    assert result.exit_code == 0, result.output
+    assert "nothing to show" in " ".join(result.output.split())
+    assert "{" not in result.output
+
+
+def test_a_piped_show_still_prints_the_scan_without_asking(folder: Path, monkeypatch):
+    result = CliRunner().invoke(cli.app, ["--show"])
+    assert result.exit_code == 0, result.output
+    body = json.loads(result.output[result.output.index("{") :])
+    assert len(body["datasets"]) == 3

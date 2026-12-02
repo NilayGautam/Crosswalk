@@ -178,13 +178,6 @@ def crosswalk(
     folder = Path.cwd()
     workspace = Workspace(folder)
     workspace.check()
-    if offline and show:
-        console.print(
-            "Offline mode sends nothing anywhere, so there is nothing to show. "
-            "Everything stays on this computer.",
-            soft_wrap=True,
-        )
-        return
     global _reserved
     if picker.interactive() and not show:
         # The whole session reads as one screen, from choosing the canvas to staying connected.
@@ -192,9 +185,16 @@ def crosswalk(
     try:
         mode = _choose_mode(
             workspace,
-            "offline" if offline else "online" if online or show else None,
+            "offline" if offline else "online" if online else None,
             ask=picker.interactive(),
         )
+        if show and mode == "offline":
+            console.print(
+                "Offline mode sends nothing anywhere, so there is nothing to show. "
+                "Everything stays on this computer.",
+                soft_wrap=True,
+            )
+            return
         opened = _choose_canvas(workspace, new=new, ask=picker.interactive())
     except (KeyboardInterrupt, EOFError):
         errors.print("Stopped. Nothing was sent.")
@@ -775,6 +775,9 @@ class OutOfStep(SessionGone):
     """The server may hold the canvas as it was before a change this command saved."""
 
 
+EXIT_WAIT_SECONDS = 30.0
+
+
 class OfflineConnection(Connection):
     """One canvas held open by a page server on this computer, until Ctrl+C.
 
@@ -836,6 +839,10 @@ class OfflineConnection(Connection):
         if self.page is not None:
             self.page.session.refuse_new_work()
         super().interrupted()
+        # What the page asked for that writes files, such as examples, is finished before the
+        # canvas is let go.
+        for worker in (self.measures, self.examples, self.pairs):
+            worker.join(EXIT_WAIT_SECONDS)
 
     def close(self) -> None:
         if self.page is not None:

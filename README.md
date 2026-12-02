@@ -97,7 +97,7 @@ To unlink a computer, open Your computers in the web app.
 | `crosswalk`                | Link if needed, choose a canvas, scan, choose the files, open the browser, stay connected. |
 | `crosswalk --new`          | Start a new canvas without choosing among the saved ones.                                  |
 | `crosswalk --all`          | Send every readable file without choosing them in the terminal.                            |
-| `crosswalk --show`         | Print exactly what would be sent, after choosing the files, and send nothing.              |
+| `crosswalk --show`         | Print exactly what would be sent (Online), after choosing the files, and send nothing.     |
 | `crosswalk --no-browser`   | Print the pages to open instead of opening them.                                           |
 | `crosswalk --follow-links` | Also read files and folders that are links to somewhere in this folder.                    |
 | `crosswalk --server <url>` | Talk to another Crosswalk server.                                                          |
@@ -149,7 +149,7 @@ To run a canvas that has AI steps, remove those steps, or run `crosswalk` again 
 The page is a build of the same web app with every AI part removed, and the command refuses to estimate or run a plan with an AI step.
 It makes no network connection except the one from your own browser to itself.
 The AI library is installed with the command, since one install serves both modes, but offline never loads it.
-`--offline` cannot be used with `--server`, and `--offline --show` only says there is nothing to send.
+`--offline` cannot be used with `--server`, and `--show` asks the question in a terminal, and on Offline only says there is nothing to send; piped, it prints the scan as before.
 A canvas saved by an older command must be opened once online to be converted.
 
 ## Shape the cards
