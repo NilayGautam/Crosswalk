@@ -42,7 +42,7 @@ class Refuse:
     def find_spec(self, name, path=None, target=None):
         if name.split(".")[0] == "anthropic" or name in (
             "crosswalk_runtime.ai.claude",
-            "crosswalk_runtime.ai.typesafe",
+            "crosswalk_runtime.ai.openrouter",
         ):
             loaded.append(name)
             raise ImportError(name)

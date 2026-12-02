@@ -76,7 +76,7 @@ def test_an_offline_estimate_and_run_reach_no_network_and_load_no_ai_client_or_l
         loaded = sorted(
             name for name in sys.modules
             if name.split(".")[0] == "anthropic"
-            or name in ("crosswalk_runtime.ai.claude", "crosswalk_runtime.ai.typesafe")
+            or name in ("crosswalk_runtime.ai.claude", "crosswalk_runtime.ai.openrouter")
         )
         print("LOADED", loaded[:5])
         print("REACHED", reached)
