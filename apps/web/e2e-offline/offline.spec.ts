@@ -705,9 +705,7 @@ test.describe("the offline page", () => {
     await page.screenshot({ path: join(SCREENS, "join-online-only.png") });
   });
 
-  test("the Bring over dialog chooses a single accepted link that runs here, and no link otherwise", async ({
-    page,
-  }) => {
+  test("the Bring over dialog chooses a single accepted link that runs here", async ({ page }) => {
     const open = async () => {
       await page.getByRole("toolbar").getByRole("button", { name: "Bring over" }).click();
       await page.getByRole("button", { name: /^sector Text/ }).click();
@@ -748,6 +746,10 @@ test.describe("the offline page", () => {
     await expect(
       page.getByRole("radio", { name: /^Through a link already drawn/ }),
     ).not.toBeChecked();
+    await expect(page.getByRole("radio", { checked: true })).toHaveCount(0);
+    await expect(
+      page.getByRole("button", { name: "Bring over", exact: true }).last(),
+    ).toBeDisabled();
   });
 
   test("a saved Bring over that made a card is marked online only, and Run waits", async ({
