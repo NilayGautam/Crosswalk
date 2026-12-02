@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  aiStepsOf,
   type CardColumn,
   type Dataset,
   defaultRule,
@@ -14,7 +15,7 @@ import { createContext, type ReactNode, useContext, useMemo } from "react";
 import { useStore } from "zustand";
 import { create } from "zustand/react";
 import { OFFLINE } from "./mode";
-import { addLink, addOutputColumns, addOutputFile, toggleMark } from "./plan-edit";
+import { addLink, addOutputColumns, addOutputFile, joinBringOver, toggleMark } from "./plan-edit";
 import type { PlanState, PlanStore } from "./plan-store";
 import { TOOLS, type ToolId } from "./tools";
 
@@ -169,6 +170,22 @@ export function WorkspaceProvider({
       const result = addOutputColumns(plan, planDatasets, fileId, cardId, columnIds);
       const file = plan.outputs.find((item) => item.id === fileId);
       if (result.needsBringOver && file?.cardId) {
+        // A Bring over that runs only online is not grown offline, so nothing new depends on it.
+        const onlineOnly = OFFLINE
+          ? new Set(aiStepsOf(plan, planDatasets).map((step) => step.stepId))
+          : undefined;
+        const joined = joinBringOver(plan, planDatasets, fileId, cardId, columnIds, onlineOnly);
+        if (joined !== null) {
+          change(() => joined.plan);
+          const name = file.fileName;
+          const source = reader().name(cardId);
+          ui().announce(
+            joined.added === 0
+              ? `${name} has those columns already.`
+              : `Brought ${joined.names.map(columnName).join(", ")} of ${source} over onto ${name}, match ${joined.number}.`,
+          );
+          return;
+        }
         ui().openPanel({
           kind: "bring",
           near: file.cardId,

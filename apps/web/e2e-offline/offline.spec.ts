@@ -62,6 +62,7 @@ const CANVAS_DATASETS = [
     columns: [
       { name: "gvkey", type: "text" as const, ...PROFILE },
       { name: "name", type: "text" as const, ...PROFILE },
+      { name: "sector", type: "text" as const, ...PROFILE },
     ],
     x: 420,
     y: 40,
@@ -666,6 +667,22 @@ test.describe("the offline page", () => {
     expect(measures()).toBe(before);
   });
 
+  test("a chosen link that another window removes while the dialog is open cannot be confirmed", async ({
+    page,
+  }) => {
+    const first = linkedPlan(false);
+    const canvas = await openCanvas(page, "canvas", first, { pushed: true });
+    await page.getByRole("toolbar").getByRole("button", { name: "Bring over" }).click();
+    await page.getByRole("button", { name: /^sector Text/ }).click();
+    await page.getByRole("button", { name: /^cases\.csv 120 rows/ }).click();
+    await expect(page.getByRole("radio", { name: /^Through a link already drawn/ })).toBeChecked();
+    await page.getByRole("radio", { name: /^Take the first/ }).check();
+    const bring = page.getByRole("button", { name: "Bring over", exact: true }).last();
+    await expect(bring).toBeEnabled();
+    canvas.push({ ...first, links: [] });
+    await expect(bring).toBeDisabled();
+  });
+
   test("a saved link that ends with an online-only step is not offered to a new Bring over", async ({
     page,
   }) => {
@@ -681,6 +698,75 @@ test.describe("the offline page", () => {
     ).toBeVisible();
     await expectNoAiWords(page);
     await page.screenshot({ path: join(SCREENS, "online-link.png") });
+  });
+
+  test("a later column joins a saved Bring over that runs here", async ({ page }) => {
+    const here = await openCanvas(page, "canvas", bringOverStepPlan(false));
+    await page.getByRole("toolbar").getByRole("button", { name: "Output" }).click();
+    await page.getByRole("button", { name: /^sector Text/ }).click();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await expect
+      .poll(() => here.requests.filter((request) => request.startsWith("PUT")).length)
+      .toBe(1);
+  });
+
+  test("a later column opens the dialog and changes nothing when the saved Bring over runs only online", async ({
+    page,
+  }) => {
+    const canvas = await openCanvas(page, "canvas", bringOverStepPlan(true));
+    await page.getByRole("toolbar").getByRole("button", { name: "Output" }).click();
+    await page.getByRole("button", { name: /^sector Text/ }).click();
+    await expect(page.getByRole("dialog")).toBeVisible();
+    await page.waitForTimeout(800);
+    expect(canvas.requests.filter((request) => request.startsWith("PUT"))).toEqual([]);
+    await page.screenshot({ path: join(SCREENS, "join-online-only.png") });
+  });
+
+  test("the Bring over dialog chooses a single accepted link that runs here", async ({ page }) => {
+    const open = async () => {
+      await page.getByRole("toolbar").getByRole("button", { name: "Bring over" }).click();
+      await page.getByRole("button", { name: /^sector Text/ }).click();
+      await page.getByRole("button", { name: /^cases\.csv 120 rows/ }).click();
+      return page.getByRole("radio", { name: /^Through a link already drawn/ });
+    };
+    await openCanvas(page, "canvas", linkedPlan(false));
+    await expect(await open()).toBeChecked();
+    await expect(page.getByText(/Link 1 already says how the rows pair/)).toBeVisible();
+    await page.getByRole("button", { name: "Cancel" }).click();
+  });
+
+  test("the Bring over dialog with no link has no link way, chooses nothing and cannot be confirmed", async ({
+    page,
+  }) => {
+    await openCanvas(page, "canvas", rulesPlan());
+    await page.getByRole("toolbar").getByRole("button", { name: "Bring over" }).click();
+    await page.getByRole("button", { name: /^sector Text/ }).click();
+    await page.getByRole("button", { name: /^cases\.csv 120 rows/ }).click();
+    await expect(page.getByRole("radio", { name: /^Through a link already drawn/ })).toHaveCount(0);
+    await expect(page.getByRole("radio", { name: /^Exactly/ })).not.toBeChecked();
+    await expect(
+      page.getByRole("button", { name: "Bring over", exact: true }).last(),
+    ).toBeDisabled();
+  });
+
+  test("a proposed link is not chosen for the person", async ({ page }) => {
+    const proposed = linkedPlan(false);
+    await openCanvas(page, "canvas", {
+      ...proposed,
+      links: proposed.links.map((link) => ({ ...link, status: "proposed" as const })),
+    });
+    await page.getByRole("toolbar").getByRole("button", { name: "Bring over" }).click();
+    await page.getByRole("button", { name: /^sector Text/ }).click();
+    await page.getByRole("button", { name: /^cases\.csv 120 rows/ }).click();
+    const ways = page.getByRole("radio", { name: /^(Exactly|By |Within|Through)/ });
+    await expect(ways.first()).toHaveAccessibleName(/^Exactly/);
+    await expect(
+      page.getByRole("radio", { name: /^Through a link already drawn/ }),
+    ).not.toBeChecked();
+    await expect(page.getByRole("radio", { checked: true })).toHaveCount(0);
+    await expect(
+      page.getByRole("button", { name: "Bring over", exact: true }).last(),
+    ).toBeDisabled();
   });
 
   test("a saved Bring over that made a card is marked online only, and Run waits", async ({

@@ -23,7 +23,7 @@ Each job is done on the canvas with the toolbar's tools, described under Core id
 
 - **Join.**
   Clean the key columns so they agree, and draw a Link between them to see how many keys find a partner.
-  Then Bring over the wanted columns from one card onto the other, choosing how rows pair.
+  Then Bring over the wanted columns from one card onto the other; the dialog starts with the Link chosen when it is the only one between the cards, accepted, and runs on the page, and later columns put on a file join that Bring over.
   Keep removes the rows that found no partner, when only matched rows are wanted.
 - **Enrich.**
   Bring over columns from another card, compute new ones with Formula, or, once AI steps arrive, put each row into categories with Classify.
@@ -149,7 +149,9 @@ The names below are working names, to be refined in the design pass.
 | Confidential      | C   | Mark a column, or a whole card, as confidential.                                                                       |
 | Output            | O   | Click columns, or the wider strip above a card's column headers to pick them all, to put them in a file.               |
 
-Bring over asks, every time, how the rows of the two cards pair: exactly, by a cleaned identifier, by the built-in name match, within a date window, or through a Link already drawn.
+Bring over asks how the rows of the two cards pair: exactly, by a cleaned identifier, by the built-in name match, within a date window, or through a Link already drawn.
+The dialog lists a Link first and chooses it when it is the only Link joining the two cards, it is accepted, and it runs on this page, and the user can still choose another way; with two or more Links it lists the Link choice first and chooses none.
+It asks once per Bring over: a later column of the same card put on a file joins the Bring over that file's card already has from that card, without asking again (see Output files).
 It also asks what to do when several rows match: take the first, keep them all as extra rows, count them, or list them in one cell.
 Keeping them all changes what one row is, so the dialog then asks, every time, whether to make a new card with one row per pair beside the card the columns were dragged onto, or to grow that card in place to one row per pair.
 Growing it in place warns that later steps and outputs built on that card will now count one row per pair.
@@ -180,6 +182,8 @@ A second deliverable can be a second output card on the same canvas, or a second
 - An output card is a file made from one card's rows.
   The first column put on it sets which card that is.
   A column from another card brings up the Bring over dialog, which asks how its rows pair.
+  When the file's card already has exactly one accepted Bring over from that card that brings columns, first, list, or every partner but never a count, and the column's name is not one that the file's card has from where that Bring over runs, or that a card made from it after the Bring over has, so no existing column or file changes, the column joins that Bring over in one click and the dialog does not open.
+  Otherwise the dialog opens, and a new Bring over is added.
 - An output card shows the file's name and format, its columns in order, and, in plain words, what one row is.
   It shows no preview of values.
 - The estimate and the run cover every output file of the canvas.

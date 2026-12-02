@@ -153,7 +153,7 @@ Click one, or press its letter, and the cursor shows it; Escape puts it down aga
 | Confidential      | C   | Click a column, or a card's name, to mark it confidential, or to take the mark off.                                                              |
 | Output            | O   | Click columns, or the strip above a card's columns for all of them, to put them in a file.                                                       |
 
-- Bring over asks, every time, how the rows pair: exactly, by a cleaned identifier, by the built-in name match, within a date window, or through a link already drawn.
+- Bring over asks how the rows pair: exactly, by a cleaned identifier, by the built-in name match, within a date window, or through a link already drawn.
   It also asks what to do when several rows match: take the first, keep them all as extra rows, count them, or list them in one cell.
   Keeping them all asks whether to make a new card with one row per pair or to grow the card in place, with a picture of each.
   Crosswalk recommends none of these.
@@ -180,6 +180,9 @@ Pick up the Output tool and click a column, or press New file in the pane.
 
 - A file is made from one card's rows, set by the first column you put on it.
   A column from another card opens the Bring over dialog, which brings it onto the file's card first.
+  When the file's card already has one Bring over from that card, and it does not count partners, a further column joins it in one click, with no dialog, when no column of that name is there from where that Bring over runs or on a card made from it afterwards, so nothing already made changes.
+  The offline page leaves a Bring over that runs only online unchanged and opens the dialog.
+  The dialog lists a link first and chooses it when it is the only link joining the two cards, it is accepted, and it runs on this page; with two or more links it lists the link choice first and chooses none.
 - Each output card shows the file's name and format (CSV, Excel workbook, or Stata), its columns in order, and in plain words what one row is.
   Rename a column for the file with F2, move it with Alt and an arrow, and remove it with Delete.
   Choose the order of the file's rows under its columns.
