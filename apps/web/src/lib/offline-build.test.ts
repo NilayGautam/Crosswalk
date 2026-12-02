@@ -45,6 +45,8 @@ describe("the offline scan", () => {
     ["a models address", 'fetch("/api/ai-models")'],
     ["a sign-in address", 'post("/api/auth/sign-in/email")'],
     ["a devices address", 'fetch("/api/devices")'],
+    ["the session list address", 'request("/api/sessions")'],
+    ["a chat address", 'request(at(id,"/chat"))'],
   ])("finds %s", (_name, text) => {
     expect(scanned({ "a.js": text })).not.toEqual([]);
   });
@@ -54,7 +56,7 @@ describe("the offline scan", () => {
       scanned({
         "plan.js": 'z.object({anthropic:z.string(),typesafe:z.string()});["anthropic","typesafe"]',
         "names.js": "const aiStepsOf = 1; const mapAI = 2; const AiStepPanel = 3;",
-        "session.js": 'fetch("/api/sessions/"+id+"/plan")',
+        "session.js": 'fetch("/api/sessions/"+id+"/plan");const at=`/api/sessions/`+id',
       }),
     ).toEqual([]);
   });

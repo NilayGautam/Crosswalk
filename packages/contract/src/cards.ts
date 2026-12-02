@@ -1041,9 +1041,14 @@ export function ruleProblems(rule: MatchRule, label: string): string[] {
 /**
  * Everything wrong with a plan, in plain words. An empty list means the plan
  * can be compiled. A plan with problems can still be stored and drawn; it
- * cannot be run.
+ * cannot be run. The offline page, which cannot run an AI step, asks to leave
+ * out what the steps would send, since no choice there can clear it.
  */
-export function planProblems(plan: Plan, datasets: readonly PlanDataset[]): string[] {
+export function planProblems(
+  plan: Plan,
+  datasets: readonly PlanDataset[],
+  options: { skipAiSteps?: boolean } = {},
+): string[] {
   const reader = new PlanReader(plan, datasets);
   const problems = reader.problems();
   const say = (problem: string) => {
@@ -1146,8 +1151,10 @@ export function planProblems(plan: Plan, datasets: readonly PlanDataset[]): stri
       }
     }
   }
-  for (const problem of aiStepProblems(aiStepsOf(plan, datasets), plan.runChoices)) {
-    say(problem);
+  if (options.skipAiSteps !== true) {
+    for (const problem of aiStepProblems(aiStepsOf(plan, datasets), plan.runChoices)) {
+      say(problem);
+    }
   }
   if (plan.outputs.length === 0) {
     say("Make an output file: nothing would be written.");

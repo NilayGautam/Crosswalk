@@ -126,7 +126,9 @@ export function BringDialog({
   // from it is not offered: the page keeps such steps already saved, and makes no new one.
   const runsHere = (link: (typeof links)[number]) =>
     !(OFFLINE && link.rule.kind === "name_match" && link.rule.nameMatch?.depth?.ai != null);
-  const [linkId, setLinkId] = useState(links.find(runsHere)?.id ?? "");
+  const [chosenLink, setLinkId] = useState(links.find(runsHere)?.id ?? "");
+  // The plan can change while the dialog is open: the link must still be there, and run here.
+  const linkId = links.some((link) => link.id === chosenLink && runsHere(link)) ? chosenLink : "";
   const [normalize, setNormalize] = useState<Normalize>(DEFAULT_NORMALIZE);
   const [nameMatch, setNameMatch] = useState<NameMatch>(DEFAULT_NAME_MATCH);
   const [dates, setDates] = useState({

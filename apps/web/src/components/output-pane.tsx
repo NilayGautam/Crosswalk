@@ -1,6 +1,6 @@
 "use client";
 
-import { aiStepProblems, planProblems, proposedCount } from "@crosswalk/contract";
+import { planProblems, proposedCount } from "@crosswalk/contract";
 import type { RunRecord } from "@crosswalk/contract/folder";
 import { useEffect, useMemo, useState } from "react";
 import { plural } from "@/lib/format";
@@ -28,12 +28,9 @@ export function useRunBlockers(): {
   return useMemo(() => {
     // Advice on what an online-only step may send cannot unblock a run here, and
     // would tell a person to take a confidential mark off, so it is left out.
-    const sendAdvice = new Set(OFFLINE ? aiStepProblems(steps, plan.runChoices) : []);
     // With no file yet, the empty pane says how to make one, so that is not listed as a problem.
-    const problems = planProblems(plan, planDatasets).filter(
-      (problem) =>
-        !sendAdvice.has(problem) &&
-        (plan.outputs.length > 0 || !problem.startsWith("Make an output file")),
+    const problems = planProblems(plan, planDatasets, { skipAiSteps: OFFLINE }).filter(
+      (problem) => plan.outputs.length > 0 || !problem.startsWith("Make an output file"),
     );
     const proposed = proposedCount(plan);
     const onlineOnly = steps.map((step) => step.label);

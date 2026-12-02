@@ -14,15 +14,20 @@ export const FORBIDDEN = [
   "anthropic-workspace-id",
 ];
 
-/** Addresses of the online-only requests: the offline page has no code that calls them. */
+/**
+ * Addresses of the online-only requests: the offline page has no code that calls
+ * them. Each is checked whole, so the canvas's own /api/sessions/<id> prefix passes
+ * while the session list and a chat suffix do not.
+ */
 export const ONLINE_ADDRESSES = [
-  "/api/ai-keys",
-  "/api/ai-models",
-  "/api/auth",
-  "/api/config",
-  "/api/devices",
-  "/api/me",
-  "/api/sessions/",
+  /\/api\/ai-keys/,
+  /\/api\/ai-models/,
+  /\/api\/auth/,
+  /\/api\/config/,
+  /\/api\/devices/,
+  /\/api\/me/,
+  /\/api\/sessions["'`]/,
+  /["'`]\/chat["'`/]/,
 ];
 
 // The word AI as copy: standing alone, whatever sits around it. A name such as
@@ -74,13 +79,15 @@ export function scanOffline(dir) {
         hits.push({ file, word, context: text.slice(Math.max(0, at - 50), at + 60) });
       }
     }
-    for (const word of ONLINE_ADDRESSES) {
-      // The canvas's own session address is /api/sessions/<id>, built from a prefix.
-      if (word === "/api/sessions/") {
-        continue;
-      }
-      for (let at = text.indexOf(word); at !== -1; at = text.indexOf(word, at + 1)) {
-        hits.push({ file, word, context: text.slice(Math.max(0, at - 50), at + 60) });
+    for (const address of ONLINE_ADDRESSES) {
+      const found = text.matchAll(new RegExp(address, "g"));
+      for (const match of found) {
+        const at = match.index;
+        hits.push({
+          file,
+          word: String(address),
+          context: text.slice(Math.max(0, at - 50), at + 60),
+        });
       }
     }
     for (const found of text.matchAll(AI_WORD)) {

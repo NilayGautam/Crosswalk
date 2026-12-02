@@ -5,7 +5,8 @@ import type { ModelRegistry } from "@crosswalk/contract/models";
 import { ApiError, at, call, request } from "./api";
 
 // The requests only the hosted app makes: accounts, devices, AI keys and models, and chat.
-// The offline page imports api.ts alone, so none of these addresses reach its files.
+// The offline build replaces this file with a stand-in (offline/overlay), so none of
+// these addresses reach its files; the real one is kept beside it for its types only.
 
 export interface Account {
   id: string;

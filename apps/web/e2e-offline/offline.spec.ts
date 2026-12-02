@@ -2,6 +2,7 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import {
   DEFAULT_AI_MATCH,
+  DEFAULT_FUZZY,
   DEFAULT_NAME_MATCH,
   emptyPlan,
   type MatchRule,
@@ -152,7 +153,9 @@ function linkedPlan(online: boolean): Plan {
     confirmWith: null,
     nameMatch: {
       ...DEFAULT_NAME_MATCH,
-      depth: online ? { fuzzy: null, ai: DEFAULT_AI_MATCH } : DEFAULT_NAME_MATCH.depth,
+      depth: online
+        ? { fuzzy: DEFAULT_FUZZY, ai: DEFAULT_AI_MATCH }
+        : { fuzzy: DEFAULT_FUZZY, ai: null },
     },
     window: null,
   };
@@ -161,6 +164,28 @@ function linkedPlan(online: boolean): Plan {
     { cardId: "cases", columnId: "firm_name" },
     { cardId: "firms", columnId: "name" },
     rule,
+  ).plan;
+}
+
+/** A Bring over through a link that matches by rules and close names, as a run can carry out. */
+function bringOverStepPlan(): Plan {
+  const plan = linkedPlan(false);
+  const link = plan.links[0];
+  if (link === undefined) {
+    throw new Error("The fixture has no link.");
+  }
+  return addBringOver(
+    plan,
+    {
+      near: "cases",
+      far: "firms",
+      columns: ["name"],
+      pairing: { kind: "link", linkId: link.id },
+      multiple: "first",
+      allRows: "in_place",
+    },
+    "cases.csv",
+    "firms.csv",
   ).plan;
 }
 
@@ -225,16 +250,53 @@ function estimateResult(): RunResult {
   } as RunResult;
 }
 
+/** The estimate or written result for a plan, with a report for each of its Bring overs. */
+function resultFor(plan: Plan, kind: RunRecord["kind"]): RunResult {
+  const steps = plan.cards.flatMap((card) =>
+    card.steps.flatMap((step) => (step.tool === "bring_over" ? [{ card, step }] : [])),
+  );
+  return {
+    ...estimateResult(),
+    bringOvers: steps.map(({ card, step }) => ({
+      stepId: step.id,
+      cardId: card.id,
+      nearRows: 120,
+      matchedRows: 90,
+      unmatchedRows: 30,
+      multipleRows: 0,
+    })),
+    decisions: steps.map(({ card, step }) => ({
+      stepId: step.id,
+      cardId: card.id,
+      bySource: { exact: 40, cleaned: 30, identifier: 0, reviewed: 0, fuzzy: 20, ai: 0, none: 30 },
+    })),
+    folder: kind === "run" ? "runs/2026-11-30-120000" : null,
+  };
+}
+
+/** The canvas the running test opened, for the checks every test shares. */
+let current: Canvas | null = null;
+
 interface Canvas {
   /** Every request the page made to a canvas address, as "METHOD path". */
   requests: string[];
+  /** Every address the page asked the browser for, whole, whatever its origin. */
+  urls: string[];
   /** What the approval page sent, once it has. */
   approved: { name: string | null; confidentialKeys: string[] } | null;
 }
 
 /** Answers the canvas's addresses the way the command's page server will, from a plan held here. */
-async function openCanvas(page: Page, stage: SessionView["stage"], plan: Plan): Promise<Canvas> {
-  const canvas: Canvas = { requests: [], approved: null };
+async function openCanvas(
+  page: Page,
+  firstStage: SessionView["stage"],
+  plan: Plan,
+  options: { approvalFails?: boolean } = {},
+): Promise<Canvas> {
+  const canvas: Canvas = { requests: [], urls: [], approved: null };
+  let stage = firstStage;
+  page.on("request", (request) => canvas.urls.push(request.url()));
+  current = canvas;
   let stored: StoredPlan = { plan, revision: 1, updatedAt: NOW };
   let latest: RunRecord | null = null;
   const json = (body: unknown, status = 200) => ({
@@ -276,10 +338,7 @@ async function openCanvas(page: Page, stage: SessionView["stage"], plan: Plan): 
         state: body.kind === "estimate" ? "estimated" : "succeeded",
         step: "",
         progress: null,
-        result: {
-          ...estimateResult(),
-          folder: body.kind === "run" ? "runs/2026-11-30-120000" : null,
-        },
+        result: resultFor(body.plan, body.kind),
         error: null,
         plan: body.plan,
         createdAt: new Date().toISOString(),
@@ -289,10 +348,21 @@ async function openCanvas(page: Page, stage: SessionView["stage"], plan: Plan): 
     }
     if (path === "/approve" && method === "POST") {
       canvas.approved = request.postDataJSON() as Canvas["approved"];
+      if (options.approvalFails === true) {
+        return route.fulfill(json({ error: "The canvas could not be saved." }, 500));
+      }
+      stage = "canvas";
       return route.fulfill(json({}));
     }
     if (path === "/measure") {
       return route.fulfill(json({ answer: { ok: true, counts: [] } }));
+    }
+    if (path === "/examples") {
+      return route.fulfill(
+        json({
+          answer: { ok: true, fileName: "examples.csv", matches: 3, noMatches: 2, opened: false },
+        }),
+      );
     }
     if (path === "/pairs") {
       return route.fulfill(
@@ -329,7 +399,28 @@ async function expectNoAiWords(page: Page): Promise<void> {
   expect(labels.filter((label) => AI_WORDS.test(label))).toEqual([]);
 }
 
+const ORIGIN = `http://127.0.0.1:${process.env.OFFLINE_PORT ?? 8877}`;
+/** The only addresses the offline page may ask its command for. */
+const ALLOWED_API = new RegExp(
+  `^/api/sessions/${SESSION}(/(plan|events|approve|measure|pairs|examples|runs|runs/latest|cards/[^/]+|datasets/[^/]+))?$`,
+);
+
 test.beforeAll(() => mkdirSync(SCREENS, { recursive: true }));
+test.beforeEach(() => {
+  current = null;
+});
+test.afterEach(() => {
+  const urls = current?.urls ?? [];
+  // Whole addresses, so another origin, an account address or a model address cannot hide.
+  expect(urls.filter((url) => !url.startsWith(`${ORIGIN}/`) && !url.startsWith("data:"))).toEqual(
+    [],
+  );
+  expect(
+    urls
+      .map((url) => new URL(url).pathname)
+      .filter((path) => path.startsWith("/api/") && !ALLOWED_API.test(path)),
+  ).toEqual([]);
+});
 
 test.describe("the offline page", () => {
   test("a new canvas is named and put on the canvas with no mention of sending or AI", async ({
@@ -400,15 +491,24 @@ test.describe("the offline page", () => {
     await page.screenshot({ path: join(SCREENS, "written.png") });
   });
 
-  test("approving sends the name and the confidential marks, and the page says nothing of sending", async ({
+  test("approving sends the name and the confidential marks, says the mark covers the file, and opens the canvas", async ({
     page,
   }) => {
     const canvas = await openCanvas(page, "approve", emptyPlan());
+    await expect(page.getByText(/The mark covers every column of this file/).first()).toBeVisible();
     await page.getByRole("checkbox", { name: "Confidential: cases.csv" }).check();
     await page.getByRole("button", { name: "Put on the canvas" }).click();
-    await expect.poll(() => canvas.approved).not.toBeNull();
+    await expect(page.getByRole("heading", { name: "Cases and firms", level: 1 })).toBeVisible();
     expect(canvas.approved?.name).toBe("cases-2026");
     expect(canvas.approved?.confidentialKeys).toEqual(["cases.csv"]);
+    await expectNoAiWords(page);
+  });
+
+  test("a failed approval says so and stays on the approval page", async ({ page }) => {
+    await openCanvas(page, "approve", emptyPlan(), { approvalFails: true });
+    await page.getByRole("button", { name: "Put on the canvas" }).click();
+    await expect(page.getByText("The canvas could not be saved.")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Put on the canvas" })).toBeEnabled();
     await expectNoAiWords(page);
   });
 
@@ -433,6 +533,60 @@ test.describe("the offline page", () => {
     await expect(page.getByText(/pairs\.csv/)).toBeVisible();
     await expectNoAiWords(page);
     expect(canvas.requests.some((request) => request.endsWith("/pairs"))).toBe(true);
+  });
+
+  test("a link's settings offer the rules and close names, with no step that asks a model", async ({
+    page,
+  }) => {
+    await openCanvas(page, "canvas", linkedPlan(false));
+    await page.getByRole("button", { name: /^Link 1:/ }).click();
+    await expect(page.getByText("How far should matching go?")).toBeVisible();
+    for (const rung of ["Same name only", "Also after cleaning", "Also close names"]) {
+      await expect(page.getByRole("radio", { name: new RegExp(`^${rung}`) })).toBeVisible();
+    }
+    await expect(page.getByText(/runs only online/)).toHaveCount(0);
+    await expectNoAiWords(page);
+    await page.getByRole("radio", { name: /^Also after cleaning/ }).check();
+    await expectNoAiWords(page);
+  });
+
+  test("a saved match with an online-only step opens, waits, and runs again once it is taken out", async ({
+    page,
+  }) => {
+    await openCanvas(page, "canvas", linkedPlan(true));
+    const run = page.getByRole("button", { name: "Run", exact: true });
+    await expect(run).toBeDisabled();
+    await page.getByRole("button", { name: /^Link 1:/ }).click();
+    await expect(page.getByText(/This match has a step that runs only online/)).toBeVisible();
+    await expectNoAiWords(page);
+    await page.getByRole("radio", { name: /^Also close names/ }).check();
+    await expect(page.getByText(/runs only online/)).toHaveCount(0);
+    await expect(run).toBeEnabled();
+    await expectNoAiWords(page);
+  });
+
+  test("the estimate offers only by-hand and no audit, and the written result opens examples", async ({
+    page,
+  }) => {
+    const canvas = await openCanvas(page, "canvas", bringOverStepPlan());
+    await page.getByRole("button", { name: "Run", exact: true }).click();
+    await expect(page.getByRole("heading", { name: "How each step is audited" })).toBeVisible();
+    const audit = page.getByRole("radiogroup", { name: /^Audit of / });
+    await expect(audit.getByRole("radio")).toHaveCount(2);
+    for (const choice of ["By hand", "No audit"]) {
+      await audit.getByRole("radio", { name: new RegExp(`^${choice}`) }).check();
+      await expectNoAiWords(page);
+    }
+    // A changed audit makes the estimate out of date, so it is asked for again.
+    await page.getByRole("button", { name: "Estimate again" }).click();
+    await page.getByRole("button", { name: "Write the files" }).click();
+    await expect(page.getByRole("heading", { name: "The files are written" })).toBeVisible();
+    await page.getByRole("button", { name: "See examples" }).click();
+    await page.getByRole("button", { name: "Open the examples" }).click();
+    await expect(page.getByText(/examples\.csv/)).toBeVisible();
+    await expectNoAiWords(page);
+    expect(canvas.requests.some((request) => request.endsWith("/examples"))).toBe(true);
+    await page.screenshot({ path: join(SCREENS, "examples.png") });
   });
 
   test("a saved link that ends with an online-only step is not offered to a new Bring over", async ({
