@@ -2,6 +2,7 @@ import {
   type Author,
   type BringSettings,
   bracketed,
+  bringOvers,
   type Card,
   type CardColumnRef,
   type DerivedOrigin,
@@ -485,7 +486,8 @@ function mapFile(plan: Plan, fileId: string, change: (file: OutputFile) => Outpu
 /**
  * Puts columns of a card on a file. The first column sets the file's card; a
  * column of another card is not put on it, and `needsBringOver` says so, since
- * the Bring over dialog must ask how its rows pair. A column the file has
+ * the Bring over dialog must ask how its rows pair, unless `joinBringOver`
+ * can add it to a Bring over the file's card already has. A column the file has
  * already, under any of the ids that name it now, is not added again.
  */
 export function addOutputColumns(
@@ -565,11 +567,13 @@ export function bringOverOntoFile(
 
 /**
  * Puts columns of another card on a file by growing the one accepted Bring
- * over from that card that already sits on the file's card, so the dialog is
- * not asked again. Null when the dialog must ask: no such Bring over or more
- * than one, one that counts partners, a column whose name the file's card
- * already has, or a column that is not on the far card. All or none of the
- * columns join.
+ * over from that card that the file's card already has, a step on it or the
+ * Bring over that made it, so the dialog is not asked again. Null when the
+ * dialog must ask: no such Bring over or more than one, one that counts
+ * partners or runs only online (`onlineOnly`, by id), a column the Bring over
+ * does not bring whose name the file's card already has, or a column that is
+ * not on the far card. All or none of the columns join. A column the Bring
+ * over already brings, under any id that names it now, is put back on the file.
  */
 export function joinBringOver(
   plan: Plan,
@@ -577,50 +581,68 @@ export function joinBringOver(
   fileId: string,
   cardId: string,
   columnIds: string[],
-): { plan: Plan; added: number } | null {
+  onlineOnly: ReadonlySet<string> = new Set(),
+): { plan: Plan; added: number; names: string[]; number: number } | null {
   const file = plan.outputs.find((item) => item.id === fileId);
   if (file === undefined || file.cardId === null || file.cardId === cardId) {
     return null;
   }
   const near = file.cardId;
-  const steps = (plan.cards.find((card) => card.id === near)?.steps ?? []).filter(
-    (step) => step.tool === "bring_over" && step.far === cardId,
-  );
-  const step = steps[0];
+  const card = plan.cards.find((item) => item.id === near);
+  const found = bringOvers(plan).filter((item) => item.cardId === near && item.far === cardId);
+  const bring = found[0];
   if (
-    steps.length !== 1 ||
-    step === undefined ||
-    step.tool !== "bring_over" ||
-    step.status !== "confirmed" ||
-    step.multiple === "count"
+    card === undefined ||
+    found.length !== 1 ||
+    bring === undefined ||
+    (bring.derived ? card.status : card.steps.find((step) => step.id === bring.id)?.status) !==
+      "confirmed" ||
+    bring.multiple === "count" ||
+    onlineOnly.has(bring.id)
   ) {
     return null;
   }
-  let next = plan;
-  let columns = step.columns;
+  const reader = new PlanReader(plan, datasets);
+  const far = reader.final(cardId);
+  const taken = new Set(liveColumns(reader.final(near)).map((column) => nameKey(column.name)));
+  const brought = bring.columns.map((id) => resolveColumn(far, id)?.id ?? id);
+  const columns = [...bring.columns];
   const onFile: string[] = [];
+  const names: string[] = [];
   for (const columnId of columnIds) {
-    const far = resolveColumn(new PlanReader(plan, datasets).final(cardId), columnId);
-    if (far === undefined) {
+    const column = resolveColumn(far, columnId);
+    if (column === undefined) {
       return null;
     }
-    const at = columns.indexOf(far.id);
-    if (at >= 0) {
-      onFile.push(`${step.id}:${at}`);
-      continue;
+    let at = brought.indexOf(column.id);
+    if (at < 0) {
+      if (taken.has(nameKey(column.name))) {
+        return null;
+      }
+      taken.add(nameKey(column.name));
+      brought.push(column.id);
+      columns.push(column.id);
+      at = columns.length - 1;
     }
-    const taken = liveColumns(new PlanReader(next, datasets).final(near)).some(
-      (column) => nameKey(column.name) === nameKey(far.name),
-    );
-    if (taken) {
-      return null;
-    }
-    columns = [...columns, far.id];
-    onFile.push(`${step.id}:${columns.length - 1}`);
-    next = updateStep(next, near, step.id, { ...step, columns });
+    names.push(column.name);
+    onFile.push(`${bring.id}:${at}`);
   }
-  const put = addOutputColumns(next, datasets, fileId, near, onFile);
-  return { plan: put.plan, added: put.added };
+  const grown =
+    columns.length === bring.columns.length
+      ? plan
+      : bring.derived
+        ? mapCard(plan, near, (item) => ({
+            ...item,
+            origin: item.origin.kind === "bring_over" ? { ...item.origin, columns } : item.origin,
+          }))
+        : mapCard(plan, near, (item) => ({
+            ...item,
+            steps: item.steps.map((step) =>
+              step.id === bring.id && step.tool === "bring_over" ? { ...step, columns } : step,
+            ),
+          }));
+  const put = addOutputColumns(grown, datasets, fileId, near, onFile);
+  return { plan: put.plan, added: put.added, names, number: bring.number };
 }
 
 /** The file without this column, its sort on that column, or its card once no column is left. */

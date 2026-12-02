@@ -174,7 +174,7 @@ The toolbar, one item per tool:
 - [x] The toolbar switches the cursor between tools, each with a one-letter shortcut and a cursor that shows the active tool; Move is the default and Escape returns to it.
 - [x] Move (V): drag and select cards.
 - [x] Link (L): draw a match line between two columns, with its kind: exact, normalized ID, name match, or time-aware.
-- [x] Bring over (B): drag a column from one card onto another, with a dialog that asks every time how rows pair (exact, cleaned ID, built-in name match, within a date window, or a Link already drawn) and what to do when several rows match (first, all as extra rows, count, or list in one cell), with no recommendation offered.
+- [x] Bring over (B): drag a column from one card onto another, with a dialog that asks how rows pair, starting with a single accepted link chosen, (exact, cleaned ID, built-in name match, within a date window, or a Link already drawn) and what to do when several rows match (first, all as extra rows, count, or list in one cell), with no recommendation offered.
 - [x] Clean (E): click a column to trim it, change its case, pad it with zeros, parse dates with a pattern, standardize names, take the year, or rename it.
 - [x] Split (S): a cell holding several values becomes one row per value, with the other per-value columns kept aligned.
 - [x] Stack (A): put cards with the same columns on top of each other.
@@ -201,7 +201,7 @@ The output pane:
 - [x] Output cards live in a fixed pane beside the canvas, not on it, and cannot be moved.
 - [x] Output cards have the shape of dataset cards and are styled to read clearly as output.
 - [x] No output card exists until the user makes one, with the Output tool or the pane's "New file" control.
-- [x] An output card is made from one card's rows, set by the first column put on it, and a column from another card opens the Bring over dialog.
+- [x] An output card is made from one card's rows, set by the first column put on it, and a column from another card opens the Bring over dialog, unless the file's card already has one Bring over from it, which the column joins.
 - [x] A later column from the same card joins the file's one Bring over from that card in one click, and the dialog lists and chooses the one accepted link first (part 1 of linked columns filling the output; part 2, a link's own answer to several partners, and part 3, a match set in the dialog saved as a link, are planned and not built).
 - [x] An output card shows its file name and format, its columns in order, and in plain words what one row is, with no preview of values.
 - [x] A canvas can make several files, and the estimate and the run cover every one, written together in one run folder.

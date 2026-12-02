@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  aiStepsOf,
   type CardColumn,
   type Dataset,
   defaultRule,
@@ -169,14 +170,19 @@ export function WorkspaceProvider({
       const result = addOutputColumns(plan, planDatasets, fileId, cardId, columnIds);
       const file = plan.outputs.find((item) => item.id === fileId);
       if (result.needsBringOver && file?.cardId) {
-        const joined = joinBringOver(plan, planDatasets, fileId, cardId, columnIds);
+        // A Bring over that runs only online is not grown offline, so no new step depends on it.
+        const onlineOnly = OFFLINE
+          ? new Set(aiStepsOf(plan, planDatasets).map((step) => step.stepId))
+          : undefined;
+        const joined = joinBringOver(plan, planDatasets, fileId, cardId, columnIds, onlineOnly);
         if (joined !== null) {
           change(() => joined.plan);
           const name = file.fileName;
+          const source = reader().name(cardId);
           ui().announce(
             joined.added === 0
               ? `${name} has those columns already.`
-              : `Brought ${joined.added === 1 ? "1 column" : `${joined.added} columns`} over onto ${name} through its Bring over.`,
+              : `Brought ${joined.names.map(columnName).join(", ")} of ${source} over onto ${name} through the Bring over of ${source}, match ${joined.number}. Change how its rows pair on that card.`,
           );
           return;
         }

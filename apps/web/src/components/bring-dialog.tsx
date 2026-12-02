@@ -87,8 +87,9 @@ const SEVERAL: { value: SeveralPartners; label: string; hint: string }[] = [
 ];
 
 /**
- * The Bring over dialog. It asks, every time, how the rows of the two cards
- * pair and what to do when several rows match, and recommends neither. When
+ * The Bring over dialog. It asks how the rows of the two cards pair, with a
+ * single accepted link already chosen, and what to do when several rows match,
+ * and recommends neither. When
  * every partner is kept it asks where the extra rows go, with a picture and
  * the measured counts for each answer.
  */
@@ -125,11 +126,11 @@ export function BringDialog({
   // from it is not offered: the page keeps such steps already saved, and makes no new one.
   const runsHere = (link: (typeof links)[number]) =>
     !(OFFLINE && link.rule.kind === "name_match" && link.rule.nameMatch?.depth?.ai != null);
-  // Exactly one accepted link between the two cards is the way the user drew for them, so it
-  // is listed first and chosen; a proposed link is a suggestion and never chosen for them.
-  const accepted = links.filter((link) => link.status === "confirmed");
-  const only = accepted.length === 1 ? accepted[0] : undefined;
-  const drawn = only !== undefined && runsHere(only) ? only : undefined;
+  // A single accepted link between the two cards is the way the user drew for them, so it is
+  // chosen; a proposed link is a suggestion and is never chosen for them. With two or more
+  // links the link choice is listed first too, and the user picks.
+  const only = links.length === 1 ? links[0] : undefined;
+  const drawn = only?.status === "confirmed" && runsHere(only) ? only : undefined;
   const [way, setWay] = useState<Way | null>(drawn === undefined ? null : "link");
   const [chosenLink, setLinkId] = useState(drawn?.id ?? links.find(runsHere)?.id ?? "");
   // Offline, the plan can change while the dialog is open (a pushed plan), so the chosen link
@@ -147,7 +148,7 @@ export function BringDialog({
   });
   const offered = WAYS.filter((item) => item.way !== "link" || links.length > 0);
   const ways =
-    drawn === undefined
+    drawn === undefined && links.length < 2
       ? offered
       : [
           ...offered.filter((item) => item.way === "link"),
@@ -217,7 +218,7 @@ export function BringDialog({
     way === null
       ? null
       : way === "link"
-        ? linkId === ""
+        ? links.every((link) => link.id !== linkId)
           ? null
           : { kind: "link", linkId }
         : pairingFor(rule(way));
@@ -308,7 +309,11 @@ export function BringDialog({
           <span className="font-mono">{nearName}</span>
         </>
       }
-      subtitle="Choose how the rows of the two cards pair, and what to do when several match. Crosswalk recommends neither."
+      subtitle={
+        drawn !== undefined && way === "link" && linkId === drawn.id
+          ? `Link ${drawn.number} already says how the rows pair; choose another way if you want one. Then choose what to do when several match.`
+          : "Choose how the rows of the two cards pair, and what to do when several match. Crosswalk recommends neither."
+      }
       onClose={close}
       foot={
         <>
