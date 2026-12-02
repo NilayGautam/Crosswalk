@@ -732,7 +732,13 @@ def test_the_canvas_stays_held_while_a_writer_is_still_going(
     else:
         open_then_stop(monkeypatch, [])
     monkeypatch.setattr(cli.ExamplesWorker, "busy", property(lambda self: writing))
-    monkeypatch.setattr(cli.ExamplesWorker, "join", lambda self, timeout=None: None)
+
+    def second_ctrl_c(self, timeout=None) -> None:
+        # A writer that is going keeps the wait going until the second Ctrl+C ends it.
+        if writing:
+            raise KeyboardInterrupt
+
+    monkeypatch.setattr(cli.ExamplesWorker, "join", second_ctrl_c)
     held: list = []
     real_settled = cli.OfflineConnection.settled
 
@@ -790,12 +796,8 @@ def test_a_piped_show_still_prints_the_scan_without_asking(folder: Path, monkeyp
     assert len(body["datasets"]) == 3
 
 
-def test_ctrl_c_stops_a_question_waiting_for_a_key_even_with_polars_loaded():
-    """Ctrl+C at the Online or Offline question must stop the command at once.
-
-    Once polars is imported, a Ctrl+C sent while the main thread waits in read is not
-    seen until another key arrives; the command loads polars before it asks.
-    """
+def _ctrl_c_is_seen_by(code: str) -> bool:
+    """Run `code` in a terminal, press Ctrl+C once it prints ready, and say whether it stopped."""
     import contextlib
     import os
     import pty
@@ -803,16 +805,6 @@ def test_ctrl_c_stops_a_question_waiting_for_a_key_even_with_polars_loaded():
     import sys
     import time
 
-    code = (
-        "import polars\n"
-        "from crosswalk_cli import picker\n"
-        "print('ready', flush=True)\n"
-        "try:\n"
-        "    for key in picker.terminal_keys():\n"
-        "        pass\n"
-        "except KeyboardInterrupt:\n"
-        "    print('stopped', flush=True)\n"
-    )
     pid, descriptor = pty.fork()
     if pid == 0:
         os.execv(sys.executable, [sys.executable, "-c", code])
@@ -837,4 +829,35 @@ def test_ctrl_c_stops_a_question_waiting_for_a_key_even_with_polars_loaded():
         with contextlib.suppress(ProcessLookupError):
             os.kill(pid, 9)
         os.waitpid(pid, 0)
-    assert b"stopped" in seen
+    return b"stopped" in seen
+
+
+def test_ctrl_c_stops_a_question_waiting_for_a_key_even_with_polars_loaded():
+    """Ctrl+C at the Online or Offline question must stop the command at once.
+
+    Once polars is imported, a Ctrl+C sent while the main thread waits in read is not
+    seen until another key arrives; the command loads polars before it asks.
+    """
+    assert _ctrl_c_is_seen_by(
+        "import polars\n"
+        "from crosswalk_cli import picker\n"
+        "print('ready', flush=True)\n"
+        "try:\n"
+        "    for key in picker.terminal_keys():\n"
+        "        pass\n"
+        "except KeyboardInterrupt:\n"
+        "    print('stopped', flush=True)\n"
+    )
+
+
+def test_ctrl_c_stops_the_offline_wait_even_with_polars_loaded():
+    """Ctrl+C must end Offline mode's wait; the command loads polars before it serves."""
+    assert _ctrl_c_is_seen_by(
+        "import polars\n"
+        "from crosswalk_cli.app import OfflineConnection\n"
+        "print('ready', flush=True)\n"
+        "try:\n"
+        "    OfflineConnection.wait(None)\n"
+        "except KeyboardInterrupt:\n"
+        "    print('stopped', flush=True)\n"
+    )

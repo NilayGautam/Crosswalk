@@ -94,6 +94,7 @@ errors = Console(stderr=True, highlight=False, markup=False, emoji=False)
 
 # How long to wait before trying the server again, doubling up to the last.
 RETRY_SECONDS = (1, 2, 4, 8, 16, 30)
+WAKE_SECONDS = 0.2
 MAX_FOLDER_NAME_LENGTH = 255
 
 
@@ -839,7 +840,11 @@ class OfflineConnection(Connection):
 
     def wait(self) -> None:
         """Until Ctrl+C, which arrives here as KeyboardInterrupt."""
-        threading.Event().wait()
+        # Wake often: with polars loaded a Ctrl+C is not seen by a main thread asleep in one
+        # untimed wait, and the handler only runs when the main thread runs.
+        never = threading.Event()
+        while not never.wait(WAKE_SECONDS):
+            pass
 
     def interrupted(self) -> bool:
         # No new work is taken from the page, then the work going on is stopped and reported
@@ -853,7 +858,8 @@ class OfflineConnection(Connection):
         # the process ends, so nothing else opens it while a file is still being written.
         try:
             for worker in (self.measures, self.examples, self.pairs):
-                worker.join()
+                while worker.busy:
+                    worker.join(WAKE_SECONDS)
         except KeyboardInterrupt:
             console.show_cursor(True)
             return True
