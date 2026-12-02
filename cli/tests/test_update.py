@@ -36,11 +36,14 @@ def test_a_higher_release_is_found_and_an_equal_or_lower_one_is_not():
     assert update.newer_release("0.9.1", transport=redirect_to("0.10.0")) == "0.10.0"
 
 
-def test_an_answer_that_cannot_be_read_goes_on_without_a_message():
+def test_an_answer_that_cannot_be_read_goes_on_without_a_message(monkeypatch):
     def broken(request: httpx.Request) -> httpx.Response:
         raise httpx.ConnectError("no route")
 
+    thrown: list[object] = []
+    monkeypatch.setattr(threading, "excepthook", thrown.append)
     assert update.newer_release("0.6.1", transport=httpx.MockTransport(broken)) is None
+    assert thrown == []
     page = httpx.MockTransport(lambda request: httpx.Response(200, text="<html>"))
     assert update.newer_release("0.6.1", transport=page) is None
     odd = httpx.MockTransport(
