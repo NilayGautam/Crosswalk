@@ -64,6 +64,7 @@ Crosswalk must serve both without asking either to configure anything.
 
 1. **Install once and make an account.**
    The account only keeps the user's AI keys and the computers they linked.
+   The account is only needed Online: Offline, which the command offers at every start, uses no account, no internet and no AI.
 2. **Put the input files in a folder, open a terminal there, and run `crosswalk`.**
    If the folder already holds saved canvases, the command first lists them by name, newest first, with "Start a new canvas" at the end.
    Pressing Enter picks up the newest one where the user left off.

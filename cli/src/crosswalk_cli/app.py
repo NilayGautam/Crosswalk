@@ -1,6 +1,8 @@
 """The `crosswalk` command.
 
-It is the only thing a person types. It links the computer when it needs to,
+It is the only thing a person types. It first asks whether to work Online or
+Offline. Offline serves the canvas from this computer with no account, no
+network and no AI (offline.py). Online links the computer when it needs to,
 lets the person choose a saved canvas or a new one, scans the folder, lets
 them choose which files to send, opens the browser on the canvas, and then
 waits for the server's commands until it is stopped.
@@ -16,6 +18,8 @@ row chosen is saved with the dataset, so a resumed canvas does not ask again.
 from __future__ import annotations
 
 import json
+import secrets
+import threading
 import time
 import webbrowser
 from contextlib import closing
@@ -56,6 +60,8 @@ from crosswalk_cli.datasets import (
     shown,
 )
 from crosswalk_cli.headers import HeaderLooksLikeData
+from crosswalk_cli.offline import PAGE, PageServer
+from crosswalk_cli.offline import Session as OfflineSession
 from crosswalk_cli.runs import (
     ExamplesWorker,
     MeasureWorker,
@@ -66,6 +72,7 @@ from crosswalk_cli.runs import (
 )
 from crosswalk_cli.screen import Screen, Welcome, count, make, opening
 from crosswalk_cli.workspace import (
+    CANVAS_VERSION,
     CanvasFolder,
     Damaged,
     Marks,
@@ -136,6 +143,17 @@ def crosswalk(
         bool,
         typer.Option("--no-browser", help="Print the pages to open instead of opening them."),
     ] = False,
+    offline: Annotated[
+        bool,
+        typer.Option(
+            "--offline",
+            help="Work offline: no AI, no sign-in, in a browser tab on this computer only.",
+        ),
+    ] = False,
+    online: Annotated[
+        bool,
+        typer.Option("--online", help="Work online, on the Crosswalk website, without asking."),
+    ] = False,
     new: Annotated[
         bool,
         typer.Option("--new", help="Start a new canvas, without choosing among the saved ones."),
@@ -148,14 +166,35 @@ def crosswalk(
     """Choose a canvas, send the files you choose to it, and stay connected."""
     if context.invoked_subcommand is not None:
         return
+    if offline and online:
+        errors.print("Choose one of --offline and --online, not both.")
+        raise typer.Exit(2)
+    if offline and server is not None:
+        errors.print(
+            "--offline uses no server, so it cannot be used with --server. "
+            "Leave --server out, or choose Online."
+        )
+        raise typer.Exit(2)
     folder = Path.cwd()
     workspace = Workspace(folder)
     workspace.check()
+    if offline and show:
+        console.print(
+            "Offline mode sends nothing anywhere, so there is nothing to show. "
+            "Everything stays on this computer.",
+            soft_wrap=True,
+        )
+        return
     global _reserved
     if picker.interactive() and not show:
         # The whole session reads as one screen, from choosing the canvas to staying connected.
         _reserved = opening(console, _folder_name(folder), __version__)
     try:
+        mode = _choose_mode(
+            workspace,
+            "offline" if offline else "online" if online or show else None,
+            ask=picker.interactive(),
+        )
         opened = _choose_canvas(workspace, new=new, ask=picker.interactive())
     except (KeyboardInterrupt, EOFError):
         errors.print("Stopped. Nothing was sent.")
@@ -170,6 +209,7 @@ def crosswalk(
             follow_links=follow_links,
             choose=not all_files and picker.interactive(),
             browser=not no_browser,
+            mode=mode,
         )
     finally:
         if opened is not None:
@@ -186,8 +226,14 @@ def _crosswalk(
     follow_links: bool,
     choose: bool,
     browser: bool,
+    mode: str = "online",
 ) -> None:
     canvas = None if opened is None else opened.canvas
+    if mode == "offline" and canvas is not None and canvas.get("schemaVersion") != CANVAS_VERSION:
+        raise ApiError(
+            "This canvas was saved by an earlier crosswalk, before the toolbar. Run crosswalk "
+            "and choose Online once to convert it, then it opens offline too."
+        )
     try:
         scanned = _scan_folder(
             folder, follow_links, choose=choose, ask=picker.interactive(), canvas=canvas
@@ -196,10 +242,29 @@ def _crosswalk(
         errors.print("Stopped. Nothing was sent.")
         raise typer.Exit(130) from None
     # The keys are read only while a person is there to press them; o opens the page again.
-    screen = make(console, opener=lambda url: webbrowser.open(url), keys=picker.interactive())
-    connection = Connection(
-        store.server_url(server), folder, workspace, opened, scanned, browser=browser, screen=screen
+    # Offline, o opens the page again with a new one-time key, which only the connection can make.
+    holder: list[Connection] = []
+    screen = make(
+        console,
+        opener=lambda url: webbrowser.open(holder[0].reopen_url(url) if holder else url),
+        keys=picker.interactive(),
     )
+    connection: Connection
+    if mode == "offline":
+        connection = OfflineConnection(
+            "", folder, workspace, opened, scanned, browser=browser, screen=screen
+        )
+    else:
+        connection = Connection(
+            store.server_url(server),
+            folder,
+            workspace,
+            opened,
+            scanned,
+            browser=browser,
+            screen=screen,
+        )
+    holder.append(connection)
     if show:
         # Printed plainly, so it can be piped to a file and read in full.
         print(json.dumps(connection.body(), indent=2, ensure_ascii=False))
@@ -212,6 +277,7 @@ def _crosswalk(
         fitted=scanned.fitted,
         unticked=scanned.unticked,
         version=__version__,
+        mode=mode,
     )
     screen.update(canvas=name)
     stopped = False
@@ -237,6 +303,8 @@ def _crosswalk(
     finally:
         if connection.canvas is not None:
             connection.canvas.release()
+        if not show:
+            workspace.remember_mode(mode)
     if stopped:
         errors.print("Stopped. The canvas is no longer connected.")
         raise typer.Exit(130)
@@ -324,6 +392,20 @@ def _choose_canvas(workspace: Workspace, *, new: bool, ask: bool) -> CanvasFolde
     return opened
 
 
+def _choose_mode(workspace: Workspace, flagged: str | None, *, ask: bool) -> str:
+    """Online or Offline: the flag's, or the person's answer, or Online when nobody is there.
+
+    The question starts on the mode this folder was last opened in, and on
+    Online the first time, so Enter at once repeats it.
+    """
+    if flagged is not None:
+        return flagged
+    if not ask:
+        return "online"
+    with closing(picker.terminal_keys()) as keys:
+        return picker.choose_mode(workspace.last_mode() or "online", keys, console)
+
+
 def _client(server: str, token: str | None = None) -> Client:
     return Client(server, token)
 
@@ -358,6 +440,7 @@ class Connection:
         *,
         browser: bool,
         screen: Screen,
+        offline: bool = False,
     ) -> None:
         self.server = server
         self.folder = folder
@@ -373,6 +456,7 @@ class Connection:
             say=say,
             watch=screen.watch(),
             opener=open_file if browser else None,
+            offline=offline,
         )
         self.measures = MeasureWorker(
             folder, lambda: None if self.canvas is None else self.canvas.path, say=say
@@ -426,6 +510,10 @@ class Connection:
             "incompleteRun": None if self.canvas is None else incomplete_run(self.canvas.path),
             "run": self.worker.carried(),
         }
+
+    def reopen_url(self, url: str) -> str:
+        """The address the o key opens, given the one the status box shows."""
+        return url
 
     def report(self, body: dict[str, Any]) -> None:
         if self.client is None or self.session is None:
@@ -674,6 +762,56 @@ class Connection:
 
 class OutOfStep(SessionGone):
     """The server may hold the canvas as it was before a change this command saved."""
+
+
+class OfflineConnection(Connection):
+    """One canvas held open by a page server on this computer, until Ctrl+C.
+
+    Nothing leaves the computer: no sign-in, no hosted server, no AI provider.
+    The canvas is saved by the same code as online, so its file is the same.
+    """
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, offline=True, **kwargs)
+        self.page: PageServer | None = None
+
+    def save(self, change: dict[str, Any]) -> dict[str, Any]:
+        """Saves a change the page asked for, as the hosted server would have asked the command."""
+        return self._save(change)
+
+    def reopen_url(self, url: str) -> str:
+        # A new one-time key each time, since the one in the first address was spent.
+        return url if self.page is None else self.page.entry_url()
+
+    def run(self) -> None:
+        if not (PAGE / "canvas" / "index.html").is_file():
+            raise ApiError(
+                "This copy of crosswalk has no offline page, so Offline cannot open. "
+                "Install crosswalk again, or build the page with pnpm install-cli."
+            )
+        session = OfflineSession(secrets.token_hex(16), self.body(), self)
+        page = PageServer(session)
+        self.page = page
+        page.start()
+        try:
+            self.screen.update(state="offline", url=page.address)
+            entry = page.entry_url()
+            if self.browser:
+                self.screen.say(
+                    f"Offline. The canvas is open in the browser at {page.address}. "
+                    "Keep this running, and press Ctrl+C to stop.",
+                    kind="done",
+                )
+                webbrowser.open(entry)
+            else:
+                self.screen.say(
+                    f"Offline. Open the canvas once, in a browser on this computer: {entry}",
+                    kind="done",
+                )
+                self.screen.say("Keep this running, and press Ctrl+C to stop.")
+            threading.Event().wait()
+        finally:
+            page.stop()
 
 
 def _folder_name(folder: Path) -> str:

@@ -1,0 +1,238 @@
+"""The offline page server: who it answers, what it serves, and how the canvas changes through it.
+
+Source: the captain's ask for an offline mode that opens a localhost tab, with the plan's rule that
+only the person's own tab may reach it.
+"""
+
+from __future__ import annotations
+
+import http.client
+import json
+from collections.abc import Iterator
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from crosswalk_cli.offline import (
+    CARD_GAP,
+    CARD_WIDTH,
+    PageServer,
+    Session,
+    place_cards,
+    send_scan,
+)
+
+NOW = "2026-11-28T10:00:00.000Z"
+CARD = {
+    "key": "people.csv",
+    "name": "people.csv",
+    "columns": [{"name": "id"}, {"name": "firm"}, {"name": "state"}],
+}
+
+
+class FakeHost:
+    """Saves into memory the way the command saves into canvas.json."""
+
+    worker = measures = examples = pairs = None
+
+    def __init__(self) -> None:
+        self.saved: list[dict[str, Any]] = []
+        self.revision = 0
+
+    def save(self, change: dict[str, Any]) -> dict[str, Any]:
+        self.saved.append(change)
+        if change["kind"] == "plan":
+            if change["revision"] != self.revision:
+                return {"ok": False, "stale": True, "error": "stale"}
+            self.revision += 1
+        return {"ok": True, "updatedAt": NOW, "revision": self.revision}
+
+
+def open_body() -> dict[str, Any]:
+    return {
+        "folderName": "sample",
+        "takenNames": [],
+        "canvas": None,
+        "datasets": [CARD],
+        "notRead": [],
+        "changedKeys": [],
+        "missingKeys": [],
+        "incompleteRun": None,
+    }
+
+
+@pytest.fixture
+def page(tmp_path: Path) -> Iterator[tuple[PageServer, FakeHost]]:
+    (tmp_path / "canvas").mkdir()
+    (tmp_path / "canvas" / "index.html").write_text("<h1>The canvas</h1>")
+    (tmp_path / "404.html").write_text("<h1>Missing</h1>")
+    (tmp_path.parent / "outside-secret.txt").write_text("secret")
+    host = FakeHost()
+    server = PageServer(Session("s1", open_body(), host), tmp_path)
+    server.start()
+    yield server, host
+    server.stop()
+
+
+def ask(
+    server: PageServer,
+    method: str,
+    path: str,
+    *,
+    body: dict[str, Any] | None = None,
+    cookie: str | None = None,
+    host: str | None = None,
+    origin: str | None = "own",
+) -> tuple[int, dict[str, str], bytes]:
+    connection = http.client.HTTPConnection("127.0.0.1", server.port, timeout=5)
+    headers = {"Host": host or f"127.0.0.1:{server.port}"}
+    if cookie:
+        headers["Cookie"] = cookie
+    if origin == "own":
+        origin = f"http://127.0.0.1:{server.port}"
+    if origin and method != "GET":
+        headers["Origin"] = origin
+    data = None if body is None else json.dumps(body)
+    if data is not None:
+        headers["Content-Type"] = "application/json"
+    connection.request(method, path, body=data, headers=headers)
+    response = connection.getresponse()
+    content = response.read()
+    result = (response.status, {k.lower(): v for k, v in response.getheaders()}, content)
+    connection.close()
+    return result
+
+
+def enter(server: PageServer) -> str:
+    """Opens the canvas address as a browser does and returns the cookie it was given."""
+    key = server.entry_url().split("?key=")[1]
+    status, headers, _ = ask(server, "GET", f"/?key={key}")
+    assert status == 302
+    assert headers["location"] == "/canvas/?session=s1"
+    return headers["set-cookie"].split(";")[0]
+
+
+def test_the_entry_address_gives_one_cookie_and_works_once(page) -> None:
+    server, _ = page
+    url = server.entry_url()
+    key = url.split("?key=")[1]
+    status, headers, _ = ask(server, "GET", f"/?key={key}")
+    assert status == 302
+    assert "HttpOnly" in headers["set-cookie"]
+    assert "SameSite=Strict" in headers["set-cookie"]
+    assert ask(server, "GET", f"/?key={key}")[0] == 403
+
+
+def test_no_cookie_a_wrong_key_or_a_wrong_host_gets_nothing(page) -> None:
+    server, _ = page
+    cookie = enter(server)
+    assert ask(server, "GET", "/canvas/?session=s1")[0] == 403
+    assert ask(server, "GET", "/?key=not-a-key")[0] == 403
+    assert ask(server, "GET", "/api/sessions/s1", cookie="crosswalk-offline=wrong")[0] == 403
+    assert ask(server, "GET", "/api/sessions/s1", cookie=cookie, host="evil.example")[0] == 403
+    assert ask(server, "GET", "/api/sessions/s1", cookie=cookie)[0] == 200
+
+
+def test_a_change_from_another_origin_is_refused_and_changes_nothing(page) -> None:
+    server, host = page
+    cookie = enter(server)
+    for origin in ("http://evil.example", None):
+        status, _, _ = ask(
+            server,
+            "POST",
+            "/api/sessions/s1/approve",
+            body={"name": "sample", "confidentialKeys": []},
+            cookie=cookie,
+            origin=origin,
+        )
+        assert status == 403
+    assert host.saved == []
+
+
+def test_the_page_is_served_and_nothing_outside_its_folder(page) -> None:
+    server, _ = page
+    cookie = enter(server)
+    status, headers, body = ask(server, "GET", "/canvas/", cookie=cookie)
+    assert (status, body) == (200, b"<h1>The canvas</h1>")
+    assert headers["x-frame-options"] == "DENY"
+    status, _, body = ask(server, "GET", "/nothing/here", cookie=cookie)
+    assert (status, body) == (404, b"<h1>Missing</h1>")
+    for sneaky in ("/../outside-secret.txt", "/%2e%2e/outside-secret.txt"):
+        status, _, body = ask(server, "GET", sneaky, cookie=cookie)
+        assert b"secret" not in body
+
+
+def test_addresses_that_only_the_hosted_server_has_are_not_found(page) -> None:
+    server, _ = page
+    cookie = enter(server)
+    for path in ("/api/sessions/s1/commands", "/api/sessions/s1/chat", "/api/sessions/s1/keys"):
+        assert ask(server, "GET", path, cookie=cookie)[0] == 404
+    assert ask(server, "POST", "/api/sessions/s1/chat", body={}, cookie=cookie)[0] == 404
+    assert ask(server, "GET", "/api/sessions/other", cookie=cookie)[0] == 404
+
+
+def test_approving_puts_the_datasets_on_a_canvas_once_and_saves_a_plan(page) -> None:
+    server, host = page
+    cookie = enter(server)
+    view = json.loads(ask(server, "GET", "/api/sessions/s1", cookie=cookie)[2])
+    assert view["stage"] == "approve"
+    approve = {"name": "sample", "confidentialKeys": ["people.csv"]}
+    status, _, _ = ask(server, "POST", "/api/sessions/s1/approve", body=approve, cookie=cookie)
+    assert status == 200
+    created = host.saved[0]["canvas"]
+    assert created["datasets"][0]["confidential"] is True
+    assert (created["datasets"][0]["x"], created["datasets"][0]["y"]) == (0, 0)
+    again = ask(server, "POST", "/api/sessions/s1/approve", body=approve, cookie=cookie)
+    assert again[0] == 409
+    plan = {"version": 2, "cards": [], "links": [], "outputs": [], "marks": []}
+    put = {"plan": plan, "revision": 0}
+    status, _, body = ask(server, "PUT", "/api/sessions/s1/plan", body=put, cookie=cookie)
+    assert status == 200
+    assert json.loads(body)["revision"] == 1
+    stale = ask(server, "PUT", "/api/sessions/s1/plan", body=put, cookie=cookie)
+    assert stale[0] == 409
+    assert "changed somewhere else" in json.loads(stale[2])["error"]
+
+
+def test_a_request_that_is_not_a_json_object_is_refused_and_saves_nothing(page) -> None:
+    server, host = page
+    cookie = enter(server)
+    connection = http.client.HTTPConnection("127.0.0.1", server.port, timeout=5)
+    headers = {
+        "Host": f"127.0.0.1:{server.port}",
+        "Origin": f"http://127.0.0.1:{server.port}",
+        "Cookie": cookie,
+    }
+    for body in ("abc", "[1]"):
+        connection.request("POST", "/api/sessions/s1/approve", body=body, headers=headers)
+        response = connection.getresponse()
+        response.read()
+        assert response.status == 400
+    connection.close()
+    assert host.saved == []
+
+
+def test_a_new_card_takes_the_first_free_spot_and_an_old_one_keeps_its_place() -> None:
+    old = {**CARD, "id": "a", "x": 0, "y": 0, "confidential": False, "updatedAt": NOW}
+    other = {**CARD, "key": "firms.csv", "name": "firms.csv"}
+    sent = send_scan([old], [CARD, other], set(), NOW, new_id=lambda: "b")
+    assert [(d["id"], d["x"], d["y"]) for d in sent] == [
+        ("a", 0, 0),
+        ("b", CARD_WIDTH + CARD_GAP, 0),
+    ]
+    assert place_cards([], [100]) == [(0, 0)]
+
+
+SEND_SCAN = Path(__file__).parents[2] / "packages" / "contract" / "fixtures" / "send-scan.json"
+
+
+@pytest.mark.parametrize(
+    "case", json.loads(SEND_SCAN.read_text())["cases"], ids=lambda c: c["name"]
+)
+def test_a_scan_lands_where_the_hosted_server_puts_it(case) -> None:
+    """The same cases apps/api/test/send-scan.test.ts runs against sendScan in TypeScript."""
+    sent = send_scan(
+        case["existing"], case["cards"], set(case["confidential"]), case["now"], lambda: "<new>"
+    )
+    assert sent == case["expected"]

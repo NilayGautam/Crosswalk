@@ -46,6 +46,8 @@ from crosswalk_cli.api import ApiError
 CROSSWALK = "crosswalk"
 MARKER = "crosswalk.json"
 TOKEN_KEY = "token-key"
+LAST_MODE = "last-mode"
+MODES = ("online", "offline")
 CANVAS_FILE = "canvas.json"
 LEGACY_FILE = "canvas.v1.json"
 LOCK = "canvas.lock"
@@ -389,6 +391,20 @@ class Workspace:
         key = secrets.token_bytes(32)
         _write_atomically(path, key.hex() + "\n", mode=0o600)
         return key
+
+    def last_mode(self) -> str | None:
+        """The mode this folder was last opened in, "online" or "offline", or None before any."""
+        try:
+            mode = (self.root / LAST_MODE).read_text(encoding="ascii").strip()
+        except (OSError, ValueError):
+            return None
+        return mode if mode in MODES else None
+
+    def remember_mode(self, mode: str) -> None:
+        """Keeps the mode for the next start, once the folder holds Crosswalk's own folder."""
+        if mode in MODES and self.is_ours():
+            with contextlib.suppress(OSError):
+                _write_atomically(self.root / LAST_MODE, mode + "\n")
 
     def saved(self) -> list[Saved]:
         """The saved canvases, most recently updated first, and those that cannot be opened last."""

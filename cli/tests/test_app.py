@@ -1486,10 +1486,13 @@ UNSURE_CODES = "E11,AB12\nJ4599,CD345\nK210,EF3\n"
 
 
 def answering(monkeypatch, keys: list[str]) -> list[str]:
-    """Make the terminal interactive, with these keys pressed. Gives the keys not yet read."""
+    """Make the terminal interactive, with these keys pressed. Gives the keys not yet read.
+
+    Enter first answers the Online or Offline question, which is asked at every start.
+    """
     from crosswalk_cli import picker
 
-    left = list(keys)
+    left = ["enter", *keys]
 
     def terminal_keys():
         while left:

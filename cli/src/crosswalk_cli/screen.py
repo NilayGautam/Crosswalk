@@ -42,13 +42,15 @@ from crosswalk_cli import limits, picker
 from crosswalk_cli.runs import PlainWatch, Watch
 
 Kind = Literal["info", "done", "problem"]
-State = Literal["starting", "linking", "connected", "reconnecting", "stopped"]
+State = Literal["starting", "linking", "connected", "reconnecting", "stopped", "offline"]
 Part = str | tuple[str, str]
 
 WELCOME = "Welcome! Your files are read on this computer."
 # What leaves the computer, in two plain lines of the welcome box.
 WELCOME_SHARING = "Only names, profiles, and counts go to Crosswalk's server."
 WELCOME_AI = "A cell value goes to an AI provider only for an AI step you approve."
+# What leaves the computer when the person chose Offline.
+WELCOME_OFFLINE = "Offline: nothing leaves this computer, and no AI is used."
 # The mark at the start of each line of the log, and its colour.
 MARKS: dict[str, tuple[str, str]] = {
     "done": ("✓", "green"),
@@ -126,6 +128,8 @@ class Welcome:
     fitted: limits.Fitted
     unticked: int
     version: str
+    # "online" or "offline", which says what leaves the computer.
+    mode: str = "online"
 
 
 @dataclass(frozen=True)
@@ -182,6 +186,8 @@ class Screen:
     @contextmanager
     def shown(self, welcome: Welcome) -> Iterator[None]:
         """Show the welcome, then the events while the block runs."""
+        if welcome.mode == "offline":
+            self.say(WELCOME_OFFLINE)
         if welcome.canvas is not None:
             self.say("Opening the canvas ", (welcome.canvas, "bold"), ".")
         else:
@@ -382,6 +388,8 @@ class _Drawn:
 
 def _state(status: Status) -> tuple[str, str, str]:
     """The mark, the words, and the colour of the connection."""
+    if status.state == "offline":
+        return "●", f"Offline at {status.url}", "green"
     if status.state == "connected":
         return "●", "Connected", "green"
     if status.state == "linking":
@@ -409,7 +417,7 @@ def opening(console: Console, folder: str, version: str) -> int:
     facts.add_column(overflow="fold")
     facts.add_row("Folder", Text(folder))
     box_ = Panel(
-        Group(Text(WELCOME), Text(WELCOME_SHARING), Text(WELCOME_AI), Text(""), facts),
+        Group(Text(WELCOME), Text(""), facts),
         box=box.ROUNDED,
         title=Text("Crosswalk", style="bold"),
         title_align="left",
@@ -421,6 +429,13 @@ def opening(console: Console, folder: str, version: str) -> int:
     lines = console.render_lines(box_, console.options, pad=False)
     console.print(box_)
     return len(lines)
+
+
+def _what_leaves(mode: str) -> list[Text]:
+    """The welcome box's lines: files are read here, and what, if anything, goes elsewhere."""
+    if mode == "offline":
+        return [Text(WELCOME), Text(WELCOME_OFFLINE)]
+    return [Text(WELCOME), Text(WELCOME_SHARING), Text(WELCOME_AI)]
 
 
 def _welcome_box(welcome: Welcome) -> Panel:
@@ -452,7 +467,7 @@ def _welcome_box(welcome: Welcome) -> Panel:
     elif welcome.unticked == 0:
         facts.add_row("Datasets", Text(f"{NO_DATASETS} {FORMATS}"))
     return Panel(
-        Group(Text(WELCOME), Text(WELCOME_SHARING), Text(WELCOME_AI), Text(""), facts),
+        Group(*_what_leaves(welcome.mode), Text(""), facts),
         box=box.ROUNDED,
         title=Text("Crosswalk", style="bold"),
         title_align="left",

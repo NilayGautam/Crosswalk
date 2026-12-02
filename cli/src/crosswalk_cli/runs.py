@@ -76,6 +76,7 @@ from crosswalk_runtime import (
 )
 from crosswalk_runtime.ai import AiKeys, providers_needed
 from crosswalk_runtime.examples import bring_label
+from crosswalk_runtime.offline import offline_problems
 
 from crosswalk_cli.limits import shorten
 from crosswalk_cli.workspace import Damaged, read_canvas
@@ -249,8 +250,10 @@ class Job:
         watch: Watch,
         keep: Callable[[dict[str, Any]], None] = lambda _body: None,
         opener: Callable[[Path], bool] | None = None,
+        offline: bool = False,
     ) -> None:
         self._keys, self._keys_damaged = take_keys(command)
+        self.offline = offline
         self.opener = opener
         self.command = command
         self.folder = folder
@@ -358,7 +361,12 @@ class Job:
         """Carry out the command, and give its last report."""
         run_id, plan = self.run_id, self.command["plan"]
         datasets = with_saved_marks(self.command["datasets"], self.work)
-        if not self.estimating:
+        if self.offline:
+            # The first of two locks: the runtime refuses the same plans again as it starts.
+            refused = offline_problems(plan)
+            if refused:
+                return _body(run_id, "failed", "", error=" ".join(refused))
+        elif not self.estimating:
             unkeyed = self._keys_damaged or missing_keys(plan, self._keys)
             if unkeyed is not None:
                 return _body(run_id, "failed", "", error=unkeyed)
@@ -370,7 +378,14 @@ class Job:
             if problems:
                 return _body(run_id, "failed", "", error=" ".join(problems))
             if self.estimating:
-                result = estimate(plan, datasets, self.folder, self.work, progress=self.progress)
+                result = estimate(
+                    plan,
+                    datasets,
+                    self.folder,
+                    self.work,
+                    progress=self.progress,
+                    offline=self.offline,
+                )
                 return _body(run_id, "estimated", "", result=result)
             result = run(
                 plan,
@@ -382,6 +397,7 @@ class Job:
                 resume=self.command.get("resume"),
                 # For this run only: the runtime never shows, writes, or keeps them.
                 ai_keys=self._keys,
+                offline=self.offline,
             )
             for written in result["files"]:
                 self.say(f"Wrote {written['path']}", kind="done")
@@ -419,11 +435,14 @@ class PlanWorker:
         say: Say = _print,
         watch: Watch | None = None,
         opener: Callable[[Path], bool] | None = None,
+        offline: bool = False,
     ) -> None:
         self.folder = folder
         self.work = work
         self.say = say
         self.watch = PlainWatch(say) if watch is None else watch
+        # Offline, no plan that calls a model is carried out.
+        self.offline = offline
         # Opens a verdict sheet to fill in by hand, or None when nothing is to be opened.
         self.opener = opener
         self._lock = threading.Lock()
@@ -487,6 +506,7 @@ class PlanWorker:
                 self.watch,
                 keep=self._keep,
                 opener=self.opener,
+                offline=self.offline,
             )
             self._thread = threading.Thread(
                 target=self._job.carry_out, name="crosswalk-run", daemon=True

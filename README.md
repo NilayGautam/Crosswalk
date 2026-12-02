@@ -26,6 +26,12 @@ The installer sets up [uv](https://docs.astral.sh/uv/) if it is missing, which b
 Run the same line again to update.
 Then open a terminal in a folder of data files and run `crosswalk`.
 
+The command first asks whether to work **Online** or **Offline**, and Enter repeats the answer last used in that folder.
+Offline needs no account, no sign-in, no internet, and no AI: the command opens the canvas in a browser tab on this computer, from a copy of the page inside the command, and nothing leaves the computer.
+Offline canvases are the same files as online ones, so a canvas made in one mode opens in the other.
+A canvas that has AI steps opens offline with those steps marked online-only, and its Run waits until you choose Online.
+See [Work offline](#work-offline).
+
 ## Run it yourself
 
 You need Node 24 and pnpm.
@@ -92,6 +98,8 @@ To unlink a computer, open Your computers in the web app.
 | `crosswalk --no-browser`   | Print the pages to open instead of opening them.                                           |
 | `crosswalk --follow-links` | Also read files and folders that are links to somewhere in this folder.                    |
 | `crosswalk --server <url>` | Talk to another Crosswalk server.                                                          |
+| `crosswalk --offline`      | Work offline without asking: no account, no internet, no AI, in a tab on this computer.    |
+| `crosswalk --online`       | Work online without asking.                                                                |
 
 The tool reads CSV, TSV, XLSX, XLS, Parquet, and Stata `.dta` files.
 It never sends a cell value.
@@ -123,6 +131,20 @@ Only one `crosswalk` can have a canvas open at a time; a second one for the same
 Only the `crosswalk` folder at the top of the data folder is Crosswalk's, marked by a file inside it, and it is never scanned or listed as not read.
 A folder named `crosswalk` deeper down is read like any other.
 If the top-level `crosswalk` folder is not Crosswalk's, the command stops and asks you to rename it.
+
+## Work offline
+
+Run `crosswalk --offline`, or choose Offline when the command asks.
+The command serves the canvas from a small web server inside it, on `127.0.0.1` and a free port, and opens the tab itself.
+With `--no-browser` it prints the address instead, and `o` opens the page again.
+Each address works once: it hands the tab a cookie, so no other page or program on the computer can read or change the canvas.
+
+Offline has no AI anywhere.
+The page is a build of the same web app with every AI part removed, and the command refuses to estimate or run a plan with an AI step.
+It makes no network connection except the one from your own browser to itself.
+The AI library is installed with the command, since one install serves both modes, but offline never loads it.
+`--offline` cannot be used with `--server`, and `--offline --show` only says there is nothing to send.
+A canvas saved by an older command must be opened once online to be converted.
 
 ## Shape the cards
 
@@ -288,9 +310,12 @@ The web app forwards `/api` to the API, so the browser sees one origin.
 
 `apps/api/bench/README.md` covers the chat test bench, whose scripted replay runs with `pnpm test` and whose live runner needs an Anthropic key and a dollar cap.
 
+`pnpm build:offline-page` builds the AI-free page (`apps/web/scripts/build-offline.mjs`) into `cli/src/crosswalk_cli/page`, which is not committed.
+`pnpm install-cli` and the release run it before building the command, so the command's wheel carries the page.
+
 After changing the command line tool, run `pnpm install-cli` again to update the installed `crosswalk` command.
 Merging to main releases the command by itself.
-Once the checks pass on the merge, the CI workflow publishes a GitHub release with both wheels and the installer, but only when the merge changed what people download: `cli/src`, `runtime/src`, either `pyproject.toml`, or `apps/web/public/install.sh`.
+Once the checks pass on the merge, the CI workflow publishes a GitHub release with both wheels and the installer, but only when the merge changed what people download: `cli/src`, `runtime/src`, either `pyproject.toml`, or `apps/web/public/install.sh`, or the web app, the shared contract and the offline build that the command's page is made from.
 `scripts/release_version.py` picks the version from the merged pull request's title, stepping from the last `vX.Y.Z` tag: `feat:` or a breaking change (`feat!:`, or a `BREAKING CHANGE:` footer) steps the middle number while Crosswalk stays below 1.0, and any other title is a patch.
 A pull request titled exactly `chore: release 1.0.0` publishes the version it names.
 Each pull request's Release preview check names the version its merge would publish, and fails a title not in `type: summary` form.

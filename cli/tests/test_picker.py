@@ -15,7 +15,9 @@ from typer.testing import CliRunner
 from crosswalk_cli import app as cli
 from crosswalk_cli import picker
 from crosswalk_cli.datasets import DatasetCard, Header, NotRead, find_files
+from crosswalk_cli.offline import PageServer
 from crosswalk_cli.profile import ColumnProfile
+from crosswalk_cli.workspace import Workspace
 from test_app import READY, STOP, Server, link, run, stream
 
 
@@ -285,9 +287,13 @@ def folder(tmp_path: Path, monkeypatch) -> Path:
     return here
 
 
-def pressing(monkeypatch, keys: list[str]) -> list[str]:
-    """Make the terminal interactive, with these keys pressed. Gives the keys not yet read."""
-    left = list(keys)
+def pressing(monkeypatch, keys: list[str], *, asked: bool = True) -> list[str]:
+    """Make the terminal interactive, with these keys pressed. Gives the keys not yet read.
+
+    Enter first answers the Online or Offline question, which is asked at every start
+    except with --show, which only prints what Online would send.
+    """
+    left = ["enter", *keys] if asked else list(keys)
 
     def terminal_keys():
         while left:
@@ -334,7 +340,7 @@ def test_a_terminal_nobody_types_in_sends_every_readable_file(folder: Path, monk
 
 
 def test_show_prints_only_the_chosen_files(folder: Path, monkeypatch):
-    pressing(monkeypatch, ["space", "enter"])
+    pressing(monkeypatch, ["space", "enter"], asked=False)
     result = CliRunner().invoke(cli.app, ["--show"])
     assert result.exit_code == 0, result.output
     body = json.loads(result.output[result.output.index("{") :])
@@ -348,7 +354,7 @@ def test_the_keys_are_closed_as_soon_as_the_files_are_chosen(folder: Path, monke
     def terminal_keys():
         def keys():
             try:
-                yield from ["down", "space", "enter", "never read"]
+                yield from ["enter", "down", "space", "enter", "never read"]
             finally:
                 # Where the terminal is put back.
                 restored.append(True)
@@ -483,3 +489,125 @@ def test_the_opening_screen_is_drawn_only_on_a_terminal():
     shown = terminal.file.getvalue()
     assert used > 0
     assert "Welcome!" in shown and "data" in shown
+
+
+# Online or Offline, asked at every start (the captain's ask: "prompted with whether they want to
+# use an online mode or an off-line mode").
+
+
+def choose(keys: list[str], default: str = "online") -> str:
+    return picker.choose_mode(default, iter(keys), screen())
+
+
+def test_the_mode_question_starts_on_the_default_and_enter_keeps_it():
+    assert choose(["enter"]) == "online"
+    assert choose(["enter"], "offline") == "offline"
+    assert choose(["down", "enter"]) == "offline"
+    assert choose(["down", "up", "enter"]) == "online"
+
+
+def test_the_mode_question_ends_when_the_keys_do_without_an_answer():
+    with pytest.raises(EOFError):
+        choose(["down"])
+
+
+@pytest.fixture
+def offline_page(tmp_path: Path, monkeypatch) -> Path:
+    """A stand-in page folder, so these tests need no built page."""
+    page = tmp_path / "page"
+    (page / "canvas").mkdir(parents=True)
+    (page / "canvas" / "index.html").write_text("<h1>Offline canvas</h1>")
+    monkeypatch.setattr(cli, "PAGE", page)
+    monkeypatch.setattr(cli, "PageServer", lambda session: PageServer(session, page))
+    return page
+
+
+def open_then_stop(monkeypatch, seen: list[dict]) -> None:
+    """The browser stand-in: opens the canvas as a tab would, approves it, then ends the command."""
+
+    def browser(url: str) -> bool:
+        import http.client
+        from urllib.parse import urlsplit
+
+        parts = urlsplit(url)
+        own = {"Host": parts.netloc}
+        connection = http.client.HTTPConnection(parts.hostname, parts.port, timeout=5)
+        connection.request("GET", f"/?{parts.query}", headers=own)
+        entered = connection.getresponse()
+        entered.read()
+        cookie = entered.getheader("Set-Cookie", "").split(";")[0]
+        session = entered.getheader("Location", "").split("session=")[1]
+        headers = {**own, "Cookie": cookie, "Origin": f"http://{parts.netloc}"}
+        connection.request(
+            "POST",
+            f"/api/sessions/{session}/approve",
+            body=json.dumps({"name": "survey", "confidentialKeys": []}),
+            headers=headers,
+        )
+        approved = connection.getresponse()
+        seen.append({"approve": approved.status, "reply": json.loads(approved.read())})
+        connection.close()
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(cli.webbrowser, "open", browser)
+
+
+def test_choosing_offline_opens_the_canvas_here_and_sends_nothing(
+    folder: Path, monkeypatch, offline_page: Path
+):
+    server = Server([])
+    pressing(monkeypatch, ["down", "enter"], asked=False)
+    seen: list[dict] = []
+    open_then_stop(monkeypatch, seen)
+    result = run(monkeypatch, server, ["--all"])
+    assert result.exit_code == 130, result.output
+    assert seen == [{"approve": 200, "reply": {"ok": True}}]
+    assert server.scans == []
+    canvas = json.loads(next(folder.glob("crosswalk/*/canvas.json")).read_text())
+    assert [d["key"] for d in canvas["datasets"]] == ["cases.csv", "firms.csv", "judges.csv"]
+    assert (folder / "crosswalk" / "last-mode").read_text().strip() == "offline"
+
+
+def test_the_question_starts_on_the_mode_last_used_in_this_folder(
+    folder: Path, monkeypatch, offline_page: Path
+):
+    workspace = Workspace(folder)
+    workspace.ensure()
+    workspace.remember_mode("offline")
+    asked: list[str] = []
+    real = picker.choose_mode
+    monkeypatch.setattr(
+        picker,
+        "choose_mode",
+        lambda default, keys, console: asked.append(default) or real(default, keys, console),
+    )
+    pressing(monkeypatch, ["enter"], asked=False)
+    open_then_stop(monkeypatch, [])
+    result = run(monkeypatch, Server([]), ["--all"])
+    assert asked == ["offline"], result.output
+
+
+def test_the_mode_flags_decide_without_asking_and_never_together(folder: Path, monkeypatch):
+    left = pressing(monkeypatch, ["enter"], asked=False)
+    both = CliRunner().invoke(cli.app, ["--offline", "--online"])
+    assert both.exit_code == 2
+    with_server = CliRunner().invoke(cli.app, ["--offline", "--server", "http://x.test"])
+    assert with_server.exit_code == 2
+    assert "--offline uses no server" in with_server.output
+    assert left == ["enter"]
+
+
+def test_show_offline_says_nothing_is_sent_and_reads_no_files(folder: Path, monkeypatch):
+    result = CliRunner().invoke(cli.app, ["--offline", "--show"])
+    assert result.exit_code == 0
+    assert "nothing to show" in " ".join(result.output.split())
+    assert "{" not in result.output
+
+
+def test_a_terminal_nobody_types_in_starts_online(folder: Path, monkeypatch):
+    # Not interactive, as in CI or piped: no question, and the server is used as before.
+    link()
+    server = Server([stream(READY, STOP)])
+    result = run(monkeypatch, server, ["--all"])
+    assert result.exit_code == 0, result.output
+    assert len(server.scans) == 1

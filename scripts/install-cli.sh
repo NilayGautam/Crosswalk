@@ -11,6 +11,9 @@ if ! command -v uv >/dev/null 2>&1; then
   export PATH="$HOME/.local/bin:$PATH"
 fi
 
+# The command carries the AI-free page it serves offline, so the page is built first.
+sh "$ROOT/scripts/build-offline-page.sh"
+
 uv tool install --force --python 3.13 "$ROOT/cli"
 
 if command -v crosswalk >/dev/null 2>&1; then

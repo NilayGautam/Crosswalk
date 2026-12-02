@@ -29,3 +29,5 @@ infra/terraform/.terraform/
 # The offline page's staged copy and its build.
 apps/web/.offline-build/
 apps/web/out-offline/
+# The offline page, built into the command's package for its wheel.
+cli/src/crosswalk_cli/page/

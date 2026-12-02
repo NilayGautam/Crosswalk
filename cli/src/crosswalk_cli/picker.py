@@ -40,6 +40,13 @@ NEW_CANVAS = "Start a new canvas"
 CHANGED = "Changed since the canvas was saved."
 MISSING = "Missing since the canvas was saved."
 
+MODE_HEADER = "Choose how to work."
+# Each mode and what it means for the person, in the words of the question.
+MODE_CHOICES = (
+    ("online", "Online", "On the Crosswalk website, signed in. Chat and AI steps use your keys."),
+    ("offline", "Offline", "In a browser tab on this computer only. No AI, no sign-in."),
+)
+
 HEADER_KEYS = "Up and Down move, Enter chooses."
 # The widest a cell is shown when choosing a table's header row.
 HEADER_CELL_WIDTH = 16
@@ -356,6 +363,43 @@ def choose_canvas(
                 continue
             live.update(drawn(), refresh=True)
     raise EOFError("The terminal closed before a canvas was chosen.")
+
+
+def choose_mode(default: str, keys: Iterable[str], console: Console) -> str:
+    """Show Online and Offline and follow the keys until Enter. Gives "online" or "offline".
+
+    The cursor starts on `default`. Raises EOFError when the keys end before Enter.
+    """
+    cursor = next((index for index, item in enumerate(MODE_CHOICES) if item[0] == default), 0)
+    label_width = max(len(item[1]) for item in MODE_CHOICES)
+
+    def drawn() -> Group:
+        width = console.size.width
+        lines = [Text(MODE_HEADER, style="bold"), Text(HEADER_KEYS, style="dim")]
+        for index, (_, label, note) in enumerate(MODE_CHOICES):
+            line = Text.assemble(
+                ">" if index == cursor else " ", " ", label.ljust(label_width), "  ", (note, "dim")
+            )
+            if index == cursor:
+                line.stylize("reverse")
+            lines.append(line)
+        for line in lines:
+            line.no_wrap = True
+            line.truncate(width, overflow="ellipsis")
+        return Group(*lines)
+
+    with Live(drawn(), console=console, auto_refresh=False, transient=True) as live:
+        for key in keys:
+            if key == "enter":
+                return MODE_CHOICES[cursor][0]
+            if key in ("down", "end"):
+                cursor = len(MODE_CHOICES) - 1
+            elif key in ("up", "home"):
+                cursor = 0
+            else:
+                continue
+            live.update(drawn(), refresh=True)
+    raise EOFError("The terminal closed before a mode was chosen.")
 
 
 @dataclass(frozen=True)

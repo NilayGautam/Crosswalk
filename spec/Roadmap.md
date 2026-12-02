@@ -343,6 +343,8 @@ Decided with the user on 2026-12-01:
       Email goes through Resend from `crosswalk.nilaygautam.com`; on a laptop each email is printed to the console and no confirmation is needed.
 - [ ] Shared projects.
       Replaced by Local-first: the server stores no projects, so how a canvas is shared is still to be decided.
+- [x] Offline mode.
+      The command asks Online or Offline at every start; Offline serves an AI-free build of the canvas from the command itself, with no account, no internet and no AI. See `spec/Tech.md`, "Offline mode".
 - [ ] Saved definitions: save a confirmed link, Formula step, or Keep rule with a name and description, on the user's machine, and reuse it in another canvas by choosing which column plays each role.
 - [ ] A definition is shared by sending its file.
 - [ ] A plan records which definition and version each part came from.
