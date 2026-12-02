@@ -372,7 +372,11 @@ class Session:
                 self._interrupted = run["id"]
 
     def interrupted_run(self) -> Reply:
-        """The run Ctrl+C cut short as it ended, or none when nothing was going."""
+        """The final record of the run active when new work was refused, or none.
+
+        The worker may finish that run normally before the stop reaches it, so the record is
+        its final state, not always an interruption.
+        """
         with self._lock:
             run = self.run
             return 200, {"run": run if run is not None and run["id"] == self._interrupted else None}
@@ -1008,8 +1012,9 @@ class _Handler(BaseHTTPRequestHandler):
     def _events(self) -> None:
         """One long-lived response per open tab.
 
-        Events carry no data, only what to read again, except `ended`: the run Ctrl+C cut
-        short as it ended, or none, sent because nothing will be left to read it from.
+        Events carry no data, only what to read again, except `ended`: the final record of
+        the run that was active when stopping began, or none, sent because nothing will be left
+        to read it from.
         """
         session = self.owner.session
         events = session.subscribe()

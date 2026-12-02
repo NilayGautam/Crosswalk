@@ -195,9 +195,12 @@ describe("withEnded", () => {
     expect(view.latest?.state).toBe("failed");
   });
 
-  it("leaves a run the person closed closed, and a newer run alone", () => {
+  it("leaves a run the person closed closed", () => {
     const closedView = { ...NO_RUN, latest: base, shownId: null, closedId: "r1" };
     expect(withEnded(closedView, stopped).shownId).toBeNull();
+  });
+
+  it("leaves a newer run alone", () => {
     const newer = { ...base, id: "r2", createdAt: "2026-11-27T10:05:00.000Z" };
     const view = { ...NO_RUN, latest: newer, shownId: "r2" };
     expect(withEnded(view, stopped)).toBe(view);
@@ -218,8 +221,9 @@ describe("withStarted", () => {
     updatedAt: "2026-11-27T10:00:00.000Z",
   };
 
-  it("opens a run that was just started", () => {
-    expect(withStarted(NO_RUN, started)).toEqual({ ...NO_RUN, latest: started, shownId: "r1" });
+  it("opens a run just started, even one that already finished when the answer came", () => {
+    const quick = { ...started, state: "estimated" as const };
+    expect(withStarted(NO_RUN, quick)).toEqual({ ...NO_RUN, latest: quick, shownId: "r1" });
   });
 
   it("does not reopen a streamed stop the person dismissed before the start answer came", () => {

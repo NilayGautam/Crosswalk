@@ -158,8 +158,8 @@ export interface RunFlow {
  * The estimate and run of a canvas's plan, as the output pane shows them.
  * The server tells an open canvas when the canvas's command reports, and
  * `signal` counts those messages; each one reads the latest run again. When the
- * command is stopping it sends the last run itself, as `ended`, since nothing
- * is left to ask afterward.
+ * command is stopping it sends the final record of the run that was active, as `ended`
+ * (none when idle), since nothing is left to ask afterward.
  * `offered` is the run the canvas's folder can resume, as the session says.
  */
 export function useRunFlow(
