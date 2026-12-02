@@ -259,6 +259,7 @@ test.describe("the dialog opens when existing output would change", () => {
     await expect(dialog(page)).toHaveCount(0);
     const plan = await savedPlan(page, sessionId, (p) => brings(p)[0]?.columns.length === 2);
     expect(brings(plan)).toHaveLength(1);
+    expect(plan.cards.filter((item) => item.origin.kind === "stack")).toHaveLength(1);
   });
 });
 
