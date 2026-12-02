@@ -110,8 +110,10 @@ def started(tmp_path: Path, monkeypatch) -> list[str]:
 
 
 def newest(monkeypatch, version: str | None) -> list[int]:
+    """The release GitHub names (None: no answer), for a command that is version 0.6.1."""
     asked: list[int] = []
-    monkeypatch.setattr(update, "newer_release", lambda: asked.append(1) or version)
+    monkeypatch.setattr(cli, "__version__", "0.6.1")
+    monkeypatch.setattr(update, "latest_release", lambda: asked.append(1) or version)
     return asked
 
 
@@ -147,7 +149,7 @@ def typing(monkeypatch, keys: list[str]) -> list[str]:
 
 
 def test_nothing_newer_goes_on_to_the_online_or_offline_question(started, monkeypatch):
-    asked = newest(monkeypatch, None)
+    asked = newest(monkeypatch, "0.6.1")
     typing(monkeypatch, ["down", "enter"])
     result = CliRunner().invoke(cli.app, [])
     assert result.exit_code == 0, result.output
@@ -156,27 +158,55 @@ def test_nothing_newer_goes_on_to_the_online_or_offline_question(started, monkey
     assert "is out" not in result.output
 
 
-def test_a_newer_release_is_offered_before_the_online_or_offline_question(started, monkeypatch):
+def test_a_newer_release_is_asked_about_with_yes_or_no_before_the_online_or_offline_question(
+    started, monkeypatch
+):
     newest(monkeypatch, "9.9.9")
     restarts = installing(monkeypatch)
-    left = typing(monkeypatch, ["enter"])
+    left = typing(monkeypatch, ["enter", "enter"])
     result = CliRunner().invoke(cli.app, [])
     assert result.exit_code == 0, result.output
-    # The first Enter answered the update question, which starts on Update and Online, so the
-    # mode question was never reached.
-    assert left == []
+    # The first Enter answered Yes, which starts the command again with its options as they
+    # were, so the mode question is asked by the new version and not reached here.
+    assert left == ["enter"]
+    assert started == []
+    assert restarts == [None]
+    assert "Updated crosswalk" in result.output
+
+
+def test_no_goes_to_the_online_or_offline_question_and_offline_works_on_this_version(
+    started, monkeypatch
+):
+    newest(monkeypatch, "9.9.9")
+    restarts = installing(monkeypatch)
+    typing(monkeypatch, ["down", "enter", "down", "enter"])
+    result = CliRunner().invoke(cli.app, [])
+    assert result.exit_code == 0, result.output
+    assert started == ["offline"]
+    assert restarts == []
+
+
+def test_choosing_online_after_no_updates_and_starts_online(started, monkeypatch):
+    newest(monkeypatch, "9.9.9")
+    restarts = installing(monkeypatch)
+    typing(monkeypatch, ["down", "enter", "up", "enter"])
+    result = CliRunner().invoke(cli.app, [])
+    assert result.exit_code == 0, result.output
     assert started == []
     assert restarts == ["--online"]
     assert "Updated crosswalk" in result.output
 
 
-def test_updating_and_working_offline_restarts_offline(started, monkeypatch):
-    newest(monkeypatch, "9.9.9")
+def test_with_no_answer_from_github_the_menu_says_online_needs_a_connection(started, monkeypatch):
+    newest(monkeypatch, None)
     restarts = installing(monkeypatch)
-    typing(monkeypatch, ["down", "enter"])
+    typing(monkeypatch, ["enter"])
     result = CliRunner().invoke(cli.app, [])
     assert result.exit_code == 0, result.output
-    assert restarts == ["--offline"]
+    text = " ".join(result.output.split())
+    assert "could not check for updates. Online needs an internet connection." in text
+    assert started == ["online"]
+    assert restarts == []
 
 
 def test_a_failed_install_says_so_and_gives_the_line_to_run_by_hand(started, monkeypatch):
@@ -224,48 +254,46 @@ def test_stopping_the_install_with_ctrl_c_says_it_may_be_half_done_and_gives_the
 
 def test_a_crosswalk_waiting_at_the_update_question_already_holds_the_lock(started, monkeypatch):
     held: list[bool] = []
+    monkeypatch.setattr(cli, "__version__", "0.6.1")
     monkeypatch.setattr(
-        update, "newer_release", lambda: held.append(bool(update._running)) or "9.9.9"
+        update, "latest_release", lambda: held.append(bool(update._running)) or "9.9.9"
     )
     installing(monkeypatch)
-    typing(monkeypatch, ["end", "enter"])
+    typing(monkeypatch, ["down", "enter", "down", "enter"])
     CliRunner().invoke(cli.app, [])
     assert held == [True]
 
 
-def test_working_offline_on_this_version_starts_offline_without_the_mode_question(
+def test_online_asked_for_by_flag_updates_without_the_question(started, monkeypatch):
+    newest(monkeypatch, "9.9.9")
+    restarts = installing(monkeypatch)
+    left = typing(monkeypatch, ["enter"])
+    result = CliRunner().invoke(cli.app, ["--online"])
+    assert result.exit_code == 0, result.output
+    assert left == ["enter"], "a question was asked"
+    assert restarts == ["--online"]
+    assert "Online needs crosswalk 9.9.9." in result.output
+
+
+def test_with_another_crosswalk_running_the_update_cannot_start_and_online_says_so(
     started, monkeypatch
 ):
     newest(monkeypatch, "9.9.9")
-    left = typing(monkeypatch, ["end", "enter", "enter"])
-    result = CliRunner().invoke(cli.app, [])
-    assert result.exit_code == 0, result.output
-    assert started == ["offline"]
-    assert left == ["enter"], "the Online or Offline question was asked too"
-
-
-def test_online_asked_for_by_flag_also_meets_the_update_question(started, monkeypatch):
-    newest(monkeypatch, "9.9.9")
-    typing(monkeypatch, ["end", "enter"])
-    result = CliRunner().invoke(cli.app, ["--online"])
-    assert result.exit_code == 0, result.output
-    assert started == ["offline"]
-
-
-def test_with_another_crosswalk_running_only_working_offline_is_offered(started, monkeypatch):
-    newest(monkeypatch, "9.9.9")
-    restarts = installing(monkeypatch)
+    installing(monkeypatch, fail=update.Busy("Another crosswalk is running on this computer."))
     update._lock_path().parent.mkdir(parents=True, exist_ok=True)
     other = os.open(update._lock_path(), os.O_RDWR | os.O_CREAT)
     fcntl.flock(other, fcntl.LOCK_SH)
     try:
+        typing(monkeypatch, ["down", "enter"])
+        offline = CliRunner().invoke(cli.app, [])
         typing(monkeypatch, ["enter"])
-        result = CliRunner().invoke(cli.app, [])
+        online = CliRunner().invoke(cli.app, [])
     finally:
         os.close(other)
-    assert result.exit_code == 0, result.output
-    assert restarts == []
+    assert offline.exit_code == 0, offline.output
     assert started == ["offline"]
+    assert "Stop it to update to 9.9.9, or work Offline." in " ".join(offline.output.split())
+    assert online.exit_code == 1
 
 
 def test_with_nobody_at_the_terminal_a_newer_release_stops_online_before_anything_is_sent(

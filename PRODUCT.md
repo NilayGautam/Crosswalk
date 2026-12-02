@@ -36,7 +36,7 @@ Matching recipes are tested code, not code an AI writes fresh each time, and eve
 ## Operating Context
 
 - The user installs the `crosswalk` command and runs it in a folder of datasets; Online they first link it to their account with a short code.
-- The command looks for a newer release, then asks Online or Offline; with a newer release out, Online needs it, so the person lets the command update itself, which needs nothing to be run, or works Offline on the installed version. Offline needs no account, no internet and no AI, and opens the canvas in a browser tab on the user's own computer.
+- The command looks for a newer release, then asks Online or Offline; with a newer release out, Online needs it, so the person says yes to the update, which needs nothing to be run, or says no and works Offline on the installed version; choosing Online after no updates first. Offline needs no account, no internet and no AI, and opens the canvas in a browser tab on the user's own computer.
 - Each dataset appears on a canvas as a card that lists its columns.
 - Datasets are CSV, TSV, Excel, Parquet, and Stata files, often licensed, often with hundreds of columns.
 - Column names are the user's own and can be long, cryptic, or duplicated.

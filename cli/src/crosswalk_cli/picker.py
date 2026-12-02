@@ -49,9 +49,8 @@ MODE_CHOICES = (
 
 HEADER_KEYS = "Up and Down move, Enter chooses."
 UPDATE_CHOICES = (
-    ("update-online", "Update and work Online", "A few seconds, then crosswalk starts again here."),
-    ("update-offline", "Update and work Offline", "The same, then Offline: no AI, no sign-in."),
-    ("offline", "Work Offline on {current}", "No AI, no sign-in, nothing downloaded."),
+    ("yes", "Yes", "A few seconds, then crosswalk starts again here."),
+    ("no", "No", "Online will update first. Offline works on {current}."),
 )
 # The widest a cell is shown when choosing a table's header row.
 HEADER_CELL_WIDTH = 16
@@ -435,25 +434,14 @@ def choose_mode(default: str, keys: Iterable[str], console: Console) -> str:
     )
 
 
-def choose_update(
-    current: str, newest: str, keys: Iterable[str], console: Console, *, busy: bool = False
-) -> str:
-    """Offer the newer release: "update-online" (chosen at first), "update-offline" or "offline".
+def choose_update(current: str, newest: str, keys: Iterable[str], console: Console) -> str:
+    """Ask whether to update to the newer release. Gives "yes" or "no".
 
-    `busy` says another crosswalk is running on this computer, which an update has to wait
-    for, so only working Offline on this version is offered. Raises EOFError when the keys
-    end before Enter.
+    The cursor starts on Yes. Raises EOFError when the keys end before Enter.
     """
     choices = [(key, label.format(current=current), note) for key, label, note in UPDATE_CHOICES]
-    header = f"crosswalk {newest} is out, and Online needs it. You have {current}."
-    if busy:
-        choices = choices[-1:]
-        header = (
-            "Another crosswalk is running on this computer. "
-            f"Stop it to update, or work Offline on {current}."
-        )
     return _choose_one(
-        header,
+        f"crosswalk {newest} is out. You have {current}. Would you like to update?",
         choices,
         0,
         keys,
