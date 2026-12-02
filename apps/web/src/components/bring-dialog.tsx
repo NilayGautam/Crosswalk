@@ -127,8 +127,10 @@ export function BringDialog({
   const runsHere = (link: (typeof links)[number]) =>
     !(OFFLINE && link.rule.kind === "name_match" && link.rule.nameMatch?.depth?.ai != null);
   const [chosenLink, setLinkId] = useState(links.find(runsHere)?.id ?? "");
-  // The plan can change while the dialog is open: the link must still be there, and run here.
-  const linkId = links.some((link) => link.id === chosenLink && runsHere(link)) ? chosenLink : "";
+  // Offline, the plan can change while the dialog is open (a pushed plan), so the chosen link
+  // must still be there and run here. The hosted dialog keeps its choice as it always has.
+  const linkId =
+    !OFFLINE || links.some((link) => link.id === chosenLink && runsHere(link)) ? chosenLink : "";
   const [normalize, setNormalize] = useState<Normalize>(DEFAULT_NORMALIZE);
   const [nameMatch, setNameMatch] = useState<NameMatch>(DEFAULT_NAME_MATCH);
   const [dates, setDates] = useState({

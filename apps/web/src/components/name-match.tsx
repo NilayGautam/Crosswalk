@@ -255,8 +255,8 @@ export function NameMatchSettings({
 
       {OFFLINE && place.rung === "ai" && (
         <p role="note" className="border border-ink bg-leaf px-3 py-2 text-xs">
-          This match has a step that runs only online. Run waits until it is taken out, by choosing
-          another way to match above.
+          This match has a step that runs only online. A Bring over that uses this link cannot run
+          here until the step is taken out, by choosing another way to match above.
         </p>
       )}
 

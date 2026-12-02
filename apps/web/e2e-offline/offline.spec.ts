@@ -10,7 +10,7 @@ import {
   type StoredPlan,
 } from "@crosswalk/contract";
 import type { RunRecord, RunResult, SessionView } from "@crosswalk/contract/folder";
-import { expect, type Page, test } from "@playwright/test";
+import { test as base, expect, type Page } from "@playwright/test";
 import {
   addBringOver,
   addLink,
@@ -154,7 +154,7 @@ function linkedPlan(online: boolean): Plan {
     nameMatch: {
       ...DEFAULT_NAME_MATCH,
       depth: online
-        ? { fuzzy: DEFAULT_FUZZY, ai: DEFAULT_AI_MATCH }
+        ? { fuzzy: { ...DEFAULT_FUZZY, matchAt: null }, ai: DEFAULT_AI_MATCH }
         : { fuzzy: DEFAULT_FUZZY, ai: null },
     },
     window: null,
@@ -167,9 +167,9 @@ function linkedPlan(online: boolean): Plan {
   ).plan;
 }
 
-/** A Bring over through a link that matches by rules and close names, as a run can carry out. */
-function bringOverStepPlan(): Plan {
-  const plan = linkedPlan(false);
+/** A Bring over through a link that matches by rules and close names, or ends with an online-only step. */
+function bringOverStepPlan(online = false): Plan {
+  const plan = linkedPlan(online);
   const link = plan.links[0];
   if (link === undefined) {
     throw new Error("The fixture has no link.");
@@ -274,16 +274,15 @@ function resultFor(plan: Plan, kind: RunRecord["kind"]): RunResult {
   };
 }
 
-/** The canvas the running test opened, for the checks every test shares. */
-let current: Canvas | null = null;
-
 interface Canvas {
   /** Every request the page made to a canvas address, as "METHOD path". */
   requests: string[];
-  /** Every address the page asked the browser for, whole, whatever its origin. */
-  urls: string[];
   /** What the approval page sent, once it has. */
   approved: { name: string | null; confidentialKeys: string[] } | null;
+  /** Every run the page asked for, with the plan it sent. */
+  runs: { kind: RunRecord["kind"]; plan: Plan }[];
+  /** Replaces the saved plan, as another window's edit pushed to this page would. */
+  push: (plan: Plan) => void;
 }
 
 /** Answers the canvas's addresses the way the command's page server will, from a plan held here. */
@@ -291,13 +290,19 @@ async function openCanvas(
   page: Page,
   firstStage: SessionView["stage"],
   plan: Plan,
-  options: { approvalFails?: boolean } = {},
+  options: { approvalFails?: boolean; pushed?: boolean } = {},
 ): Promise<Canvas> {
-  const canvas: Canvas = { requests: [], urls: [], approved: null };
-  let stage = firstStage;
-  page.on("request", (request) => canvas.urls.push(request.url()));
-  current = canvas;
   let stored: StoredPlan = { plan, revision: 1, updatedAt: NOW };
+  const canvas: Canvas = {
+    requests: [],
+    approved: null,
+    runs: [],
+    push: (next) => {
+      stored = { plan: next, revision: stored.revision + 1, updatedAt: NOW };
+    },
+  };
+  const pushed = options.pushed === true;
+  let stage = firstStage;
   let latest: RunRecord | null = null;
   const json = (body: unknown, status = 200) => ({
     status,
@@ -313,7 +318,9 @@ async function openCanvas(
       return route.fulfill({
         status: 200,
         contentType: "text/event-stream",
-        body: "retry: 600000\nevent: ready\ndata: {}\n\n",
+        // The stream ends at once and the page opens it again after this many milliseconds,
+        // which reads the saved plan again: that is how a pushed plan reaches the page.
+        body: `retry: ${pushed ? 150 : 600000}\nevent: ready\ndata: {}\n\n`,
       });
     }
     if (path === "/" && method === "GET") {
@@ -332,6 +339,7 @@ async function openCanvas(
     }
     if (path === "/runs" && method === "POST") {
       const body = request.postDataJSON() as { kind: RunRecord["kind"]; plan: Plan };
+      canvas.runs.push(body);
       latest = {
         id: `run-${canvas.requests.length}`,
         kind: body.kind,
@@ -405,22 +413,30 @@ const ALLOWED_API = new RegExp(
   `^/api/sessions/${SESSION}(/(plan|events|approve|measure|pairs|examples|runs|runs/latest|cards/[^/]+|datasets/[^/]+))?$`,
 );
 
+/**
+ * Every test watches its page's whole addresses from its start, canvas or not, and fails on
+ * another origin, an account or model address, or an API address the command does not answer.
+ */
+const test = base.extend<{ watch: undefined }>({
+  watch: [
+    async ({ page }, use) => {
+      const urls: string[] = [];
+      page.on("request", (request) => urls.push(request.url()));
+      await use(undefined);
+      expect(
+        urls.filter((url) => !url.startsWith(`${ORIGIN}/`) && !url.startsWith("data:")),
+      ).toEqual([]);
+      expect(
+        urls
+          .map((url) => new URL(url).pathname)
+          .filter((path) => path.startsWith("/api/") && !ALLOWED_API.test(path)),
+      ).toEqual([]);
+    },
+    { auto: true },
+  ],
+});
+
 test.beforeAll(() => mkdirSync(SCREENS, { recursive: true }));
-test.beforeEach(() => {
-  current = null;
-});
-test.afterEach(() => {
-  const urls = current?.urls ?? [];
-  // Whole addresses, so another origin, an account address or a model address cannot hide.
-  expect(urls.filter((url) => !url.startsWith(`${ORIGIN}/`) && !url.startsWith("data:"))).toEqual(
-    [],
-  );
-  expect(
-    urls
-      .map((url) => new URL(url).pathname)
-      .filter((path) => path.startsWith("/api/") && !ALLOWED_API.test(path)),
-  ).toEqual([]);
-});
 
 test.describe("the offline page", () => {
   test("a new canvas is named and put on the canvas with no mention of sending or AI", async ({
@@ -550,12 +566,14 @@ test.describe("the offline page", () => {
     await expectNoAiWords(page);
   });
 
-  test("a saved match with an online-only step opens, waits, and runs again once it is taken out", async ({
+  test("a saved match with an online-only step that a Bring over uses waits, and runs again once it is taken out", async ({
     page,
   }) => {
-    await openCanvas(page, "canvas", linkedPlan(true));
+    await openCanvas(page, "canvas", bringOverStepPlan(true));
     const run = page.getByRole("button", { name: "Run", exact: true });
     await expect(run).toBeDisabled();
+    await expect(page.getByText(/Run waits: a step runs only online/)).toBeVisible();
+    await expect(page.getByText(/Fix the \d* ?problems? above first/)).toHaveCount(0);
     await page.getByRole("button", { name: /^Link 1:/ }).click();
     await expect(page.getByText(/This match has a step that runs only online/)).toBeVisible();
     await expectNoAiWords(page);
@@ -565,28 +583,74 @@ test.describe("the offline page", () => {
     await expectNoAiWords(page);
   });
 
-  test("the estimate offers only by-hand and no audit, and the written result opens examples", async ({
+  test("a saved online-only link that no Bring over uses does not stop Run, and its panel does not say it does", async ({
     page,
   }) => {
-    const canvas = await openCanvas(page, "canvas", bringOverStepPlan());
-    await page.getByRole("button", { name: "Run", exact: true }).click();
-    await expect(page.getByRole("heading", { name: "How each step is audited" })).toBeVisible();
-    const audit = page.getByRole("radiogroup", { name: /^Audit of / });
-    await expect(audit.getByRole("radio")).toHaveCount(2);
-    for (const choice of ["By hand", "No audit"]) {
-      await audit.getByRole("radio", { name: new RegExp(`^${choice}`) }).check();
-      await expectNoAiWords(page);
-    }
-    // A changed audit makes the estimate out of date, so it is asked for again.
-    await page.getByRole("button", { name: "Estimate again" }).click();
-    await page.getByRole("button", { name: "Write the files" }).click();
-    await expect(page.getByRole("heading", { name: "The files are written" })).toBeVisible();
-    await page.getByRole("button", { name: "See examples" }).click();
-    await page.getByRole("button", { name: "Open the examples" }).click();
-    await expect(page.getByText(/examples\.csv/)).toBeVisible();
+    await openCanvas(page, "canvas", linkedPlan(true));
+    await expect(page.getByRole("button", { name: "Run", exact: true })).toBeEnabled();
+    await page.getByRole("button", { name: /^Link 1:/ }).click();
+    const note = page.getByText(/This match has a step that runs only online/);
+    await expect(note).toBeVisible();
+    await expect(note).not.toContainText("Run waits");
     await expectNoAiWords(page);
-    expect(canvas.requests.some((request) => request.endsWith("/examples"))).toBe(true);
-    await page.screenshot({ path: join(SCREENS, "examples.png") });
+  });
+
+  for (const [label, kind] of [
+    ["By hand", "by_hand"],
+    ["No audit", "none"],
+  ] as const) {
+    test(`the estimate offers only by-hand and no audit, and writing with "${label}" sends that choice and opens examples`, async ({
+      page,
+    }) => {
+      const canvas = await openCanvas(page, "canvas", bringOverStepPlan());
+      await page.getByRole("button", { name: "Run", exact: true }).click();
+      await expect(page.getByRole("heading", { name: "How each step is audited" })).toBeVisible();
+      const audit = page.getByRole("radiogroup", { name: /^Audit of / });
+      await expect(audit.getByRole("radio")).toHaveCount(2);
+      await audit.getByRole("radio", { name: new RegExp(`^${label}`) }).check();
+      await expectNoAiWords(page);
+      // A changed audit makes the estimate out of date, so it is asked for again.
+      await page.getByRole("button", { name: "Estimate again" }).click();
+      await page.getByRole("button", { name: "Write the files" }).click();
+      await expect(page.getByRole("heading", { name: "The files are written" })).toBeVisible();
+      const written = canvas.runs.filter((run) => run.kind === "run");
+      expect(written).toHaveLength(1);
+      expect(Object.values(written[0]?.plan.runChoices?.audits ?? {}).map((c) => c.kind)).toEqual([
+        kind,
+      ]);
+      await page.getByRole("button", { name: "See examples" }).click();
+      await page.getByRole("button", { name: "Open the examples" }).click();
+      await expect(page.getByText(/examples\.csv/)).toBeVisible();
+      await expectNoAiWords(page);
+      expect(canvas.requests.some((request) => request.endsWith("/examples"))).toBe(true);
+      await page.screenshot({ path: join(SCREENS, `examples-${kind}.png`) });
+    });
+  }
+
+  test("a link that turns online-only while Bring over is open cannot be measured or brought over", async ({
+    page,
+  }) => {
+    const canvas = await openCanvas(page, "canvas", linkedPlan(false), { pushed: true });
+    await page.getByRole("toolbar").getByRole("button", { name: "Bring over" }).click();
+    await page.getByRole("button", { name: /^name Text/ }).click();
+    await page.getByRole("button", { name: /^cases\.csv 120 rows/ }).click();
+    await page.getByRole("radio", { name: /^Through a link already drawn/ }).check();
+    await page
+      .getByRole("radio", { name: /Link 1/ })
+      .first()
+      .check();
+    await page.getByRole("radio", { name: /^Take the first/ }).check();
+    const bring = page.getByRole("button", { name: "Bring over", exact: true });
+    await expect(bring).toBeEnabled();
+    const measured = canvas.requests.filter((request) => request.endsWith("/measure")).length;
+    // Another window makes the same link end with an online-only step.
+    canvas.push(linkedPlan(true));
+    await expect(
+      page.getByText(/runs only online, so it cannot be brought over here/),
+    ).toBeVisible();
+    await expect(bring).toBeDisabled();
+    await expect(page.getByRole("radio", { name: /Link 1/ })).toBeDisabled();
+    expect(canvas.requests.filter((request) => request.endsWith("/measure")).length).toBe(measured);
   });
 
   test("a saved link that ends with an online-only step is not offered to a new Bring over", async ({
