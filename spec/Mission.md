@@ -62,7 +62,7 @@ Crosswalk must serve both without asking either to configure anything.
 
 ## How it works
 
-1. **Install once and make an account.**
+1. **Install once and make an account, or work offline with none.**
    The account only keeps the user's AI keys and the computers they linked.
    The account is only needed Online: Offline, which the command offers at every start, uses no account, no internet and no AI.
 2. **Put the input files in a folder, open a terminal there, and run `crosswalk`.**

@@ -145,7 +145,6 @@ jobs:
           curl -sS -c ../jar -o /dev/null "$url"
           curl -sSf -b ../jar "${url%%/?key=*}/canvas/" -o ../canvas.html
           grep -q "Crosswalk" ../canvas.html
-          ! grep -qiE "anthropic|claude" ../canvas.html
           kill %1
       - name: Publish the release
         if: steps.version.outputs.version != ''

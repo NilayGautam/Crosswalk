@@ -31,7 +31,7 @@
         <-- schema cards, canvas state, changes and acks, run requests, status, results -->
 ```
 
-There are three parts.
+There are three parts, when working Online. Offline uses only the web app's static AI-free build and the CLI, which serves it on this computer (see "Offline mode" under The CLI).
 
 1. **Web app.**
    The canvas with its toolbar, the chat, the output pane, and the account pages: sign in, AI keys, and linked computers.
@@ -428,7 +428,7 @@ How this is built so far:
   - An Office lock file (`~$name.xlsx`) means the workbook is open in Excel; the list says so and suggests closing it and starting again.
   - Hidden files are listed too, at the end, so nothing is skipped without the user seeing it.
   - For a resumed canvas, files that changed or vanished since it was saved are marked.
-  - Choosing the canvas, this, and saying which row of a file holds its column names when the header check finds its first row may be data, are the only choices made in the terminal; everything else happens in the browser.
+  - Choosing Online or Offline, the canvas, this, and saying which row of a file holds its column names when the header check finds its first row may be data, are the only choices made in the terminal; everything else happens in the browser.
   - With `--all`, or when the terminal is not interactive (its input or output is not a terminal), the choice is skipped and every readable file is sent.
   - The list is drawn one row per line, each cut to the terminal's width, and scrolls when it is longer than the height left beneath the welcome box and any header questions; the reasons cut short there are printed in full once the choice is made.
   - The keys are read from the terminal with Python's standard library and the list is drawn with Rich, so the choice needs no further library.

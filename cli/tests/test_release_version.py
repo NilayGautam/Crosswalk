@@ -79,6 +79,22 @@ def test_a_change_to_the_web_app_or_the_contract_publishes_a_release_for_the_off
         assert release_version.next_version((0, 3, 0), merges) == (0, 4, 0)
 
 
+@pytest.mark.parametrize(
+    "path",
+    [
+        "scripts/build-offline-page.sh",
+        "apps/web/postcss.config.mjs",
+        "apps/web/package.json",
+        "packages/contract/package.json",
+        "tsconfig.base.json",
+        "pnpm-lock.yaml",
+    ],
+)
+def test_a_change_only_to_what_the_offline_page_is_built_with_publishes_a_release(path):
+    merges = [Merge("fix: update a build input", "", (path,))]
+    assert release_version.next_version((0, 3, 0), merges) == (0, 3, 1)
+
+
 def test_a_release_title_names_the_version_even_without_download_changes():
     merges = [Merge("chore: release 1.0.0", "", ("README.md",))]
     assert release_version.next_version((0, 3, 0), merges) == (1, 0, 0)

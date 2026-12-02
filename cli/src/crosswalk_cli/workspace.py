@@ -91,6 +91,24 @@ def _validator(version: int) -> Draft202012Validator:
     return Draft202012Validator(schema)
 
 
+@cache
+def _plan_validator() -> Draft202012Validator:
+    """The canvas schema's own description of its plan."""
+    canvas = json.loads(files("crosswalk_cli").joinpath(CANVAS_SCHEMAS[2]).read_text("utf-8"))
+    return Draft202012Validator(canvas["properties"]["plan"])
+
+
+def plan_problem(plan: object) -> str | None:
+    """Why `plan` is not a plan the canvas could hold, in a plain sentence, or None."""
+    error = next(
+        iter(sorted(_plan_validator().iter_errors(plan), key=lambda e: list(e.path))), None
+    )
+    if error is None:
+        return None
+    where = "/".join(str(part) for part in error.absolute_path) or "the top"
+    return f"The plan does not have the expected form, at {where}."
+
+
 def check_canvas(canvas: object, *, legacy: bool = False) -> dict[str, Any]:
     """The canvas when it follows the contract. Raises Damaged with a plain reason otherwise.
 

@@ -104,12 +104,12 @@ def ask(
     return result
 
 
-def enter(server: PageServer) -> str:
+def enter(server: PageServer, session: str = "s1") -> str:
     """Opens the canvas address as a browser does and returns the cookie it was given."""
     key = server.entry_url().split("?key=")[1]
     status, headers, _ = ask(server, "GET", f"/?key={key}")
     assert status == 302
-    assert headers["location"] == "/canvas/?session=s1"
+    assert headers["location"] == f"/canvas/?session={session}"
     return headers["set-cookie"].split(";")[0]
 
 
@@ -129,7 +129,7 @@ def test_no_cookie_a_wrong_key_or_a_wrong_host_gets_nothing(page) -> None:
     cookie = enter(server)
     assert ask(server, "GET", "/canvas/?session=s1")[0] == 403
     assert ask(server, "GET", "/?key=not-a-key")[0] == 403
-    assert ask(server, "GET", "/api/sessions/s1", cookie="crosswalk-offline=wrong")[0] == 403
+    assert ask(server, "GET", "/api/sessions/s1", cookie=f"{server.cookie_name}=wrong")[0] == 403
     assert ask(server, "GET", "/api/sessions/s1", cookie=cookie, host="evil.example")[0] == 403
     assert ask(server, "GET", "/api/sessions/s1", cookie=cookie)[0] == 200
 
@@ -236,3 +236,65 @@ def test_a_scan_lands_where_the_hosted_server_puts_it(case) -> None:
         case["existing"], case["cards"], set(case["confidential"]), case["now"], lambda: "<new>"
     )
     assert sent == case["expected"]
+
+
+def test_two_canvases_open_in_one_browser_keep_their_own_cookies(tmp_path: Path) -> None:
+    """Cookies are shared by every port of 127.0.0.1, so the second must not replace the first."""
+    (tmp_path / "canvas").mkdir()
+    (tmp_path / "canvas" / "index.html").write_text("page")
+    first = PageServer(Session("one", open_body(), FakeHost()), tmp_path)
+    second = PageServer(Session("two", open_body(), FakeHost()), tmp_path)
+    first.start()
+    second.start()
+    try:
+        # A browser keeps one cookie per name, whatever the port, so the later one replaces.
+        jar = dict(cookie.split("=", 1) for cookie in (enter(first, "one"), enter(second, "two")))
+        both = "; ".join(f"{name}={value}" for name, value in jar.items())
+        assert ask(first, "GET", "/api/sessions/one", cookie=both)[0] == 200
+        assert ask(second, "GET", "/api/sessions/two", cookie=both)[0] == 200
+        # One canvas's cookie does not open the other.
+        assert ask(second, "GET", "/api/sessions/two", cookie=enter(first, "one"))[0] == 403
+        assert len(jar) == 2
+    finally:
+        first.stop()
+        second.stop()
+
+
+def test_a_plan_that_does_not_follow_the_contract_is_refused_before_any_work(page) -> None:
+    server, host = page
+    cookie = enter(server)
+    ask(
+        server,
+        "POST",
+        "/api/sessions/s1/approve",
+        body={"name": "sample", "confidentialKeys": []},
+        cookie=cookie,
+    )
+    saved = len(host.saved)
+    broken = {"version": 2, "cards": "none"}
+    for method, path, body in (
+        ("PUT", "/plan", {"plan": broken, "revision": 0}),
+        ("POST", "/runs", {"kind": "run", "plan": broken}),
+        ("POST", "/measure", {"plan": broken, "what": "rows"}),
+        ("POST", "/pairs", {"plan": broken, "what": "pairs"}),
+    ):
+        status, _, answer = ask(server, method, f"/api/sessions/s1{path}", body=body, cookie=cookie)
+        assert status == 400, path
+        assert "expected form" in json.loads(answer)["error"]
+    assert len(host.saved) == saved
+
+
+def test_once_stopping_begins_no_change_is_taken_and_a_saved_one_stays(page) -> None:
+    server, host = page
+    cookie = enter(server)
+    approve = {"name": "sample", "confidentialKeys": []}
+    assert ask(server, "POST", "/api/sessions/s1/approve", body=approve, cookie=cookie)[0] == 200
+    server.session.refuse_new_work()
+    plan = {"version": 2, "cards": [], "links": [], "outputs": [], "marks": []}
+    status, _, body = ask(
+        server, "PUT", "/api/sessions/s1/plan", body={"plan": plan, "revision": 0}, cookie=cookie
+    )
+    assert status == 409
+    assert "stopping" in json.loads(body)["error"]
+    assert [change["kind"] for change in host.saved] == ["create"]
+    assert ask(server, "GET", "/api/sessions/s1", cookie=cookie)[0] == 200

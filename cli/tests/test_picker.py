@@ -373,8 +373,16 @@ def test_the_keys_are_closed_as_soon_as_the_files_are_chosen(folder: Path, monke
     assert all(restored == [True] for _, restored in opened)
 
 
-def test_ctrl_c_while_choosing_sends_nothing(folder: Path, monkeypatch):
+@pytest.mark.parametrize("answered", [[], ["enter"]], ids=["mode question", "file list"])
+def test_ctrl_c_while_choosing_sends_nothing(folder: Path, monkeypatch, answered: list[str]):
+    opened = []
+
     def interrupted():
+        # The first prompt gets the answers, and the next is the one that is interrupted.
+        if not opened and answered:
+            opened.append(True)
+            yield from answered
+            return
         raise KeyboardInterrupt
         yield
 
@@ -588,6 +596,10 @@ def test_the_question_starts_on_the_mode_last_used_in_this_folder(
 
 
 def test_the_mode_flags_decide_without_asking_and_never_together(folder: Path, monkeypatch):
+    def dispatched(*args, **kwargs):
+        raise AssertionError("the command went on past a refused flag")
+
+    monkeypatch.setattr(cli, "_crosswalk", dispatched)
     left = pressing(monkeypatch, ["enter"], asked=False)
     both = CliRunner().invoke(cli.app, ["--offline", "--online"])
     assert both.exit_code == 2
@@ -611,3 +623,92 @@ def test_a_terminal_nobody_types_in_starts_online(folder: Path, monkeypatch):
     result = run(monkeypatch, server, ["--all"])
     assert result.exit_code == 0, result.output
     assert len(server.scans) == 1
+
+
+def test_a_new_canvas_records_the_mode_when_it_is_made_not_when_the_command_ends(
+    folder: Path, monkeypatch, offline_page: Path
+):
+    """A terminal closed abruptly ends the command with no chance to write anything."""
+    seen: list[dict] = []
+    open_then_stop(monkeypatch, seen)
+    approving = cli.webbrowser.open
+    modes: list[str | None] = []
+
+    def watched(url: str) -> bool:
+        # The canvas is made while the page is open, so the file is read before the command ends.
+        try:
+            return approving(url)
+        finally:
+            modes.append(Workspace(folder).last_mode())
+
+    monkeypatch.setattr(cli.webbrowser, "open", watched)
+    pressing(monkeypatch, ["down", "enter"], asked=False)
+    run(monkeypatch, Server([]), ["--all"])
+    assert modes[0] == "offline"
+
+
+def test_an_existing_canvas_records_the_mode_when_it_opens(
+    folder: Path, monkeypatch, offline_page: Path
+):
+    first = []
+    open_then_stop(monkeypatch, first)
+    pressing(monkeypatch, ["down", "enter"], asked=False)
+    run(monkeypatch, Server([]), ["--all"])
+    workspace = Workspace(folder)
+    workspace.remember_mode("online")
+    modes: list[str | None] = []
+
+    def browser(url: str) -> bool:
+        modes.append(workspace.last_mode())
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(cli.webbrowser, "open", browser)
+    # Offline, then Enter on the canvas list to resume the one just made.
+    pressing(monkeypatch, ["down", "enter", "enter"], asked=False)
+    run(monkeypatch, Server([]), ["--all"])
+    assert modes == ["offline"]
+
+
+def test_when_the_browser_cannot_open_the_address_with_its_key_is_printed(
+    folder: Path, monkeypatch, offline_page: Path
+):
+    asked: list[str] = []
+
+    def refused(url: str) -> bool:
+        asked.append(url)
+        return False
+
+    def ctrl_c(self) -> None:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(cli.webbrowser, "open", refused)
+    monkeypatch.setattr(cli.OfflineConnection, "wait", ctrl_c)
+    pressing(monkeypatch, ["down", "enter"], asked=False)
+    result = run(monkeypatch, Server([]), ["--all"])
+    assert result.exit_code == 130, result.output
+    printed = re.sub(r"\s+", "", result.output)
+    assert "browsercouldnotbeopened" in printed
+    assert asked[0].split("?key=")[1] in printed
+
+
+def test_ctrl_c_refuses_new_work_before_the_streams_close(
+    folder: Path, monkeypatch, offline_page: Path
+):
+    import http.client
+
+    seen: dict = {}
+    open_then_stop(monkeypatch, [])
+
+    def interrupted(self) -> None:
+        # Where the work going on is stopped and reported: the page is still there to be told.
+        connection = http.client.HTTPConnection("127.0.0.1", self.page.port, timeout=5)
+        connection.request("GET", "/", headers={"Host": f"127.0.0.1:{self.page.port}"})
+        seen["refusing"] = self.page.session._stopping
+        seen["served"] = connection.getresponse().status
+
+    monkeypatch.setattr(cli.Connection, "interrupted", interrupted)
+    pressing(monkeypatch, ["down", "enter"], asked=False)
+    result = run(monkeypatch, Server([]), ["--all"])
+    assert result.exit_code == 130
+    # Refusing starts in OfflineConnection.interrupted, before the base class's stopping.
+    assert seen == {"refusing": True, "served": 403}

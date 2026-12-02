@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import datetime as dt
 import subprocess
 import sys
 import textwrap
@@ -11,6 +10,7 @@ from pathlib import Path
 import pytest
 
 from crosswalk_runtime import PlanError, estimate, run
+from crosswalk_runtime.offline import offline_problems
 from test_ai_match import ai_plan, folder_of
 from test_run import DATASETS, NOW, full_plan, make_folder
 
@@ -50,10 +50,7 @@ def test_an_offline_estimate_and_run_reach_no_network_and_load_no_ai_client_or_l
         f"""
         import datetime as dt, sys
         from pathlib import Path
-        sys.path.insert(0, {str(TESTS)!r})
-        from test_run import DATASETS, NOW, full_plan, make_folder
         import socket
-        from crosswalk_runtime import estimate, run
         reached = []
         def watch(name):
             real = getattr(socket, name)
@@ -68,6 +65,9 @@ def test_an_offline_estimate_and_run_reach_no_network_and_load_no_ai_client_or_l
             reached.append(("connect", str(address)))
             return real_connect(self, address)
         socket.socket.connect = connect
+        sys.path.insert(0, {str(TESTS)!r})
+        from test_run import DATASETS, NOW, full_plan, make_folder
+        from crosswalk_runtime import estimate, run
         folder = make_folder(Path({str(tmp_path)!r}))
         work = folder / "crosswalk" / "canvas"
         work.mkdir(parents=True)
@@ -105,17 +105,23 @@ def test_offline_refuses_a_plan_with_an_ai_step_before_reading_anything(
     assert not (work / "runs").exists()
 
 
-def test_offline_refuses_an_audit_judged_by_an_ai(tmp_path: Path) -> None:
+def test_an_audit_choice_kept_for_a_removed_step_does_not_stop_an_offline_run(
+    tmp_path: Path,
+) -> None:
+    # The AI step was removed from the canvas, but the audit choice made for it was saved.
     folder = make_folder(tmp_path)
     work = folder / "crosswalk" / "canvas"
     work.mkdir(parents=True)
     plan = full_plan()
     plan["runChoices"] = {
         "aiSteps": {},
-        "audits": {"b1": {"kind": "deep", "judge": {"provider": "anthropic", "model": "x"}}},
+        "audits": {
+            "gone": {"kind": "deep", "judge": {"provider": "anthropic", "model": "x"}, "seed": 1}
+        },
     }
-    with pytest.raises(PlanError, match="audit judged by an AI"):
-        estimate(plan, DATASETS, folder, work, offline=True)
+    assert offline_problems(plan) == []
+    assert run(plan, DATASETS, folder, work, NOW, offline=True)["audits"] == []
+    assert offline_problems(ai_plan(by_link=False, audit={"kind": "deep", "judge": None})) != []
 
 
 def test_offline_and_online_runs_of_a_plan_without_ai_write_the_same_script(
@@ -130,6 +136,6 @@ def test_offline_and_online_runs_of_a_plan_without_ai_write_the_same_script(
         saved[mode] = (
             (folder / str(done["folder"]) / "script.py").read_bytes(),
             (folder / str(done["folder"]) / "output.csv").read_bytes(),
+            (folder / str(done["folder"]) / "firms.csv").read_bytes(),
         )
     assert saved[True] == saved[False]
-    assert isinstance(NOW, dt.datetime)

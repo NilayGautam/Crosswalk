@@ -76,7 +76,6 @@ from crosswalk_runtime import (
 )
 from crosswalk_runtime.ai import AiKeys, providers_needed
 from crosswalk_runtime.examples import bring_label
-from crosswalk_runtime.offline import offline_problems
 
 from crosswalk_cli.limits import shorten
 from crosswalk_cli.workspace import Damaged, read_canvas
@@ -361,12 +360,8 @@ class Job:
         """Carry out the command, and give its last report."""
         run_id, plan = self.run_id, self.command["plan"]
         datasets = with_saved_marks(self.command["datasets"], self.work)
-        if self.offline:
-            # The first of two locks: the runtime refuses the same plans again as it starts.
-            refused = offline_problems(plan)
-            if refused:
-                return _body(run_id, "failed", "", error=" ".join(refused))
-        elif not self.estimating:
+        # Offline needs no keys; the page session and the runtime refuse a plan with an AI step.
+        if not self.offline and not self.estimating:
             unkeyed = self._keys_damaged or missing_keys(plan, self._keys)
             if unkeyed is not None:
                 return _body(run_id, "failed", "", error=unkeyed)

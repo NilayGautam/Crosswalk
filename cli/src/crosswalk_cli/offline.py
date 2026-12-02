@@ -30,7 +30,6 @@ import secrets
 import threading
 import uuid
 from collections.abc import Callable, Mapping, Sequence
-from datetime import UTC, datetime
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -38,6 +37,9 @@ from typing import Any, Protocol
 from urllib.parse import parse_qs, quote, unquote, urlsplit
 
 from crosswalk_runtime.offline import offline_problems
+
+from crosswalk_cli.workspace import card_of, plan_problem
+from crosswalk_cli.workspace import now as stamp
 
 HOST = "127.0.0.1"
 PAGE = Path(__file__).with_name("page")
@@ -47,6 +49,7 @@ NO_SESSION = (
     "This canvas is not open. Start crosswalk in its folder, in a terminal, to open it again."
 )
 NOT_SENT = "This canvas has not been named and sent yet."
+STOPPING = (409, {"error": "crosswalk is stopping, so nothing more can be changed."})
 ALREADY_SENT = "These datasets were already sent."
 MEASURE_TIMED_OUT = (
     "The crosswalk command did not finish counting in time. Check its terminal, then try again."
@@ -160,11 +163,7 @@ def send_scan(
         if card is None:
             kept.append(dict(dataset))
             continue
-        before = {
-            key: value
-            for key, value in dataset.items()
-            if key not in ("id", "x", "y", "confidential", "updatedAt")
-        }
+        before = card_of(dataset)
         kept.append(
             {
                 **card,
@@ -274,10 +273,6 @@ def stored_plan(canvas: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
-def _now() -> str:
-    return datetime.now(UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z")
-
-
 class Host(Protocol):
     """What the session needs from the command: saving, and the workers that read the files."""
 
@@ -315,6 +310,7 @@ class Session:
         self.run: dict[str, Any] | None = None
         self.stage = "approve" if canvas is None or self._has_marks() else "canvas"
         self._lock = threading.RLock()
+        self._stopping = False
         self._listeners: list[queue.Queue[str | None]] = []
 
     # What the page reads
@@ -364,10 +360,17 @@ class Session:
         for events in list(self._listeners):
             events.put(event)
 
+    def refuse_new_work(self) -> None:
+        """From now on every change is refused. One being saved finishes first, under the lock."""
+        with self._lock:
+            self._stopping = True
+
     def close(self) -> None:
-        """Ends every open event stream."""
-        for events in list(self._listeners):
-            events.put(None)
+        """Ends every open event stream, once a change being saved has finished."""
+        with self._lock:
+            self._stopping = True
+            for events in list(self._listeners):
+                events.put(None)
 
     # Changes
 
@@ -376,6 +379,8 @@ class Session:
         if not isinstance(confidential, list) or not all(isinstance(k, str) for k in confidential):
             return 400, {"error": "confidentialKeys: expected a list of keys."}
         with self._lock:
+            if self._stopping:
+                return STOPPING
             keys = {card["key"] for card in self.scan["datasets"]}
             marked = set(confidential)
             if marked - keys:
@@ -391,7 +396,7 @@ class Session:
                     }
             if self.stage != "approve":
                 return 409, {"error": ALREADY_SENT}
-            now = _now()
+            now = stamp()
             before = self.canvas
             if before is None:
                 canvas = {
@@ -433,9 +438,13 @@ class Session:
 
     def put_plan(self, body: Mapping[str, Any]) -> Reply:
         plan, revision = body.get("plan"), body.get("revision")
-        if not isinstance(plan, dict) or not isinstance(revision, int) or revision < 0:
+        if not isinstance(revision, int) or isinstance(revision, bool) or revision < 0:
             return 400, {"error": "plan: expected a plan and the revision it was made on."}
+        if (problem := plan_problem(plan)) is not None:
+            return 400, {"error": problem}
         with self._lock:
+            if self._stopping:
+                return STOPPING
             canvas = self.canvas
             if canvas is None:
                 return 409, {"error": NOT_SENT}
@@ -473,6 +482,8 @@ class Session:
             return 400, {"error": "x: expected a position."}
         position = {"x": x, "y": y}
         with self._lock:
+            if self._stopping:
+                return STOPPING
             canvas = self.canvas
             is_dataset = canvas is not None and any(d["id"] == card_id for d in canvas["datasets"])
             is_derived = canvas is not None and any(
@@ -502,6 +513,8 @@ class Session:
 
     def remove_dataset(self, dataset_id: str) -> Reply:
         with self._lock:
+            if self._stopping:
+                return STOPPING
             canvas = self.canvas
             if canvas is None or not any(d["id"] == dataset_id for d in canvas["datasets"]):
                 return 404, {"error": "That dataset is not on this canvas."}
@@ -516,6 +529,8 @@ class Session:
     # Questions the command answers from the files
 
     def _ask(self, worker: Any, command: dict[str, Any], timed_out: str) -> Reply:
+        if self._stopping:
+            return STOPPING
         answered = threading.Event()
         answers: list[dict[str, Any]] = []
 
@@ -530,8 +545,10 @@ class Session:
 
     def measure(self, body: Mapping[str, Any]) -> Reply:
         plan, request = body.get("plan"), {k: v for k, v in body.items() if k != "plan"}
-        if not isinstance(plan, dict) or not request:
+        if not request:
             return 400, {"error": "plan: expected a plan and what to measure."}
+        if (problem := plan_problem(plan)) is not None:
+            return 400, {"error": problem}
         canvas = self.canvas
         if canvas is None or self.stage != "canvas":
             return 409, {"error": NOT_SENT}
@@ -578,8 +595,10 @@ class Session:
 
     def pairs(self, body: Mapping[str, Any]) -> Reply:
         plan, request = body.get("plan"), {k: v for k, v in body.items() if k != "plan"}
-        if not isinstance(plan, dict) or not request:
+        if not request:
             return 400, {"error": "plan: expected a plan and the pairing to draw."}
+        if (problem := plan_problem(plan)) is not None:
+            return 400, {"error": problem}
         canvas = self.canvas
         if canvas is None or self.stage != "canvas":
             return 409, {"error": NOT_SENT}
@@ -599,13 +618,17 @@ class Session:
 
     def start_run(self, body: Mapping[str, Any]) -> Reply:
         kind, plan, resume = body.get("kind"), body.get("plan"), body.get("resume")
-        if kind not in ("estimate", "run") or not isinstance(plan, dict):
+        if kind not in ("estimate", "run"):
             return 400, {"error": "kind: expected an estimate or a run, and a plan."}
+        if (problem := plan_problem(plan)) is not None:
+            return 400, {"error": problem}
         if resume is not None and not (isinstance(resume, str) and RUN_FOLDER.fullmatch(resume)):
             return 400, {"error": "resume: expected a run's folder."}
         if kind != "run" and resume is not None:
             return 400, {"error": "Only a run can be resumed, not an estimate."}
         with self._lock:
+            if self._stopping:
+                return STOPPING
             canvas = self.canvas
             if canvas is None or self.stage != "canvas":
                 return 409, {"error": "Send the datasets onto the canvas first."}
@@ -627,7 +650,7 @@ class Session:
                     "error": "That run can no longer be resumed. Press Run to carry out the plan "
                     "again."
                 }
-            now = _now()
+            now = stamp()
             run = {
                 "id": str(uuid.uuid4()),
                 "kind": kind,
@@ -672,7 +695,7 @@ class Session:
                 "progress": body.get("progress"),
                 "result": body["result"],
                 "error": body["error"],
-                "updatedAt": _now(),
+                "updatedAt": stamp(),
             }
         self.publish("runs")
 
@@ -709,6 +732,12 @@ class PageServer:
         self._thread: threading.Thread | None = None
 
     @property
+    def cookie_name(self) -> str:
+        # Cookies are shared by every port of 127.0.0.1, so each page server keeps its own name,
+        # and a second canvas opened in the same browser does not replace the first one's.
+        return f"{COOKIE}-{self.port}"
+
+    @property
     def address(self) -> str:
         return f"http://{HOST}:{self.port}/"
 
@@ -731,7 +760,7 @@ class PageServer:
     def has_cookie(self, header: str | None) -> bool:
         for part in (header or "").split(";"):
             name, _, value = part.strip().partition("=")
-            if name == COOKIE and hmac.compare_digest(value, self._token):
+            if name == self.cookie_name and hmac.compare_digest(value, self._token):
                 return True
         return False
 
@@ -749,7 +778,7 @@ class PageServer:
             self._thread.join(2.0)
 
     def set_cookie(self) -> str:
-        return f"{COOKIE}={self._token}; Path=/; HttpOnly; SameSite=Strict"
+        return f"{self.cookie_name}={self._token}; Path=/; HttpOnly; SameSite=Strict"
 
 
 class _Handler(BaseHTTPRequestHandler):

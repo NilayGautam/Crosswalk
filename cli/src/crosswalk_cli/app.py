@@ -9,7 +9,7 @@ waits for the server's commands until it is stopped.
 
 The command is the source of truth: it saves the canvas in the data folder's
 crosswalk/ folder, and the server only passes on what the browser asks for.
-Choosing the canvas, choosing the files, and saying which row of a table
+Choosing Online or Offline, choosing the canvas, choosing the files, and saying which row of a table
 holds its column names when its first row may be data, are the only things
 it asks in the terminal, and only when a person is there to press keys. The
 row chosen is saved with the dataset, so a resumed canvas does not ask again.
@@ -246,7 +246,7 @@ def _crosswalk(
     holder: list[Connection] = []
     screen = make(
         console,
-        opener=lambda url: webbrowser.open(holder[0].reopen_url(url) if holder else url),
+        opener=lambda url: holder[0].open_in_browser(url) if holder else webbrowser.open(url),
         keys=picker.interactive(),
     )
     connection: Connection
@@ -280,6 +280,9 @@ def _crosswalk(
         mode=mode,
     )
     screen.update(canvas=name)
+    if opened is not None:
+        # At once, so a terminal closed abruptly still leaves the mode last used here.
+        workspace.remember_mode(mode)
     stopped = False
     try:
         # The screen is put back before anything below it is printed.
@@ -301,10 +304,9 @@ def _crosswalk(
     except KeyboardInterrupt:
         stopped = True
     finally:
+        connection.close()
         if connection.canvas is not None:
             connection.canvas.release()
-        if not show:
-            workspace.remember_mode(mode)
     if stopped:
         errors.print("Stopped. The canvas is no longer connected.")
         raise typer.Exit(130)
@@ -430,6 +432,8 @@ class Backoff:
 class Connection:
     """One canvas held open against the server until a stop or Ctrl+C."""
 
+    mode = "online"
+
     def __init__(
         self,
         server: str,
@@ -519,6 +523,12 @@ class Connection:
         if self.client is None or self.session is None:
             raise Disconnected("The command is not connected to Crosswalk.")
         self.client.report(self.session.id, body)
+
+    def open_in_browser(self, url: str) -> object:
+        return webbrowser.open(url)
+
+    def close(self) -> None:
+        """Whatever the connection still holds, let go once the command is ending."""
 
     def interrupted(self) -> None:
         """After Ctrl+C: stop the work going on before its next step, and wait for that.
@@ -745,6 +755,7 @@ class Connection:
             }
         self.canvas = made
         self.sent = True
+        self.workspace.remember_mode(self.mode)
         name = str(made.canvas["name"])
         self.screen.update(canvas=name)
         self.screen.say(
@@ -771,6 +782,8 @@ class OfflineConnection(Connection):
     The canvas is saved by the same code as online, so its file is the same.
     """
 
+    mode = "offline"
+
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, offline=True, **kwargs)
         self.page: PageServer | None = None
@@ -779,9 +792,12 @@ class OfflineConnection(Connection):
         """Saves a change the page asked for, as the hosted server would have asked the command."""
         return self._save(change)
 
-    def reopen_url(self, url: str) -> str:
+    def open_in_browser(self, url: str) -> object:
         # A new one-time key each time, since the one in the first address was spent.
-        return url if self.page is None else self.page.entry_url()
+        entry = url if self.page is None else self.page.entry_url()
+        if not webbrowser.open(entry):
+            raise OSError(f"no browser was found. Open {entry} once, in a browser on this computer")
+        return True
 
     def run(self) -> None:
         if not (PAGE / "canvas" / "index.html").is_file():
@@ -790,28 +806,41 @@ class OfflineConnection(Connection):
                 "Install crosswalk again, or build the page with pnpm install-cli."
             )
         session = OfflineSession(secrets.token_hex(16), self.body(), self)
-        page = PageServer(session)
-        self.page = page
-        page.start()
-        try:
-            self.screen.update(state="offline", url=page.address)
-            entry = page.entry_url()
+        self.page = PageServer(session)
+        self.page.start()
+        self.screen.update(state="offline", url=self.page.address)
+        entry = self.page.entry_url()
+        if self.browser and webbrowser.open(entry):
+            self.screen.say(
+                f"Offline. The canvas is open in the browser at {self.page.address}. "
+                "Keep this running, and press Ctrl+C to stop.",
+                kind="done",
+            )
+        else:
             if self.browser:
-                self.screen.say(
-                    f"Offline. The canvas is open in the browser at {page.address}. "
-                    "Keep this running, and press Ctrl+C to stop.",
-                    kind="done",
-                )
-                webbrowser.open(entry)
-            else:
-                self.screen.say(
-                    f"Offline. Open the canvas once, in a browser on this computer: {entry}",
-                    kind="done",
-                )
-                self.screen.say("Keep this running, and press Ctrl+C to stop.")
-            threading.Event().wait()
-        finally:
-            page.stop()
+                self.screen.say("The browser could not be opened.", kind="problem")
+            self.screen.say(
+                f"Offline. Open the canvas once, in a browser on this computer: {entry}",
+                kind="done",
+            )
+            self.screen.say("Keep this running, and press Ctrl+C to stop.")
+        self.wait()
+
+    def wait(self) -> None:
+        """Until Ctrl+C, which arrives here as KeyboardInterrupt."""
+        threading.Event().wait()
+
+    def interrupted(self) -> None:
+        # No new work is taken from the page, then the work going on is stopped and reported
+        # while the page still has its streams, and only then does the page go.
+        if self.page is not None:
+            self.page.session.refuse_new_work()
+        super().interrupted()
+
+    def close(self) -> None:
+        if self.page is not None:
+            self.page.stop()
+            self.page = None
 
 
 def _folder_name(folder: Path) -> str:

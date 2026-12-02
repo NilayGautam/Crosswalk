@@ -29,7 +29,7 @@ Then open a terminal in a folder of data files and run `crosswalk`.
 The command first asks whether to work **Online** or **Offline**, and Enter repeats the answer last used in that folder.
 Offline needs no account, no sign-in, no internet, and no AI: the command opens the canvas in a browser tab on this computer, from a copy of the page inside the command, and nothing leaves the computer.
 Offline canvases are the same files as online ones, so a canvas made in one mode opens in the other.
-A canvas that has AI steps opens offline with those steps marked online-only, and its Run waits until you choose Online.
+A canvas that has AI steps opens offline with those steps marked online-only, and its Run waits until you remove those steps or choose Online.
 See [Work offline](#work-offline).
 
 ## Run it yourself
@@ -55,6 +55,9 @@ pnpm install-cli
 ```
 
 ## Use it
+
+The steps below are the Online way, which needs an account.
+Offline skips the account, linking and the server, and opens the approval page in a tab on this computer at once; see [Work offline](#work-offline).
 
 1. Open <http://localhost:8787> and create an account.
    The account keeps only your AI keys and linked computers; with no command running, the page says to run `crosswalk` in a data folder.
@@ -137,9 +140,12 @@ If the top-level `crosswalk` folder is not Crosswalk's, the command stops and as
 Run `crosswalk --offline`, or choose Offline when the command asks.
 The command serves the canvas from a small web server inside it, on `127.0.0.1` and a free port, and opens the tab itself.
 With `--no-browser` it prints the address instead, and `o` opens the page again.
-Each address works once: it hands the tab a cookie, so no other page or program on the computer can read or change the canvas.
+Each address works once: it hands the tab a cookie, so a web page from another site cannot read or change the canvas, and a program that was not given the address cannot open it.
+A program running as you could still read a cookie or the printed address, as it could read your files.
+Two canvases open offline in one browser keep separate cookies and stay usable.
 
 Offline has no AI anywhere.
+To run a canvas that has AI steps, remove those steps, or run `crosswalk` again and choose Online.
 The page is a build of the same web app with every AI part removed, and the command refuses to estimate or run a plan with an AI step.
 It makes no network connection except the one from your own browser to itself.
 The AI library is installed with the command, since one install serves both modes, but offline never loads it.

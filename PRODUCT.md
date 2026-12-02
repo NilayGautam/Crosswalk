@@ -30,7 +30,7 @@ Success is a professor finishing a real request without contacting their researc
 ## Positioning
 
 The datasets stay on the user's machine and only what the user allows leaves it.
-A command line tool reads the files and sends column names and profiles, and the web app plans against those.
+A command line tool reads the files and sends column names and profiles, and the web app plans against those. Offline, nothing is sent anywhere.
 Matching recipes are tested code, not code an AI writes fresh each time, and every AI matching run ends with an accuracy audit.
 
 ## Operating Context
