@@ -2621,6 +2621,29 @@ def test_a_job_keeps_its_command_without_keys_and_lets_them_go_when_it_ends(
     assert no_key_in(json.dumps(job.carried())) and no_key_in(json.dumps(reports))
 
 
+@pytest.mark.parametrize("estimating", [False, True])
+def test_ctrl_c_raised_inside_the_worker_reports_a_stop_not_a_traceback(
+    folder: Path, monkeypatch, estimating: bool
+):
+    """Polars raises Ctrl+C in the thread that is collecting, which is the worker's."""
+    saved = saved_canvas(folder)
+    monkeypatch.setattr(runs, "synthetic_check", lambda plan, cards: [])
+
+    def interrupted(*_a, **_k):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(runs, "estimate" if estimating else "run", interrupted)
+    reports: list[dict] = []
+    said: list[str] = []
+    command = keyed_run("run-ki", None, None)
+    command["type"] = "estimate" if estimating else "run"
+    worker = runs.PlanWorker(folder, lambda: saved, say=lambda text, **_k: said.append(text))
+    assert worker.submit(command, reports.append)
+    worker.join()
+    assert (reports[-1]["state"], reports[-1]["error"]) == ("failed", runs.STOPPED), reports
+    assert not any("Traceback" in text for text in said)
+
+
 def test_a_run_sent_again_without_keys_never_uses_the_keys_of_the_run_before(
     folder: Path, monkeypatch
 ):

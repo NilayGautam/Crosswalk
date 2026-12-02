@@ -398,14 +398,16 @@ class Job:
                 self.say(f"Wrote {written['path']}", kind="done")
             self._audited(result)
             return _body(run_id, "succeeded", "", result=result)
-        except Stopped as stopped:
+        except (Stopped, KeyboardInterrupt) as stopped:
+            # Polars raises Ctrl+C in the thread that is collecting, which is this one.
+            reason = stopped.reason if isinstance(stopped, Stopped) else STOPPED
             where = (
                 ""
                 if self.estimating
                 else " Its folder in the canvas's runs keeps what it worked out, to resume it."
             )
             self.say(f"The {self.what} stopped.{where}")
-            return _body(run_id, "failed", "", error=stopped.reason)
+            return _body(run_id, "failed", "", error=reason)
         except PlanError as error:
             return _body(run_id, "failed", "", error=" ".join(error.problems) or str(error))
         except Exception:

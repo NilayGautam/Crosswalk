@@ -404,6 +404,24 @@ def stop_at(step: str) -> Progress:
     return progress
 
 
+def test_ctrl_c_raised_inside_a_run_ends_it_as_a_stopped_run(tmp_path: Path) -> None:
+    """Polars raises Ctrl+C in the thread that is collecting; the run still records a stop."""
+    folder = make_folder(tmp_path)
+    out = folder / "crosswalk" / "panel"
+
+    def interrupt(snapshot: Snapshot) -> None:
+        if snapshot.step == "Step 1 on cases.csv (Bring over)":
+            raise KeyboardInterrupt
+
+    with pytest.raises(Stopped) as stopped:
+        run(full_plan(), DATASETS, folder, out, NOW, progress=Progress(on_step=interrupt))
+    left = out / "runs" / "2026-11-27-140205"
+    record = json.loads((left / "run.json").read_text(encoding="utf-8"))
+    assert (record["state"], record["error"]) == ("stopped", stopped.value.reason)
+    assert (left / "log.txt").read_text(encoding="utf-8").endswith(stopped.value.reason + "\n")
+    assert incomplete_run(out) == left.name
+
+
 def test_a_stopped_run_keeps_its_cache_and_resumes_from_it(tmp_path: Path) -> None:
     folder = make_folder(tmp_path)
     out = folder / "crosswalk" / "panel"

@@ -475,6 +475,14 @@ def _carry_out_run(
         record["state"] = "stopped"
         record["error"] = stopped.reason
         raise
+    except KeyboardInterrupt:
+        # Polars raises Ctrl+C inside whichever thread is collecting, so it ends the run
+        # here as a stop, with run.json and log.txt saying so, not as a traceback.
+        reason = "The run was interrupted."
+        log.write(reason)
+        record["state"] = "stopped"
+        record["error"] = reason
+        raise Stopped(reason) from None
     except Exception as error:
         # The message of an unexpected error may quote a cell, so only the log keeps it.
         log.write(f"Stopped by an internal error: {type(error).__name__}: {error}")
