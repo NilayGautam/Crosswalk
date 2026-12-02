@@ -79,7 +79,8 @@ export function Command({ text, label }: { text: string; label: string }) {
   );
 }
 
-export const INSTALL_COMMAND = "curl -LsSf https://crosswalk.nilaygautam.com/install.sh | sh";
+export const INSTALL_COMMAND =
+  "curl -LsSf https://github.com/NilayGautam/Crosswalk/releases/latest/download/install.sh | sh";
 
 const INSTALL_STEP = {
   title: "Install the command line tool, once",

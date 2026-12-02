@@ -67,7 +67,9 @@ test.describe("the home page", () => {
       "Describe the dataset you need. Crosswalk builds it.",
     );
     await expect(
-      page.getByText("curl -LsSf https://crosswalk.nilaygautam.com/install.sh | sh"),
+      page.getByText(
+        "curl -LsSf https://github.com/NilayGautam/Crosswalk/releases/latest/download/install.sh | sh",
+      ),
     ).toBeVisible();
     await expect(page.getByRole("link", { name: "Log in" })).toBeVisible();
     await expectNoAccessibilityViolations(page);
