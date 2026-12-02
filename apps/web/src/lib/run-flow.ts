@@ -110,6 +110,22 @@ export function withEnded(view: RunView, run: RunRecord): RunView {
   return { ...settled, latest, shownId: run.id === view.closedId ? settled.shownId : run.id };
 }
 
+/**
+ * The view once the command answers a start: the new run opens, unless it is a run the person
+ * already closed, as when its stop was streamed and dismissed before this answer came.
+ */
+export function withStarted(view: RunView, run: RunRecord): RunView {
+  const next = withLatest(view, run);
+  if (view.closedId === run.id) {
+    return next;
+  }
+  return {
+    ...next,
+    shownId: next.latest?.id === run.id ? run.id : next.shownId,
+    closedId: null,
+  };
+}
+
 /** The view once the person goes back to the plan: the shown run stays closed as it goes on. */
 export function closed(view: RunView): RunView {
   return { ...view, shownId: null, closedId: view.shownId ?? view.closedId };
@@ -195,14 +211,7 @@ export function useRunFlow(
         if (kind === "run") {
           setIncompleteRun(null);
         }
-        setView((known) => {
-          const next = withLatest(known, run);
-          return {
-            ...next,
-            shownId: next.latest?.id === run.id ? run.id : next.shownId,
-            closedId: null,
-          };
-        });
+        setView((known) => withStarted(known, run));
       } catch (error) {
         setProblem(error instanceof Error ? error.message : "Something went wrong. Try again.");
       } finally {

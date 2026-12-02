@@ -2,7 +2,16 @@ import { defaultRule, emptyPlan, type Link, type Plan } from "@crosswalk/contrac
 
 import type { RunRecord } from "@crosswalk/contract/folder";
 import { describe, expect, it } from "vitest";
-import { closed, isGoing, NO_RUN, samePlan, staleReason, withEnded, withLatest } from "./run-flow";
+import {
+  closed,
+  isGoing,
+  NO_RUN,
+  samePlan,
+  staleReason,
+  withEnded,
+  withLatest,
+  withStarted,
+} from "./run-flow";
 
 const LINK: Link = {
   id: "l1",
@@ -192,5 +201,33 @@ describe("withEnded", () => {
     const newer = { ...base, id: "r2", createdAt: "2026-11-27T10:05:00.000Z" };
     const view = { ...NO_RUN, latest: newer, shownId: "r2" };
     expect(withEnded(view, stopped)).toBe(view);
+  });
+});
+
+describe("withStarted", () => {
+  const started: RunRecord = {
+    id: "r1",
+    kind: "run",
+    state: "running",
+    step: "",
+    progress: null,
+    result: null,
+    error: null,
+    plan: emptyPlan(),
+    createdAt: "2026-11-27T10:00:00.000Z",
+    updatedAt: "2026-11-27T10:00:00.000Z",
+  };
+
+  it("opens a run that was just started", () => {
+    expect(withStarted(NO_RUN, started)).toEqual({ ...NO_RUN, latest: started, shownId: "r1" });
+  });
+
+  it("does not reopen a streamed stop the person dismissed before the start answer came", () => {
+    const stopped = { ...started, state: "failed" as const, error: "Stopped." };
+    const dismissed = closed(withEnded(NO_RUN, stopped));
+    const view = withStarted(dismissed, started);
+    expect(view.shownId).toBeNull();
+    expect(view.closedId).toBe("r1");
+    expect(view.latest?.state).toBe("failed");
   });
 });

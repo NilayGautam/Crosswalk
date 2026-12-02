@@ -392,6 +392,7 @@ def test_both_tabs_get_the_stop_report_on_their_own_stream_even_when_one_is_slow
     deadline = time.monotonic() + 3
     while not session.has_listeners() and time.monotonic() < deadline:
         time.sleep(0.01)
+    session.refuse_new_work()
     session.report(
         {"runId": "r1", "state": "failed", "step": "", "result": None, "error": "Stopped."}
     )
@@ -437,3 +438,12 @@ def test_stopping_after_the_serving_thread_failed_to_start_returns() -> None:
 
     threading.Thread(target=stop, daemon=True).start()
     assert stopped.wait(3)
+
+
+def test_an_idle_stop_sends_no_run_so_tabs_keep_what_they_show(page) -> None:
+    server, _ = page
+    session = server.session
+    session.run = {"id": "r0", "state": "estimated", "kind": "estimate", "error": None}
+    session.refuse_new_work()
+    session.close()
+    assert session.interrupted_run() == (200, {"run": None})

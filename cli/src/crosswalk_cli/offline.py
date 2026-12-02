@@ -313,6 +313,7 @@ class Session:
         self.stage = "approve" if canvas is None or self._has_marks() else "canvas"
         self._lock = threading.RLock()
         self._stopping = False
+        self._interrupted: str | None = None
         self._listeners: list[queue.Queue[str | None]] = []
 
     # What the page reads
@@ -366,6 +367,15 @@ class Session:
         """From now on every change is refused. One being saved finishes first, under the lock."""
         with self._lock:
             self._stopping = True
+            run = self.run
+            if self._interrupted is None and run is not None and run["state"] not in FINISHED:
+                self._interrupted = run["id"]
+
+    def interrupted_run(self) -> Reply:
+        """The run Ctrl+C cut short as it ended, or none when nothing was going."""
+        with self._lock:
+            run = self.run
+            return 200, {"run": run if run is not None and run["id"] == self._interrupted else None}
 
     def has_listeners(self) -> bool:
         with self._lock:
@@ -378,8 +388,8 @@ class Session:
 
         The record rides the stream itself: the page may be gone before a tab could ask for it.
         """
+        self.refuse_new_work()
         with self._lock:
-            self._stopping = True
             for events in list(self._listeners):
                 events.put("ended")
                 events.put(None)
@@ -998,8 +1008,8 @@ class _Handler(BaseHTTPRequestHandler):
     def _events(self) -> None:
         """One long-lived response per open tab.
 
-        Events carry no data, only what to read again, except `ended`: the final run, sent
-        as the command stops because nothing will be left to read it from.
+        Events carry no data, only what to read again, except `ended`: the run Ctrl+C cut
+        short as it ended, or none, sent because nothing will be left to read it from.
         """
         session = self.owner.session
         events = session.subscribe()
@@ -1018,7 +1028,7 @@ class _Handler(BaseHTTPRequestHandler):
                     event = "ping"
                 if event is None:
                     return
-                data = json.dumps(session.latest_run()[1]) if event == "ended" else ""
+                data = json.dumps(session.interrupted_run()[1]) if event == "ended" else ""
                 self.wfile.write(f"event: {event}\ndata: {data}\n\n".encode())
                 self.wfile.flush()
         except OSError:
