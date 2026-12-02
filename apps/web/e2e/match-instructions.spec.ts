@@ -178,7 +178,7 @@ test("a link's note is written into instructions for its matcher, read before an
   await page.screenshot({ path: join(SCREENS, "instructions-before-1440.png") });
 
   await write.click();
-  await expect(panel.getByText("Instructions for System 1")).toBeVisible();
+  await expect(panel.getByText("Instructions for System 1", { exact: true })).toBeVisible();
   await expect(panel).toContainText(WRITTEN.sameWhen);
   await expect(panel).toContainText("Not the same: A combination product; A different");
   await expect(panel).toContainText("Written by Claude Opus 5.5 from your note.");
