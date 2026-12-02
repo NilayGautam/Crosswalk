@@ -630,7 +630,8 @@ test.describe("the offline page", () => {
   test("a link that turns online-only while Bring over is open cannot be measured or brought over", async ({
     page,
   }) => {
-    const canvas = await openCanvas(page, "canvas", linkedPlan(false), { pushed: true });
+    const first = linkedPlan(false);
+    const canvas = await openCanvas(page, "canvas", first, { pushed: true });
     await page.getByRole("toolbar").getByRole("button", { name: "Bring over" }).click();
     await page.getByRole("button", { name: /^name Text/ }).click();
     await page.getByRole("button", { name: /^cases\.csv 120 rows/ }).click();
@@ -642,15 +643,26 @@ test.describe("the offline page", () => {
     await page.getByRole("radio", { name: /^Take the first/ }).check();
     const bring = page.getByRole("button", { name: "Bring over", exact: true });
     await expect(bring).toBeEnabled();
-    const measured = canvas.requests.filter((request) => request.endsWith("/measure")).length;
-    // Another window makes the same link end with an online-only step.
-    canvas.push(linkedPlan(true));
+    const measures = () => canvas.requests.filter((request) => request.endsWith("/measure")).length;
+    // The pairing is measured after a short delay, so a valid one is seen to be measured first.
+    await expect.poll(measures).toBeGreaterThan(0);
+    const before = measures();
+    // Another window makes this same link end with an online-only step, keeping its id.
+    const online = linkedPlan(true).links[0];
+    canvas.push({
+      ...first,
+      links: first.links.map((link) =>
+        online === undefined ? link : { ...link, rule: online.rule },
+      ),
+    });
     await expect(
       page.getByText(/runs only online, so it cannot be brought over here/),
     ).toBeVisible();
     await expect(bring).toBeDisabled();
     await expect(page.getByRole("radio", { name: /Link 1/ })).toBeDisabled();
-    expect(canvas.requests.filter((request) => request.endsWith("/measure")).length).toBe(measured);
+    // Longer than the delay before a pairing is measured.
+    await page.waitForTimeout(1000);
+    expect(measures()).toBe(before);
   });
 
   test("a saved link that ends with an online-only step is not offered to a new Bring over", async ({
