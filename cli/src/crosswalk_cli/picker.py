@@ -418,15 +418,24 @@ def _choose_one(
     raise EOFError(ended)
 
 
-def choose_mode(default: str, keys: Iterable[str], console: Console) -> str:
+def choose_mode(
+    default: str, keys: Iterable[str], console: Console, newest: str | None = None
+) -> str:
     """Show Online and Offline and follow the keys until Enter. Gives "online" or "offline".
 
-    The cursor starts on `default`. Raises EOFError when the keys end before Enter.
+    The cursor starts on `default`. `newest` is a release Online has to install first, which
+    its row says. Raises EOFError when the keys end before Enter.
     """
     cursor = next((index for index, item in enumerate(MODE_CHOICES) if item[0] == default), 0)
+    choices = MODE_CHOICES
+    if newest is not None:
+        choices = (
+            ("online", "Online", f"Updates to {newest} first, then starts. Your keys, as before."),
+            *MODE_CHOICES[1:],
+        )
     return _choose_one(
         MODE_HEADER,
-        MODE_CHOICES,
+        choices,
         cursor,
         keys,
         console,
@@ -439,7 +448,7 @@ def choose_update(current: str, newest: str, keys: Iterable[str], console: Conso
 
     The cursor starts on Yes. Raises EOFError when the keys end before Enter.
     """
-    choices = [(key, label.format(current=current), note) for key, label, note in UPDATE_CHOICES]
+    choices = [(key, label, note.format(current=current)) for key, label, note in UPDATE_CHOICES]
     return _choose_one(
         f"crosswalk {newest} is out. You have {current}. Would you like to update?",
         choices,

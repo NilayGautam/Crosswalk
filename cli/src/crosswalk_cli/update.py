@@ -60,11 +60,12 @@ def applies(server: str, *, version: str = __version__) -> bool:
     return number(version) is not None and server == DEFAULT_SERVER
 
 
-def latest_release(
+def release_answer(
     current: str = __version__, *, transport: httpx.BaseTransport | None = None
-) -> str | None:
-    """The newest release's number, or None when there was no answer in time or a readable one."""
+) -> tuple[bool, str | None]:
+    """Whether GitHub answered in time, and the newest release's number when it was readable."""
     found: list[str] = []
+    answered: list[bool] = []
 
     def ask() -> None:
         try:
@@ -79,6 +80,7 @@ def latest_release(
             # Whatever httpx raises for a proxy or certificate setting, a thread's traceback
             # must not reach the terminal: no answer means the start goes on.
             return
+        answered.append(True)
         tag = _TAG.search(where)
         if tag:
             found.append(tag.group(1))
@@ -87,7 +89,14 @@ def latest_release(
     worker = threading.Thread(target=ask, daemon=True)
     worker.start()
     worker.join(LIMIT_SECONDS)
-    return found[0] if found else None
+    return bool(answered), found[0] if found else None
+
+
+def latest_release(
+    current: str = __version__, *, transport: httpx.BaseTransport | None = None
+) -> str | None:
+    """The newest release's number, or None when there was no answer in time or a readable one."""
+    return release_answer(current, transport=transport)[1]
 
 
 def is_newer(latest: str, current: str = __version__) -> bool:

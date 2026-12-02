@@ -422,7 +422,7 @@ How this is built so far:
   A newer release shows "Would you like to update?" with Yes chosen first.
   Yes updates and starts the command again with the same options, which then asks Online or Offline on the new version.
   No goes to the Online or Offline question on the installed version: Offline works on it, and choosing Online updates first, then starts Online.
-  `--online` skips the question and updates, since Online needs the newest release.
+  `--online` meets the same question; No there shows the Online or Offline question too, so nothing is installed without a Yes or a choice of Online, whose row says it updates first.
   Updating needs nothing from the person: `crosswalk_cli/update.py` downloads that release's own `install.sh` (`releases/download/v<version>/install.sh`, never "latest", so the version cannot move in between), runs it with `CROSSWALK_VERSION` set and `CROSSWALK_QUIET=1`, prints "Updated crosswalk A to B.", and starts the command again with the same options, adding `--online` when it was Online's choice that asked for it.
   Using the new release's installer keeps how a release installs in one place, so a release that changes its Python version or files still installs from an older command.
   If the install fails or is stopped, the command says so in a sentence by its cause: when the installer never started (the download failed, the settings or temporary folder cannot be written) it says the installed version is still installed; when the installer ran and failed, timed out or was stopped with Ctrl+C (exit code 130) it says the install may not have finished; both print the install line to run by hand, which repairs the install.

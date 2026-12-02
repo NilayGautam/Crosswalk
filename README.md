@@ -29,7 +29,7 @@ With no connection the check gives up after 2 seconds and says Online needs an i
 `crosswalk update` updates at any time, and waits for no question; the install line above also still works, and is how a command from before this feature updates once.
 Then open a terminal in a folder of data files and run `crosswalk`.
 
-The command first asks whether to work **Online** or **Offline**, and Enter repeats the answer last used in that folder.
+The command first asks whether to work **Online** or **Offline**, and Enter repeats the answer last used in that folder. (When a newer release is out, the update question comes first, with Yes chosen.)
 Offline needs no account, no sign-in, no internet, and no AI: the command opens the canvas in a browser tab on this computer, from a copy of the page inside the command, and nothing leaves the computer.
 Before it asks, the command looks up the newest release number on GitHub, sending only its own version, and `--offline` skips that look-up.
 Offline canvases are the same files as online ones, so a canvas made in one mode opens in the other.

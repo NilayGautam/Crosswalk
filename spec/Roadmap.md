@@ -346,7 +346,7 @@ Decided with the user on 2026-12-01:
 - [x] Offline mode.
       The command asks Online or Offline at every start; Offline serves an AI-free build of the canvas from the command itself, with no account, no internet and no AI. See `spec/Tech.md`, "Offline mode".
 - [x] The command updates itself.
-      At every start, before the Online or Offline question, it looks up the newest release and offers to update (installing the release's own installer and starting again) or to work Offline on the installed version; `crosswalk update` updates at any time, and a lock keeps an update from replacing a running crosswalk.
+      At every start, before the Online or Offline question, it looks up the newest release and asks whether to update (Yes installs the release's own installer and starts again; No goes to the Online or Offline question, where Online updates first and Offline works on the installed version); `crosswalk update` updates at any time, and a lock keeps an update from replacing a running crosswalk.
 - [ ] Saved definitions: save a confirmed link, Formula step, or Keep rule with a name and description, on the user's machine, and reuse it in another canvas by choosing which column plays each role.
 - [ ] A definition is shared by sending its file.
 - [ ] A plan records which definition and version each part came from.
