@@ -167,6 +167,11 @@ export function BringDialog({
       : null;
   const [chosenSeveral, setSeveral] = useState<SeveralPartners | null>(null);
   const several = chosenSeveral ?? linkAnswer;
+  // The link a first or list pick here answers for: the chosen link, with the near card its left.
+  const answeredLink =
+    way === "link"
+      ? links.find((link) => link.id === linkId && link.left.cardId === near)
+      : undefined;
   const [allRows, setAllRows] = useState<"new_card" | "in_place" | null>(null);
   // The AI step's matcher, kept for the Bring over this dialog makes.
   const [matcher, setMatcher] = useState<RunModel | null>(null);
@@ -517,7 +522,14 @@ export function BringDialog({
         {pairing !== null && <SamplePairs near={near} far={far} pairing={pairing} />}
       </Question>
 
-      <Question title="When several rows match, what then?">
+      <Question
+        title="When several rows match, what then?"
+        hint={
+          answeredLink === undefined
+            ? undefined
+            : `Taking the first or listing them becomes link ${answeredLink.number}'s answer, and its other Bring overs that take the first or list them follow it.`
+        }
+      >
         {SEVERAL.map((item) => (
           <Choice
             key={item.value}
