@@ -29,6 +29,17 @@ def isolate_desktop_launches(monkeypatch):
         monkeypatch.setattr(os, "startfile", lambda *args, **kwargs: None)
 
 
+@pytest.fixture(autouse=True)
+def isolate_settings(tmp_path_factory, monkeypatch):
+    """A settings folder of its own, and no lock held by the test process after each test."""
+    from crosswalk_cli import update
+
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path_factory.mktemp("settings")))
+    yield
+    while update._running:
+        os.close(update._running.pop())
+
+
 ROWS = [
     ("001001", "Northwind Traders", 2019, 12.5, "2019-03-01"),
     ("001002", "Contoso Ltd", 2020, 8.0, "2020-07-15"),

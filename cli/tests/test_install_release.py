@@ -19,7 +19,7 @@ def stand_in(folder: Path, name: str, body: str = "exit 0") -> None:
     path.chmod(path.stat().st_mode | stat.S_IXUSR)
 
 
-def install(home: Path, bin_folder: Path) -> str:
+def install(home: Path, bin_folder: Path, quiet: bool = False) -> str:
     done = subprocess.run(
         ["/bin/sh", str(SCRIPT)],
         capture_output=True,
@@ -29,6 +29,7 @@ def install(home: Path, bin_folder: Path) -> str:
             "PATH": f"{bin_folder}:/usr/bin:/bin",
             "HOME": str(home),
             "CROSSWALK_VERSION": "9.9.9",
+            **({"CROSSWALK_QUIET": "1"} if quiet else {}),
         },
     )
     return done.stdout
@@ -65,3 +66,13 @@ def test_an_install_already_on_the_path_says_to_run_it(tmp_path: Path):
     output = install(home, bin_folder)
     assert SAME_WINDOW in output
     assert NEW_WINDOW not in output
+
+
+def test_a_quiet_install_leaves_out_the_closing_instructions(tmp_path: Path):
+    home = tmp_path / "home"
+    bin_folder = tmp_path / "bin"
+    for name in ("curl", "uv", "crosswalk"):
+        stand_in(bin_folder, name)
+    output = install(home, bin_folder, quiet=True)
+    assert "Done." not in output
+    assert "Installing crosswalk 9.9.9..." in output

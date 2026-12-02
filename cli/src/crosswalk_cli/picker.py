@@ -49,11 +49,8 @@ MODE_CHOICES = (
 
 HEADER_KEYS = "Up and Down move, Enter chooses."
 UPDATE_CHOICES = (
-    (
-        "update",
-        "Update and work Online",
-        "Shows the install line; run it, then run crosswalk again.",
-    ),
+    ("update-online", "Update and work Online", "A few seconds, then crosswalk starts again here."),
+    ("update-offline", "Update and work Offline", "The same, then Offline: no AI, no sign-in."),
     ("offline", "Work Offline on {current}", "No AI, no sign-in, nothing downloaded."),
 )
 # The widest a cell is shown when choosing a table's header row.
@@ -408,9 +405,13 @@ def _choose_one(
         for key in keys:
             if key == "enter":
                 return choices[cursor][0]
-            if key in ("down", "end"):
+            if key == "down":
+                cursor = min(cursor + 1, len(choices) - 1)
+            elif key == "up":
+                cursor = max(cursor - 1, 0)
+            elif key == "end":
                 cursor = len(choices) - 1
-            elif key in ("up", "home"):
+            elif key == "home":
                 cursor = 0
             else:
                 continue
@@ -434,14 +435,25 @@ def choose_mode(default: str, keys: Iterable[str], console: Console) -> str:
     )
 
 
-def choose_update(current: str, newest: str, keys: Iterable[str], console: Console) -> str:
-    """Offer the newer release: "update" (chosen at first) or "offline" on this version.
+def choose_update(
+    current: str, newest: str, keys: Iterable[str], console: Console, *, busy: bool = False
+) -> str:
+    """Offer the newer release: "update-online" (chosen at first), "update-offline" or "offline".
 
-    Raises EOFError when the keys end before Enter.
+    `busy` says another crosswalk is running on this computer, which an update has to wait
+    for, so only working Offline on this version is offered. Raises EOFError when the keys
+    end before Enter.
     """
     choices = [(key, label.format(current=current), note) for key, label, note in UPDATE_CHOICES]
+    header = f"crosswalk {newest} is out, and Online needs it. You have {current}."
+    if busy:
+        choices = choices[-1:]
+        header = (
+            "Another crosswalk is running on this computer. "
+            f"Stop it to update, or work Offline on {current}."
+        )
     return _choose_one(
-        f"crosswalk {newest} is out, and Online needs it. You have {current}.",
+        header,
         choices,
         0,
         keys,

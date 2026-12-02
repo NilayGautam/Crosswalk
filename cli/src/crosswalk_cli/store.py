@@ -26,6 +26,12 @@ def server_url(explicit: str | None = None) -> str:
     return (explicit or os.environ.get("CROSSWALK_SERVER") or DEFAULT_SERVER).rstrip("/")
 
 
+def settings_folder() -> Path:
+    """Where the command keeps what belongs to this computer rather than to a data folder."""
+    base = os.environ.get("XDG_CONFIG_HOME") or str(Path.home() / ".config")
+    return Path(base) / "crosswalk"
+
+
 def _token_file() -> Path | None:
     """Set CROSSWALK_TOKEN_FILE to keep tokens in a file, for machines with no keychain."""
     path = os.environ.get("CROSSWALK_TOKEN_FILE")

@@ -23,8 +23,9 @@ curl -LsSf https://github.com/NilayGautam/Crosswalk/releases/latest/download/ins
 Windows is not supported yet.
 
 The installer sets up [uv](https://docs.astral.sh/uv/) if it is missing, which brings its own Python, and installs the command from the release.
-When a newer release is out, the command says so before it asks Online or Offline, and shows this line to run again.
+When a newer release is out, the command says so before it asks Online or Offline, and offers to update and start again on its own, with nothing to run.
 That question starts on Update, so Enter there does not repeat the last mode; choose Work Offline to keep working on the installed version.
+`crosswalk update` updates at any time, and waits for no question; the install line above also still works, and is how a command from before this feature updates once.
 Then open a terminal in a folder of data files and run `crosswalk`.
 
 The command first asks whether to work **Online** or **Offline**, and Enter repeats the answer last used in that folder.
@@ -105,6 +106,7 @@ To unlink a computer, open Your computers in the web app.
 | `crosswalk --server <url>` | Talk to another Crosswalk server.                                                          |
 | `crosswalk --offline`      | Work offline without asking: no account, no internet, no AI, no update check.              |
 | `crosswalk --online`       | Work online without asking.                                                                |
+| `crosswalk update`         | Install the newest release now. It stops while another crosswalk is running.               |
 
 The tool reads CSV, TSV, XLSX, XLS, Parquet, and Stata `.dta` files.
 It never sends a cell value.

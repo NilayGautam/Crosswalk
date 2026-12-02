@@ -418,9 +418,16 @@ How this is built so far:
 - At every start, before the Online or Offline question, the command looks up the newest release number (`crosswalk_cli/update.py`): where `github.com/NilayGautam/Crosswalk/releases/latest` redirects, the lookup the installer makes, with no API and no rate limit, held to 2 seconds.
   The request names only `crosswalk-cli/<version>` as its client, never the computer's name.
   Only a higher number counts; an equal or lower one, no answer in time, or an answer it cannot read goes on without a message.
-  A newer release shows the update question, "Update and work Online" chosen first or "Work Offline on <version>", which starts Offline on the installed version without the Online or Offline question.
-  Choosing Update currently prints the installer line to run; installing from inside the command, the `crosswalk update` command and a lock against updating a running crosswalk come later.
-  With nobody at the terminal, a newer release stops the command with exit code 1 before anything is sent, with the installer line and `--offline` named.
+  A newer release shows the update question: "Update and work Online" chosen first, "Update and work Offline", or "Work Offline on <version>", which starts Offline on the installed version without the Online or Offline question.
+  Updating needs nothing from the person: `crosswalk_cli/update.py` downloads that release's own `install.sh` (`releases/download/v<version>/install.sh`, never "latest", so the version cannot move in between), runs it with `CROSSWALK_VERSION` set and `CROSSWALK_QUIET=1`, prints "Updated crosswalk A to B.", and starts the command again with the same options and `--online` or `--offline` as chosen, so the person is not asked again.
+  Using the new release's installer keeps how a release installs in one place, so a release that changes its Python version or files still installs from an older command.
+  If the install fails or is stopped, the command says so in a sentence, says the installed version is unchanged, and prints the install line to run by hand.
+  Replacing the installed command under a running one mixes old and new files, so every running crosswalk holds a shared lock on `running.lock` in the settings folder (`$XDG_CONFIG_HOME/crosswalk`, else `~/.config/crosswalk`, never the data folder), and an update needs that lock to itself.
+  While another crosswalk holds it, the question offers only "Work Offline on <version>" under "Another crosswalk is running on this computer. Stop it to update, or work Offline on <version>.", and `crosswalk update` says the same and stops.
+  Commands from before this change hold no lock, so this protects from this release on.
+  `crosswalk update` looks up and installs the newest release at any time, with the same installer, lock and messages; it says "crosswalk X is the newest." when nothing is newer, and refuses on a checkout install.
+  It is how a person updates before going offline, and how a script updates after the no-terminal stop below.
+  With nobody at the terminal, a newer release stops the command with exit code 1 before anything is sent, with "Run crosswalk update, or crosswalk --offline."
   No check runs with `--offline`, with `--show` (which contacts nobody), for `--version` or `crosswalk audit`, for a command installed from a checkout (`0.0.0.dev0`), or for any server other than the hosted one.
 - In an interactive terminal, and without `--show`, the command first clears the screen and draws the welcome box with the folder's name.
   The canvas list, reading progress, header questions, and file list are drawn beneath it, so the whole session reads as one screen.
@@ -1072,6 +1079,7 @@ The Lex Machina project's rules still apply to it: Crosswalk's code and tests ne
 - The server stores accounts, sign-in sessions, linked computers, and encrypted AI keys, and later credits and their usage.
 - It holds a canvas's schema cards, profiles, Plan, chat, and run status in memory only, while its command is connected and for 5 minutes after, and never writes them to its database or logs.
 - It never stores or receives a cell value.
+- The command downloads a release's `install.sh` from GitHub and runs it only when the person chooses to update or runs `crosswalk update`, only for the version it found.
 - The command's update check asks GitHub for the newest release number at every start except `--offline` and `--show`, sending only `crosswalk-cli/<version>`, and nothing about the files, the account or the computer.
 - Canvases, Plans, chat history, run records, and audit results are saved only in the data folder, on the user's machine.
 - Cell values go only to an AI provider, only for an AI step or its audit, only for the columns the user agreed to, and directly from the user's machine; OpenRouter passes them on to the model's maker.
@@ -1086,7 +1094,7 @@ The Lex Machina project's rules still apply to it: Crosswalk's code and tests ne
 
 - Every pull request runs Biome, Ruff, type checks, Vitest, pytest, a build, and the Playwright suite with the real CLI.
 - Deploying on merge is added in the deployment phase.
-- The installer is `apps/web/public/install.sh`, attached to each release; the release notes tell people to run it again to update, as the update question does until the command installs updates itself.
+- The installer is `apps/web/public/install.sh`, attached to each release; the release notes tell people to run it again to update, which the command also does for them. The installer's `CROSSWALK_QUIET` switch leaves out its closing "Done. Open a terminal" lines, for that use.
 - Merging to main publishes a release of the CLI and the runtime by itself, when the merge changes what people download.
   The version comes from the merged pull request's title and stays below 1.0; a pull request titled exactly `chore: release 1.0.0` declares 1.0.
 

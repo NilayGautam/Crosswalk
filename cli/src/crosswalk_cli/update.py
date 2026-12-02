@@ -1,6 +1,8 @@
-"""Looking for a newer release, at every start before Online or Offline is chosen.
+"""Looking for a newer release, and installing it.
 
-`--offline` and `--show` never look.
+The look is at every start before Online or Offline is chosen; `--offline` and `--show`
+never look. Installing runs the release's own installer, which brings its own Python and
+replaces the command, so it waits for every other running crosswalk to stop (see `Running`).
 
 The newest release number is read from where GitHub redirects the "latest
 release" page, the same lookup the install line makes, so no API call and no
@@ -11,13 +13,21 @@ computer's name.
 
 from __future__ import annotations
 
+import contextlib
+import fcntl
+import os
 import re
+import shutil
+import subprocess
+import sys
+import tempfile
 import threading
+from pathlib import Path
 
 import httpx
 
 from crosswalk_cli import __version__
-from crosswalk_cli.store import DEFAULT_SERVER
+from crosswalk_cli.store import DEFAULT_SERVER, settings_folder
 
 RELEASES = "https://github.com/NilayGautam/Crosswalk/releases"
 INSTALL_LINE = f"curl -LsSf {RELEASES}/latest/download/install.sh | sh"
@@ -47,16 +57,10 @@ def applies(server: str, *, version: str = __version__) -> bool:
     return number(version) is not None and server == DEFAULT_SERVER
 
 
-def newer_release(
-    current: str = __version__,
-    *,
-    transport: httpx.BaseTransport | None = None,
+def latest_release(
+    current: str = __version__, *, transport: httpx.BaseTransport | None = None
 ) -> str | None:
-    """The newest release's number when it is higher than `current`, else None.
-
-    No answer in time, or one that cannot be read, is None: the start goes on
-    with the version installed, and says nothing.
-    """
+    """The newest release's number, or None when there was no answer in time or a readable one."""
     found: list[str] = []
 
     def ask() -> None:
@@ -80,7 +84,149 @@ def newer_release(
     worker = threading.Thread(target=ask, daemon=True)
     worker.start()
     worker.join(LIMIT_SECONDS)
-    latest, now = (number(found[0]) if found else None), number(current)
-    if latest is None or now is None or latest <= now:
-        return None
-    return found[0]
+    return found[0] if found else None
+
+
+def is_newer(latest: str, current: str = __version__) -> bool:
+    newest, now = number(latest), number(current)
+    return newest is not None and now is not None and newest > now
+
+
+def newer_release(
+    current: str = __version__, *, transport: httpx.BaseTransport | None = None
+) -> str | None:
+    """The newest release's number when it is higher than `current`, else None.
+
+    No answer in time, or one that cannot be read, is None: the start goes on
+    with the version installed, and says nothing.
+    """
+    latest = latest_release(current, transport=transport)
+    return latest if latest is not None and is_newer(latest, current) else None
+
+
+class UpdateFailed(Exception):
+    """The update could not be installed. The message is a sentence for the person."""
+
+
+def _lock_path() -> Path:
+    return settings_folder() / "running.lock"
+
+
+# The shared lock this process holds while it runs, kept open for its whole life.
+_running: list[int] = []
+
+
+def hold_running() -> None:
+    """Hold a shared lock on the settings folder's lock file until this process ends.
+
+    Any number of crosswalks hold it together; an update needs it to itself. Without
+    a lock a replaced command could load a mix of old and new files while it runs. A
+    folder that cannot be written leaves the command unlocked, which only skips the wait.
+    """
+    if _running:
+        return
+    with contextlib.suppress(OSError):
+        _lock_path().parent.mkdir(parents=True, exist_ok=True)
+        descriptor = os.open(_lock_path(), os.O_RDWR | os.O_CREAT, 0o600)
+        try:
+            fcntl.flock(descriptor, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        except OSError:
+            os.close(descriptor)
+            return
+        _running.append(descriptor)
+
+
+def running_elsewhere() -> bool:
+    """Whether another crosswalk on this computer holds the lock, which an update must wait for."""
+    try:
+        descriptor = os.open(_lock_path(), os.O_RDWR)
+    except OSError:
+        return False
+    try:
+        fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        return True
+    finally:
+        os.close(descriptor)
+    return False
+
+
+def install(version: str, *, transport: httpx.BaseTransport | None = None) -> None:
+    """Install that exact release by its own installer, with nothing for the person to run.
+
+    The installer is the one attached to release `version`, never "latest", so the version
+    cannot move in between, and a future release that installs differently still installs
+    right from an older command. Raises UpdateFailed, leaving what was installed as it was
+    when the installer never started.
+    """
+    if number(version) is None:
+        raise UpdateFailed(f"{version} is not a release number.")
+    _lock_path().parent.mkdir(parents=True, exist_ok=True)
+    descriptor = os.open(_lock_path(), os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        try:
+            fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            raise UpdateFailed(
+                "Another crosswalk is running on this computer. Stop it, then update."
+            ) from None
+        _run_installer(version, transport)
+    finally:
+        os.close(descriptor)
+
+
+def _run_installer(version: str, transport: httpx.BaseTransport | None) -> None:
+    try:
+        with httpx.Client(
+            headers={"User-Agent": f"crosswalk-cli/{__version__}"},
+            follow_redirects=True,
+            transport=transport,
+            timeout=30.0,
+        ) as client:
+            reply = client.get(f"{RELEASES}/download/v{version}/install.sh")
+            reply.raise_for_status()
+    except httpx.HTTPError as error:
+        raise UpdateFailed(
+            f"crosswalk {version}'s installer could not be downloaded: {error}"
+        ) from None
+    with tempfile.TemporaryDirectory(prefix="crosswalk-update-") as folder:
+        script = Path(folder) / "install.sh"
+        script.write_bytes(reply.content)
+        try:
+            done = subprocess.run(
+                ["/bin/sh", str(script)],
+                env={**os.environ, "CROSSWALK_VERSION": version, "CROSSWALK_QUIET": "1"},
+                capture_output=True,
+                text=True,
+                timeout=600,
+                check=False,
+            )
+        except (OSError, subprocess.TimeoutExpired) as error:
+            raise UpdateFailed(f"The installer did not finish: {error}") from None
+    if done.returncode != 0:
+        lines = (done.stderr or done.stdout).strip().splitlines()[-3:]
+        raise UpdateFailed("The installer failed. " + " ".join(lines))
+
+
+def restart(extra: str, argv: list[str] | None = None) -> None:
+    """Start the command again, now the new version, with the same options and `extra` as the mode.
+
+    Replaces this process, so the terminal, folder and options carry over. Any --online or
+    --offline already given is replaced, and --server is dropped for Offline, which cannot use one.
+    """
+    given = list(sys.argv[1:] if argv is None else argv)
+    kept: list[str] = []
+    skip = False
+    for item in given:
+        if skip:
+            skip = False
+        elif item in ("--online", "--offline"):
+            continue
+        elif extra == "--offline" and item == "--server":
+            skip = True
+        elif extra == "--offline" and item.startswith("--server="):
+            continue
+        else:
+            kept.append(item)
+    program = shutil.which(sys.argv[0]) or sys.argv[0]
+    os.execv(program, [program, *kept, extra])

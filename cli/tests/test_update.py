@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import fcntl
+import os
 import threading
 import time
 from pathlib import Path
 
 import httpx
 import pytest
+import typer
 from typer.testing import CliRunner
 
 from crosswalk_cli import app as cli
@@ -109,6 +112,25 @@ def newest(monkeypatch, version: str | None) -> list[int]:
     return asked
 
 
+def installing(monkeypatch, fail: str | None = None) -> list[str]:
+    """Stand in for the installer and the restart. Gives the mode each restart asked for."""
+    restarts: list[str] = []
+
+    def install(version: str) -> None:
+        if fail:
+            raise update.UpdateFailed(fail)
+
+    monkeypatch.setattr(update, "install", install)
+
+    def restart(mode: str) -> None:
+        restarts.append(mode)
+        # The real restart replaces the process, so nothing after it runs.
+        raise typer.Exit(0)
+
+    monkeypatch.setattr(update, "restart", restart)
+    return restarts
+
+
 def typing(monkeypatch, keys: list[str]) -> list[str]:
     left = list(keys)
 
@@ -133,21 +155,45 @@ def test_nothing_newer_goes_on_to_the_online_or_offline_question(started, monkey
 
 def test_a_newer_release_is_offered_before_the_online_or_offline_question(started, monkeypatch):
     newest(monkeypatch, "9.9.9")
+    restarts = installing(monkeypatch)
     left = typing(monkeypatch, ["enter"])
     result = CliRunner().invoke(cli.app, [])
-    assert result.exit_code == 1, result.output
-    # The first Enter answered the update question, which is chosen at first, so the
-    # mode question was never reached and nothing started.
+    assert result.exit_code == 0, result.output
+    # The first Enter answered the update question, which starts on Update and Online, so the
+    # mode question was never reached.
     assert left == []
     assert started == []
-    assert update.INSTALL_LINE in " ".join(result.output.split())
+    assert restarts == ["--online"]
+    assert "Updated crosswalk" in result.output
+
+
+def test_updating_and_working_offline_restarts_offline(started, monkeypatch):
+    newest(monkeypatch, "9.9.9")
+    restarts = installing(monkeypatch)
+    typing(monkeypatch, ["down", "enter"])
+    result = CliRunner().invoke(cli.app, [])
+    assert result.exit_code == 0, result.output
+    assert restarts == ["--offline"]
+
+
+def test_a_failed_install_says_so_and_gives_the_line_to_run_by_hand(started, monkeypatch):
+    newest(monkeypatch, "9.9.9")
+    restarts = installing(monkeypatch, fail="The installer failed. no space left")
+    typing(monkeypatch, ["enter"])
+    result = CliRunner().invoke(cli.app, [])
+    assert result.exit_code == 1
+    assert restarts == []
+    text = " ".join(result.output.split())
+    assert "no space left" in text
+    assert update.INSTALL_LINE in text
+    assert "is still installed" in text
 
 
 def test_working_offline_on_this_version_starts_offline_without_the_mode_question(
     started, monkeypatch
 ):
     newest(monkeypatch, "9.9.9")
-    left = typing(monkeypatch, ["down", "enter", "enter"])
+    left = typing(monkeypatch, ["end", "enter", "enter"])
     result = CliRunner().invoke(cli.app, [])
     assert result.exit_code == 0, result.output
     assert started == ["offline"]
@@ -156,9 +202,25 @@ def test_working_offline_on_this_version_starts_offline_without_the_mode_questio
 
 def test_online_asked_for_by_flag_also_meets_the_update_question(started, monkeypatch):
     newest(monkeypatch, "9.9.9")
-    typing(monkeypatch, ["down", "enter"])
+    typing(monkeypatch, ["end", "enter"])
     result = CliRunner().invoke(cli.app, ["--online"])
     assert result.exit_code == 0, result.output
+    assert started == ["offline"]
+
+
+def test_with_another_crosswalk_running_only_working_offline_is_offered(started, monkeypatch):
+    newest(monkeypatch, "9.9.9")
+    restarts = installing(monkeypatch)
+    update._lock_path().parent.mkdir(parents=True, exist_ok=True)
+    other = os.open(update._lock_path(), os.O_RDWR | os.O_CREAT)
+    fcntl.flock(other, fcntl.LOCK_SH)
+    try:
+        typing(monkeypatch, ["enter"])
+        result = CliRunner().invoke(cli.app, [])
+    finally:
+        os.close(other)
+    assert result.exit_code == 0, result.output
+    assert restarts == []
     assert started == ["offline"]
 
 
@@ -171,7 +233,7 @@ def test_with_nobody_at_the_terminal_a_newer_release_stops_online_before_anythin
     assert started == []
     text = " ".join(result.output.split())
     assert "crosswalk 9.9.9 is out, and Online needs it." in text
-    assert "crosswalk --offline" in text
+    assert "Run crosswalk update, or crosswalk --offline." in text
 
 
 def test_offline_by_flag_show_and_another_server_make_no_request(started, monkeypatch):
@@ -181,3 +243,101 @@ def test_offline_by_flag_show_and_another_server_make_no_request(started, monkey
     assert CliRunner().invoke(cli.app, ["--server", "http://localhost:3000"]).exit_code == 0
     assert asked == []
     assert started == ["offline", "online", "online"]
+
+
+# Installing the release, the lock, the restart and `crosswalk update`.
+
+INSTALLER_URL = "https://github.com/NilayGautam/Crosswalk/releases/download/v9.9.9/install.sh"
+
+
+def serving(script: str, seen: list[httpx.Request] | None = None) -> httpx.MockTransport:
+    def answer(request: httpx.Request) -> httpx.Response:
+        if seen is not None:
+            seen.append(request)
+        if str(request.url) != INSTALLER_URL:
+            return httpx.Response(404)
+        return httpx.Response(200, text=script)
+
+    return httpx.MockTransport(answer)
+
+
+def test_the_release_s_own_installer_runs_with_its_version_and_quiet(tmp_path, monkeypatch):
+    out = tmp_path / "out"
+    monkeypatch.setenv("OUT", str(out))
+    seen: list[httpx.Request] = []
+    script = 'printf "%s %s" "$CROSSWALK_VERSION" "$CROSSWALK_QUIET" > "$OUT"\n'
+    update.install("9.9.9", transport=serving(script, seen))
+    assert out.read_text() == "9.9.9 1"
+    assert [str(request.url) for request in seen] == [INSTALLER_URL]
+
+
+def test_an_installer_that_fails_says_what_it_printed(tmp_path):
+    with pytest.raises(update.UpdateFailed, match="no space left"):
+        update.install("9.9.9", transport=serving("echo no space left >&2\nexit 3\n"))
+
+
+def test_an_installer_that_cannot_be_downloaded_runs_nothing(tmp_path, monkeypatch):
+    out = tmp_path / "out"
+    monkeypatch.setenv("OUT", str(out))
+    with pytest.raises(update.UpdateFailed, match="could not be downloaded"):
+        update.install("9.9.8", transport=serving("touch $OUT\n"))
+    assert not out.exists()
+
+
+def test_an_update_waits_while_another_crosswalk_is_running(tmp_path, monkeypatch):
+    out = tmp_path / "out"
+    monkeypatch.setenv("OUT", str(out))
+    assert not update.running_elsewhere()
+    update.hold_running()
+    assert update.running_elsewhere()
+    with pytest.raises(update.UpdateFailed, match="Another crosswalk is running"):
+        update.install("9.9.9", transport=serving("touch $OUT\n"))
+    assert not out.exists()
+
+
+def test_a_version_that_is_not_a_release_number_is_refused_before_anything_is_fetched():
+    with pytest.raises(update.UpdateFailed):
+        update.install("../../evil")
+
+
+def test_the_restart_keeps_the_options_and_replaces_the_mode(monkeypatch):
+    started: list[list[str]] = []
+    monkeypatch.setattr(os, "execv", lambda program, args: started.append(args))
+    monkeypatch.setattr(update.sys, "argv", ["crosswalk"])
+    update.restart("--offline", ["--all", "--server", "https://x.test", "--online", "--no-browser"])
+    update.restart("--online", ["--all", "--server=https://x.test", "--offline"])
+    assert [args[1:] for args in started] == [
+        ["--all", "--no-browser", "--offline"],
+        ["--all", "--server=https://x.test", "--online"],
+    ]
+
+
+def test_crosswalk_update_installs_the_newest_release_and_says_so(monkeypatch):
+    monkeypatch.setattr(cli, "__version__", "0.6.1")
+    monkeypatch.setattr(update, "latest_release", lambda: "0.7.0")
+    installed: list[str] = []
+    monkeypatch.setattr(update, "install", installed.append)
+    result = CliRunner().invoke(cli.app, ["update"])
+    assert result.exit_code == 0, result.output
+    assert installed == ["0.7.0"]
+    assert "Updated crosswalk 0.6.1 to 0.7.0." in result.output
+
+
+def test_crosswalk_update_says_when_nothing_is_newer_or_nothing_answers(monkeypatch):
+    monkeypatch.setattr(cli, "__version__", "0.6.1")
+    monkeypatch.setattr(update, "install", lambda version: pytest.fail("installed"))
+    monkeypatch.setattr(update, "latest_release", lambda: "0.6.1")
+    same = CliRunner().invoke(cli.app, ["update"])
+    assert same.exit_code == 0
+    assert "crosswalk 0.6.1 is the newest." in same.output
+    monkeypatch.setattr(update, "latest_release", lambda: None)
+    silent = CliRunner().invoke(cli.app, ["update"])
+    assert silent.exit_code == 1
+    assert "could not reach GitHub" in " ".join(silent.output.split())
+
+
+def test_crosswalk_update_refuses_a_checkout_install(monkeypatch):
+    monkeypatch.setattr(update, "latest_release", lambda: pytest.fail("looked"))
+    result = CliRunner().invoke(cli.app, ["update"])
+    assert result.exit_code == 1
+    assert "checkout" in result.output

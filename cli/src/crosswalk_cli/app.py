@@ -189,6 +189,8 @@ def crosswalk(
         flagged = "offline" if offline else "online" if online else None
         if not show and not offline and update.applies(store.server_url(server)):
             flagged = _offer_update(flagged, ask=picker.interactive())
+        if not show:
+            update.hold_running()
         mode = _choose_mode(workspace, flagged, ask=picker.interactive())
         if show and mode == "offline":
             console.print(
@@ -401,34 +403,68 @@ def _choose_canvas(workspace: Workspace, *, new: bool, ask: bool) -> CanvasFolde
 
 
 def _offer_update(flagged: str | None, *, ask: bool) -> str | None:
-    """Look for a newer release before the Online or Offline question, and say so when there is one.
+    """Look for a newer release before the Online or Offline question, and offer it if there is one.
 
     Gives the mode the person chose instead of Online ("offline"), or `flagged`
-    unchanged when there is nothing newer or nothing to ask. Online needs the
-    newest release, so without a person to ask, a newer one stops the command
-    before anything is sent.
+    unchanged when there is nothing newer. Online needs the newest release, so without
+    a person to ask, a newer one stops the command before anything is sent. Choosing to
+    update installs it and starts the command again, so that path does not return.
     """
     newest = update.newer_release()
     if newest is None:
         return flagged
     if not ask:
         errors.print(
-            f"crosswalk {newest} is out, and Online needs it. To update, run "
-            f"{update.INSTALL_LINE} or use crosswalk --offline.",
+            f"crosswalk {newest} is out, and Online needs it. "
+            "Run crosswalk update, or crosswalk --offline.",
             soft_wrap=True,
         )
         raise typer.Exit(1)
     with closing(picker.terminal_keys()) as keys:
-        chosen = picker.choose_update(__version__, newest, keys, console)
+        chosen = picker.choose_update(
+            __version__, newest, keys, console, busy=update.running_elsewhere()
+        )
     if chosen == "offline":
         return "offline"
-    # Installing from here comes later; until then the install line does it.
-    errors.print(
-        f"To update to crosswalk {newest}, run this, then run crosswalk again: "
-        f"{update.INSTALL_LINE}",
-        soft_wrap=True,
-    )
-    raise typer.Exit(1)
+    _install(newest)
+    update.restart("--online" if chosen == "update-online" else "--offline")
+    return None
+
+
+def _install(newest: str) -> None:
+    """Install the release and say so, or say what stopped it and how to install by hand."""
+    console.print(f"Updating crosswalk {__version__} to {newest}...", soft_wrap=True)
+    try:
+        update.install(newest)
+    except update.UpdateFailed as failed:
+        errors.print(
+            f"{failed} crosswalk {__version__} is still installed. To install by hand, run: "
+            f"{update.INSTALL_LINE}",
+            soft_wrap=True,
+        )
+        raise typer.Exit(1) from None
+    console.print(f"Updated crosswalk {__version__} to {newest}.", soft_wrap=True)
+
+
+@app.command("update")
+def update_command() -> None:
+    """Install the newest release, now. It waits for no question and starts nothing."""
+    if update.number(__version__) is None:
+        errors.print(
+            "This crosswalk was installed from a checkout, so it has no release to update to."
+        )
+        raise typer.Exit(1)
+    latest = update.latest_release()
+    if latest is None:
+        errors.print(
+            "crosswalk could not reach GitHub to find the newest release. Try again later.",
+            soft_wrap=True,
+        )
+        raise typer.Exit(1)
+    if not update.is_newer(latest, __version__):
+        console.print(f"crosswalk {__version__} is the newest.")
+        return
+    _install(latest)
 
 
 def _choose_mode(workspace: Workspace, flagged: str | None, *, ask: bool) -> str:
