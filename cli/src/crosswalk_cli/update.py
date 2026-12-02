@@ -269,15 +269,12 @@ def restart(extra: str | None, argv: list[str] | None = None) -> None:
     one. Without `extra` the options are kept exactly.
     """
     given = list(sys.argv[1:] if argv is None else argv)
-    if extra is None:
-        kept = given
-        program = shutil.which(sys.argv[0]) or sys.argv[0]
-        os.execv(program, [program, *kept])
-        return
     kept: list[str] = []
     skip = False
     for item in given:
-        if skip:
+        if extra is None:
+            kept.append(item)
+        elif skip:
             skip = False
         elif item in ("--online", "--offline"):
             continue
@@ -288,4 +285,4 @@ def restart(extra: str | None, argv: list[str] | None = None) -> None:
         else:
             kept.append(item)
     program = shutil.which(sys.argv[0]) or sys.argv[0]
-    os.execv(program, [program, *kept, extra])
+    os.execv(program, [program, *kept, *([] if extra is None else [extra])])
