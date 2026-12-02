@@ -476,13 +476,14 @@ def _carry_out_run(
         record["error"] = stopped.reason
         raise
     except KeyboardInterrupt:
-        # Polars raises Ctrl+C inside whichever thread is collecting, so it ends the run
-        # here as a stop, with run.json and log.txt saying so, not as a traceback.
-        reason = "The run was interrupted."
+        # Polars raises Ctrl+C inside whichever thread is collecting. The record says what
+        # the canvas shows for a stop; the interrupt itself goes on to the caller as it
+        # does for any script, so a compiled script still ends on Ctrl+C with status 130.
+        reason = "Stopped in the terminal."
         log.write(reason)
         record["state"] = "stopped"
         record["error"] = reason
-        raise Stopped(reason) from None
+        raise
     except Exception as error:
         # The message of an unexpected error may quote a cell, so only the log keeps it.
         log.write(f"Stopped by an internal error: {type(error).__name__}: {error}")

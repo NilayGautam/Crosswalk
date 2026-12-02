@@ -2635,6 +2635,8 @@ def test_ctrl_c_raised_inside_the_worker_reports_a_stop_not_a_traceback(
     monkeypatch.setattr(runs, "estimate" if estimating else "run", interrupted)
     reports: list[dict] = []
     said: list[str] = []
+    escaped: list[object] = []
+    monkeypatch.setattr(threading, "excepthook", escaped.append)
     command = keyed_run("run-ki", None, None)
     command["type"] = "estimate" if estimating else "run"
     worker = runs.PlanWorker(folder, lambda: saved, say=lambda text, **_k: said.append(text))
@@ -2642,6 +2644,7 @@ def test_ctrl_c_raised_inside_the_worker_reports_a_stop_not_a_traceback(
     worker.join()
     assert (reports[-1]["state"], reports[-1]["error"]) == ("failed", runs.STOPPED), reports
     assert not any("Traceback" in text for text in said)
+    assert escaped == []
 
 
 def test_a_run_sent_again_without_keys_never_uses_the_keys_of_the_run_before(
