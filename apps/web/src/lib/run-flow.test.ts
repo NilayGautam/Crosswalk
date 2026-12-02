@@ -221,9 +221,13 @@ describe("withStarted", () => {
     updatedAt: "2026-11-27T10:00:00.000Z",
   };
 
-  it("opens a run just started, even one that already finished when the answer came", () => {
-    const quick = { ...started, state: "estimated" as const };
-    expect(withStarted(NO_RUN, quick)).toEqual({ ...NO_RUN, latest: quick, shownId: "r1" });
+  it("opens a run just started when the finished record came first by the latest-run read", () => {
+    const finished = { ...started, state: "estimated" as const };
+    const read = withLatest(NO_RUN, finished);
+    expect(read.shownId).toBeNull();
+    const view = withStarted(read, started);
+    expect(view.latest?.state).toBe("estimated");
+    expect(view.shownId).toBe("r1");
   });
 
   it("does not reopen a streamed stop the person dismissed before the start answer came", () => {
