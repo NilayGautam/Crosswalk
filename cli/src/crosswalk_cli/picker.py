@@ -61,6 +61,7 @@ SIZE_HEADING = "Size"
 FRAME_LINES = 4
 # How long to wait for the rest of a key that arrives in pieces, in seconds.
 KEY_PIECE_SECONDS = 0.05
+KEY_WAIT_SECONDS = 0.2
 
 _SEQUENCES = {
     b"\x1b[A": "up",
@@ -644,6 +645,10 @@ def terminal_keys() -> Generator[str]:
         # Keys arrive one at a time and are not echoed; Ctrl+C still stops the command.
         tty.setcbreak(descriptor)
         while True:
+            # Never block in read: once polars is loaded a Ctrl+C arrives while the main
+            # thread sleeps in read, which the kernel restarts, so the handler never runs.
+            if not select.select([descriptor], [], [], KEY_WAIT_SECONDS)[0]:
+                continue
             data = os.read(descriptor, 64)
             if not data:
                 return

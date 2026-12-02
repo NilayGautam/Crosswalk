@@ -788,3 +788,53 @@ def test_a_piped_show_still_prints_the_scan_without_asking(folder: Path, monkeyp
     assert result.exit_code == 0, result.output
     body = json.loads(result.output[result.output.index("{") :])
     assert len(body["datasets"]) == 3
+
+
+def test_ctrl_c_stops_a_question_waiting_for_a_key_even_with_polars_loaded():
+    """Ctrl+C at the Online or Offline question must stop the command at once.
+
+    Once polars is imported, a Ctrl+C sent while the main thread waits in read is not
+    seen until another key arrives; the command loads polars before it asks.
+    """
+    import contextlib
+    import os
+    import pty
+    import select
+    import sys
+    import time
+
+    code = (
+        "import polars\n"
+        "from crosswalk_cli import picker\n"
+        "print('ready', flush=True)\n"
+        "try:\n"
+        "    for key in picker.terminal_keys():\n"
+        "        pass\n"
+        "except KeyboardInterrupt:\n"
+        "    print('stopped', flush=True)\n"
+    )
+    pid, descriptor = pty.fork()
+    if pid == 0:
+        os.execv(sys.executable, [sys.executable, "-c", code])
+    seen = b""
+
+    def read_until(word: bytes, seconds: float) -> None:
+        nonlocal seen
+        end = time.monotonic() + seconds
+        while word not in seen and time.monotonic() < end:
+            if select.select([descriptor], [], [], 0.1)[0]:
+                try:
+                    seen += os.read(descriptor, 4096)
+                except OSError:
+                    return
+
+    try:
+        read_until(b"ready", 30)
+        time.sleep(0.5)
+        os.write(descriptor, b"\x03")
+        read_until(b"stopped", 5)
+    finally:
+        with contextlib.suppress(ProcessLookupError):
+            os.kill(pid, 9)
+        os.waitpid(pid, 0)
+    assert b"stopped" in seen
