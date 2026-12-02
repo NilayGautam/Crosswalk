@@ -64,8 +64,7 @@ def release_answer(
     current: str = __version__, *, transport: httpx.BaseTransport | None = None
 ) -> tuple[bool, str | None]:
     """Whether GitHub answered in time, and the newest release's number when it was readable."""
-    found: list[str] = []
-    answered: list[bool] = []
+    result: list[tuple[bool, str | None]] = []
 
     def ask() -> None:
         try:
@@ -80,16 +79,15 @@ def release_answer(
             # Whatever httpx raises for a proxy or certificate setting, a thread's traceback
             # must not reach the terminal: no answer means the start goes on.
             return
-        answered.append(True)
         tag = _TAG.search(where)
-        if tag:
-            found.append(tag.group(1))
+        # One complete result, so a reply landing at the deadline is read whole or not at all.
+        result.append((True, tag.group(1) if tag else None))
 
     # A thread bounds the whole lookup, which the client's own timeouts only bound step by step.
     worker = threading.Thread(target=ask, daemon=True)
     worker.start()
     worker.join(LIMIT_SECONDS)
-    return bool(answered), found[0] if found else None
+    return result[0] if result else (False, None)
 
 
 def latest_release(

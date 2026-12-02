@@ -420,7 +420,7 @@ How this is built so far:
   Only a higher number counts; an equal or lower one, or an answer it cannot read, goes on without a message.
   With no answer in time (no connection, or GitHub down) the Online or Offline question follows a line saying the command could not check for updates and that Online needs an internet connection.
   A newer release shows "Would you like to update?" with Yes chosen first.
-  Yes updates and starts the command again with the same options, which then asks Online or Offline on the new version.
+  Yes updates and starts the command again with the same options, which then asks Online or Offline on the new version, unless `--online` was given, which the new version follows.
   No goes to the Online or Offline question on the installed version: Offline works on it, and choosing Online updates first, then starts Online.
   `--online` meets the same question; No there shows the Online or Offline question too, so nothing is installed without a Yes or a choice of Online, whose row says it updates first.
   Updating needs nothing from the person: `crosswalk_cli/update.py` downloads that release's own `install.sh` (`releases/download/v<version>/install.sh`, never "latest", so the version cannot move in between), runs it with `CROSSWALK_VERSION` set and `CROSSWALK_QUIET=1`, prints "Updated crosswalk A to B.", and starts the command again with the same options, adding `--online` when it was Online's choice that asked for it.
@@ -428,7 +428,7 @@ How this is built so far:
   If the install fails or is stopped, the command says so in a sentence by its cause: when the installer never started (the download failed, the settings or temporary folder cannot be written) it says the installed version is still installed; when the installer ran and failed, timed out or was stopped with Ctrl+C (exit code 130) it says the install may not have finished; both print the install line to run by hand, which repairs the install.
   While another crosswalk is running it prints only "Another crosswalk is running on this computer. Stop it to update.", with no install line, since installing by hand would replace the command under it.
   Replacing the installed command under a running one mixes old and new files, so every running crosswalk holds a shared lock on `running.lock` in the settings folder (`$XDG_CONFIG_HOME/crosswalk`, else `~/.config/crosswalk`, never the data folder), and an update needs that lock to itself.
-  While another crosswalk holds it, the update question is replaced by "Another crosswalk is running on this computer. Stop it to update to <version>, or work Offline.", choosing Online stops with "Another crosswalk is running on this computer. Stop it to update.", and `crosswalk update` stops with "Another crosswalk is running on this computer. Stop it to update."
+  While another crosswalk holds it, the update question is replaced by "Another crosswalk is running on this computer. Stop it to update to <version>, or work Offline.", the Online or Offline question follows even under `--online`, and choosing Online stops with "Another crosswalk is running on this computer. Stop it to update.", and `crosswalk update` stops with "Another crosswalk is running on this computer. Stop it to update."
   A crosswalk started while an update is installing says so and waits for the lock, then starts again with the same options when the installed version changed meanwhile, so it never runs on files being replaced; `--offline` starts wait too.
   Commands from before this change hold no lock, so this protects from this release on.
   `crosswalk update` looks up and installs the newest release at any time, with the same installer, lock and messages; it says "crosswalk X is the newest." when nothing is newer, and refuses on a checkout install.
@@ -463,7 +463,7 @@ How this is built so far:
   Unlinking is done from the web app's Your computers page, which also stops a command running on that computer.
 - `--show` prints exactly what would be sent and contacts nobody, after the same choice of files, and `--no-browser` prints the pages to open instead of opening them.
 - At every start, in an interactive terminal, after the update check and its question, the command asks Online or Offline, on the answer last used in this folder (kept in `crosswalk/last-mode`, written only when `crosswalk/` is Crosswalk's own folder) and on Online the first time.
-  `--offline` and `--online` answer it, cannot be used together, and `--offline` cannot be used with `--server`.
+  `--offline` and `--online` answer it (with a newer release out, `--online` still meets the update question, and No there asks the question anyway), cannot be used together, and `--offline` cannot be used with `--server`.
   When the terminal is not interactive there is no question and the mode is Online; an interactive `--show` asks, and on Offline prints that nothing is sent, and a piped `--show` prints the scan as before.
 
 ### Offline mode

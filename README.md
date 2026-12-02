@@ -106,7 +106,7 @@ To unlink a computer, open Your computers in the web app.
 | `crosswalk --follow-links` | Also read files and folders that are links to somewhere in this folder.                    |
 | `crosswalk --server <url>` | Talk to another Crosswalk server.                                                          |
 | `crosswalk --offline`      | Work offline without asking: no account, no internet, no AI, no update check.              |
-| `crosswalk --online`       | Work online without asking.                                                                |
+| `crosswalk --online`       | Work online without asking Online or Offline; a newer release still asks to update first.  |
 | `crosswalk update`         | Install the newest release now. It stops while another crosswalk is running.               |
 
 The tool reads CSV, TSV, XLSX, XLS, Parquet, and Stata `.dta` files.

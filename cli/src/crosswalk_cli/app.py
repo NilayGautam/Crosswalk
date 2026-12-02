@@ -155,7 +155,10 @@ def crosswalk(
     ] = False,
     online: Annotated[
         bool,
-        typer.Option("--online", help="Work online, on the Crosswalk website, without asking."),
+        typer.Option(
+            "--online",
+            help="Work online, on the Crosswalk website, without asking Online or Offline.",
+        ),
     ] = False,
     new: Annotated[
         bool,
@@ -443,7 +446,7 @@ def _offer_update(flagged: str | None, *, ask: bool) -> tuple[str | None, str | 
             f"Stop it to update to {latest}, or work Offline.",
             soft_wrap=True,
         )
-        return latest, flagged
+        return latest, None
     with closing(picker.terminal_keys()) as keys:
         chosen = picker.choose_update(__version__, latest, keys, console)
     if chosen == "yes":

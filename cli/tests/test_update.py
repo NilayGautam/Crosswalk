@@ -214,9 +214,12 @@ def test_no_goes_to_the_online_or_offline_question_and_offline_installs_nothing(
 ):
     newest(monkeypatch, "9.9.9")
     restarts = installing(monkeypatch, fail=AssertionError("installed"))
-    typing(monkeypatch, ["down", "enter", "down", "enter"])
+    shown = questions(monkeypatch)
+    left = typing(monkeypatch, ["down", "enter", "down", "enter"])
     result = CliRunner().invoke(cli.app, [])
     assert result.exit_code == 0, result.output
+    assert [header for header, _ in shown] == [shown[0][0], picker.MODE_HEADER]
+    assert left == []
     assert started == ["offline"]
     assert restarts == []
     assert "Updating" not in result.output
@@ -252,11 +255,13 @@ def test_with_no_answer_from_github_the_menu_says_online_needs_a_connection(star
 
 def test_an_answer_that_cannot_be_read_goes_on_without_the_connection_note(started, monkeypatch):
     newest(monkeypatch, None, answered=True)
+    shown = questions(monkeypatch)
     typing(monkeypatch, ["enter"])
     result = CliRunner().invoke(cli.app, [])
     assert result.exit_code == 0, result.output
     assert started == ["online"]
     assert "could not check" not in result.output
+    assert "Updates to" not in str(shown)
 
 
 def test_a_failed_install_says_so_and_gives_the_line_to_run_by_hand(started, monkeypatch):
@@ -343,7 +348,8 @@ def test_with_another_crosswalk_running_the_update_cannot_start_and_online_says_
     started, monkeypatch
 ):
     newest(monkeypatch, "9.9.9")
-    installing(monkeypatch, fail=update.Busy("Another crosswalk is running on this computer."))
+    refusal = "Another crosswalk is running on this computer. Stop it to update."
+    installing(monkeypatch, fail=update.Busy(refusal))
     update._lock_path().parent.mkdir(parents=True, exist_ok=True)
     other = os.open(update._lock_path(), os.O_RDWR | os.O_CREAT)
     fcntl.flock(other, fcntl.LOCK_SH)
@@ -358,9 +364,30 @@ def test_with_another_crosswalk_running_the_update_cannot_start_and_online_says_
     assert started == ["offline"]
     assert "Stop it to update to 9.9.9, or work Offline." in " ".join(offline.output.split())
     assert online.exit_code == 1
-    said = " ".join(online.output.split())
-    assert "Another crosswalk is running on this computer." in said
-    assert update.INSTALL_LINE not in said
+    # The banner came first; the refusal is the last thing printed, after Online was chosen.
+    lines = online.output.strip().splitlines()
+    assert " ".join(lines[-1].split()) == refusal
+    assert "Stop it to update to 9.9.9" in " ".join(online.output.split())
+    assert update.INSTALL_LINE not in online.output
+
+
+def test_with_another_crosswalk_running_online_by_flag_still_asks_the_mode_and_installs_nothing(
+    started, monkeypatch
+):
+    newest(monkeypatch, "9.9.9")
+    installing(monkeypatch, fail=AssertionError("installed"))
+    shown = questions(monkeypatch)
+    update._lock_path().parent.mkdir(parents=True, exist_ok=True)
+    other = os.open(update._lock_path(), os.O_RDWR | os.O_CREAT)
+    fcntl.flock(other, fcntl.LOCK_SH)
+    try:
+        typing(monkeypatch, ["down", "enter"])
+        result = CliRunner().invoke(cli.app, ["--online"])
+    finally:
+        os.close(other)
+    assert result.exit_code == 0, result.output
+    assert [header for header, _ in shown] == [picker.MODE_HEADER]
+    assert started == ["offline"]
 
 
 def test_with_nobody_at_the_terminal_a_newer_release_stops_online_before_anything_is_sent(
