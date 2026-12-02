@@ -8,9 +8,9 @@ const CASES = ["case_id,gvkey,conm", "C-1,1001,Alpha", "C-2,1002,Beta", "C-3,999
   "\n",
 );
 const FIRMS = [
-  "gvkey,tic,conm,sic,naics",
-  "1001,AAA,Alpha Inc,111,N1",
-  "1002,BBB,Beta Inc,222,N2",
+  "gvkey,tic,conm,sic,naics,region",
+  "1001,AAA,Alpha Inc,111,N1,R1",
+  "1002,BBB,Beta Inc,222,N2,R2",
   "",
 ].join("\n");
 const RATINGS = ["firm_key,rating,outlook", "1001,AA,stable", "1002,BB,watch", ""].join("\n");
@@ -172,7 +172,7 @@ test.describe("a later column joins the file's Bring over", () => {
   test("a card a Bring over made grows its own Bring over", async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await signUp(page);
-    const { sessionId } = await openCanvas(page, "Panel", {
+    const { sessionId, terminal } = await openCanvas(page, "Panel", {
       "cases.csv": CASES,
       "firms.csv": FIRMS,
     });
@@ -190,6 +190,7 @@ test.describe("a later column joins the file's Bring over", () => {
     await expect(card(page, made)).toBeVisible();
     await page.keyboard.press("o");
     await row(page, made, "case_id").click();
+    await row(page, made, "tic").click();
     await row(page, "Dataset firms.csv", "sic").click();
     await expect(dialog(page)).toHaveCount(0);
     const columns = (p: Plan) => {
@@ -198,6 +199,26 @@ test.describe("a later column joins the file's Bring over", () => {
     };
     const plan = await savedPlan(page, sessionId, (p) => columns(p) === 2);
     expect(brings(plan)).toHaveLength(0);
+    // The column already brought keeps its values, and the new one sits after it.
+    expect(await writeFile(page, terminal.folder, "output.csv")).toBe(
+      ["case_id,tic,sic", "C-1,AAA,111", "C-2,BBB,222", "C-3,,", ""].join("\n"),
+    );
+
+    // A second Bring over onto the made card leaves two to choose from, so the next column asks.
+    await page.keyboard.press("b");
+    await row(page, "Dataset firms.csv", "naics").click();
+    await card(page, made).locator("header button").first().click();
+    const second = dialog(page);
+    await second.getByLabel("Exactly").check();
+    await second.getByLabel("Key in firms.csv").selectOption({ label: "gvkey" });
+    await second.getByLabel(/^Key in cases\.csv with firms\.csv/).selectOption({ label: "gvkey" });
+    await second.getByRole("radio", { name: /^Take the first/ }).check();
+    await second.getByRole("button", { name: "Bring over" }).click();
+    await expect(dialog(page)).toHaveCount(0);
+    await page.keyboard.press("o");
+    await row(page, "Dataset firms.csv", "region").click();
+    await expect(dialog(page)).toBeVisible();
+    await dialog(page).getByRole("button", { name: "Cancel" }).click();
   });
 });
 
