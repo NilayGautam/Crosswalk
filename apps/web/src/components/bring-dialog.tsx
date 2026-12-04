@@ -19,7 +19,13 @@ import { plural, readWhole } from "@/lib/format";
 import { unmatchedNames, withMatcher } from "@/lib/matcher";
 import { useMeasure } from "@/lib/measure";
 import { OFFLINE } from "@/lib/mode";
-import { addBringOver, type BringChoice, bringOverOntoFile } from "@/lib/plan-edit";
+import {
+  addBringOver,
+  type BringChoice,
+  bringOverOntoFile,
+  linkRunsHere,
+  setLinkSeveral,
+} from "@/lib/plan-edit";
 import {
   columnName,
   useCanvasUi,
@@ -124,8 +130,7 @@ export function BringDialog({
   const [right, setRight] = useState("");
   // A link whose name match ends with an online-only step cannot run here, so a Bring over
   // from it is not offered: the page keeps such steps already saved, and makes no new one.
-  const runsHere = (link: (typeof links)[number]) =>
-    !(OFFLINE && link.rule.kind === "name_match" && link.rule.nameMatch?.depth?.ai != null);
+  const runsHere = (link: (typeof links)[number]) => linkRunsHere(link, OFFLINE);
   // A single accepted link between the two cards is the way already drawn for them, so it is
   // chosen when it runs on this page; a proposed link is a suggestion and is never chosen for them. With two or more
   // links the link choice is listed first too, and the user picks.
@@ -154,7 +159,15 @@ export function BringDialog({
           ...offered.filter((item) => item.way === "link"),
           ...offered.filter((item) => item.way !== "link"),
         ];
-  const [several, setSeveral] = useState<SeveralPartners | null>(null);
+  // A link's answer to several partners is what a Bring over through it starts with, when the
+  // near card is the link's left card; choosing first or list here becomes the link's answer.
+  const answeredLink =
+    way === "link"
+      ? links.find((link) => link.id === linkId && link.left.cardId === near)
+      : undefined;
+  const linkAnswer = answeredLink?.several ?? null;
+  const [chosenSeveral, setSeveral] = useState<SeveralPartners | null>(null);
+  const several = chosenSeveral ?? linkAnswer;
   const [allRows, setAllRows] = useState<"new_card" | "in_place" | null>(null);
   // The AI step's matcher, kept for the Bring over this dialog makes.
   const [matcher, setMatcher] = useState<RunModel | null>(null);
@@ -264,7 +277,13 @@ export function BringDialog({
       matcher === null || !matchesByAi
         ? made.plan
         : withMatcher(made.plan, planDatasets, [made.stepId ?? made.cardId], matcher);
-    change(() => chosen);
+    // A first or list Bring over through a link, onto its left card, is the link's answer too,
+    // so the link and the columns it brought never disagree.
+    const answered =
+      answeredLink !== undefined && (several === "first" || several === "list")
+        ? setLinkSeveral(chosen, answeredLink.id, several)
+        : chosen;
+    change(() => answered);
     const ui = useCanvasUi.getState();
     ui.openPanel(null);
     ui.announce(
@@ -488,7 +507,7 @@ export function BringDialog({
             <JoinCheckWarning
               found={joinCheck}
               measured={measured}
-              settled={several !== null && several !== "first"}
+              settled={linkAnswer !== null || (several !== null && several !== "first")}
             />
             <MeasuredNote />
           </div>
@@ -496,7 +515,14 @@ export function BringDialog({
         {pairing !== null && <SamplePairs near={near} far={far} pairing={pairing} />}
       </Question>
 
-      <Question title="When several rows match, what then?">
+      <Question
+        title="When several rows match, what then?"
+        hint={
+          answeredLink === undefined
+            ? undefined
+            : `Taking the first or listing them becomes link ${answeredLink.number}'s answer, and its other Bring overs that take the first or list them follow it.`
+        }
+      >
         {SEVERAL.map((item) => (
           <Choice
             key={item.value}

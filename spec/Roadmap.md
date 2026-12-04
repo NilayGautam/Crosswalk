@@ -202,7 +202,7 @@ The output pane:
 - [x] Output cards have the shape of dataset cards and are styled to read clearly as output.
 - [x] No output card exists until the user makes one, with the Output tool or the pane's "New file" control.
 - [x] An output card is made from one card's rows, set by the first column put on it, and a column from another card opens the Bring over dialog, unless the file's card already has one Bring over from it, which the column joins.
-- [x] A later column from the same card joins the file's one Bring over from that card in one click, and the dialog lists the link first and chooses it when it is the only accepted link that runs on the page (part 1 of linked columns filling the output; part 2, a link's own answer to several partners, and part 3, a match set in the dialog saved as a link, are planned and not built).
+- [x] A later column from the same card joins the file's one Bring over from that card in one click, and the dialog lists the link first and chooses it when it is the only accepted link that runs on the page (part 1 of linked columns filling the output; part 2, a link's own answer to several partners and one click through it, is built; part 3, a match set in the dialog saved as a link, is planned and not built).
 - [x] An output card shows its file name and format, its columns in order, and in plain words what one row is, with no preview of values.
 - [x] A canvas can make several files, and the estimate and the run cover every one, written together in one run folder.
 
@@ -449,8 +449,13 @@ Each one is written into the spec as if decided, and should be confirmed or chan
 21. **A later column from the same card joins the existing Bring over.**
     Decided by you.
     Putting a further column of a card on a file joins the one accepted Bring over from that card on the file's card, without the dialog, when its name is on no card it would reach and the Bring over does not count partners.
-    Where the several-partners question should be answered once, on the link, and a match set in the dialog saved as a link, are the next parts, not built yet.
+    A match set in the dialog saved as a link is the next part, not built yet.
 22. **No labeled pairs shape a match, for now.**
     Decided by you.
     The note is the only thing a person writes that shapes the AI matcher, and Claude Opus 5.5 turns it into the matcher's instructions when the person asks.
     Labeled sample pairs are a later roadmap item, built only once you approve its plan.
+23. **A link answers for its columns.**
+    Decided by you.
+    The several-partners question is answered once, on the link, with the first partner's value or every partner's value listed in one cell, neither recommended; to count partners or keep each as its own row, use Bring over.
+    A first or list Bring over made in the dialog through the link, onto its left card, sets the link's answer, and changing the answer changes those Bring overs.
+    A column of another card then comes through the one accepted answered link in one click, only when the file's card has no Bring over from that card that brings columns and the column's name is free there; otherwise the dialog opens.

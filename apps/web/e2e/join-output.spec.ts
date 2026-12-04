@@ -71,9 +71,22 @@ async function bringVia(page: Page, column: string, several: RegExp) {
   await expect(dialog(page)).toHaveCount(0);
 }
 
-async function writeFile(page: Page, folder: string, name: string): Promise<string> {
+async function writeFile(
+  page: Page,
+  folder: string,
+  name: string,
+  unaudited = false,
+): Promise<string> {
   await files(page).getByRole("button", { name: "Run", exact: true }).click();
   await expect(files(page).getByRole("heading", { name: "The estimate" })).toBeVisible();
+  // A name match asks how its judgments are audited before anything is written.
+  if (unaudited) {
+    await files(page)
+      .getByRole("radio", { name: /^No audit/ })
+      .check();
+    // The choice changes the plan under the estimate, which is made again.
+    await files(page).getByRole("button", { name: "Estimate again" }).click();
+  }
   await files(page).getByRole("button", { name: "Write the files" }).click();
   await expect(files(page).getByRole("heading", { name: "The files are written" })).toBeVisible();
   const runs = join(folder, "crosswalk", "panel", "runs");
@@ -371,5 +384,123 @@ test.describe("the Bring over dialog's way of pairing", () => {
     await expect(ways.first()).toHaveAccessibleName(/^Through a link already drawn/);
     await expect(ways.first()).not.toBeChecked();
     await expect(bring.getByRole("button", { name: "Bring over" })).toBeDisabled();
+  });
+});
+
+test.describe("a link's answer to several partners", () => {
+  // CROS-63 part 2: the link asks once; each linked column then takes one click.
+  test("is asked on the link, brings columns in one click, and a changed answer reaches the Bring over", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await signUp(page);
+    const { sessionId, terminal } = await openCanvas(page, "Panel", {
+      "cases.csv": CASES,
+      "firms.csv": FIRMS,
+    });
+    await page.keyboard.press("l");
+    await row(page, "Dataset cases.csv", "gvkey").click();
+    await row(page, "Dataset firms.csv", "gvkey").click();
+    const question = page.getByRole("group", { name: /more than one partner, what comes over\?/ });
+    await expect(question).toBeVisible();
+    await expect(question.getByRole("radio", { checked: true })).toHaveCount(0);
+    await question.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: join(SCREENS, "link-several-question-1440.png") });
+    await question.getByRole("radio", { name: /^The first partner's value/ }).check();
+    await page.getByRole("button", { name: "Done" }).click();
+
+    await page.keyboard.press("o");
+    await row(page, "Dataset cases.csv", "case_id").click();
+    await row(page, "Dataset firms.csv", "tic").click();
+    await expect(dialog(page)).toHaveCount(0);
+    await row(page, "Dataset firms.csv", "sic").click();
+    await expect(dialog(page)).toHaveCount(0);
+    const made = await savedPlan(page, sessionId, (p) => brings(p)[0]?.columns.length === 2);
+    expect(brings(made)).toHaveLength(1);
+    expect(made.links[0]?.several).toBe("first");
+
+    await page.locator("[data-link-id]").first().click();
+    await page.getByRole("radio", { name: /^Every partner's value, listed in one cell/ }).check();
+    await page.getByRole("button", { name: "Done" }).click();
+    const changed = await savedPlan(page, sessionId, (p) =>
+      p.cards.some((c) => c.steps.some((s) => s.tool === "bring_over" && s.multiple === "list")),
+    );
+    expect(changed.links[0]?.several).toBe("list");
+    // The file the run writes has the columns the one clicks brought, paired through the link.
+    expect(await writeFile(page, terminal.folder, "output.csv")).toBe(
+      ["case_id,tic,sic", "C-1,AAA,111", "C-2,BBB,222", "C-3,,", ""].join("\n"),
+    );
+  });
+
+  test("a first Bring over made in the dialog through the link is the link's answer", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await signUp(page);
+    const { sessionId } = await openCanvas(page, "Panel", {
+      "cases.csv": CASES,
+      "firms.csv": FIRMS,
+    });
+    await page.keyboard.press("l");
+    await row(page, "Dataset cases.csv", "gvkey").click();
+    await row(page, "Dataset firms.csv", "gvkey").click();
+    await page.getByRole("button", { name: "Done" }).click();
+    await page.keyboard.press("o");
+    await row(page, "Dataset cases.csv", "case_id").click();
+    await row(page, "Dataset firms.csv", "tic").click();
+    const bring = dialog(page);
+    await expect(bring).toContainText("becomes link 1's answer, and its other Bring overs");
+    await bring.getByText(/becomes link 1's answer/).scrollIntoViewIfNeeded();
+    await page.screenshot({ path: join(SCREENS, "bring-hint-link-answer-1440.png") });
+    await bring.getByRole("radio", { name: /^Take the first/ }).check();
+    await bring.getByRole("button", { name: "Bring over" }).click();
+    const plan = await savedPlan(page, sessionId, (p) => brings(p).length === 1);
+    expect(plan.links[0]?.several).toBe("first");
+  });
+
+  test("through a name match with close names, each column takes one click and the run writes the file", async ({
+    page,
+  }) => {
+    test.setTimeout(90_000);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await signUp(page);
+    const defendants = [
+      "case_id,defendant",
+      "D-1,Northwind Trader",
+      "D-2,Contosso",
+      "D-3,Nobody Corp",
+      "",
+    ].join("\n");
+    const companies = [
+      "company_name,tic,sic",
+      "Northwind Trader,AAA,111",
+      "Contoso,BBB,222",
+      "",
+    ].join("\n");
+    const { terminal } = await openCanvas(page, "Panel", {
+      "defendants.csv": defendants,
+      "companies.csv": companies,
+    });
+    await page.keyboard.press("l");
+    await row(page, "Dataset defendants.csv", "defendant").click();
+    await row(page, "Dataset companies.csv", "company_name").click();
+    const panel = dialog(page);
+    await panel.getByLabel("Name match").check();
+    await panel.getByLabel(/^Also close names/).check();
+    await panel
+      .getByRole("group", { name: /more than one partner, what comes over\?/ })
+      .getByRole("radio", { name: /^The first partner's value/ })
+      .check();
+    await page.getByRole("button", { name: "Done" }).click();
+
+    await page.keyboard.press("o");
+    await row(page, "Dataset defendants.csv", "case_id").click();
+    await row(page, "Dataset companies.csv", "tic").click();
+    await expect(dialog(page)).toHaveCount(0);
+    await row(page, "Dataset companies.csv", "sic").click();
+    await expect(dialog(page)).toHaveCount(0);
+    expect(await writeFile(page, terminal.folder, "output.csv", true)).toBe(
+      ["case_id,tic,sic", "D-1,AAA,111", "D-2,BBB,222", "D-3,,", ""].join("\n"),
+    );
   });
 });

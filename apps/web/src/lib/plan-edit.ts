@@ -369,11 +369,42 @@ export function addLink(
 export function updateLink(
   plan: Plan,
   id: string,
-  change: Partial<Pick<Link, "rule" | "note">>,
+  change: Partial<Pick<Link, "rule" | "note" | "several">>,
 ): Plan {
   return {
     ...plan,
     links: plan.links.map((link) => (link.id === id ? { ...link, ...change } : link)),
+  };
+}
+
+/**
+ * Answers what comes over when a row of the link's left card has several
+ * partners, and moves every Bring over onto the left card through the link to
+ * that answer, so the two never disagree. A Bring over that counts or keeps
+ * every partner has a different shape and keeps its own choice.
+ */
+export function setLinkSeveral(plan: Plan, linkId: string, several: "first" | "list"): Plan {
+  const link = plan.links.find((item) => item.id === linkId);
+  if (link === undefined) {
+    return plan;
+  }
+  const follows = (step: Step) =>
+    step.tool === "bring_over" &&
+    step.pairing.kind === "link" &&
+    step.pairing.linkId === linkId &&
+    (step.multiple === "first" || step.multiple === "list");
+  return {
+    ...updateLink(plan, linkId, { several }),
+    cards: plan.cards.map((card) =>
+      card.id === link.left.cardId && card.steps.some(follows)
+        ? {
+            ...card,
+            steps: card.steps.map((step) =>
+              step.tool === "bring_over" && follows(step) ? { ...step, multiple: several } : step,
+            ),
+          }
+        : card,
+    ),
   };
 }
 
@@ -570,8 +601,7 @@ export function bringOverOntoFile(
  * Puts columns of another card on a file by growing the one accepted Bring
  * over from that card that the file's card already has, a step on it or the
  * Bring over that made it, so the dialog is not asked again. Null when the
- * dialog must ask: no such Bring over or more than one, one that counts
- * partners or runs only online (`onlineOnly`, by id), a column the Bring over
+ * dialog must ask: no such Bring over or more than one (a counting one is not counted), one that runs only online (`onlineOnly`, by id), a column the Bring over
  * does not bring whose name the file's card has from the state the Bring over
  * runs on through its last step or any card made from it after the Bring over
  * has, or a column that is not on the far card. All or none of the columns join. A column the Bring
@@ -591,7 +621,9 @@ export function joinBringOver(
   }
   const near = file.cardId;
   const card = plan.cards.find((item) => item.id === near);
-  const found = bringOvers(plan).filter((item) => item.cardId === near && item.far === cardId);
+  const found = bringOvers(plan).filter(
+    (item) => item.cardId === near && item.far === cardId && item.multiple !== "count",
+  );
   const bring = found[0];
   if (
     card === undefined ||
@@ -599,7 +631,6 @@ export function joinBringOver(
     bring === undefined ||
     (bring.derived ? card.status : card.steps.find((step) => step.id === bring.id)?.status) !==
       "confirmed" ||
-    bring.multiple === "count" ||
     onlineOnly.has(bring.id)
   ) {
     return null;
@@ -686,6 +717,86 @@ export function joinBringOver(
     .slice(after.length - put.added)
     .map((item) => resolveColumn(state, item.columnId)?.name ?? "");
   return { plan: put.plan, added: put.added, names: addedNames, number: bring.number };
+}
+
+/**
+ * Whether a link can be used for a new Bring over on this page: offline, a name
+ * match that ends with an AI step cannot run, so no new Bring over uses it.
+ */
+export function linkRunsHere(link: Link, offline: boolean): boolean {
+  return !(offline && link.rule.kind === "name_match" && link.rule.nameMatch?.depth?.ai != null);
+}
+
+/**
+ * Puts columns of another card on a file through the one accepted link that
+ * joins the file's card (the link's left) and that card, when the link has an
+ * answer to what comes over for several partners and runs here (`runsHere`):
+ * a Bring over as the dialog would make it, with that answer. Null when the
+ * dialog must ask.
+ */
+export function bringThroughLink(
+  plan: Plan,
+  datasets: readonly PlanDataset[],
+  fileId: string,
+  cardId: string,
+  columnIds: string[],
+  runsHere: (link: Link) => boolean = () => true,
+): (ReturnType<typeof addBringOver> & { number: number }) | null {
+  const file = plan.outputs.find((item) => item.id === fileId);
+  if (file === undefined || file.cardId === null || file.cardId === cardId) {
+    return null;
+  }
+  const near = file.cardId;
+  // A card that has a Bring over from this one that brings columns is joined or asked about,
+  // never given a second one in a click.
+  if (
+    bringOvers(plan).some(
+      (item) => item.cardId === near && item.far === cardId && item.multiple !== "count",
+    )
+  ) {
+    return null;
+  }
+  const between = plan.links.filter(
+    (link) =>
+      (link.left.cardId === near && link.right.cardId === cardId) ||
+      (link.left.cardId === cardId && link.right.cardId === near),
+  );
+  const link = between[0];
+  const reader = new PlanReader(plan, datasets);
+  const far = reader.final(cardId);
+  if (
+    between.length !== 1 ||
+    link === undefined ||
+    link.status !== "confirmed" ||
+    link.left.cardId !== near ||
+    link.several == null ||
+    !runsHere(link) ||
+    columnIds.some((columnId) => resolveColumn(far, columnId) === undefined)
+  ) {
+    return null;
+  }
+  // A name the file's card already has would have the new column replace it, so the dialog asks.
+  const taken = new Set(liveColumns(reader.final(near)).map((column) => nameKey(column.name)));
+  if (columnIds.some((columnId) => taken.has(nameKey(resolveColumn(far, columnId)?.name ?? "")))) {
+    return null;
+  }
+  const choice: BringChoice = {
+    near,
+    far: cardId,
+    columns: columnIds.map((columnId) => resolveColumn(far, columnId)?.id ?? columnId),
+    pairing: { kind: "link", linkId: link.id },
+    multiple: link.several,
+    allRows: "in_place",
+  };
+  const made = bringOverOntoFile(
+    plan,
+    datasets,
+    fileId,
+    choice,
+    reader.name(near),
+    reader.name(cardId),
+  );
+  return { ...made, number: link.number };
 }
 
 /** The file without this column, its sort on that column, or its card once no column is left. */
