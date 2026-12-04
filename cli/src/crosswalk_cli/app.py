@@ -1,7 +1,9 @@
 """The `crosswalk` command.
 
-It is the only thing a person types. It first asks whether to work Online or
-Offline. Offline serves the canvas from this computer with no account, no
+It is the only thing a person types. At every start it first looks for a newer
+release (update.py) and, when one is out, asks whether to update: Yes updates and
+starts again, and No goes on to the question of whether to work Online or Offline,
+where Online updates first. Offline serves the canvas from this computer with no account, no
 network and no AI (offline.py). Online links the computer when it needs to,
 lets the person choose a saved canvas or a new one, scans the folder, lets
 them choose which files to send, opens the browser on the canvas, and then
@@ -9,9 +11,9 @@ waits for the server's commands until it is stopped.
 
 The command is the source of truth: it saves the canvas in the data folder's
 crosswalk/ folder, and the server only passes on what the browser asks for.
-Choosing Online or Offline, choosing the canvas, choosing the files, and saying which row of a table
-holds its column names when its first row may be data, are the only things
-it asks in the terminal, and only when a person is there to press keys. The
+Answering the update question, choosing Online or Offline, choosing the canvas, choosing the files,
+and saying which row of a table holds its column names when its first row may be data, are the only
+things it asks in the terminal, and only when a person is there to press keys. The
 row chosen is saved with the dataset, so a resumed canvas does not ask again.
 """
 
@@ -39,7 +41,7 @@ from crosswalk_runtime.audit import GROUP_LABELS
 from rich.console import Console
 from rich.progress import BarColumn, MofNCompleteColumn, Progress, TextColumn
 
-from crosswalk_cli import __version__, limits, picker, store
+from crosswalk_cli import __version__, limits, picker, store, update
 from crosswalk_cli.api import (
     ApiError,
     Client,
@@ -153,7 +155,13 @@ def crosswalk(
     ] = False,
     online: Annotated[
         bool,
-        typer.Option("--online", help="Work online, on the Crosswalk website, without asking."),
+        typer.Option(
+            "--online",
+            help=(
+                "Work online, on the Crosswalk website, as the requested mode. "
+                "A newer release may still ask first."
+            ),
+        ),
     ] = False,
     new: Annotated[
         bool,
@@ -184,11 +192,19 @@ def crosswalk(
         # The whole session reads as one screen, from choosing the canvas to staying connected.
         _reserved = opening(console, _folder_name(folder), __version__)
     try:
-        mode = _choose_mode(
-            workspace,
-            "offline" if offline else "online" if online else None,
-            ask=picker.interactive(),
-        )
+        flagged = "offline" if offline else "online" if online else None
+        if not show:
+            # Before the look-up, so an update elsewhere waits for this crosswalk from its start.
+            update.hold_running(say=lambda line: errors.print(line, soft_wrap=True))
+        newest = None
+        if not show and not offline and update.applies(store.server_url(server)):
+            newest, flagged = _offer_update(flagged, ask=picker.interactive())
+        mode = _choose_mode(workspace, flagged, ask=picker.interactive(), newest=newest)
+        if newest is not None and mode == "online":
+            # Online needs the newest release, so choosing it is choosing to update, which the
+            # menu's Online row and the update question have already said.
+            _install(newest)
+            update.restart("--online")
         if show and mode == "offline":
             console.print(
                 "Offline mode sends nothing anywhere, so there is nothing to show. "
@@ -399,18 +415,116 @@ def _choose_canvas(workspace: Workspace, *, new: bool, ask: bool) -> CanvasFolde
     return opened
 
 
-def _choose_mode(workspace: Workspace, flagged: str | None, *, ask: bool) -> str:
+def _offer_update(flagged: str | None, *, ask: bool) -> tuple[str | None, str | None]:
+    """Look for a newer release before the Online or Offline question, and offer it if there is one.
+
+    Gives the newer release's number, when choosing Online has to install it, and the mode
+    flag to go on with: No to the update question drops `--online`, so the Online or Offline
+    question is asked and Online there says it updates first. Online needs the newest
+    release, so without a person to ask, a newer one stops the command before anything is
+    sent. With no answer from GitHub in time the start goes on and says that Online needs a
+    connection; an answer that cannot be read goes on silently. Answering Yes installs the
+    release and starts the command again, so that path does not return.
+    """
+    answered, latest = update.release_answer()
+    if not answered:
+        if ask:
+            console.print(
+                "crosswalk could not check for updates. Online needs an internet connection.",
+                soft_wrap=True,
+            )
+        return None, flagged
+    if latest is None or not update.is_newer(latest, __version__):
+        return None, flagged
+    if not ask:
+        errors.print(
+            f"crosswalk {latest} is out, and Online needs it. "
+            "Run crosswalk update, or crosswalk --offline.",
+            soft_wrap=True,
+        )
+        raise typer.Exit(1)
+    if update.running_elsewhere():
+        console.print(
+            "Another crosswalk is running on this computer. "
+            f"Stop it to update to {latest}, or work Offline.",
+            soft_wrap=True,
+        )
+        return latest, None
+    with closing(picker.terminal_keys()) as keys:
+        chosen = picker.choose_update(__version__, latest, keys, console)
+    if chosen == "yes":
+        _install(latest)
+        update.restart(None)
+    return latest, None
+
+
+def _install(newest: str) -> None:
+    """Install the release and say so, or say what stopped it, in words that fit its cause."""
+    console.print(f"Updating crosswalk {__version__} to {newest}...", soft_wrap=True)
+    line = update.INSTALL_LINE
+    try:
+        update.install(newest)
+    except update.Busy as busy:
+        errors.print(str(busy), soft_wrap=True)
+        raise typer.Exit(1) from None
+    except update.NotStarted as failed:
+        errors.print(
+            f"{failed} crosswalk {__version__} is still installed. To install by hand, run: {line}",
+            soft_wrap=True,
+        )
+        raise typer.Exit(1) from None
+    except update.Unfinished as failed:
+        errors.print(
+            f"{failed} The install may not have finished. To repair it, run: {line}",
+            soft_wrap=True,
+        )
+        raise typer.Exit(1) from None
+    except KeyboardInterrupt:
+        errors.print(
+            "The update was stopped, and the install may not have finished. "
+            f"To repair it, run: {line}",
+            soft_wrap=True,
+        )
+        raise typer.Exit(130) from None
+    console.print(f"Updated crosswalk {__version__} to {newest}.", soft_wrap=True)
+
+
+@app.command("update")
+def update_command() -> None:
+    """Install the newest release, now. It waits for no question and starts nothing."""
+    if update.number(__version__) is None:
+        errors.print(
+            "This crosswalk was installed from a checkout, so it has no release to update to."
+        )
+        raise typer.Exit(1)
+    latest = update.latest_release()
+    if latest is None:
+        errors.print(
+            "crosswalk could not reach GitHub to find the newest release. Try again later.",
+            soft_wrap=True,
+        )
+        raise typer.Exit(1)
+    if not update.is_newer(latest, __version__):
+        console.print(f"crosswalk {__version__} is the newest.")
+        return
+    _install(latest)
+
+
+def _choose_mode(
+    workspace: Workspace, flagged: str | None, *, ask: bool, newest: str | None = None
+) -> str:
     """Online or Offline: the flag's, or the person's answer, or Online when nobody is there.
 
     The question starts on the mode this folder was last opened in, and on
-    Online the first time, so Enter at once repeats it.
+    Online the first time, so Enter at once repeats it. With a newer release out, the Online
+    row says that choosing it updates first.
     """
     if flagged is not None:
         return flagged
     if not ask:
         return "online"
     with closing(picker.terminal_keys()) as keys:
-        return picker.choose_mode(workspace.last_mode() or "online", keys, console)
+        return picker.choose_mode(workspace.last_mode() or "online", keys, console, newest)
 
 
 def _client(server: str, token: str | None = None) -> Client:

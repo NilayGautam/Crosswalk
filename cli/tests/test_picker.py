@@ -586,7 +586,9 @@ def test_the_question_starts_on_the_mode_last_used_in_this_folder(
     monkeypatch.setattr(
         picker,
         "choose_mode",
-        lambda default, keys, console: asked.append(default) or real(default, keys, console),
+        lambda default, keys, console, newest=None: (
+            asked.append(default) or real(default, keys, console, newest)
+        ),
     )
     pressing(monkeypatch, ["enter"], asked=False)
     open_then_stop(monkeypatch, [])

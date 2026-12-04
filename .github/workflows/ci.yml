@@ -164,7 +164,7 @@ jobs:
           Windows is not supported yet.
 
           Then open a terminal in a folder of data files and run `crosswalk`.
-          Run the same line again to update.
+          crosswalk looks for a newer release when it starts and offers to update itself, or run `crosswalk update`. Commands from before that need this line once more.
           NOTES
           # A draft left by a failed earlier try is replaced. A draft makes no tag,
           # and the installer never sees it, so the release becomes the latest

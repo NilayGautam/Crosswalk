@@ -61,7 +61,7 @@ There are three parts, when working Online. Offline uses only the web app's stat
 | Live updates          | Server-sent events to an open canvas, and one long-lived connection from the server to a running CLI   |
 | Planning models       | Claude, through the Anthropic API                                                                      |
 | CLI language          | Python 3.12 or newer                                                                                   |
-| CLI distribution      | `uv`, installed by a one-line installer                                                                |
+| CLI distribution      | `uv`, installed by a one-line installer; every start looks for a newer release                         |
 | Data runtime          | Polars and DuckDB, with pandas where a format reader needs it                                          |
 | File formats          | CSV, TSV, XLSX, XLS, Parquet, Stata `.dta`                                                             |
 | Name matching         | RapidFuzz for candidate retrieval                                                                      |
@@ -416,6 +416,26 @@ How this is built so far:
 - One installer command sets up `uv` and installs the `crosswalk` command.
   `uv` downloads its own Python, so the user needs neither Python nor an editor.
 - The user opens a terminal in the folder with their files and runs `crosswalk`.
+- At every start, before the Online or Offline question, the command looks up the newest release number (`crosswalk_cli/update.py`): where `github.com/NilayGautam/Crosswalk/releases/latest` redirects, the lookup the installer makes, with no API and no rate limit, held to 2 seconds.
+  The request names only `crosswalk-cli/<version>` as its client, never the computer's name.
+  Only a higher number counts; an equal or lower one, or an answer it cannot read, goes on without a message.
+  With no answer in time (no connection, or GitHub down) the Online or Offline question follows a line saying the command could not check for updates and that Online needs an internet connection.
+  A newer release shows "Would you like to update?" with Yes chosen first.
+  Yes updates and starts the command again with the same options, which then asks Online or Offline on the new version, unless `--online` was given, which the new version follows.
+  No goes to the Online or Offline question on the installed version: Offline works on it, and choosing Online updates first, then starts Online.
+  `--online` meets the same question; No there shows the Online or Offline question too, so nothing is installed without a Yes or a choice of Online, whose row says it updates first.
+  Updating needs nothing from the person: `crosswalk_cli/update.py` downloads that release's own `install.sh` (`releases/download/v<version>/install.sh`, never "latest", so the version cannot move in between), runs it with `CROSSWALK_VERSION` set and `CROSSWALK_QUIET=1`, prints "Updated crosswalk A to B.", and starts the command again with the same options, adding `--online` when it was Online's choice that asked for it.
+  Using the new release's installer keeps how a release installs in one place, so a release that changes its Python version or files still installs from an older command.
+  If the install fails or is stopped, the command says so in a sentence by its cause: when the installer never started (the download failed, the settings or temporary folder cannot be written) it says the installed version is still installed; when the installer ran and failed, timed out or was stopped with Ctrl+C (exit code 130) it says the install may not have finished; both print the install line to run by hand, which repairs the install.
+  While another crosswalk is running it prints only "Another crosswalk is running on this computer. Stop it to update.", with no install line, since installing by hand would replace the command under it.
+  Replacing the installed command under a running one mixes old and new files, so every running crosswalk holds a shared lock on `running.lock` in the settings folder (`$XDG_CONFIG_HOME/crosswalk`, else `~/.config/crosswalk`, never the data folder), and an update needs that lock to itself.
+  While another crosswalk holds it, the update question is replaced by "Another crosswalk is running on this computer. Stop it to update to <version>, or work Offline.", the Online or Offline question follows even under `--online`, and choosing Online stops with "Another crosswalk is running on this computer. Stop it to update.", and `crosswalk update` stops with "Another crosswalk is running on this computer. Stop it to update."
+  A crosswalk started while an update is installing says so and waits for the lock, then starts again with the same options when the installed version changed meanwhile, so it never runs on files being replaced; `--offline` starts wait too.
+  Commands from before this change hold no lock, so this protects from this release on.
+  `crosswalk update` looks up and installs the newest release at any time, with the same installer, lock and messages; it says "crosswalk X is the newest." when nothing is newer, and refuses on a checkout install.
+  It is how a person updates before going offline, and how a script updates after the no-terminal stop below.
+  With nobody at the terminal, a newer release stops the command with exit code 1 before anything is sent, with "Run crosswalk update, or crosswalk --offline."
+  No check runs with `--offline`, with `--show` (which contacts nobody), for `--version` or `crosswalk audit`, for a command installed from a checkout (`0.0.0.dev0`), or for any server other than the hosted one.
 - In an interactive terminal, and without `--show`, the command first clears the screen and draws the welcome box with the folder's name.
   The canvas list, reading progress, header questions, and file list are drawn beneath it, so the whole session reads as one screen.
 - If `crosswalk/` holds saved canvases, the command first lists them by name, most recent first and chosen, with "Start a new canvas" at the end.
@@ -443,13 +463,13 @@ How this is built so far:
 - If the server stops knowing the computer's token, the command clears it and links the computer through the browser again.
   Unlinking is done from the web app's Your computers page, which also stops a command running on that computer.
 - `--show` prints exactly what would be sent and contacts nobody, after the same choice of files, and `--no-browser` prints the pages to open instead of opening them.
-- At every start, in an interactive terminal, the command first asks Online or Offline, on the answer last used in this folder (kept in `crosswalk/last-mode`, written only when `crosswalk/` is Crosswalk's own folder) and on Online the first time.
-  `--offline` and `--online` answer it, cannot be used together, and `--offline` cannot be used with `--server`.
+- At every start, in an interactive terminal, after the update check and its question, the command asks Online or Offline, on the answer last used in this folder (kept in `crosswalk/last-mode`, written only when `crosswalk/` is Crosswalk's own folder) and on Online the first time.
+  `--offline` and `--online` answer it (with a newer release out, `--online` is the requested mode but still meets the update question, and No there, or another crosswalk running, returns to the Online or Offline question), cannot be used together, and `--offline` cannot be used with `--server`.
   When the terminal is not interactive there is no question and the mode is Online; an interactive `--show` asks, and on Offline prints that nothing is sent, and a piped `--show` prints the scan as before.
 
 ### Offline mode
 
-- Offline needs no sign-in, no server and no AI. The command starts a Python standard library `ThreadingHTTPServer` on `127.0.0.1` and a free port, serving the page folder `cli/src/crosswalk_cli/page` and answering the session routes the page calls (`/api/sessions/:id` and its `plan`, `events`, `approve`, `measure`, `examples`, `pairs`, `runs`, `cards` and `datasets` routes) itself, in `crosswalk_cli/offline.py`.
+- Offline needs no sign-in, no server and no AI, and no update check when `--offline` is given; the check at the start of an unflagged run comes before the question, and with an update the person chooses there, which downloads the release's installer and files, is all an Offline session can have requested. The command starts a Python standard library `ThreadingHTTPServer` on `127.0.0.1` and a free port, serving the page folder `cli/src/crosswalk_cli/page` and answering the session routes the page calls (`/api/sessions/:id` and its `plan`, `events`, `approve`, `measure`, `examples`, `pairs`, `runs`, `cards` and `datasets` routes) itself, in `crosswalk_cli/offline.py`.
 - The session's changes are saved by the same `CanvasFolder.apply` as online, one at a time, so `canvas.json` is identical in both modes.
   The layout of new cards is a port of `placeCards`, `cardHeight` and `sendScan`; `packages/contract/fixtures/send-scan.json` is run against both by `apps/api/test/send-scan.test.ts` and `cli/tests/test_offline.py`.
 - The server answers only a request whose `Host` is its own `127.0.0.1:port` or `localhost:port`, whose cookie is the tab's, and, for a change, whose `Origin` is its own page.
@@ -1080,6 +1100,8 @@ The Lex Machina project's rules still apply to it: Crosswalk's code and tests ne
 - The server stores accounts, sign-in sessions, linked computers, and encrypted AI keys, and later credits and their usage.
 - It holds a canvas's schema cards, profiles, Plan, chat, and run status in memory only, while its command is connected and for 5 minutes after, and never writes them to its database or logs.
 - It never stores or receives a cell value.
+- The command downloads a release's `install.sh` from GitHub and runs it only when the person chooses to update or runs `crosswalk update`, only for the version it found.
+- The command's update check asks GitHub for the newest release number at every start except `--offline` and `--show`, sending only `crosswalk-cli/<version>`, and nothing about the files, the account or the computer.
 - Canvases, Plans, chat history, run records, and audit results are saved only in the data folder, on the user's machine.
 - Cell values go only to an AI provider, only for an AI step or its audit, only for the columns the user agreed to, and directly from the user's machine; OpenRouter passes them on to the model's maker.
 - An AI key is given only to a CLI linked to the same account, for one run, and is held in memory.
@@ -1093,6 +1115,7 @@ The Lex Machina project's rules still apply to it: Crosswalk's code and tests ne
 
 - Every pull request runs Biome, Ruff, type checks, Vitest, pytest, a build, and the Playwright suite with the real CLI.
 - Deploying on merge is added in the deployment phase.
+- The installer is `apps/web/public/install.sh`, attached to each release; the release notes tell people to run it again to update, which the command also does for them. The installer's `CROSSWALK_QUIET` switch leaves out its closing "Done. Open a terminal" lines, for that use.
 - Merging to main publishes a release of the CLI and the runtime by itself, when the merge changes what people download.
   The version comes from the merged pull request's title and stays below 1.0; a pull request titled exactly `chore: release 1.0.0` declares 1.0.
 

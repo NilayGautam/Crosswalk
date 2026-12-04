@@ -5,7 +5,8 @@
 #
 # It needs nothing else: uv is installed first when it is missing, and uv brings
 # its own Python. Run it again to update. Set CROSSWALK_VERSION=0.3.0 to install
-# one version.
+# one version. The crosswalk command updates itself with this script, one version
+# at a time, and sets CROSSWALK_QUIET=1 to leave out the closing instructions.
 set -eu
 
 REPO="https://github.com/NilayGautam/Crosswalk"
@@ -45,6 +46,10 @@ say "Installing crosswalk $version..."
 uv tool install --force --python 3.13 \
   "crosswalk-cli @ $base/crosswalk_cli-$version-py3-none-any.whl" \
   --with "crosswalk-runtime @ $base/crosswalk_runtime-$version-py3-none-any.whl"
+
+if [ -n "${CROSSWALK_QUIET:-}" ]; then
+  exit 0
+fi
 
 say
 if (PATH="$ORIGINAL_PATH"; command -v crosswalk >/dev/null 2>&1); then

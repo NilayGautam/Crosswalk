@@ -23,11 +23,15 @@ curl -LsSf https://github.com/NilayGautam/Crosswalk/releases/latest/download/ins
 Windows is not supported yet.
 
 The installer sets up [uv](https://docs.astral.sh/uv/) if it is missing, which brings its own Python, and installs the command from the release.
-Run the same line again to update.
+When a newer release is out, the command says so before it asks Online or Offline, and asks whether you would like to update; Yes updates and starts again on its own, with nothing to run.
+Answer No and the Online or Offline question follows: Offline works on the installed version, and choosing Online updates first, since Online needs the newest release.
+With no connection the check gives up after 2 seconds and says Online needs an internet connection.
+`crosswalk update` updates at any time, and waits for no question; the install line above also still works, and is how a command from before this feature updates once.
 Then open a terminal in a folder of data files and run `crosswalk`.
 
-The command first asks whether to work **Online** or **Offline**, and Enter repeats the answer last used in that folder.
+The command first asks whether to work **Online** or **Offline**, and Enter repeats the answer last used in that folder. (When a newer release is out, the update question comes first, with Yes chosen.)
 Offline needs no account, no sign-in, no internet, and no AI: the command opens the canvas in a browser tab on this computer, from a copy of the page inside the command, and nothing leaves the computer.
+Before it asks, the command looks up the newest release number on GitHub, sending only its own version, and `--offline` skips that look-up.
 Offline canvases are the same files as online ones, so a canvas made in one mode opens in the other.
 A canvas that has AI steps opens offline with those steps marked online-only, and its Run waits until you remove those steps or choose Online.
 See [Work offline](#work-offline).
@@ -101,8 +105,9 @@ To unlink a computer, open Your computers in the web app.
 | `crosswalk --no-browser`   | Print the pages to open instead of opening them.                                           |
 | `crosswalk --follow-links` | Also read files and folders that are links to somewhere in this folder.                    |
 | `crosswalk --server <url>` | Talk to another Crosswalk server.                                                          |
-| `crosswalk --offline`      | Work offline without asking: no account, no internet, no AI, in a tab on this computer.    |
-| `crosswalk --online`       | Work online without asking.                                                                |
+| `crosswalk --offline`      | Work offline without asking: no account, no internet, no AI, no update check.              |
+| `crosswalk --online`       | Work online as the requested mode; a newer release may still ask first.                    |
+| `crosswalk update`         | Install the newest release now. It stops while another crosswalk is running.               |
 
 The tool reads CSV, TSV, XLSX, XLS, Parquet, and Stata `.dta` files.
 It never sends a cell value.
@@ -147,7 +152,8 @@ Two canvases open offline in one browser keep separate cookies and stay usable.
 Offline has no AI anywhere.
 To run a canvas that has AI steps, remove those steps, or run `crosswalk` again and choose Online.
 The page is a build of the same web app with every AI part removed, and the command refuses to estimate or run a plan with an AI step.
-It makes no network connection except the one from your own browser to itself.
+Once you work offline it makes no network connection except the one from your own browser to itself.
+The only requests before that are the update check, which asks GitHub for the newest release number and is skipped by `--offline`, and an update you choose there, which downloads the new release.
 The AI library is installed with the command, since one install serves both modes, but offline never loads it.
 `--offline` cannot be used with `--server`, and `--show` asks the question in a terminal, and on Offline only says there is nothing to send; piped, it prints the scan as before.
 A canvas saved by an older command must be opened once online to be converted.

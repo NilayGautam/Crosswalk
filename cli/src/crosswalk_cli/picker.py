@@ -48,6 +48,10 @@ MODE_CHOICES = (
 )
 
 HEADER_KEYS = "Up and Down move, Enter chooses."
+UPDATE_CHOICES = (
+    ("yes", "Yes", "A few seconds, then crosswalk starts again here."),
+    ("no", "No", "Online will update first. Offline works on {current}."),
+)
 # The widest a cell is shown when choosing a table's header row.
 HEADER_CELL_WIDTH = 16
 
@@ -366,18 +370,25 @@ def choose_canvas(
     raise EOFError("The terminal closed before a canvas was chosen.")
 
 
-def choose_mode(default: str, keys: Iterable[str], console: Console) -> str:
-    """Show Online and Offline and follow the keys until Enter. Gives "online" or "offline".
+def _choose_one(
+    header: str,
+    choices: Sequence[tuple[str, str, str]],
+    cursor: int,
+    keys: Iterable[str],
+    console: Console,
+    ended: str,
+) -> str:
+    """Show the (value, label, note) choices under `header` and follow the keys until Enter.
 
-    The cursor starts on `default`. Raises EOFError when the keys end before Enter.
+    The cursor starts on row `cursor`. Gives the chosen value; raises EOFError(`ended`)
+    when the keys end before Enter.
     """
-    cursor = next((index for index, item in enumerate(MODE_CHOICES) if item[0] == default), 0)
-    label_width = max(len(item[1]) for item in MODE_CHOICES)
+    label_width = max(len(item[1]) for item in choices)
 
     def drawn() -> Group:
         width = console.size.width
-        lines = [Text(MODE_HEADER, style="bold"), Text(HEADER_KEYS, style="dim")]
-        for index, (_, label, note) in enumerate(MODE_CHOICES):
+        lines = [Text(header, style="bold"), Text(HEADER_KEYS, style="dim")]
+        for index, (_, label, note) in enumerate(choices):
             line = Text.assemble(
                 ">" if index == cursor else " ", " ", label.ljust(label_width), "  ", (note, "dim")
             )
@@ -392,15 +403,60 @@ def choose_mode(default: str, keys: Iterable[str], console: Console) -> str:
     with Live(drawn(), console=console, auto_refresh=False, transient=True) as live:
         for key in keys:
             if key == "enter":
-                return MODE_CHOICES[cursor][0]
-            if key in ("down", "end"):
-                cursor = len(MODE_CHOICES) - 1
-            elif key in ("up", "home"):
+                return choices[cursor][0]
+            if key == "down":
+                cursor = min(cursor + 1, len(choices) - 1)
+            elif key == "up":
+                cursor = max(cursor - 1, 0)
+            elif key == "end":
+                cursor = len(choices) - 1
+            elif key == "home":
                 cursor = 0
             else:
                 continue
             live.update(drawn(), refresh=True)
-    raise EOFError("The terminal closed before a mode was chosen.")
+    raise EOFError(ended)
+
+
+def choose_mode(
+    default: str, keys: Iterable[str], console: Console, newest: str | None = None
+) -> str:
+    """Show Online and Offline and follow the keys until Enter. Gives "online" or "offline".
+
+    The cursor starts on `default`. `newest` is a release Online has to install first, which
+    its row says. Raises EOFError when the keys end before Enter.
+    """
+    cursor = next((index for index, item in enumerate(MODE_CHOICES) if item[0] == default), 0)
+    choices = MODE_CHOICES
+    if newest is not None:
+        choices = (
+            ("online", "Online", f"Updates to {newest} first, then starts. Your keys, as before."),
+            *MODE_CHOICES[1:],
+        )
+    return _choose_one(
+        MODE_HEADER,
+        choices,
+        cursor,
+        keys,
+        console,
+        "The terminal closed before a mode was chosen.",
+    )
+
+
+def choose_update(current: str, newest: str, keys: Iterable[str], console: Console) -> str:
+    """Ask whether to update to the newer release. Gives "yes" or "no".
+
+    The cursor starts on Yes. Raises EOFError when the keys end before Enter.
+    """
+    choices = [(key, label, note.format(current=current)) for key, label, note in UPDATE_CHOICES]
+    return _choose_one(
+        f"crosswalk {newest} is out. You have {current}. Would you like to update?",
+        choices,
+        0,
+        keys,
+        console,
+        "The terminal closed before the update question was answered.",
+    )
 
 
 @dataclass(frozen=True)
