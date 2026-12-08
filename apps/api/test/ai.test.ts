@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { createDecipheriv, randomBytes } from "node:crypto";
 import Anthropic from "@anthropic-ai/sdk";
 import {
   DEFAULT_FUZZY,
@@ -12,9 +12,9 @@ import { anthropicClient, needsWorkspace } from "../src/ai/anthropic";
 import { CHAT_MODEL, runChat } from "../src/ai/chat";
 import { KeySealer, KeyStore } from "../src/ai/keys";
 import { type ChatDataset, EditRefused, PlanEditor } from "../src/ai/plan-editor";
-import { openDatabase } from "../src/db/client";
 import { user } from "../src/db/schema";
 import { sse } from "./anthropic";
+import { type MemoryDatabase, openMemoryDatabase } from "./memory";
 
 const SECRET = randomBytes(32).toString("base64url");
 
@@ -64,35 +64,60 @@ function editor(change?: (plan: Plan) => void): PlanEditor {
 }
 
 describe("KeySealer", () => {
-  it("opens what it sealed, for the same user and provider only", () => {
+  it("opens what it sealed, for the same user and provider only", async () => {
     const sealer = new KeySealer(SECRET);
-    const sealed = sealer.seal("sk-ant-secret-1234", "u1", "anthropic");
+    const sealed = await sealer.seal("sk-ant-secret-1234", "u1", "anthropic");
     expect(sealed).not.toContain("secret");
-    expect(sealer.open(sealed, "u1", "anthropic")).toBe("sk-ant-secret-1234");
-    expect(() => sealer.open(sealed, "u2", "anthropic")).toThrow();
-    expect(() => sealer.open(sealed, "u1", "openai")).toThrow();
+    expect(await sealer.open(sealed, "u1", "anthropic")).toBe("sk-ant-secret-1234");
+    await expect(sealer.open(sealed, "u2", "anthropic")).rejects.toThrow();
+    await expect(sealer.open(sealed, "u1", "openai")).rejects.toThrow();
   });
 
-  it("cannot open with another secret", () => {
-    const sealed = new KeySealer(SECRET).seal("sk-ant-secret", "u1", "anthropic");
-    expect(() =>
+  it("cannot open with another secret", async () => {
+    const sealed = await new KeySealer(SECRET).seal("sk-ant-secret", "u1", "anthropic");
+    await expect(
       new KeySealer(randomBytes(32).toString("base64url")).open(sealed, "u1", "anthropic"),
-    ).toThrow();
+    ).rejects.toThrow();
   });
 
-  it("refuses a seal whose tag was cut short", () => {
+  it("refuses a seal whose tag was cut short", async () => {
     const sealer = new KeySealer(SECRET);
-    const [iv, tag, body] = sealer.seal("sk-ant-secret", "u1", "anthropic").split(".");
+    const [iv, tag, body] = (await sealer.seal("sk-ant-secret", "u1", "anthropic")).split(".");
     const short = Buffer.from(tag ?? "", "base64url")
       .subarray(0, 4)
       .toString("base64url");
-    expect(() => sealer.open(`${iv}.${short}.${body}`, "u1", "anthropic")).toThrow(
+    await expect(sealer.open(`${iv}.${short}.${body}`, "u1", "anthropic")).rejects.toThrow(
       "A stored AI key is damaged.",
     );
   });
 
   it("refuses a secret of the wrong size", () => {
     expect(() => new KeySealer("short")).toThrow(/32 bytes/);
+  });
+
+  it("opens a key the Node server sealed on Azure, with the same secret", async () => {
+    // Sealed by the server before the move to Workers, with Node's own crypto.
+    const secret = Buffer.alloc(32, 7).toString("base64url");
+    const sealedOnAzure = "AAECAwQFBgcICQoL.z-QltbZ-cYAMbC1IozAkKQ.a-rEEXN99DoS04n5hnUDlMxdzPtqBw";
+    expect(await new KeySealer(secret).open(sealedOnAzure, "user-1", "anthropic")).toBe(
+      "sk-ant-sealed-on-azure",
+    );
+  });
+
+  it("seals a key Node's own crypto opens, so the two are the same seal", async () => {
+    const secret = randomBytes(32);
+    const sealed = await new KeySealer(secret.toString("base64url")).seal(
+      "sk-ant-sealed-on-workers",
+      "user-1",
+      "openrouter",
+    );
+    const [iv, tag, body] = sealed.split(".").map((part) => Buffer.from(part, "base64url"));
+    const decipher = createDecipheriv("aes-256-gcm", secret, iv as Buffer, { authTagLength: 16 });
+    decipher.setAAD(Buffer.from("user-1:openrouter"));
+    decipher.setAuthTag(tag as Buffer);
+    expect(Buffer.concat([decipher.update(body as Buffer), decipher.final()]).toString()).toBe(
+      "sk-ant-sealed-on-workers",
+    );
   });
 });
 
@@ -145,19 +170,19 @@ describe("anthropicClient", () => {
 });
 
 describe("KeyStore", () => {
-  let database: Awaited<ReturnType<typeof openDatabase>>;
+  let database: MemoryDatabase;
   let store: KeyStore;
 
   beforeEach(async () => {
-    database = await openDatabase();
+    database = openMemoryDatabase();
     store = new KeyStore(database.db, new KeySealer(SECRET));
     for (const id of ["u1", "u2"]) {
       await database.db.insert(user).values({ id, name: id, email: `${id}@example.com` });
     }
   });
 
-  afterEach(async () => {
-    await database.close();
+  afterEach(() => {
+    database.close();
   });
 
   it("stores, replaces, lists, and removes a key per user and provider", async () => {

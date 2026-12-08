@@ -1,18 +1,22 @@
-// Sets a new password for an account without email: on the laptop that runs
-// Crosswalk or, with DATABASE_URL and the hosted settings set, against the
-// hosted site's database. A person who can open their email uses
-// "Forgot your password?" on the log in page instead.
+// Sets a new password for an account without email, on the laptop that runs
+// Crosswalk or, with --remote, on the hosted site's database. A person who
+// can open their email uses "Forgot your password?" on the log in page instead.
 //
 //   pnpm reset-password ada@example.com
+//   pnpm reset-password ada@example.com --remote
 //
-// On a laptop, stop the server first: the embedded database allows one process at a time.
+// It changes the accounts database through wrangler, so a running server need
+// not be stopped. --remote needs wrangler signed in to the Cloudflare account.
 
+import { spawnSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { Writable } from "node:stream";
-import { createAuth } from "../src/auth";
-import { type DatabaseHandle, openConfiguredDatabase } from "../src/db/client";
-import { loadConfig } from "../src/env";
-import { LoggingMailer } from "../src/mail";
+import { fileURLToPath } from "node:url";
+import { hashPassword } from "better-auth/crypto";
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 
 const MIN_LENGTH = 8;
 
@@ -38,36 +42,52 @@ function ask(question: string): Promise<string> {
   });
 }
 
+/** A text as SQLite reads it. */
+function quoted(text: string): string {
+  return `'${text.replaceAll("'", "''")}'`;
+}
+
+class DatabaseFailed extends Error {}
+
+/** Runs SQL on the accounts database and gives back the rows of its last statement. */
+function sql(command: string, remote: boolean): Record<string, unknown>[] {
+  const where = remote
+    ? ["--remote"]
+    : [
+        "--local",
+        "--persist-to",
+        join(resolve(process.env.CROSSWALK_DATA_DIR ?? join(ROOT, ".data")), "state"),
+      ];
+  const ran = spawnSync(
+    join(ROOT, "node_modules", ".bin", "wrangler"),
+    ["d1", "execute", "crosswalk", ...where, "--json", "--yes", "--command", command],
+    { cwd: ROOT, encoding: "utf8", env: { ...process.env, WRANGLER_SEND_METRICS: "false" } },
+  );
+  if (ran.status !== 0) {
+    throw new DatabaseFailed();
+  }
+  const answers = JSON.parse(ran.stdout) as { results?: Record<string, unknown>[] }[];
+  return answers.at(-1)?.results ?? [];
+}
+
 async function main(): Promise<number> {
-  const email = process.argv[2]?.trim().toLowerCase();
+  const remote = process.argv.includes("--remote");
+  const email = process.argv
+    .slice(2)
+    .find((argument) => !argument.startsWith("--"))
+    ?.trim()
+    .toLowerCase();
   if (email === undefined || email === "") {
-    console.error("Usage: pnpm reset-password <email>");
+    console.error("Usage: pnpm reset-password <email> [--remote]");
     return 2;
   }
-  const config = loadConfig();
-  let database: DatabaseHandle;
   try {
-    database = await openConfiguredDatabase(config.databaseUrl, config.dataDir);
-  } catch {
-    console.error(
-      config.databaseUrl !== null
-        ? "The database at DATABASE_URL could not be reached."
-        : "The database could not be opened. Stop the Crosswalk server and try again.",
-    );
-    return 1;
-  }
-  try {
-    const auth = createAuth(database.db, {
-      ...config,
-      mailer: new LoggingMailer(),
-      emailVerification: config.email !== null,
-    });
-    const context = await auth.$context;
-    const found = await context.internalAdapter.findUserByEmail(email);
-    if (found === null) {
+    const [found] = sql(`select id from "user" where lower(email) = ${quoted(email)}`, remote);
+    if (found === undefined) {
       console.error(`There is no account for ${email}.`);
       return 1;
     }
+    const userId = String(found.id);
     const password = await ask("New password: ");
     if (password.length < MIN_LENGTH) {
       console.error(`The password must be at least ${MIN_LENGTH} characters.`);
@@ -77,24 +97,29 @@ async function main(): Promise<number> {
       console.error("The two passwords do not match. Nothing was changed.");
       return 1;
     }
-    const hash = await context.password.hash(password);
-    const accounts = await context.internalAdapter.findAccounts(found.user.id);
-    if (accounts.some((account) => account.providerId === "credential")) {
-      await context.internalAdapter.updatePassword(found.user.id, hash);
-    } else {
-      // The account was made with Google only, so it has no password yet.
-      await context.internalAdapter.linkAccount({
-        userId: found.user.id,
-        providerId: "credential",
-        accountId: found.user.id,
-        password: hash,
-      });
-    }
-    await context.internalAdapter.deleteUserSessions(found.user.id);
+    const hash = quoted(await hashPassword(password));
+    const user = quoted(userId);
+    // An account made with Google only has no password yet, so it is given one.
+    sql(
+      [
+        `update account set password = ${hash}, updated_at = cast(unixepoch('subsecond') * 1000 as integer) where user_id = ${user} and provider_id = 'credential'`,
+        `insert into account (id, account_id, provider_id, user_id, password) select ${quoted(randomBytes(16).toString("hex"))}, ${user}, 'credential', ${user}, ${hash} where not exists (select 1 from account where user_id = ${user} and provider_id = 'credential')`,
+        `delete from session where user_id = ${user}`,
+      ].join("; "),
+      remote,
+    );
     console.log(`The password for ${email} was changed, and every device was signed out.`);
     return 0;
-  } finally {
-    await database.close();
+  } catch (error) {
+    if (!(error instanceof DatabaseFailed)) {
+      throw error;
+    }
+    console.error(
+      remote
+        ? "The site's database could not be reached. Sign wrangler in to Cloudflare and try again."
+        : "The database could not be opened. Start Crosswalk once with pnpm start, so it exists, and try again.",
+    );
+    return 1;
   }
 }
 

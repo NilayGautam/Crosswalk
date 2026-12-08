@@ -21,6 +21,7 @@ from crosswalk_cli import runs, store
 from crosswalk_cli.api import ApiError, Client
 from crosswalk_cli.datasets import LEFT_OUT, Header, find_files, read_cards, scan
 from crosswalk_cli.workspace import CanvasFolder, Workspace, in_use, read_canvas
+from sockets import dial_through
 
 SERVER = "http://crosswalk.test"
 DEVICE_URL = f"{SERVER}/device?user_code=ABCD1234"
@@ -340,7 +341,7 @@ def link() -> None:
 def run(monkeypatch, server: Server, arguments: list[str] | None = None):
     def client(address: str, token: str | None = None) -> Client:
         assert address == SERVER
-        return Client(address, token, httpx.MockTransport(server))
+        return Client(address, token, httpx.MockTransport(server), dial_through(server))
 
     monkeypatch.setattr(cli, "_client", client)
     # No input is given, so a question in the terminal would end the command with an error.
@@ -1122,7 +1123,7 @@ def test_an_explicit_server_wins_over_the_environment(folder: Path, monkeypatch,
 
     def client(address: str, token: str | None = None) -> Client:
         asked.append(address)
-        return Client(SERVER, token, httpx.MockTransport(server))
+        return Client(SERVER, token, httpx.MockTransport(server), dial_through(server))
 
     store.save_token("http://flag.test:9000", "good-token")
     monkeypatch.setattr(cli, "_client", client)

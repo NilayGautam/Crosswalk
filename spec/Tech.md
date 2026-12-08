@@ -11,11 +11,13 @@
   The command is the source of truth for a canvas and saves it in the data folder.
   The server only relays a live session, from memory, and keeps nothing about a canvas.
 - Favor quality, simplicity, robustness, and long term maintainability over development speed.
-- Nothing runs 24/7.
-  Every server-side workload scales to zero.
+- Nothing runs 24/7, and nothing makes the user wait for it to wake.
+  Every server-side workload scales to zero, on a platform that starts in milliseconds, so there is no cold start.
+- Each choice in the stack is made for what the product needs, not for what I already know.
 - Each side uses the language its ecosystem is best at: TypeScript for the web, Python for the CLI and the data work.
 - Deterministic by construction.
-  Tested templates do the work, and no generated code is ever run.
+  Tested templates do the work, and no code is ever written at run time.
+  A custom tool's code is written once by the tool builder, checked, tested, and saved under a version (see "Custom tools" under Templates).
 
 ## System overview
 
@@ -38,7 +40,7 @@ There are three parts, when working Online. Offline uses only the web app's stat
    The canvas with its toolbar, the chat, the output pane, and the account pages: sign in, AI keys, and linked computers.
    It has no list of saved work.
 2. **Server.**
-   Stores accounts, linked computers, and the user's AI keys.
+   Stores accounts, linked computers, the user's AI keys, copies of the user's custom tools, and the marketplace of published tools.
    Holds a live session in memory, passes changes between the browser and the command, and talks to the AI models that help build a Plan.
    It writes nothing about a canvas.
 3. **CLI.**
@@ -54,12 +56,14 @@ There are three parts, when working Online. Offline uses only the web app's stat
 | Canvas                | React Flow (`@xyflow/react`)                                                                           |
 | Client state          | Zustand, holding the Plan                                                                              |
 | Styling               | Tailwind CSS v4, with the tokens recorded in `apps/web/DESIGN.md`                                      |
-| API                   | Hono on Node, serving the API and the static web build from one process                                |
+| API                   | Hono on Cloudflare Workers, with the static web build served from the same Worker as static assets     |
 | Validation            | Zod, with the Plan schema exported as JSON Schema for the CLI                                          |
-| Database              | Postgres with Drizzle: embedded PGlite on a laptop, hosted Postgres later                              |
+| Database              | Cloudflare D1 (SQLite) with Drizzle, the same on a laptop through the local Workers runtime            |
+| File storage          | Cloudflare R2, for custom tool packages only                                                           |
 | Auth                  | Better Auth: email and password, Google sign-in, and the device authorization flow for linking the CLI |
-| Live updates          | Server-sent events to an open canvas, and one long-lived connection from the server to a running CLI   |
-| Planning models       | Claude, through the Anthropic API                                                                      |
+| Live updates          | One Durable Object per live session, with a WebSocket to the open canvas and one to the running CLI    |
+| Planning models       | Claude through the Anthropic API, a ChatGPT plan, or the user's own assistant through MCP              |
+| Custom tool isolation | A separate, closed-off Python process for each custom tool's code                                      |
 | CLI language          | Python 3.12 or newer                                                                                   |
 | CLI distribution      | `uv`, installed by a one-line installer; every start looks for a newer release                         |
 | Data runtime          | Polars and DuckDB, with pandas where a format reader needs it                                          |
@@ -70,17 +74,28 @@ There are three parts, when working Online. Offline uses only the web app's stat
 | Lint and format       | Biome for TypeScript, Ruff for Python                                                                  |
 | Unit tests            | Vitest for TypeScript, pytest for Python                                                               |
 | E2E tests             | Playwright driving the real server, a real browser, and the real CLI                                   |
-| Hosting               | None yet. Decided in the deployment phase.                                                             |
+| Hosting               | Cloudflare Workers, on the paid plan I already have. See Hosting.                                      |
 | CI/CD                 | GitHub Actions                                                                                         |
+
+The API, database, live updates, and hosting rows are what the code in the repository runs on, since the Roadmap's Phase 13.
+The hosted site itself is moved to it once, by hand, as `infra/README.md` says; until then it still runs the last Node build on Azure.
+The web app did not change: Next.js built as a static export was never the cause of the wait.
 
 ### Database
 
-- The schema and queries are written once, for Postgres, with Drizzle.
-- On a laptop the database is PGlite, which is Postgres running inside the server process and storing its files in a local folder.
+- The schema and queries are written once, for SQLite, with Drizzle, and the database is Cloudflare D1.
+  The database is small and simple, a handful of tables read by key, so it does not need Postgres, and D1 has no server to wake.
+- On a laptop the same Worker runs in the local Workers runtime that `wrangler` brings, with D1 as a file in a local folder.
   There is no Docker and no database to install.
-- When Crosswalk is deployed, the same schema and migrations point at a hosted Postgres, and only the connection changes.
-- It holds only users, sign-in sessions, linked computers, and sealed AI keys, and later credits and their usage.
-  Nothing about a canvas is ever written to it.
+- Migrations are applied by the deploy, before the new code goes live, never when the server starts.
+- It holds only users, sign-in sessions, linked computers, sealed AI keys, the user's toolbar arrangement, the list of their custom tools, and the marketplace's listings, and later credits and their usage.
+  A custom tool's files are kept in R2 under the hash of their contents, and the database holds the hash.
+  Nothing about a canvas is ever written to either.
+- There is one migration to start from, `apps/api/drizzle/0000_accounts.sql`, written for SQLite.
+  The Postgres migrations before it are gone: what they changed in the accounts is already in the accounts that are copied.
+- The move copies the accounts, linked computers, and sealed keys across once, with `pnpm copy-accounts`, which reads the Azure Postgres and writes SQL that D1 loads, and carries the secret that seals the keys with them.
+  A time is kept as whole milliseconds and a yes or no as 1 or 0.
+- The API's tests open the same tables in memory, in Node's own SQLite, from the same migration files.
 
 ### Accounts
 
@@ -98,12 +113,12 @@ There are three parts, when working Online. Offline uses only the web app's stat
 - A forgotten password is reset by email: "Forgot your password?" on the log in page asks for the address and answers the same whether or not it has an account.
   The emailed link opens `/reset-password/` to choose a new password, works once and for one hour, signs out every browser and linked computer, and ends on the log in page.
   A reset also confirms an address that was not confirmed yet, since the link reached it.
-  Without email, `pnpm reset-password` sets a new password from the terminal.
+  Without email, `pnpm reset-password` sets a new password from the terminal, through `wrangler`, on the laptop's database or with `--remote` on the site's.
 - Signing up again with an address that has an account answers the same as a new sign up, and emails the owner that they already have an account.
 - Google sign-in is switched on by setting a Google OAuth client ID and secret.
   Without them the Google button is not shown.
 - An account signed up by email and the same email signing in through Google are one account, once the email account's address is confirmed.
-- An account exists only for signing in, linked computers, the user's AI keys, and later bought credits and their usage.
+- An account exists only for signing in, linked computers, the user's AI keys, their toolbar arrangement and custom tools, and later bought credits and their usage.
 - It holds no projects, canvases, datasets, profiles, Plans, chat history, or run records, and there is no project list page.
 - Signing in on the website with no command running shows the account, with its AI keys and linked computers, and says to open a terminal in a data folder and run `crosswalk`.
 
@@ -112,7 +127,10 @@ There are three parts, when working Online. Offline uses only the web app's stat
 - A user adds one key per AI provider in their account settings.
   Providers supported first: Anthropic, OpenAI, and OpenRouter.
 - Keys are encrypted at rest with a key that is not stored in the database.
-  The sealing key lives in the server's data folder, and each sealed key is bound to its user and provider.
+  The sealing key is a Worker secret, `CROSSWALK_AI_KEY_SECRET`, and on a laptop a file in the server's data folder; each sealed key is bound to its user and provider.
+- Keys are sealed and opened with AES-256-GCM through Web Crypto.
+  A sealed key is the IV, the tag, and the body, each base64url, joined by dots, which is the form the Node server wrote, so a key sealed on Azure opens on the Worker with the same secret.
+  A test opens a key that Node's own crypto sealed, and Node's crypto opens one the Worker sealed.
 - A key is never sent to a browser after it is saved, and never logged.
   The AI keys page shows only the provider, the last four characters, and when it was added.
 - An Anthropic key that belongs to the whole organization rather than one workspace is kept with the ID of the workspace to use.
@@ -200,6 +218,12 @@ Each tool on the toolbar writes one kind of Plan part, and each kind of step is 
   The old name is struck through in grey and the new column wears a "New" tag, in a final form set in the design pass, and one click restores the old one.
 - A **link** is a match line between two cards, always drawn, in its own colour with its number.
   A column brought over through it wears its number and colour.
+- A link's **second pair** is a column on each card that must agree as well as its keys, kept on the link's rule as `confirmWith`, for an exact link and a normalized ID only, at most one per link.
+  It is drawn as two thinner arms from the link's number to the two columns' squares, which wear the link's colour, and the line's label names both pairs.
+  Dragging from the number to a column of either card drops an arm there (`dropArm` in `apps/web/src/lib/second-pair.ts`): it moves that card's arm when the link has a pair; otherwise it makes the pair with the other card's column of the same name, read from the names alone, or with the arm the canvas is holding for the other card; otherwise the canvas holds the arm, dashed and unsaved, until the other is dropped.
+  A drop that makes or changes the pair opens the link's panel, and a drop on the link's own key, on a third card, or for a name match or a time-aware link changes nothing and says why.
+  The keyboard path is the tick box "The rows must also agree on a second pair of columns" in the link's panel, which the Bring over dialog also has for an exact match and a cleaned identifier by its own columns; it first offers the columns the two cards name alike.
+  The second pair is compared as written for an exact match and cleaned as the keys are for a normalized ID, and a blank never agrees.
 - Choosing a **name match**, for a link or a Bring over, opens the name match settings, asked in the order matching runs (see Name match settings in `Mission.md`).
   First "How far should matching go?": Same name only, Also after cleaning, Also close names, or Also ask an AI, each also doing the ones above it.
   Then only the chosen rungs' settings: which cleanings to apply (case, punctuation, legal suffixes, extra spaces) with the match evidence; for close names, "What kind of names are these?" (people, companies and organizations, drugs, places, or something else, filled in with Crosswalk's guess from the column names), "How are close names scored?" (a switch and a weight for each of Accents, Word order, Initials, Nicknames, and Typos), then "Match the closest name when it is at least [0.90] similar" and the measured count of rows it would match at that similarity; for an AI, "Which matcher?", with the cleaning folded under Advanced, since it still decides which rows reach the AI.
@@ -230,7 +254,8 @@ Each tool on the toolbar writes one kind of Plan part, and each kind of step is 
 - Every tool has a keyboard path: with a column row focused, pressing Enter applies the active tool to it, and a tool that needs a second column opens a list to choose it from.
 - The chat is a panel at the left edge that folds away, or a bar above the output pane on a narrow window.
 - An estimate or run is shown in the output pane in place of the output cards, covering every file, with its own buttons in the pane's foot.
-- Each open canvas holds one server-sent event stream, which says when the datasets or the Plan, the command's connection, or the latest run changed.
+- Each open canvas holds one WebSocket to its session, which says when the datasets or the Plan, the command's connection, or the latest run changed.
+  The Offline page, served by the command, is told the same over a server-sent event stream.
 
 ### How the Plan is stored
 
@@ -241,7 +266,7 @@ Each tool on the toolbar writes one kind of Plan part, and each kind of step is 
   The server passes it to the command, which writes `canvas.json` and answers with the new revision, and only then is the save confirmed to the browser.
   A save on an older revision is refused with 409 and the current Plan, so two windows never silently overwrite each other.
 - While the command is not connected, nothing can be saved and the canvas is read-only.
-- Each confirmed save tells the session's open canvases to read the Plan again, over the same server-sent events that announce new datasets.
+- Each confirmed save tells the session's open canvases to read the Plan again, over the same socket that announces new datasets.
 - The canvas holds the Plan in a Zustand store, shows a change at once, and saves after a short pause, one save at a time.
   When a save is refused, the canvas takes the current Plan and tells the user that their last change conflicted.
 - The Plan refers to datasets by id.
@@ -254,15 +279,22 @@ Using a tool writes a step, a derived card, a link, or an output file.
 The chat changes the Plan through the same tools, and its changes arrive as proposed parts.
 The same Plan always gives the same files, and the chat only ever adds proposals to it.
 
-### Saved definitions
+### Saved workflows
 
-- A definition is a reviewed piece of a plan: a link, a Formula step, or a Keep rule, with a name, a description, who saved it, and a version number.
-- It refers to columns by role, such as "the firm identifier", not by a file's column names, so it can be used with another canvas's datasets.
-- Adding it to a canvas asks the user which column plays each role, then adds it as proposed parts drawn dashed, like the chat's suggestions.
-- A plan records the definition and version each part came from, and the run record lists them.
-- Definitions are saved on the user's machine, for example in `~/.crosswalk/definitions/`, and are shared by sending the file.
-  They are not stored on the account.
-  Sharing them across a research group is revisited later.
+- A workflow is one or more confirmed parts of a plan, saved together: steps on a card, links, and derived cards, with a name, a description, who saved it, and a version number.
+  It holds only parts made by tools, built-in or custom, and never code of its own; a custom tool it uses is named by id and version.
+- Each column a workflow reads is a slot, with the role it plays, its type, and the name of the column it was saved with.
+  Columns the workflow's own steps make are not slots.
+- Using a workflow opens a dialog with one button per slot.
+  A button starts filled with the saved column when the card in hand has a column of that name and type, and empty otherwise.
+  Clicking a button and then a column on the canvas fills it, and the keyboard does the same through a list of columns.
+  The workflow cannot be added until every slot is filled with a column of a type it accepts.
+- Its parts are then added as proposed parts drawn dashed, like the chat's suggestions.
+- A plan records the workflow and version each part came from, and the run record lists them.
+- Workflows are saved on the user's machine, in `~/.crosswalk/workflows/`, and are shared by sending the file.
+  A workflow carries column names, so it is not stored on the account and is not in the marketplace.
+- They are listed in a panel of their own on the canvas, not in the toolbar.
+  How the dialog and the list look is settled in a design pass.
 
 ## Templates
 
@@ -275,7 +307,7 @@ No AI takes part in compiling.
 | --------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Read      | Read a file or a sheet, with the header row, rows to skip, and column types as settings.                                                              |
 | Clean     | Trim and case, pad with zeros, strip punctuation or legal suffixes, standardize names, parse a date, take a year, rename.                             |
-| Match     | Exact, normalized ID with a collision check, name match, time-aware.                                                                                  |
+| Match     | Exact and normalized ID, each with an optional second pair of columns, name match, time-aware.                                                        |
 | Enrich    | Bring columns across a match. Classify each row into fixed categories with AI. Extract a field with AI.                                               |
 | Rows      | Keep rows where a rule holds, keep rows found in another card, top N, seeded sample, remove duplicates.                                               |
 | Reshape   | One row per value of a multi-value cell, collapse back, wide to long and back, one row per year between two dates, stack files with the same columns. |
@@ -298,11 +330,109 @@ No AI takes part in compiling.
 
 ### When no template fits
 
-- The chat says what it cannot do and why, and proposes the nearest thing it can.
+- The chat says what it cannot do and why, proposes the nearest thing it can, and offers to make a custom tool for the rest.
 - The request is recorded, with the Plan around it, as a template request.
   It is kept locally in the canvas folder, for example as a list in `canvas.json` or a file beside it, and nothing about it goes to the server.
-- New templates ship in a release of the runtime, with tests.
-  Nothing is ever patched in at run time.
+- New built-in templates ship in a release of the runtime, with tests.
+  Nothing is ever patched in at run time: a custom tool is installed before a plan can use it, and a plan names the exact version.
+
+### Custom tools
+
+A custom tool is a template the user owns, written by the tool builder (see "The tool builder" under Where AI is used).
+It is the one place where code an AI wrote is run, so everything about it is fixed in advance: its shape, what it may import, how it is checked, and where it runs.
+
+**The package.**
+A custom tool is a folder:
+
+```
+<tool id>/<version>/
+  tool.json    name, description, mark, key, kind, version, author, the builder and model that wrote it,
+               the columns or cards the user clicks (by role and type), the settings and their allowed values,
+               the columns it adds, the contract version, and the SHA-256 of every other file
+  tool.py      the code, in named sections
+  notes.json   a plain explanation of each section, written for someone who does not program
+  tests/       cases: small input tables, settings, and the expected output
+```
+
+- The settings are declared as a small JSON Schema, and the web app draws the tool's form from it, so a custom tool brings no code to the browser.
+- The columns a tool adds are declared in `tool.json`, by name pattern and type, so the canvas shows them without running anything.
+  The check below proves on the tests that the code's output matches what is declared.
+- A test made from the user's own rows is marked private.
+  It stays on the computer and is left out of the account's copy and of anything published.
+
+**Kinds.**
+Each kind is a contract and a starter template the builder begins from, grouped the way the built-in tools are.
+
+| Kind            | Like                  | Takes                        | Gives back                                                   |
+| --------------- | --------------------- | ---------------------------- | ------------------------------------------------------------ |
+| Column          | Clean, Formula        | The chosen columns of a card | New columns, with the same rows in the same order            |
+| Rows            | Keep, Dedupe, Sample  | A card                       | Which rows to keep, and nothing else                         |
+| New card        | Split, Count, Stack   | One or more cards            | A derived card, and a sentence saying what one row is        |
+| AI for each row | Classify, Extract     | The chosen columns of a card | The text to ask about each row, and how to read the answer   |
+| Analysis        | The Analyze templates | A card                       | Tables or charts, written beside the output files in the run |
+
+- The code is one pure function per kind: tables and settings in, tables out, as Polars frames.
+- A tool of the AI kind never calls a model.
+  It builds the question and reads the answer, and the runtime's own AI client makes every call, so consent, the outbound gate, the estimate, the cache, and the audit are the built-in ones.
+- A tool that needs chance takes its seed from the runtime, so the same plan gives the same files.
+- No kind changes how rows pair.
+  A custom match kind would have to write match decisions and evidence, and is left for later.
+
+**The check.**
+The checker is part of the runtime, plain Python with no AI in it, and the same checker runs when a tool is built, when it is installed, and before it is published.
+
+- `tool.json` is valid for its kind and contract version, and every file's hash matches.
+  A tool whose files were changed by hand fails here and does not run; the way to change a tool is to ask the builder.
+- The code is parsed, never run, and refused if it imports anything outside the kind's allowed list (Polars, the standard library's text, number, and date modules, RapidFuzz, and for Analysis the statistics and chart libraries), or uses `eval`, `exec`, `compile`, `__import__`, `open`, attribute tricks that reach them, or anything that starts a process, opens a file, or reaches the network.
+- Every top-level block of the code sits in a named section, and every section has an explanation in `notes.json`.
+- The tests pass, the output matches the declared columns, running twice gives the same answer, and a Column tool returns the rows it was given.
+
+An antivirus scanner is not part of the check.
+A scanner recognises known malicious files, and a tool is new code no scanner has seen, so it would pass every tool and promise a safety it does not give.
+The allowed list and the closed-off process below are what stop a tool from doing harm.
+
+**Where it runs.**
+A custom tool's code never runs inside the command's own process.
+
+- The runtime starts a separate Python process for it, hands it tables as Arrow data over a pipe, and takes tables back the same way.
+- That process has no network, can read and write nothing but its own temporary folder, is given none of the command's environment, AI keys, or tokens, and is stopped at a time and memory limit.
+- The walls are layered, and none is trusted alone: the parsed-code check, a Python audit hook in the child that refuses file, network, and process events, and the operating system's own sandbox where there is one (Landlock and seccomp on Linux, the sandbox profile on macOS).
+- This applies to every custom tool, the user's own included, since the user did not write the code either.
+
+**In a Plan.**
+
+- A step or derived card made by a custom tool names the tool's id, version, and package hash, with its settings and the columns playing each role.
+- The compiled script calls the tool through the closed-off process, and the step's cache key includes the package hash.
+- The run record lists every custom tool used, with its version, hash, and author.
+- The chat can propose a step that uses a custom tool the user has, as a proposed part like any other.
+
+**Where tools are kept.**
+
+- On the computer, in `~/.crosswalk/tools/`, which is the source of truth and works offline.
+- On the account, as a copy, so a newly linked computer gets the same toolbar.
+  The command syncs when it starts Online: the newer version wins, and no version is ever deleted by a sync.
+- In the canvas folder, `crosswalk/<canvas name>/tools/`, as a copy of each version that canvas's plan uses.
+  A canvas opened on a computer without the tool offers to add it from there, after the check.
+- The account counts the tools a user made and keeps there.
+  The first three are free, and what more costs is decided with the paid product; nothing is charged or refused before then.
+
+**The marketplace.**
+
+- Publishing sends the package, without private tests and without the conversation that built it, to the server, which runs the check again and lists it.
+  The check is plain Python, so the server runs it in a Python Worker; the check that protects a user is still the one their own command runs when it adds the tool.
+- A listing has the description, kind, author's display name, version, the test results, the number of times it was added, and a "Made by Crosswalk" mark for ours.
+- See the code splits the page 40 to 60: the marketplace stays on the left, and the right shows the package with one tab per file, each section beside its explanation.
+- Adding a tool that Crosswalk did not make asks the user to agree, once per tool, that they use it at their own risk.
+- A tool is added at one version and stays there; an update is offered and never applied by itself.
+- A listing can be reported, and I can take one down.
+  Taking it down stops new adds and tells those who added it; it does not reach into their computers.
+- Everything in the marketplace is free in the first version.
+
+**The toolbar.**
+
+- The toolbar's order, the hidden tools, each custom tool's key, and where the toolbar is docked (any edge, or floating) are one small document, kept on the account and in `~/.crosswalk/toolbar.json` for Offline.
+- The built-in letters stay reserved; a custom tool gets a free letter or a two-key shortcut, and is always reachable with Tab and the arrow keys.
+- Marks come from one set drawn in Crosswalk's style and recorded in `apps/web/DESIGN.md`; the builder offers a few and the user picks. No image is generated.
 
 ### Determinism
 
@@ -320,6 +450,8 @@ No AI takes part in compiling.
 | Choose how Bring over pairs rows                     | No AI. The dialog recommends no pairing, and a single accepted link is only the way already drawn. |
 | Understand a typed request and propose Plan parts    | Large model with tool calls that edit the Plan.                                                    |
 | Write a formula or a prompt                          | Large model. The user reads it before confirming.                                                  |
+| Build a custom tool                                  | Large model, ahead of time, through the tool builder. The check and the tests have no AI in them.  |
+| Run a custom tool                                    | No AI, unless the tool is of the AI kind, and then the runtime's own AI client makes the calls.    |
 | Compile the Plan into a script                       | No AI. Templates and settings.                                                                     |
 | Match or classify rows at run time                   | A model from a provider the user has a key for, called from the CLI.                               |
 | Judge a sample of matches in an accuracy audit       | A second model, different from the matcher, called from the CLI.                                   |
@@ -370,6 +502,90 @@ The planning models in the first two AI rows are paid for with the user's own An
   A change to the chat's wording is kept only when a comparison of live runs of today's chat and the changed chat on the same held-out cases says keep: the changed chat must be right (right tool and settings, and asked when needed) more often by more than the noise range, on at least 20 cases, with right final rows not dropping and unrequested parts not rising.
   The comparison scores both sides again with one scorer and prints only totals, so whoever changes the chat sees no held-out case.
   `apps/api/bench/README.md` says how.
+
+### Using an AI plan instead of a key
+
+The chat and the tool builder are long conversations with a large model, which an API key makes costly.
+A user can run both on a plan they already pay for instead.
+What each maker allows was read on 2026-12-04 and decides the design.
+
+- Anthropic's Claude Code terms say a third-party developer may not offer Claude.ai sign-in in their own application, or route requests through a user's plan on their behalf, and must use API keys in a product.
+  So Crosswalk never starts `claude` for the user and never touches a Claude sign-in.
+  The same page says nothing stops a person using the unmodified Claude Code with their own plan, which is what the first way below is.
+- OpenAI's Codex pages recommend API keys for automation and do not say a third-party tool may start `codex` on the user's sign-in, so Crosswalk does not do that either.
+  OpenAI does offer "ChatGPT plan usage" in Sign in with ChatGPT, for open-source and locally hosted apps, with a form to fill in for a paid or hosted one.
+
+| Way                  | The conversation happens in    | Pays                    | Used for                                  |
+| -------------------- | ------------------------------ | ----------------------- | ----------------------------------------- |
+| The user's assistant | Claude or ChatGPT, through MCP | The user's own plan     | The chat and the tool builder             |
+| ChatGPT plan sign-in | Crosswalk's own chat box       | The user's ChatGPT plan | The chat and the tool builder             |
+| API key              | Crosswalk's own chat box       | The user's key, by use  | Both, and every step that asks row by row |
+
+**The user's assistant, through MCP.**
+MCP, the Model Context Protocol, is the standard way an AI assistant uses tools that another program offers.
+Crosswalk offers its tools this way, and the user adds Crosswalk to the assistant they already use.
+
+- The same tools are offered in two forms.
+  - A local server, `crosswalk mcp`, for assistants that run on the computer: Claude Code, Codex, and the Claude desktop app.
+    It talks to the running `crosswalk` command on the same computer and to nothing else.
+  - A remote server on the hosted site, at `/mcp`, for assistants that run in a browser or on a phone: Claude's and ChatGPT's chat apps, which add it as a connector.
+    The user signs in to their Crosswalk account to connect it, and the server passes each tool call to their running command through the live session, as it passes the canvas's changes today.
+- The tools are the chat's Plan tools and the tool builder's tools, and nothing that reads a file.
+  The assistant sees names, column names, types, and profiles, never a cell value, and every part it adds is proposed.
+- The user types in their assistant's window, and the canvas or the workshop in the browser shows each change as it is made.
+  Accepting, rejecting, and agreeing to a blueprint stay in the browser.
+- The tool builder's instructions ship as a skill for each assistant that takes one, and are also given by the server itself, so an assistant with no skill installed is still led through the phases.
+- Which chat apps can add a connector, and on which of their plans, is their makers' choice and changes; the page that explains connecting says what works today.
+- A tool's description and results are text an AI reads, so nothing from a user's file, a published tool, or a workflow is put there unescaped.
+
+**ChatGPT plan sign-in.**
+
+- The command, not the server, signs the user in with OpenAI's own flow and keeps the token in the operating system's keychain.
+  The chat loop then runs in the command, calling OpenAI directly, and the browser's messages reach it through the live session.
+- It qualifies as an open-source, locally hosted app only once the repository has an open-source licence.
+  Because the site is hosted and a paid product is planned, the interest form is sent before this is built, and it is built only on a yes.
+- The planning model is then an OpenAI model, so the chat test bench and the builder test bench must pass on it before it is offered.
+
+**In every way.**
+
+- Steps that ask an AI about every row (name matching, Classify, Extract, a custom tool of the AI kind, and audits) always use an API key through the runtime's AI client.
+- Offline has none of this, since it has no AI.
+- The chat test bench and the builder test bench score each way on its own.
+
+### The tool builder
+
+The builder is a fixed harness, not an open conversation: the same phases, starter templates, and checks whichever model drives it.
+
+- The harness is code in the command.
+  The model is whichever way the user chose above, and with an API key the loop runs in the command with the key handed over as it is for a run.
+- The builder is a state machine.
+  Each phase has its own tools and its own structured output, checked against a schema, and the tools of a later phase are refused until the earlier phase's output is valid and, where marked, the user has agreed.
+  The same machine sits behind the MCP tools, so an outside assistant cannot skip a phase.
+
+| Phase                | What the model returns                                                                       | What code does with it                                                            | Next                                  |
+| -------------------- | -------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- | ------------------------------------- |
+| 1. Understand        | The request restated: inputs, outputs, examples, limits, and questions for the user          | Validates it, and puts the questions to the user                                  | When no question is open              |
+| 2. Check what exists | Either a set of Plan parts that does the job with the tools the user has, or why none can    | Runs the plan checks on the parts; a set that passes is shown as the way to do it | The user saves a workflow, or goes on |
+| 3. Blueprint         | Name, kind, what the user clicks, settings, columns added, example rows, what it will not do | Validates it against the kind, and shows it                                       | When the user agrees                  |
+| 4. Fill the template | The package: code in sections, explanations, and tests that include the blueprint's examples | Writes it into an empty scratch folder outside the data folder                    | At once                               |
+| 5. Check             | Fixes for what failed                                                                        | Runs the checker and the tests, up to a set number of rounds, then says it cannot | When everything passes                |
+| 6. Finish            | A few marks from Crosswalk's set                                                             | Installs the version the user names and adds it to the toolbar                    | When the user picks a mark            |
+| 7. Hone              | A changed blueprint                                                                          | Goes back to phase 3, and an accepted change becomes a new version                | For as long as the user asks          |
+
+- Phase 2 is why a tool is not built when it is not needed.
+  The parts it proposes use built-in tools, the user's custom tools, and their workflows.
+  When the set passes, the user is told how to do it by hand, the parts are proposed on the canvas if one is open, and saving them as a workflow is one click.
+  The user can still ask for a tool, and the reason they give goes into the blueprint.
+- Every phase's output is kept with the tool, in its history on the computer, so a later change starts from what was understood before.
+- What the builder may see is the user's choice.
+  By default it sees the request, the blueprint, and made-up rows.
+  The user may give it rows they type or a file they point to; rows from a card go only for the columns the user ticks, never from a confidential column, and the screen names the AI maker they go to.
+  Trying a tool on a card's real rows without showing them to the builder is always possible: the command runs it and reports counts and errors, and writes example rows to a file it opens on the computer, as See sample pairs does.
+- The workshop is a page of the web app with the conversation, the blueprint, the test results, the code viewer, and a place to try the tool.
+  The `Tools` choice in the command opens it without a canvas, and the canvas opens it from the toolbar.
+- The builder test bench, beside the chat test bench, holds written requests with held-out tests for each kind, and requests that are already possible.
+  It scores each phase: whether the request was understood, whether an already possible request was caught and a new one was not, whether the blueprint chose the right kind and settings, whether the built tool passes the held-out tests, how many rounds it took, and whether asking twice gives the same blueprint.
+  A change to the builder's instructions is kept only when it does at least as well on the held-out requests.
 
 ### Model registry
 
@@ -465,6 +681,9 @@ How this is built so far:
 - `--show` prints exactly what would be sent and contacts nobody, after the same choice of files, and `--no-browser` prints the pages to open instead of opening them.
 - At every start, in an interactive terminal, after the update check and its question, the command asks Online or Offline, on the answer last used in this folder (kept in `crosswalk/last-mode`, written only when `crosswalk/` is Crosswalk's own folder) and on Online the first time.
   `--offline` and `--online` answer it (with a newer release out, `--online` is the requested mode but still meets the update question, and No there, or another crosswalk running, returns to the Online or Offline question), cannot be used together, and `--offline` cannot be used with `--server`.
+- The same question gets a third answer, Tools, and `--tools` answers it.
+  It opens the workshop where custom tools are made, tried, and arranged, with no canvas and without reading the folder, so it works in any folder.
+  It needs the account, like Online, because copies of the tools and the marketplace live there.
   When the terminal is not interactive there is no question and the mode is Online; an interactive `--show` asks, and on Offline prints that nothing is sent, and a piped `--show` prints the scan as before.
 
 ### Offline mode
@@ -474,13 +693,16 @@ How this is built so far:
   The layout of new cards is a port of `placeCards`, `cardHeight` and `sendScan`; `packages/contract/fixtures/send-scan.json` is run against both by `apps/api/test/send-scan.test.ts` and `cli/tests/test_offline.py`.
 - The server answers only a request whose `Host` is its own `127.0.0.1:port` or `localhost:port`, whose cookie is the tab's, and, for a change, whose `Origin` is its own page.
   The cookie (`HttpOnly`, `SameSite=Strict`) is given in exchange for a one-time key in the address the command prints or opens; a spent key is refused.
-  Addresses that exist only on the hosted server (the command stream, chat, keys) answer 404.
+  Addresses that exist only on the hosted server (the command's socket, chat, keys) answer 404.
+  The page's signals stay a server-sent event stream here, since the standard library has no WebSocket server; the page chooses by its build.
 - The page is the web app's static AI-free build (`apps/web/scripts/build-offline.mjs`), which scans its output for AI words.
   `scripts/build-offline-page.sh` copies it into the command's package, and the wheel includes it (`artifacts` in `cli/pyproject.toml`).
   The release job builds it before the wheels and checks the built command serves it.
 - `crosswalk_runtime.estimate` and `run` take `offline=True`, which refuses a plan with an AI step (an AI name match, Classify or Extract) before reading anything, and the page session checks the same first.
   An audit judged by an AI runs only on an AI step, so it needs no check of its own, and a choice left for a removed step is ignored.
   `crosswalk_runtime.ai` loads its provider clients lazily, so offline never imports `anthropic`.
+- Custom tools already on the computer work Offline, since they are files and running one needs no AI; a tool of the AI kind is marked online-only like any AI step.
+  Making or changing a tool, syncing, and the marketplace need Online or Tools.
 - The canvas shows the plan's AI steps marked online-only, and Run waits until they are removed or the user chooses Online.
   Plan problems the web app finds before a run show as a failed run from the runtime's own check, and evidence for the chat is not sent, since there is no chat.
 
@@ -518,8 +740,16 @@ The protocol is written down in `packages/contract/src/folder.ts`.
 - Every change from the browser, such as a Plan edit, a card move, or a confidential mark, goes to the command, and so does each finished chat turn, which the server sends.
   The command writes `canvas.json` and answers with the new revision, and only then is the change confirmed to the browser.
   A change made on an older revision is refused with the current state, as the 409 rule for the Plan does.
-- The command holds one server-sent event stream open, reconnecting with a growing wait when it drops.
-  The server sends it commands on that stream, and it answers with acknowledgements and reports.
+- The command holds one WebSocket open, to `/api/sessions/:id/commands`, reconnecting with a growing wait when it drops.
+  The server sends it commands on that socket, and it answers with acknowledgements and reports, each an ordinary request.
+- Each message on a session's socket is JSON text, `{ event, data }`: `ready` when it opens, `ping` every 20 seconds, and `command` with the command to the command line tool, or the name of the part to read again to an open tab.
+  A socket that says nothing for a minute is taken to have gone.
+- A command from before sockets asks for a stream at that address and is answered 426 with one sentence that says to update it.
+- Each session is held in a room (`apps/api/src/room.ts`): the session, its sockets, and the routes about it.
+  On the site a room is the Durable Object `SessionObject`, named by the session's id, and the Worker passes it every request about that session after the session check.
+  A session's id is worked out from its account, so a request for another account's session is refused before any object is woken.
+- One more Durable Object per account, `DirectoryObject`, knows which of the account's sessions are live, for the page that lists them and for unlinking a computer.
+  Each session's object holds a socket to it for as long as it has a session, so the list is exactly the sessions that are live, and both hold this in memory only.
 - When the command disconnects, the browser says it is gone and the canvas is read-only.
   The server keeps the session in memory for 5 minutes, so a network blip or a laptop sleeping does not end it, and then drops it.
 - After that window, or after a server restart, an open browser tab shows that the command has gone and how to start it again.
@@ -811,12 +1041,15 @@ A fuzzy step with `lexical` (`{ version: "1", kind, scorers }`, `templates/lexic
 - Score: words pair one to one in any order, each pair earning 1 for the same word or a scorer's weight for an accent, a nickname, an initial, or a typo (one letter off in a word of five letters or more, a doubled letter in one of four, or two letters off, for 0.04 less, in one of twelve or more, by rapidfuzz's OSA distance; never for drugs), and each word counts by how rare it is among the far names (IDF); the share of credit both ways is combined as a harmonic mean, times the word-order weight when the order crosses.
   People compare surnames first, a surname earning typo credit only as any word does, so Li and Lin stay two surnames, then first names, and a conflicting middle name costs 0.05.
   The score is never below the spelling similarity, and a far name written several ways, such as two rows that clean to the same name, is scored by its best way, so the order of the far rows never matters.
-- Vetoes: two names whose numbers, Jr. and Sr., or North and South differ are never alike, whatever their spelling.
-- Clear winner: the closest name is a match at the similarity asked for only when it is at least 0.04 ahead of the next, or 0.1 ahead by spelling; when it rests on an acronym, or in part on an initial, a middle initial included, it is offered, never matched.
+- Vetoes, with no AI step only: two names whose numbers, Jr. and Sr., or North and South differ are never alike, whatever their spelling.
+  With an AI step nothing is vetoed: a name with such a difference is offered like any other close name, and the AI decides.
+- Clear winner, with no AI step: the closest name is a match at the similarity asked for only when it is at least 0.04 ahead of the next, or 0.1 ahead by spelling; when it rests on an acronym, or in part on an initial, a middle initial included, it is offered, never matched.
   The reason says what the score rests on, such as "closest name, 0.97 similar, by word order and a nickname", and a row left unmatched says why, such as "the closest name is not clearly ahead of the next", "the closest name agrees in part by an initial", or "the close names were ruled out: numbers differ".
 - Nothing is learned from the data but how rare each word is among the far names, and nothing is random, so the same names give the same decisions in any row order.
   On a laptop, 5,000 unmatched rows against 20,000 far names take about six to seven seconds.
-- With an AI step the stage only finds and orders the candidates it is offered; the AI step and its prompt are unchanged.
+- There are two modes. With an AI step the stage finds and orders the candidates and offers the AI every one scoring at or above the AI threshold (default 0.60), the closest first and at most the number of candidates set (default 10); the AI step and its prompt are unchanged.
+  With no AI step the stage picks the best lexical match, the closest name, only when it scores at or above the minimum score (default 0.90), else the row has no match.
+  The AI threshold, the number of candidates, and the minimum score are editable in the match's settings, each with its default, and are part of the decisions' cache key.
 - A version the runtime does not know is refused with "<link> scores close names in a way this version of Crosswalk does not know. Choose close names again."; the settings show a step saved without `lexical` with a note, "This plan scores close names the older way", and a button that switches it to the stage.
 - On a set of 4,509 public names (members of Congress and candidates, companies, drugs, cities, counties, countries, universities, and federal agencies, with their right partners), the stage at 0.90 matches 2,185 rightly with 55 wrong partners and reaches 72.0% of names; spelling alone matched 991 with 9 wrong and reached 57.7%.
   These lists are in the runtime's tests, and a test fails when a change matches fewer than 2,150 rightly, more than 70 wrongly, or reaches fewer than 70% of names.
@@ -838,7 +1071,7 @@ An AI step at the end of a name match chooses among the close names the fuzzy st
 
 - The depth's `ai` is `null` or `{ promptVersion }`, and needs a fuzzy step.
   The model and what each column sends are the Bring over's run choices, `runChoices.aiSteps[<Bring over id>]`.
-- With an AI step, the fuzzy step only finds candidates and takes no similarity to match at: the AI decides every row the rules left that has candidates, and the contract and the runtime refuse a plan that sets both.
+- With an AI step, the fuzzy step only finds candidates, using the AI threshold and the number of candidates, and takes no minimum score to match at: the AI decides every row the rules left that has candidates, and the contract and the runtime refuse a plan that sets both.
 - Reviewed pairs and the rules decide first, so the AI never changes their decisions, and a "never" pair or identifiers that disagree keep a far name out of the candidates, so the AI can never pick it.
 - Each question goes through `gate_match`, and every question is gated before anything is sent.
   Rows that would send exactly the same thing are asked once, and the answers are kept in the AI cache, so a run asked again or resumed asks only what it has not.
@@ -1083,15 +1316,52 @@ The Lex Machina project's rules still apply to it: Crosswalk's code and tests ne
 
 ## Hosting
 
-- Crosswalk is live at `crosswalk.nilaygautam.com`, as one container on Azure Container Apps in the environment it shares with Stepwise, with its accounts in a database of its own on Stepwise's Postgres server.
-  `infra/README.md` says what runs where and how a deploy works.
-- Locally, nothing changes:
-  `pnpm start` builds the web app and serves it with the API and the embedded database at `localhost:8787`.
+How the code in the repository runs, since Phase 13:
+
+- Crosswalk runs on Cloudflare Workers, on the paid plan I already have, at `crosswalk.nilaygautam.com`, whose DNS is already in Cloudflare.
+  Its use fits inside what the plan includes, so the site costs nothing beyond the plan.
+- One Worker serves everything from one origin, so there is still no CORS.
+  The static web build is served as the Worker's static assets, from the edge, without running any code.
+  The API is the same Hono app, which runs on Workers as it does on Node.
+- A Worker starts in milliseconds, so the site scales to zero and nobody waits for it.
+- Each live session is one Durable Object, named by the session.
+  The browser and the command each hold a WebSocket to it, and it relays between them as the server's memory does today.
+  It keeps the session's state in memory only and never writes it to its storage, so the rule that nothing about a canvas is stored still holds.
+  When the object is restarted or put to sleep, the command sends its saved state again, as it does today after a server restart.
+- Because sessions no longer share one process, nothing limits the site to one copy.
+- Accounts are in D1, and custom tool packages in R2.
+- The remote MCP server is a route of the same Worker, signed in to with the Crosswalk account, and it reaches the user's command through that session's Durable Object.
+- The chat's calls to Anthropic stream through the Worker; waiting on a stream does not count against a Worker's processing time.
+  A reply that is saying nothing writes a comment line every second, because a browser that has left is only noticed when something is written to it, and a stopped chat must stop calling the model.
+- Secrets (`auth-secret`, `ai-key-secret`, the Resend key, the Google client secret) are Worker secrets.
+  `ai-key-secret` is carried over from Azure unchanged, or every stored key becomes unreadable.
+- `wrangler.jsonc` in the repository describes the Worker, its database, bucket, and Durable Object, and replaces the Terraform files and the Dockerfile.
+- Locally, `pnpm start` builds the web app and serves it with the API at `localhost:8787` in the local Workers runtime, with D1 and the Durable Objects on the laptop.
   `pnpm dev` does the same with live reload, with the web app on port 3210 forwarding `/api` to the server.
-- One Hono process serves both the API and the static web build, so there is one origin and no CORS.
-- That single process is what is deployed, as one container that scales to zero and never runs more than one copy, since live sessions are held in its memory.
-  Moving live sessions out of memory, for example to Durable Objects, comes before more than one copy is needed.
-- The server stores only accounts, sign-in sessions, linked computers, and sealed AI keys, and later credits and their usage.
+  `apps/api/scripts/serve.mjs` starts both: it makes the two secrets in the data folder on the first start, applies the migrations to the local database, and runs `wrangler dev`.
+- Better Auth needs Node's `AsyncLocalStorage`, so the Worker runs with the `nodejs_compat` flag.
+  Crosswalk's own server code imports no Node module.
+- An email sent after the answer has gone out is kept going with the Worker's `waitUntil`.
+- The API's tests run in Node against the same rooms held in memory, and `apps/api/test/worker.test.ts` runs the real Worker in the local Workers runtime, with real sockets, and then searches everything the runtime wrote to disk, the Durable Objects' storage included, for anything about the canvas.
+
+Where the hosted site is until it is moved:
+
+- One container on Azure Container Apps in the environment it shares with Stepwise, with its accounts in a database of its own on Stepwise's Postgres server, running the last build made before Phase 13.
+- The wait on a first visit comes from three things there: the container scales to zero and takes seconds to start, it compiles its TypeScript with `tsx` each time it starts, and it migrates the database before it answers.
+- Until the move, the container is kept awake with one copy always running (`min_replicas = 1` in `infra/terraform`), paid from the Azure credit.
+- The move is done once, by hand, as `infra/README.md` lists step by step.
+  The new command cannot talk to the old site, so this code is merged to `main` only as part of the move.
+- After the move, the Azure container, registry, and `crosswalk` database are removed, and Stepwise keeps its own.
+
+What was considered and not chosen:
+
+- Keeping Azure and one copy always on: the smallest change, but it pays for an idle server once the student credit ends and still limits the site to one copy.
+- A small always-on server of my own: almost no code change, but a machine to patch and watch.
+- Keeping Postgres on a host that sleeps: the database would then be the thing that wakes slowly.
+
+In both:
+
+- The server stores only accounts, sign-in sessions, linked computers, sealed AI keys, toolbar arrangements, and custom tools, and later credits and their usage.
   Live sessions are held in memory, so a restart ends them, and each command opens its session again with the canvas state it saved.
 
 ## Security and privacy
@@ -1106,15 +1376,22 @@ The Lex Machina project's rules still apply to it: Crosswalk's code and tests ne
 - Cell values go only to an AI provider, only for an AI step or its audit, only for the columns the user agreed to, and directly from the user's machine; OpenRouter passes them on to the model's maker.
 - An AI key is given only to a CLI linked to the same account, for one run, and is held in memory.
 - The approval page shows what will be sent before it is sent, and the estimate screen shows what a run will do before it runs.
-- A script is compiled on the user's machine from templates that shipped with the CLI.
-  No code arrives from the server, so there is nothing generated to distrust.
+- A script is compiled on the user's machine from templates that shipped with the CLI, and from the custom tools the user installed.
+  A custom tool is the only code that can arrive from the server.
+  It is checked on the user's machine before it is installed, whoever published it, and it runs only in a closed-off process with no network and no access to the user's files (see "Custom tools" under Templates).
+- A custom tool's copy on the account and in the marketplace holds no file name, column name, or value from the user's files, and never a private test or the conversation that built it.
+- Crosswalk never starts another maker's assistant and never holds its sign-in.
+  An assistant the user connects through MCP is given Crosswalk's own tools only, none of which reads a file, and a cell value only when the user chooses to show rows to the tool builder.
+- The remote MCP server passes tool calls to the user's running command and stores nothing about a canvas, like the rest of the server.
+- A ChatGPT plan token is kept by the command in the operating system's keychain and is never sent to Crosswalk's server.
 - Whether a dataset's license allows sending values to an AI provider is the user's call.
   Crosswalk shows the columns and asks, and does not guess.
 
 ## CI/CD
 
 - Every pull request runs Biome, Ruff, type checks, Vitest, pytest, a build, and the Playwright suite with the real CLI.
-- Deploying on merge is added in the deployment phase.
+- A merge to `main` deploys the site, by applying the D1 migrations and then `wrangler deploy`, once the repository variable `CLOUDFLARE_DEPLOY` is `true`, which is set when the site moves.
+- The No waiting workflow asks the site for its first page and first API answers twice a day, each once and unwarmed, and fails if one takes a second or more.
 - The installer is `apps/web/public/install.sh`, attached to each release; the release notes tell people to run it again to update, which the command also does for them. The installer's `CROSSWALK_QUIET` switch leaves out its closing "Done. Open a terminal" lines, for that use.
 - Merging to main publishes a release of the CLI and the runtime by itself, when the merge changes what people download.
   The version comes from the merged pull request's title and stays below 1.0; a pull request titled exactly `chore: release 1.0.0` declares 1.0.
@@ -1131,5 +1408,9 @@ The Lex Machina project's rules still apply to it: Crosswalk's code and tests ne
 - **Nothing kept:** no test can find anything about a canvas in the server's database or logs.
 - **Aligned:** every derived column on a multi-value cell has the same number of slots as its source, checked on every run, and Split keeps the per-value columns it splits together aligned.
 - **One template per step:** every tool's step has a template with its own test set, and a Plan using every tool compiles to the same script twice.
+- **No waiting:** the first page of the hosted site, and its first API answer, arrive in under a second after any length of idle time, measured by a check that runs after a quiet hour.
+- **Custom tools stay shut in:** for every way out the check names (a file, the network, a process, the environment), a test tool that tries it is refused by the checker, and, with the checker switched off, is stopped by the closed-off process.
+- **Custom tools are deterministic:** every custom tool's tests run twice with the same result before it can be installed.
+- **The builder is reliable:** on the held-out requests of the builder test bench, the share of tools that pass their held-out tests is recorded for every builder version and each way of running it, and a version that does worse is not shipped.
 - **Accessible:** WCAG 2.2 AA, and everything that can be done by drawing can also be done from the keyboard and from the chat.
 - **Zero tolerance:** no lint warnings, and no failing or flaky tests on `main`.

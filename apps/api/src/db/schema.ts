@@ -1,27 +1,41 @@
-import { boolean, index, integer, pgTable, primaryKey, text, timestamp } from "drizzle-orm/pg-core";
+import { sql } from "drizzle-orm";
+import { index, integer, primaryKey, sqliteTable, text } from "drizzle-orm/sqlite-core";
+
+// SQLite, as Cloudflare D1 runs it. A time is kept as whole milliseconds and a
+// yes or no as 1 or 0, and Drizzle gives them back as a Date and a boolean.
+
+const NOW = sql`(cast(unixepoch('subsecond') * 1000 as integer))`;
+
+function time(name: string) {
+  return integer(name, { mode: "timestamp_ms" });
+}
+
+function stamp(name: string) {
+  return time(name).notNull().default(NOW);
+}
 
 // The first five tables are owned by Better Auth. Their names and columns
 // follow what its Drizzle adapter expects, so change them only together with
 // the auth configuration in ../auth.ts.
 
-export const user = pgTable("user", {
+export const user = sqliteTable("user", {
   id: text("id").primaryKey(),
   name: text("name").notNull(),
   email: text("email").notNull().unique(),
-  emailVerified: boolean("email_verified").notNull().default(false),
+  emailVerified: integer("email_verified", { mode: "boolean" }).notNull().default(false),
   image: text("image"),
-  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  createdAt: stamp("created_at"),
+  updatedAt: stamp("updated_at"),
 });
 
-export const session = pgTable(
+export const session = sqliteTable(
   "session",
   {
     id: text("id").primaryKey(),
-    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    expiresAt: time("expires_at").notNull(),
     token: text("token").notNull().unique(),
-    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+    createdAt: stamp("created_at"),
+    updatedAt: stamp("updated_at"),
     ipAddress: text("ip_address"),
     userAgent: text("user_agent"),
     userId: text("user_id")
@@ -31,7 +45,7 @@ export const session = pgTable(
   (table) => [index("session_user_id_idx").on(table.userId)],
 );
 
-export const account = pgTable(
+export const account = sqliteTable(
   "account",
   {
     id: text("id").primaryKey(),
@@ -43,37 +57,37 @@ export const account = pgTable(
     accessToken: text("access_token"),
     refreshToken: text("refresh_token"),
     idToken: text("id_token"),
-    accessTokenExpiresAt: timestamp("access_token_expires_at", { withTimezone: true }),
-    refreshTokenExpiresAt: timestamp("refresh_token_expires_at", { withTimezone: true }),
+    accessTokenExpiresAt: time("access_token_expires_at"),
+    refreshTokenExpiresAt: time("refresh_token_expires_at"),
     scope: text("scope"),
     password: text("password"),
-    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+    createdAt: stamp("created_at"),
+    updatedAt: stamp("updated_at"),
   },
   (table) => [index("account_user_id_idx").on(table.userId)],
 );
 
-export const verification = pgTable(
+export const verification = sqliteTable(
   "verification",
   {
     id: text("id").primaryKey(),
     identifier: text("identifier").notNull(),
     value: text("value").notNull(),
-    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
-    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+    expiresAt: time("expires_at").notNull(),
+    createdAt: stamp("created_at"),
+    updatedAt: stamp("updated_at"),
   },
   (table) => [index("verification_identifier_idx").on(table.identifier)],
 );
 
-export const deviceCode = pgTable("device_code", {
+export const deviceCode = sqliteTable("device_code", {
   id: text("id").primaryKey(),
   deviceCode: text("device_code").notNull().unique(),
   userCode: text("user_code").notNull().unique(),
   userId: text("user_id").references(() => user.id, { onDelete: "cascade" }),
-  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+  expiresAt: time("expires_at").notNull(),
   status: text("status").notNull(),
-  lastPolledAt: timestamp("last_polled_at", { withTimezone: true }),
+  lastPolledAt: time("last_polled_at"),
   pollingInterval: integer("polling_interval"),
   clientId: text("client_id"),
   scope: text("scope"),
@@ -88,7 +102,7 @@ export const deviceCode = pgTable("device_code", {
  * A user's own key for an AI provider, sealed with a secret that is not in the
  * database. See ../ai/keys.ts.
  */
-export const aiKey = pgTable(
+export const aiKey = sqliteTable(
   "ai_key",
   {
     userId: text("user_id")
@@ -99,8 +113,8 @@ export const aiKey = pgTable(
     last4: text("last4").notNull(),
     /** The Anthropic workspace an organization-wide key is used in. Not a secret, so kept plain. */
     workspaceId: text("workspace_id"),
-    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+    createdAt: stamp("created_at"),
+    updatedAt: stamp("updated_at"),
   },
   (table) => [primaryKey({ columns: [table.userId, table.provider] })],
 );

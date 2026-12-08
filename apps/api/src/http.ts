@@ -3,6 +3,9 @@ import type { z } from "zod";
 /** Every CLI session announces itself with a user agent that starts like this. */
 export const CLI_USER_AGENT_PREFIX = "crosswalk-cli/";
 
+/** The largest request body the API reads. */
+export const MAX_BODY_BYTES = 16 * 1024 * 1024;
+
 /** What the session check puts on every API request. */
 export type AppEnv = {
   Variables: {
@@ -10,6 +13,8 @@ export type AppEnv = {
     userName: string;
     userEmail: string;
     sessionId: string;
+    /** Whether the request comes from a linked `crosswalk` command rather than a browser. */
+    cli: boolean;
   };
 };
 

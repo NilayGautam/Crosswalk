@@ -31,3 +31,8 @@ apps/web/.offline-build/
 apps/web/out-offline/
 # The offline page, built into the command's package for its wheel.
 cli/src/crosswalk_cli/page/
+
+# The local Workers runtime keeps its database and cache here.
+.wrangler/
+# The accounts copied from Postgres for the move to D1. It holds password hashes and sealed keys.
+apps/api/accounts.sql

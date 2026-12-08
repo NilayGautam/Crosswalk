@@ -15,6 +15,7 @@
     "lint": "biome check . && uv --directory runtime run --no-editable ruff check . && uv --directory runtime run --no-editable ruff format --check . && uv --directory cli run --no-editable ruff check . && uv --directory cli run --no-editable ruff format --check .",
     "format": "biome check --write .",
     "reset-password": "pnpm --filter @crosswalk/api reset-password",
+    "copy-accounts": "pnpm --filter @crosswalk/api copy-accounts",
     "build:offline-page": "sh scripts/build-offline-page.sh",
     "install-cli": "sh scripts/install-cli.sh"
   },

@@ -174,6 +174,7 @@ The toolbar, one item per tool:
 - [x] The toolbar switches the cursor between tools, each with a one-letter shortcut and a cursor that shows the active tool; Move is the default and Escape returns to it.
 - [x] Move (V): drag and select cards.
 - [x] Link (L): draw a match line between two columns, with its kind: exact, normalized ID, name match, or time-aware.
+- [x] A second pair of columns on an exact or normalized ID match, for an ID that repeats each year: a tick box in the link's panel and the Bring over dialog, and two arms dragged from the link's number on the canvas.
 - [x] Bring over (B): drag a column from one card onto another, with a dialog that asks how rows pair, starting with the link chosen when it is the only one, accepted, and runs on the page, (exact, cleaned ID, built-in name match, within a date window, or a Link already drawn) and what to do when several rows match (first, all as extra rows, count, or list in one cell), with no recommendation offered.
 - [x] Clean (E): click a column to trim it, change its case, pad it with zeros, parse dates with a pattern, standardize names, take the year, or rename it.
 - [x] Split (S): a cell holding several values becomes one row per value, with the other per-value columns kept aligned.
@@ -241,7 +242,8 @@ Decided with the user on 2026-11-29:
 - Exact matches always count.
   Every other row goes through the rest of the pipeline the person chose for that match.
 - The person chooses how deep the pipeline goes: fuzzy matching on raw names, fuzzy matching on cleaned names, or either of those followed by an AI step.
-  A fuzzy step can make matches only when the person chose to stop at fuzzy matching, at a similarity they set; otherwise fuzzy only finds candidates.
+  A fuzzy step can make matches only when the person chose to stop at fuzzy matching, picking the best lexical match above a minimum score they can edit; otherwise fuzzy only finds candidates.
+  With an AI step, every candidate above a threshold they can edit, up to a number of candidates they can edit (10 by default), goes to the AI; each number has a default we set.
 - Choosing an AI step opens a second screen with three kinds of matcher: System 1 models, cheaper LLMs, and more expensive LLMs, which give a full description of each decision.
   Each kind says how many requests a match of this size usually takes and estimates the cost before anything is sent.
 - The first providers were Anthropic and TypeSafe, for the matcher and the auditor.
@@ -310,6 +312,131 @@ Decided with the user on 2026-12-01:
 - [ ] Evaluation across runs: a frozen holdout scored by every later run, a comparison of two runs, and ablations that switch one part off.
 - [ ] **Replace-me check:** a company-group crosswalk I built by hand comes out within its audited accuracy.
 
+## Custom tools, and a site that does not make you wait
+
+Decided with the user on 2026-12-04.
+These four phases are numbered in the order they were added, not the order of the versions around them.
+They are built after Phase 8, before v4, and Phase 13 can start at once since it depends on nothing else.
+
+### Phase 13: No waiting
+
+The hosted site moves from one Azure container that sleeps to Cloudflare Workers, which have no cold start.
+`spec/Tech.md`, "Hosting", has the design and what was not chosen.
+
+The code was written on 2026-12-08 and runs on a laptop.
+The boxes still open are the move itself, which is done once, by hand, as `infra/README.md` lists, and this code is merged to `main` only as part of it.
+
+- [ ] Until the move is done, keep one copy of the Azure container awake (`min_replicas = 1`), paid from the Azure credit.
+      Set in `infra/terraform/main.tf`; it takes effect with the next `terraform apply`.
+- [x] The API runs on the Workers runtime: the Hono app with no Node-only parts, started locally by `wrangler`, and the Node entry point removed.
+- [x] The database schema and its migrations are rewritten for SQLite and D1, with Better Auth on D1, and PGlite removed.
+- [x] Migrations are applied by the deploy, not when the server starts.
+- [x] AI keys are sealed and unsealed with Web Crypto, readable with the same `ai-key-secret` as today.
+- [x] Each live session is a Durable Object that relays between a WebSocket from the browser and one from the command, holds the session in memory only, and never writes it to storage.
+- [x] A second Durable Object per account lists the account's live sessions and finds them when a computer is unlinked, in memory only.
+- [x] The browser's server-sent events and the command's long-lived connection become those WebSockets, in the web app, the contract, and the command; the Offline page keeps its own local server.
+- [x] The chat streams from Anthropic through the Worker.
+- [x] The static web build is served as the Worker's static assets.
+- [x] `pnpm start`, `pnpm dev`, and the end-to-end tests run on the local Workers runtime, with the real browser and the real command.
+- [x] The test that nothing about a canvas reaches the server's database or logs also covers the Durable Object's storage.
+- [ ] The Deploy workflow applies the D1 migrations and runs `wrangler deploy`.
+      Written, and it waits for the repository variable `CLOUDFLARE_DEPLOY`; not run yet.
+- [ ] Accounts, linked computers, and sealed keys are copied from Postgres to D1 once, and every existing account can still sign in and still read its keys.
+      `pnpm copy-accounts` is written and tested on made-up rows; the copy itself is part of the move.
+- [ ] `crosswalk.nilaygautam.com` is pointed at the Worker, and an older installed command keeps working or is told to update in one plain sentence.
+      An older command is told to update, which is tested; the name is pointed at the Worker in the move.
+- [ ] The Azure container, registry, and `crosswalk` database, the Dockerfile, and the Terraform files are removed, and `infra/README.md` and the README are rewritten.
+      The Dockerfile is removed and both READMEs are rewritten; the Terraform files stay until they have removed what is on Azure.
+- [ ] A check that runs after the site has been idle for an hour confirms the first page and the first API answer arrive in under a second.
+      Written as the No waiting workflow, which asks twice a day; not run yet.
+- [ ] **Replace-me check:** I open the site first thing in the morning, run `crosswalk`, and reach my canvas without once waiting on the server.
+
+### Phase 14: An AI plan instead of a key
+
+The chat, and later the tool builder, can run on the AI plan the user already pays for.
+`spec/Tech.md`, "Using an AI plan instead of a key", has the design and what each maker's terms allow.
+
+- [x] Read Anthropic's and OpenAI's terms.
+      Done on 2026-12-04: Crosswalk may not start `claude` or `codex` on a user's plan, so the user connects Crosswalk to their own assistant instead.
+- [ ] `crosswalk mcp`, a local MCP server that offers the chat's Plan tools to Claude Code, Codex, and the Claude desktop app, and talks only to the running command.
+- [ ] A remote MCP server on the hosted site, signed in to with the Crosswalk account, that passes each tool call to the user's running command through the live session.
+- [ ] Every part an assistant adds is proposed, and accepting and rejecting stay in the browser.
+- [ ] A test that no MCP tool returns a cell value or reads a file, and that text from a file's column names cannot pass as instructions.
+- [ ] A page that says, for each assistant and plan that works today, how to add Crosswalk to it, written for someone who has never heard of MCP.
+- [ ] Choose an open-source licence for the repository, and send OpenAI's interest form for ChatGPT plan usage in a hosted, later paid, product.
+- [ ] On a yes: the command signs the user in with OpenAI's own flow, keeps the token in the keychain, and runs the browser's chat on the ChatGPT plan.
+- [ ] The web app lets the user choose what the chat runs on, says in plain words what each choice costs, and remembers the choice.
+- [ ] The chat test bench scores each way on the same cases as the API, and a way that does clearly worse says so where it is chosen.
+- [ ] **Replace-me check:** I do a whole chat task of mine from Claude Code, from Codex, and from a chat app, with no API key on the account.
+
+### Phase 15: Custom tools
+
+A user describes a tool, the builder makes it, and it joins their toolbar.
+`spec/Mission.md`, "Custom tools" and "The tool builder", and `spec/Tech.md`, "Custom tools", have the design.
+
+The package and the runtime:
+
+- [ ] The package format and its contract version, with a schema for `tool.json` in the shared contract.
+- [ ] The five kinds, Column, Rows, New card, AI for each row, and Analysis, each with its contract, its starter template, and a hand-written example tool that is tested like a built-in template.
+      Analysis follows the others if Phase 10's writing of tables and charts is not there yet.
+- [ ] The checker: the manifest, the hashes, the parsed-code check against each kind's allowed imports, sections with explanations, tests, declared columns, and determinism.
+- [ ] The closed-off process: Arrow in and out over a pipe, no network, no files but a temporary folder, no environment or keys, a time and memory limit, the audit hook, and the operating system's sandbox on Linux and macOS.
+- [ ] Tests that a tool trying each way out is refused by the checker and, with the checker off, stopped by the process.
+- [ ] A custom tool step and a custom derived card in the Plan, naming the tool's id, version, and hash, with plan checks, the compiled script, the cache key, and the run record.
+- [ ] A custom tool of the AI kind goes through the runtime's AI client, with consent, the outbound gate, the estimate, the cache, and the audit.
+- [ ] Tools are kept in `~/.crosswalk/tools/`, and a canvas keeps a copy of each version its plan uses and offers to add a missing one.
+
+The builder:
+
+- [ ] The builder's skill: its instructions, the kinds' contracts and starter templates, and how to write sections, explanations, and tests.
+- [ ] The builder as a state machine in the command, with seven phases: understand, check what exists, blueprint, fill the template, check, finish, and hone.
+      Each phase has its own tools and a structured output checked against a schema, and a later phase's tools are refused until the earlier one is done.
+- [ ] Check what exists: the builder tries the request with the tools and workflows the user has, the plan checks decide whether it works, and the user is shown the steps and offered a workflow before any tool is built.
+- [ ] The blueprint, shown to the user and accepted before anything is written.
+- [ ] The builder runs on an API key in the command, through the MCP tools from the user's own assistant, or on a ChatGPT plan, with the same state machine behind each.
+- [ ] Trying a tool: on made-up rows, on rows the user types or a file they point to, or on a card's rows with only counts and errors coming back and examples written to a file on the computer.
+- [ ] Showing real rows to the builder is asked column by column, names the AI maker, and is refused for a confidential column.
+- [ ] Asking for a change makes a new version, and a plan keeps the version it used.
+- [ ] The builder test bench, with held-out requests for each kind and requests that are already possible, scored phase by phase for every way of running it.
+
+Workflows:
+
+- [ ] Save one or more confirmed parts of a canvas as a workflow, with a name, a description, and a version, in `~/.crosswalk/workflows/`.
+- [ ] Each column a workflow reads is a slot that remembers the column it was saved with.
+- [ ] Using a workflow opens a dialog with one button per slot, filled with the saved column when the canvas has it; click a button, then a column, to change it, and the same from the keyboard.
+- [ ] The workflow's parts are added as proposed, and the plan and the run record say which workflow and version they came from.
+- [ ] A list of workflows on the canvas, apart from the toolbar.
+- [ ] A design pass, with the impeccable skill, for the dialog and the list, so a workflow with many slots still reads at a glance.
+- [ ] A workflow is shared by sending its file.
+
+The web app and the command:
+
+- [ ] A design pass for the workshop, the code viewer, the movable toolbar, and the set of marks, recorded in `apps/web/DESIGN.md`.
+- [ ] The workshop page: the conversation, the blueprint, the test results, a place to try the tool, and the code one click away with each section beside its explanation.
+- [ ] The toolbar can be reordered, have tools hidden, hold custom tools with their marks and keys, and be docked on any edge or floated, all from the keyboard too.
+- [ ] A custom tool's settings form is drawn from its declared settings, and its new columns from its declared columns.
+- [ ] The command's first question offers Tools beside Online and Offline, and `--tools` answers it.
+- [ ] The account keeps the toolbar arrangement and a copy of each tool the user made, and the command syncs them when it starts Online.
+- [ ] The account counts a user's tools against the three free ones and shows the count, and nothing is charged or refused.
+- [ ] Tools already on the computer work Offline, and making one does not.
+- [ ] When no template fits, the chat offers to make a custom tool.
+- [ ] The chat can propose a step that uses a custom tool the user has.
+- [ ] The end-to-end test makes a tool with a stand-in builder, adds it to the toolbar, uses it on a canvas, and runs the plan.
+- [ ] **Replace-me check:** a step from a task of mine that no built-in tool covers, made as a custom tool by describing it, gives the same output as my hand-written code.
+
+### Phase 16: The marketplace
+
+- [ ] Publishing a tool, as the user's choice for each tool, sends the package without private tests and without the conversation that built it.
+- [ ] The server checks a published package again and stores it in R2 under its hash, with its listing in D1.
+- [ ] The marketplace page: search, the kinds, each tool's description, author, version, test results, and how often it was added.
+- [ ] See the code: the page splits 40 to 60, the marketplace on the left, and on the right one tab per file with each section beside its explanation.
+- [ ] Adding a tool: the terms the user agrees to for a tool Crosswalk did not make, the check on their own computer, and the tool pinned to that version.
+- [ ] An update is offered and shows what changed, and is never applied by itself.
+- [ ] Reporting a listing, and taking one down.
+- [ ] The words of the terms, and a page that says what publishing sends.
+- [ ] The first tools in the marketplace are ones I made, marked "Made by Crosswalk".
+- [ ] **Replace-me check:** my professor adds a tool I published and uses it on a canvas without contacting me.
+
 ## v4: the rest of the job
 
 ### Phase 9: Reshaping and summaries
@@ -350,11 +477,10 @@ Decided with the user on 2026-12-01:
       The command asks Online or Offline at every start; Offline serves an AI-free build of the canvas from the command itself, with no account, no internet and no AI. See `spec/Tech.md`, "Offline mode".
 - [x] The command updates itself.
       At every start, before the Online or Offline question, it looks up the newest release and asks whether to update (Yes installs the release's own installer and starts again; No goes to the Online or Offline question, where Online updates first and Offline works on the installed version); `crosswalk update` updates at any time, and a lock keeps an update from replacing a running crosswalk.
-- [ ] Saved definitions: save a confirmed link, Formula step, or Keep rule with a name and description, on the user's machine, and reuse it in another canvas by choosing which column plays each role.
-- [ ] A definition is shared by sending its file.
-- [ ] A plan records which definition and version each part came from.
-- [ ] Definitions shared across a research group.
-      To be revisited, since definitions are files on the user's machine and not on the account.
+- [ ] Saved definitions.
+      Replaced by workflows in Phase 15: a definition was a workflow with one part.
+- [ ] Workflows shared across a research group.
+      To be revisited, since workflows are files on the user's machine and not on the account.
 - [ ] Windows and Linux installers.
 - [ ] A short guide written for someone who has never used a terminal.
 
@@ -363,6 +489,7 @@ Decided with the user on 2026-12-01:
 - [ ] Public sign-up.
 - [ ] Credits, so a user never needs an AI key.
 - [ ] Billing and usage limits.
+- [ ] What a user pays for keeping more than three custom tools on the account.
 - [ ] Stata `.do` target for models.
 - [ ] R target.
 - [ ] A privacy page that states exactly what leaves the user's machine.
@@ -391,11 +518,13 @@ Each one is written into the spec as if decided, and should be confirmed or chan
    The cost is that a key leaves the server, to a machine the same user already linked.
 2. **Chat uses the user's own Anthropic key.**
    Until credits exist, a user with no Anthropic key can draw but cannot chat.
+   Changed on 2026-12-04: from Phase 14 the chat can also run on the user's AI plan; see decision 26.
 3. **The formula language is small on purpose.**
    Arithmetic, comparisons, `if`, text and date functions.
    Anything it cannot express becomes a template request, not a bigger language.
 4. **Template requests are only recorded.**
    Nothing reviews them automatically; I read them and decide what to build.
+   From Phase 15 the chat also offers to make a custom tool for the request.
 5. **The old commands are removed.**
    `login`, `link`, and `status` go away in Phase 4, since one command does everything.
 6. **Linking Google to an email account.**
@@ -454,3 +583,68 @@ Each one is written into the spec as if decided, and should be confirmed or chan
     Decided by you.
     The note is the only thing a person writes that shapes the AI matcher, and Claude Opus 5.5 turns it into the matcher's instructions when the person asks.
     Labeled sample pairs are a later roadmap item, built only once you approve its plan.
+23. **Code an AI wrote is run, but only code written once.**
+    Decided by you on 2026-12-04.
+    A custom tool is real Python the tool builder writes against a fixed contract, with tests, saved under a version.
+    The rule "no AI-written code is ever run" becomes "no code is written at run time", and built-in templates are unchanged.
+24. **A check and a closed-off process, not an antivirus.**
+    You asked for an open source antivirus so a tool can never be malware.
+    I chose a parsed-code check against a short list of allowed imports, and a separate process with no network and no file access, because an antivirus only recognises malware it has seen before and would pass any newly written tool.
+    Your other safeguards are in as you described them: code in explained sections one click away, and terms to agree to for a tool Crosswalk did not make.
+25. **They are called custom tools, not plugins.**
+    You wondered about "plugins".
+    I kept "custom tool" because the toolbar already holds tools, and a non-programmer needs no new word; the place to find them is the marketplace.
+26. **An AI plan is used through MCP, and through ChatGPT plan sign-in.**
+    Decided by you on 2026-12-04, after the terms were read.
+    You asked for a way to use a Claude Code or Codex account instead of an API key, for the tool builder and the chat.
+    Anthropic does not allow a product to start Claude Code on a user's plan, and OpenAI does not say a product may start Codex on one.
+    So the user adds Crosswalk to their own assistant as an MCP server, local for Claude Code, Codex, and the Claude desktop app, and remote for the chat apps.
+    You also chose to build OpenAI's ChatGPT plan sign-in in the same phase; it waits on a licence for the repository and OpenAI's answer to the interest form.
+27. **The user decides what the tool builder sees.**
+    Decided by you on 2026-12-04.
+    The default is made-up rows; the user may give it their own rows, asked column by column and never from a confidential column.
+28. **Tools are kept on the computer and copied to the account, and three are free.**
+    You left the choice to me, between our cloud and a folder on the computer.
+    I chose both: `~/.crosswalk/tools/` is the source of truth so tools work offline, and the account keeps a copy so the toolbar follows the user.
+    The three free tools are counted from the start, and nothing is charged until Phase 12.
+29. **Five kinds, and no custom match kinds yet.**
+    You chose every kind for the first version, and suggested grouping the built-in tools into buckets with a template each.
+    The kinds are those buckets.
+    How rows pair in a Link or a Bring over is left out, since a match must also write decisions and evidence.
+30. **The site moves to Cloudflare Workers, D1, and Durable Objects.**
+    You said to choose anything, at about $5 a month, with a paid Workers plan in hand.
+    I chose Workers because they have no cold start and still scale to zero, D1 over Postgres because the database is a few small tables, and Durable Objects for live sessions, which the spec already named.
+    Next.js as a static export, React Flow, Hono, Drizzle, Better Auth, and the Python command stay.
+31. **Custom tools come before v4.**
+    You did not say when.
+    I placed Phases 13 to 16 after Phase 8, with Phase 13 able to start now, because a custom tool can cover a reshaping or summary job before its built-in template exists.
+32. **Workflows replace saved definitions, and stay separate from custom tools.**
+    Decided by you on 2026-12-04.
+    A workflow is one or more steps of tools the user already has; its columns are asked for at every use, starting on the ones it was saved with.
+    Workflows live in a list of their own, not in the toolbar.
+33. **Workflows are not in the marketplace yet.**
+    You did not say.
+    I kept them as files on the computer, shared by sending them, because a workflow carries column names and the account stores none.
+    Publishing one, with its column names replaced by roles, can be added to the marketplace later.
+34. **The builder checks what exists before it builds.**
+    Decided by you on 2026-12-04.
+    The builder works in phases held in code, and the second phase offers a workflow when the request is already possible.
+    I added that the plan checks, not the model, decide whether the proposed steps work.
+35. **The remote MCP server passes names and profiles through the hosted site.**
+    A chat app in a browser cannot reach a program on the user's computer, so its tool calls go through Crosswalk's server to the running command.
+    That is what the server-side chat already sees, and nothing is stored, but it is one more thing passing through, so it should be confirmed.
+36. **A link's second pair is arms on one link, one pair at most.**
+    You asked on 2026-12-07 for a way to pair by an ID and a year, and suggested dragging a third and fourth arm from the link's number.
+    The normalized ID already had a second pair for collisions, so I extended it to exact matches and to the Bring over dialog, and drew it as the arms you described, with no change to saved canvases.
+    I chose three things you did not say: a link takes one second pair, not several; an arm dropped on a column whose name the other card also has draws the other arm for you; and name matches and time-aware links take no arms.
+    A third pair, such as ID, year, and quarter, still needs a Formula column that joins two of them.
+37. **How Phase 13 was built, where the spec left it open.**
+    Decided by me on 2026-12-08, while building it; say if you want any changed.
+    The command's answers and reports stay ordinary requests, and only the server's commands to it, and the signals to an open tab, go down the sockets, which changes the least.
+    An account's live sessions are listed by a second Durable Object per account, since one object per session cannot say which others exist; nothing is written to storage for it.
+    A session's object stays in memory while a socket is open to it, which is what keeps the session, so it is not put to sleep between messages.
+    The API's tests run in Node on the same session code held in memory, and one test runs the real Worker in the local Workers runtime, because the Workers test runner does not yet work with this repository's version of Vitest.
+    The Offline page keeps server-sent events, since the command's own server is Python's standard library.
+    Better Auth needs the Worker's `nodejs_compat` flag.
+    The Deploy workflow does nothing until the repository variable `CLOUDFLARE_DEPLOY` is `true`, so a merge cannot put an empty site in place of the real one.
+    The Terraform files stay until they have removed what is on Azure.

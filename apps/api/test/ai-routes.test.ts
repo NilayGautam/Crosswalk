@@ -12,7 +12,6 @@ import type {
   MatchInstructionsAnswer,
   PutKeyResponse,
 } from "@crosswalk/contract/ai";
-import { sql } from "drizzle-orm";
 import { afterEach, describe, expect, it } from "vitest";
 import type { OpenRouterFetch } from "../src/ai/openrouter";
 import { sse } from "./anthropic";
@@ -1205,13 +1204,7 @@ describe("writing a matcher's instructions from a link's note", () => {
     });
     expect(response.status).toBe(200);
     expect(command.changes).toEqual([]);
-    const tables = await server.db.execute<{ tablename: string }>(
-      sql`select tablename from pg_tables where schemaname = 'public'`,
-    );
-    for (const { tablename } of tables.rows) {
-      const rows = await server.db.execute(sql.raw(`select * from "${tablename}"`));
-      expect(JSON.stringify(rows.rows)).not.toContain("active ingredient");
-    }
+    expect(JSON.stringify(server.stored())).not.toContain("active ingredient");
   });
 
   it("says so, and sends nothing, with no Anthropic key, no note, or a moved plan", async () => {

@@ -8,7 +8,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { createServer, request as forward } from "node:http";
-import type { AddressInfo } from "node:net";
+import { type AddressInfo, connect } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -89,6 +89,23 @@ async function recorder(): Promise<{ url: string; replies: string[]; close: () =
       out.on("error", () => response.destroy());
       out.end(body);
     });
+  });
+  // The command's socket is passed through as it is: nothing on it comes from the command.
+  server.on("upgrade", (request, socket, head) => {
+    const target = new URL(SERVER_URL);
+    const upstream = connect(Number(target.port), target.hostname, () => {
+      const headers = Object.entries({ ...request.headers, host: target.host }).map(
+        ([name, value]) => `${name}: ${String(value)}`,
+      );
+      upstream.write(
+        `${request.method} ${request.url} HTTP/1.1\r\n${headers.join("\r\n")}\r\n\r\n`,
+      );
+      upstream.write(head);
+      socket.pipe(upstream);
+      upstream.pipe(socket);
+    });
+    upstream.on("error", () => socket.destroy());
+    socket.on("error", () => upstream.destroy());
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const { port } = server.address() as AddressInfo;

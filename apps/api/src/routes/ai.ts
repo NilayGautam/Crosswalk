@@ -35,18 +35,21 @@ import type { KeyStore } from "../ai/keys";
 import { linkColumns, WriterFailed, writeInstructions } from "../ai/match-writer";
 import { checkOpenRouterKey, type OpenRouterFetch } from "../ai/openrouter";
 import type { ChatDataset, FormulaCard, FormulaChecker } from "../ai/plan-editor";
-import type { Database } from "../db/client";
 import { type AppEnv, firstIssue, logError, readJson } from "../http";
-import { type LiveSession, runDatasets, type SessionHub } from "../live";
-import { fromCli } from "../sessions";
+import { type LiveSession, runDatasets, type SessionLookup } from "../live";
 import { DISCONNECTED, NO_SESSION } from "./sessions";
 
 /** Makes an Anthropic client that calls the API with the user's own key, in its workspace. */
 export type AnthropicFactory = (credentials: AnthropicCredentials) => Anthropic;
 
-export interface AiRouteDeps {
-  db: Database;
-  hub: SessionHub;
+export interface ChatRouteDeps {
+  /** Where the session a request names is found. */
+  rooms: SessionLookup;
+  keys: KeyStore;
+  anthropic: AnthropicFactory;
+}
+
+export interface KeyRouteDeps {
   keys: KeyStore;
   anthropic: AnthropicFactory;
   /** Calls OpenRouter to check a key being saved. */
@@ -60,6 +63,9 @@ const PROVIDER_NAMES: Record<AiProvider, string> = {
   openai: "OpenAI",
   openrouter: "OpenRouter",
 };
+
+/** How often a chat reply that is saying nothing writes a line, to find out whether the browser has left. */
+const CHAT_HEARTBEAT_MS = 1000;
 
 const NO_KEY = "The chat uses your own Anthropic key. Add one on the AI keys page to start.";
 
@@ -200,10 +206,6 @@ export const formulaChecker: FormulaChecker = (expression, card) => {
 };
 
 /**
- * AI keys and the planning chat. Mounted inside the signed-in API. Both are
- * for a person in a browser, so a linked CLI is refused.
- */
-/**
  * Sends a finished chat turn to the canvas's command, which saves it in the
  * canvas's chat. It is not waited for: the reply has already reached the
  * browser, and the tab may have closed.
@@ -249,18 +251,22 @@ function chatDataset(dataset: CanvasFile["datasets"][number]): ChatDataset {
   };
 }
 
-export function aiRoutes(deps: AiRouteDeps) {
-  const { db, keys } = deps;
+function refuseCli(c: Context<AppEnv>, what: string): Response | null {
+  return c.get("cli")
+    ? c.json({ error: `${what} in the browser, not by the command.` }, 403)
+    : null;
+}
+
+/**
+ * The AI keys of an account. Mounted inside the signed-in API. They are for a
+ * person in a browser, so a linked CLI is refused.
+ */
+export function keyRoutes(deps: KeyRouteDeps) {
+  const { keys } = deps;
   const routes = new Hono<AppEnv>();
 
-  async function refuseCli(c: Context<AppEnv>, what: string): Promise<Response | null> {
-    return (await fromCli(db, c.get("sessionId")))
-      ? c.json({ error: `${what} in the browser, not by the command.` }, 403)
-      : null;
-  }
-
   routes.get("/ai-keys", async (c) => {
-    const refused = await refuseCli(c, "AI keys are managed");
+    const refused = refuseCli(c, "AI keys are managed");
     if (refused !== null) {
       return refused;
     }
@@ -268,7 +274,7 @@ export function aiRoutes(deps: AiRouteDeps) {
   });
 
   routes.put("/ai-keys/:provider", async (c) => {
-    const refused = await refuseCli(c, "AI keys are added");
+    const refused = refuseCli(c, "AI keys are added");
     if (refused !== null) {
       return refused;
     }
@@ -314,7 +320,7 @@ export function aiRoutes(deps: AiRouteDeps) {
   // The run-time models the estimate screen offers: only those of providers
   // the user has a key for. It says nothing about the keys but which exist.
   routes.get("/ai-models", async (c) => {
-    const refused = await refuseCli(c, "Models are chosen");
+    const refused = refuseCli(c, "Models are chosen");
     if (refused !== null) {
       return refused;
     }
@@ -323,7 +329,7 @@ export function aiRoutes(deps: AiRouteDeps) {
   });
 
   routes.delete("/ai-keys/:provider", async (c) => {
-    const refused = await refuseCli(c, "AI keys are removed");
+    const refused = refuseCli(c, "AI keys are removed");
     if (refused !== null) {
       return refused;
     }
@@ -334,13 +340,25 @@ export function aiRoutes(deps: AiRouteDeps) {
     return c.json({ ok: true });
   });
 
+  return routes;
+}
+
+/**
+ * The planning chat and the matcher's instructions, which run in the
+ * session's room. Both are for a person in a browser, so a linked CLI is
+ * refused.
+ */
+export function chatRoutes(deps: ChatRouteDeps) {
+  const { keys } = deps;
+  const routes = new Hono<AppEnv>();
+
   routes.post("/sessions/:sessionId/chat", async (c) => {
-    const refused = await refuseCli(c, "The chat is used");
+    const refused = refuseCli(c, "The chat is used");
     if (refused !== null) {
       return refused;
     }
     const userId = c.get("userId");
-    const session = deps.hub.get(userId, c.req.param("sessionId"));
+    const session = deps.rooms.get(userId, c.req.param("sessionId"));
     if (session === null) {
       return c.json({ error: NO_SESSION }, 404);
     }
@@ -398,6 +416,17 @@ export function aiRoutes(deps: AiRouteDeps) {
             // The browser is gone, so there is no one left to tell.
           });
       };
+      // A browser that has left is only noticed when something is written to
+      // it, so a quiet reply, waiting on the model, writes a comment line now
+      // and then. Without it a stopped chat would keep calling the model.
+      const beat = setInterval(() => {
+        writing = writing
+          .then(() => stream.write(": waiting\n\n"))
+          .then(
+            () => undefined,
+            () => undefined,
+          );
+      }, CHAT_HEARTBEAT_MS);
       let text = "";
       let latest: Plan | null = null;
       try {
@@ -446,6 +475,7 @@ export function aiRoutes(deps: AiRouteDeps) {
           ]);
         }
       }
+      clearInterval(beat);
       await writing;
     });
   });
@@ -453,12 +483,12 @@ export function aiRoutes(deps: AiRouteDeps) {
   // Writes a matcher's instructions from a link's note. Nothing is saved here: the browser
   // saves the answer in the plan, which is shown before any run. Nothing is logged or kept.
   routes.post("/sessions/:sessionId/match-instructions", async (c) => {
-    const refused = await refuseCli(c, "Instructions are written");
+    const refused = refuseCli(c, "Instructions are written");
     if (refused !== null) {
       return refused;
     }
     const userId = c.get("userId");
-    const session = deps.hub.get(userId, c.req.param("sessionId"));
+    const session = deps.rooms.get(userId, c.req.param("sessionId"));
     if (session === null) {
       return c.json({ error: NO_SESSION }, 404);
     }

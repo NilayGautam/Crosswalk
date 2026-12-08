@@ -1,0 +1,47 @@
+// The hosted site and `pnpm start` on a laptop: one Worker that answers /api
+// and serves the built web app as static assets. See infra/README.md.
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "crosswalk",
+  "main": "src/worker.ts",
+  "compatibility_date": "2026-11-01",
+  // Better Auth needs Node's AsyncLocalStorage. Crosswalk's own code uses no Node module.
+  // The request's signal says when a browser has left, so a chat it stopped stops calling the model.
+  "compatibility_flags": ["nodejs_compat", "enable_request_signal"],
+  "workers_dev": false,
+  "preview_urls": false,
+  "routes": [{ "pattern": "crosswalk.nilaygautam.com", "custom_domain": true }],
+  "assets": {
+    "directory": "../web/out",
+    "binding": "ASSETS",
+    // Only the API runs code. Every page is served from the edge.
+    "run_worker_first": ["/api/*"],
+    "html_handling": "auto-trailing-slash",
+    "not_found_handling": "404-page"
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "crosswalk",
+      // Made once with `wrangler d1 create crosswalk`. Not a secret.
+      "database_id": "00000000-0000-0000-0000-000000000000",
+      "migrations_dir": "drizzle"
+    }
+  ],
+  "durable_objects": {
+    "bindings": [
+      { "name": "SESSIONS", "class_name": "SessionObject" },
+      { "name": "DIRECTORY", "class_name": "DirectoryObject" }
+    ]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["SessionObject", "DirectoryObject"] }],
+  // The site's settings. A laptop's are given by scripts/serve.mjs instead.
+  // The secrets are Worker secrets: CROSSWALK_AUTH_SECRET, CROSSWALK_AI_KEY_SECRET,
+  // CROSSWALK_RESEND_API_KEY, and GOOGLE_CLIENT_SECRET with GOOGLE_CLIENT_ID.
+  "vars": {
+    "CROSSWALK_HOSTED": "true",
+    "CROSSWALK_PUBLIC_URL": "https://crosswalk.nilaygautam.com",
+    "CROSSWALK_EMAIL_FROM": "Crosswalk <noreply@crosswalk.nilaygautam.com>"
+  },
+  "observability": { "enabled": true }
+}

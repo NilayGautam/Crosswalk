@@ -1,7 +1,7 @@
-import { existsSync, readFileSync } from "node:fs";
+import { createServer, type Server } from "node:http";
 import { join } from "node:path";
 import { expect, test } from "@playwright/test";
-import { OUTBOX } from "../playwright.config";
+import { OUTBOX_PORT } from "../playwright.config";
 import { expectNoAccessibilityViolations, PASSWORD, SCREENS, signUp } from "./helpers";
 
 interface SentEmail {
@@ -10,17 +10,31 @@ interface SentEmail {
   text: string;
 }
 
+/** Every email the server would have sent, which it posts to this stand-in instead. */
+const sent: SentEmail[] = [];
+let outbox: Server;
+
+test.beforeAll(async () => {
+  outbox = createServer((request, response) => {
+    const chunks: Buffer[] = [];
+    request.on("data", (chunk: Buffer) => chunks.push(chunk));
+    request.on("end", () => {
+      sent.push(JSON.parse(Buffer.concat(chunks).toString("utf8")) as SentEmail);
+      response.writeHead(204).end();
+    });
+  });
+  await new Promise<void>((resolve) => outbox.listen(OUTBOX_PORT, "127.0.0.1", resolve));
+});
+
+test.afterAll(async () => {
+  await new Promise((resolve) => outbox.close(resolve));
+});
+
 /** The link in the newest email the server would have sent to this address, once it is there. */
 async function linkSentTo(address: string, subject: string): Promise<string> {
   let link: string | undefined;
   await expect
     .poll(() => {
-      const sent = existsSync(OUTBOX)
-        ? readFileSync(OUTBOX, "utf8")
-            .split("\n")
-            .filter((line) => line !== "")
-            .map((line) => JSON.parse(line) as SentEmail)
-        : [];
       const email = sent.filter((one) => one.to === address && one.subject === subject).at(-1);
       link = email?.text.match(/https?:\/\/\S+/)?.[0];
       return link;

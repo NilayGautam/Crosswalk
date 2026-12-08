@@ -1,5 +1,4 @@
 import { randomBytes } from "node:crypto";
-import { join } from "node:path";
 import {
   CLI_CLIENT_ID,
   type Dataset,
@@ -14,26 +13,31 @@ import type {
   ChangeAnswer,
 } from "@crosswalk/contract/canvas";
 import type { Command, OpenSessionResponse } from "@crosswalk/contract/folder";
-import { PGlite } from "@electric-sql/pglite";
-import { drizzle } from "drizzle-orm/pglite";
-import { migrate } from "drizzle-orm/pglite/migrator";
 import { anthropicClient } from "../src/ai/anthropic";
 import { KeySealer, KeyStore } from "../src/ai/keys";
 import type { OpenRouterFetch } from "../src/ai/openrouter";
 import { createApp } from "../src/app";
 import { createAuth } from "../src/auth";
-import { type Database, openDatabase } from "../src/db/client";
-import * as schema from "../src/db/schema";
-import { DEFAULT_HUB_OPTIONS, type HubOptions, SessionHub } from "../src/live";
+import type { Database } from "../src/db/client";
+import type { RoomOptions } from "../src/live";
 import type { Email, Mailer } from "../src/mail";
+import { type ClientSocket, MemorySessions, openMemoryDatabase, socketOf } from "./memory";
 
 export const ORIGIN = "http://localhost:8787";
-const MIGRATIONS = join(import.meta.dirname, "..", "drizzle");
 
-export interface TestServer {
+/** What a browser or a command needs of a server to talk to it. */
+export interface Reachable {
   request: (path: string, init?: RequestInit) => Promise<Response>;
-  hub: SessionHub;
+  /** The address its pages are served from, when it is not the tests' usual one. */
+  origin?: string;
+}
+
+export interface TestServer extends Reachable {
+  /** The live sessions, each in its room, for a test to look inside one. */
+  hub: MemorySessions;
   db: Database;
+  /** Every row of every table the database has, by table, for a test of what was kept. */
+  stored: () => Record<string, unknown[]>;
   /** The users' sealed AI keys, for a test to put a key in place without the key check. */
   keys: KeyStore;
   /** The keys of every Anthropic client the server made, in order. */
@@ -78,28 +82,16 @@ export class RecordingMailer implements Mailer {
   }
 }
 
-let template: Promise<PGlite> | null = null;
-
-/** One database migrated once per test file, which every test's database is copied from. */
-function migratedTemplate(): Promise<PGlite> {
-  template ??= (async () => {
-    const client = new PGlite();
-    await migrate(drizzle(client, { schema }), { migrationsFolder: MIGRATIONS });
-    return client;
-  })();
-  return template;
-}
-
 export async function startTestServer(
   options: {
     anthropicFetch?: AnthropicFetch;
     openrouterFetch?: OpenRouterFetch;
-    hub?: Partial<HubOptions>;
+    hub?: Partial<RoomOptions>;
     /** Whether a new account must confirm its email, as on the hosted site. Off, as on a laptop, by default. */
     emailVerification?: boolean;
   } = {},
 ): Promise<TestServer> {
-  const database = await openDatabase(undefined, await migratedTemplate());
+  const database = openMemoryDatabase();
   const settings = {
     publicUrl: ORIGIN,
     trustedOrigins: [ORIGIN],
@@ -109,39 +101,49 @@ export async function startTestServer(
   const mail = new RecordingMailer();
   const emailVerification = options.emailVerification ?? false;
   const auth = createAuth(database.db, { ...settings, mailer: mail, emailVerification });
-  const hub = new SessionHub({ ...DEFAULT_HUB_OPTIONS, ...options.hub });
   const anthropicKeys: string[] = [];
   const anthropicFetch = options.anthropicFetch ?? noAnthropic;
   const keys = new KeyStore(database.db, new KeySealer(randomBytes(32).toString("base64url")));
+  const anthropic = (credentials: Parameters<typeof anthropicClient>[0]) => {
+    anthropicKeys.push(credentials.apiKey);
+    return anthropicClient(credentials, {
+      maxRetries: 0,
+      fetch: (url, init) => anthropicFetch(String(url), init ?? {}),
+    });
+  };
+  const hub = new MemorySessions({ keys, anthropic, options: options.hub });
   const app = createApp({
     db: database.db,
     auth,
-    hub,
+    sessions: hub,
     keys,
-    anthropic: (credentials) => {
-      anthropicKeys.push(credentials.apiKey);
-      return anthropicClient(credentials, {
-        maxRetries: 0,
-        fetch: (url, init) => anthropicFetch(String(url), init ?? {}),
-      });
-    },
+    anthropic,
     openrouter: options.openrouterFetch ?? noOpenRouter,
     trustedOrigins: settings.trustedOrigins,
     googleSignIn: false,
     emailVerification,
     publicUrl: settings.publicUrl,
-    webDist: null,
   });
   return {
     request: async (path, init) => app.fetch(new Request(`${ORIGIN}${path}`, init)),
     hub,
     db: database.db,
+    stored: () =>
+      Object.fromEntries(
+        database.raw
+          .prepare("select name from sqlite_master where type = 'table' order by name")
+          .all()
+          .map((row) => [
+            String(row.name),
+            database.raw.prepare(`select * from "${String(row.name)}"`).all(),
+          ]),
+      ),
     keys,
     anthropicKeys,
     mail,
     close: async () => {
       hub.closeAll();
-      await database.close();
+      database.close();
     },
   };
 }
@@ -150,7 +152,7 @@ export async function startTestServer(
 export class Browser {
   private cookies = new Map<string, string>();
 
-  constructor(private readonly server: TestServer) {}
+  constructor(private readonly server: Reachable) {}
 
   /** The cookies this browser would send, for a request a test builds by hand. */
   cookieHeader(): string {
@@ -159,7 +161,10 @@ export class Browser {
 
   async fetch(path: string, init: RequestInit = {}): Promise<Response> {
     const headers = new Headers(init.headers);
-    headers.set("origin", ORIGIN);
+    headers.set("origin", this.server.origin ?? ORIGIN);
+    if (path.endsWith("/events") && !headers.has("upgrade")) {
+      headers.set("upgrade", "websocket");
+    }
     if (this.cookies.size > 0) {
       headers.set("cookie", this.cookieHeader());
     }
@@ -205,7 +210,7 @@ export class Browser {
 
 /** Runs the device flow the way the CLI does and returns its access token. */
 export async function linkCli(
-  server: TestServer,
+  server: Reachable,
   browser: Browser,
   userAgent = "crosswalk-cli/0.1.0 (Test Laptop; macOS)",
 ): Promise<string> {
@@ -271,11 +276,16 @@ export function card(key: string, columnNames: string[] = ["id", "name"]): Datas
 export type CliFetch = (path: string, method: string, body?: unknown) => Promise<Response>;
 
 /** Requests as the linked CLI sends them: a bearer token and no Origin header. */
-export function cliFetch(server: TestServer, token: string): CliFetch {
+export function cliFetch(server: Reachable, token: string): CliFetch {
   return (path, method, body) =>
     server.request(path, {
       method,
-      headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+      headers: {
+        authorization: `Bearer ${token}`,
+        "content-type": "application/json",
+        // The command asks for its commands as a socket.
+        ...(path.endsWith("/commands") ? { upgrade: "websocket" } : {}),
+      },
       body: body === undefined ? undefined : JSON.stringify(body),
     });
 }
@@ -400,7 +410,7 @@ export function placed(key: string, columns: string[], at: Partial<Dataset> = {}
 }
 
 /**
- * Stands in for a running `crosswalk` command: it holds the commands stream
+ * Stands in for a running `crosswalk` command: it holds the commands socket
  * open and, like the real command, saves each change to its canvas and
  * answers it. With `hold`, changes wait until the test answers them.
  */
@@ -449,7 +459,7 @@ export class FakeCommand {
     this.loop = this.follow(reader);
   }
 
-  /** Ends the commands stream, as a command that stopped or lost its connection. */
+  /** Ends the commands socket, as a command that stopped or lost its connection. */
   async disconnect(): Promise<void> {
     await this.reader?.cancel();
     this.reader = null;
@@ -594,21 +604,36 @@ export async function openCanvas(
   return { browser, send, command, sessionId: opened.sessionId, ids };
 }
 
-/** Reads a server-sent event stream as it arrives. */
+/**
+ * Reads what the server sends as it arrives: a session's socket, to the
+ * command or an open tab, or the chat's reply, which is a server-sent event
+ * stream. Either way each event has a name and its data as text.
+ */
 export class EventReader {
-  private readonly reader: ReadableStreamDefaultReader<Uint8Array>;
+  private readonly socket: ClientSocket | null;
+  private readonly reader: ReadableStreamDefaultReader<Uint8Array> | null;
   private readonly decoder = new TextDecoder();
   private buffer = "";
 
   constructor(response: Response) {
-    if (response.body === null) {
-      throw new Error("The response has no body.");
+    this.socket = socketOf(response);
+    if (this.socket === null && response.body === null) {
+      throw new Error("The response has no body and handed over no socket.");
     }
-    this.reader = response.body.getReader();
+    this.reader = this.socket === null ? (response.body?.getReader() ?? null) : null;
   }
 
-  /** The next event, or null when the stream has ended. */
+  /** The next event, or null when the socket or the stream has ended. */
   async next(): Promise<{ event: string; data: string } | null> {
+    if (this.socket !== null) {
+      const message = await this.socket.next();
+      return message === null
+        ? null
+        : {
+            event: message.event,
+            data: message.data === undefined ? "" : JSON.stringify(message.data),
+          };
+    }
     while (true) {
       const end = this.buffer.indexOf("\n\n");
       if (end >= 0) {
@@ -625,8 +650,8 @@ export class EventReader {
         }
         return { event, data: data.join("\n") };
       }
-      const chunk = await this.reader.read();
-      if (chunk.done) {
+      const chunk = await this.reader?.read();
+      if (chunk === undefined || chunk.done) {
         return null;
       }
       this.buffer += this.decoder.decode(chunk.value, { stream: true });
@@ -638,7 +663,7 @@ export class EventReader {
     while (true) {
       const next = await this.next();
       if (next === null) {
-        throw new Error(`The stream ended before "${name}" arrived.`);
+        throw new Error(`It ended before "${name}" arrived.`);
       }
       if (next.event === name) {
         return next;
@@ -646,7 +671,13 @@ export class EventReader {
     }
   }
 
-  cancel(): Promise<void> {
-    return this.reader.cancel();
+  async cancel(): Promise<void> {
+    if (this.socket !== null) {
+      this.socket.close();
+      // The server hears of it a moment later, as it does over a network.
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      return;
+    }
+    await this.reader?.cancel();
   }
 }

@@ -1,0 +1,44 @@
+name: No waiting
+
+# Checks that nobody waits for the site: at a time of day when it has had no
+# reason to be awake, the first page and the first API answer must each
+# arrive in under a second. A Worker has no cold start, so this holds after
+# any length of quiet. Each address is asked once and never warmed first.
+#
+# It runs only once the site is on Cloudflare Workers (the repository
+# variable CLOUDFLARE_DEPLOY is "true").
+on:
+  schedule:
+    # Twice a day, at minutes nothing else is likely to share.
+    - cron: "23 4,16 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  first-answer:
+    if: vars.CLOUDFLARE_DEPLOY == 'true'
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - name: Time the first page and the first API answer
+        env:
+          SITE: https://${{ vars.APP_HOSTNAME }}
+        run: |
+          failed=0
+          for path in / /api/config /api/auth/get-session; do
+            answer=$(curl -sS -o /dev/null -w '%{http_code} %{time_total}' "$SITE$path")
+            code=${answer% *}
+            seconds=${answer#* }
+            echo "$path answered $code in ${seconds}s"
+            if [ "$code" != "200" ]; then
+              echo "::error::$path answered $code."
+              failed=1
+            fi
+            if ! awk -v s="$seconds" 'BEGIN { exit !(s < 1) }'; then
+              echo "::error::$path took ${seconds}s, which is not under a second."
+              failed=1
+            fi
+          done
+          exit $failed

@@ -838,14 +838,14 @@ describe("the reconnect window", () => {
     expect((await viewOf(browser, sessionId)).canvas?.name).toBe("Cases");
   });
 
-  it("drops a session once its command has been away for the window, and ends its tabs' streams", async () => {
+  it("drops a session once its command has been away for the window, and ends its tabs' sockets", async () => {
     server = await startTestServer({ hub: { reconnectWindowMs: 100 } });
     const { browser, command, sessionId } = await openCanvas(server);
     const tab = await events(browser, sessionId);
     await command.disconnect();
     await wait(200);
     expect((await browser.fetch(`/api/sessions/${sessionId}`)).status).toBe(404);
-    await expect(tab.until("never")).rejects.toThrow("The stream ended");
+    await expect(tab.until("never")).rejects.toThrow("It ended before");
     expect((await command.send(`/api/sessions/${sessionId}/commands`, "GET")).status).toBe(404);
   });
 
@@ -919,5 +919,52 @@ describe("unlinking the computer", () => {
     const stop = await command.nextCommand(0);
     expect(stop).toEqual({ type: "stop", reason: "This computer was unlinked from Crosswalk." });
     expect((await browser.fetch(`/api/sessions/${sessionId}`)).status).toBe(404);
+  });
+});
+
+describe("the sockets", () => {
+  it("tell a command from before sockets to update, in one plain sentence", async () => {
+    server = await startTestServer();
+    const browser = new Browser(server);
+    await browser.signUp("ada@example.com");
+    const token = await linkCli(server, browser);
+    const opened = await openSession(cliFetch(server, token));
+    // That command asks for a stream of events at the address that is now a socket's.
+    const response = await server.request(`/api/sessions/${opened.sessionId}/commands`, {
+      headers: { authorization: `Bearer ${token}`, accept: "text/event-stream" },
+    });
+    expect(response.status).toBe(426);
+    expect(((await response.json()) as { error: string }).error).toBe(
+      "This version of crosswalk is too old for Crosswalk's server. Update it with the install command on the website, then run crosswalk again.",
+    );
+  });
+
+  it("are for the session's own account: the command's for its command, and a tab's for anyone signed in to it", async () => {
+    server = await startTestServer();
+    const { browser, sessionId } = await openCanvas(server);
+    const commands = `/api/sessions/${sessionId}/commands`;
+    expect((await browser.fetch(commands, { headers: { upgrade: "websocket" } })).status).toBe(403);
+    const other = await person("grace@example.com");
+    expect((await other.send(commands, "GET")).status).toBe(404);
+    expect((await other.browser.fetch(`/api/sessions/${sessionId}/events`)).status).toBe(404);
+    // Nobody who is not signed in is handed a socket.
+    const unsigned = await server.request(`/api/sessions/${sessionId}/events`, {
+      headers: { upgrade: "websocket" },
+    });
+    expect(unsigned.status).toBe(401);
+  });
+
+  it("say ready, then carry each signal once, to every open tab", async () => {
+    server = await startTestServer();
+    const { browser, sessionId } = await openCanvas(server);
+    const first = await events(browser, sessionId);
+    const second = await events(browser, sessionId);
+    const saved = await browser.json(`/api/sessions/${sessionId}/plan`, "PUT", {
+      plan: planWithFile("first"),
+      revision: 0,
+    });
+    expect(saved.status).toBe(200);
+    expect((await first.until("plan")).data).toBe("");
+    expect((await second.until("plan")).data).toBe("");
   });
 });
