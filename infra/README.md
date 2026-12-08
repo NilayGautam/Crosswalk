@@ -70,7 +70,8 @@ Merging publishes the new command, and from then on an older installed command i
    pnpm exec wrangler d1 create crosswalk
    ```
 
-   Put the `database_id` it prints into `apps/api/wrangler.jsonc`, in place of the zeros.
+   Put the `database_id` it prints into `apps/api/wrangler.jsonc`.
+   Done: `wrangler.jsonc` holds the id of the `crosswalk` database.
 
 2. Set the secrets, with the values the Azure container has (`az containerapp secret show -g rg-crosswalk -n ca-crosswalk --secret-name <name>`).
    `wrangler secret put` offers to create the Worker when it does not exist yet.
