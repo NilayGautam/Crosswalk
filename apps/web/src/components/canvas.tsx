@@ -8,6 +8,7 @@ import {
   derivations,
   ORIGIN_LABELS,
   resolveColumn,
+  takesSecondPair,
 } from "@crosswalk/contract";
 import type { RunRecord } from "@crosswalk/contract/folder";
 import {
@@ -279,6 +280,7 @@ function CardsCanvas({
   const notice = usePlan((state) => state.notice);
   const planError = usePlan((state) => (state.status === "ready" ? state.error : null));
   const tool = useCanvasUi((state) => state.tool);
+  const arm = useCanvasUi((state) => state.arm);
   const seen = useRef<Set<string> | null>(null);
   const fitted = useRef(false);
   const placed = useRef(new Map<string, { x: number; y: number }>());
@@ -467,6 +469,25 @@ function CardsCanvas({
         return [];
       }
       const leftFirst = leftNode.position.x <= rightNode.position.x;
+      // The second pair's arms, or the one arm held until the other is dropped.
+      const second = takesSecondPair(link.rule.kind) ? link.rule.confirmWith : null;
+      const held = second === null && arm?.linkId === link.id ? arm : null;
+      const rowOf = (state: typeof leftState, id: string | undefined) => {
+        const column = id === undefined ? undefined : resolveColumn(state, id);
+        return column === undefined ? -1 : state.columns.indexOf(column);
+      };
+      const leftArm = rowOf(
+        leftState,
+        second?.left ?? (held?.side === "left" ? held.columnId : undefined),
+      );
+      const rightArm = rowOf(
+        rightState,
+        second?.right ?? (held?.side === "right" ? held.columnId : undefined),
+      );
+      const also =
+        second !== null && leftArm >= 0 && rightArm >= 0
+          ? `, and also ${columnName(leftState.columns[leftArm]?.name ?? "")} and ${columnName(rightState.columns[rightArm]?.name ?? "")}`
+          : "";
       return [
         {
           id: link.id,
@@ -479,7 +500,12 @@ function CardsCanvas({
           data: {
             match: link,
             obstacles: obstaclesFor([leftNode.id, rightNode.id]),
-            description: `Link ${link.number}: ${columnName(leftColumn?.name ?? "")} of ${reader.name(link.left.cardId)} and ${columnName(rightColumn?.name ?? "")} of ${reader.name(link.right.cardId)}`,
+            arms: {
+              source: leftArm < 0 ? null : handleId(leftFirst ? "right" : "left", leftArm),
+              target: rightArm < 0 ? null : handleId(leftFirst ? "left" : "right", rightArm),
+              held: held !== null,
+            },
+            description: `Link ${link.number}: ${columnName(leftColumn?.name ?? "")} of ${reader.name(link.left.cardId)} and ${columnName(rightColumn?.name ?? "")} of ${reader.name(link.right.cardId)}${also}`,
           },
         },
       ];
@@ -512,7 +538,7 @@ function CardsCanvas({
       ];
     });
     return [...derivationEdges, ...matchEdges];
-  }, [plan, nodes, reader, obstaclesFor]);
+  }, [plan, nodes, reader, obstaclesFor, arm]);
 
   const onConnect = useCallback(
     (connection: Connection) => {

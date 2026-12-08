@@ -1,5 +1,3 @@
-import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { isDeepStrictEqual } from "node:util";
 import {
   CARD_WIDTH,
   cardHeight,
@@ -29,6 +27,7 @@ import type {
   SessionSummary,
   SessionView,
 } from "@crosswalk/contract/folder";
+import { fromHex, randomBytes, sameValue, sha256, toHex } from "./bytes";
 
 /**
  * Live sessions, held in memory only.
@@ -43,12 +42,12 @@ import type {
 /** What changed in a session, sent to its open browser tabs as an event of the same name. */
 export type SessionEvent = "session" | "plan" | "chat" | "folder" | "runs";
 
-/** How the server reaches a connected command: its commands stream. */
+/** How the server reaches a connected command: its socket. */
 export interface CommandLink {
   /** The linked computer's sign-in session, which is what the Your computers page unlinks. */
   deviceId: string;
   send: (command: Command) => void;
-  /** Ends the stream once what was sent has been written. */
+  /** Ends the connection once what was sent has been written. */
   close: () => void;
 }
 
@@ -306,7 +305,7 @@ export class LiveSession {
       if (link === null) {
         return Promise.resolve({ status: "disconnected" });
       }
-      const changeId = randomUUID();
+      const changeId = crypto.randomUUID();
       return new Promise((resolve) => {
         let settled = false;
         const timer = setTimeout(() => settle({ status: "timeout" }), this.changeTimeoutMs);
@@ -400,7 +399,7 @@ export class LiveSession {
     if (this.gone || link === null) {
       return Promise.resolve({ status: "disconnected" });
     }
-    const id = randomUUID();
+    const id = crypto.randomUUID();
     return new Promise((resolve) => {
       const timer = setTimeout(() => settle({ status: "timeout" }), this.measureTimeoutMs);
       const settle = (outcome: AskOutcome<unknown>) => {
@@ -456,7 +455,7 @@ export function sendScan(
       return dataset;
     }
     const { id, x, y, confidential: _confidential, updatedAt, ...before } = dataset;
-    const changed = !isDeepStrictEqual(before, card);
+    const changed = !sameValue(before, card);
     return {
       ...card,
       id,
@@ -483,7 +482,7 @@ export function sendScan(
       const spot = spots[index] ?? { x: 0, y: 0 };
       return {
         ...card,
-        id: randomUUID(),
+        id: crypto.randomUUID(),
         x: spot.x,
         y: spot.y,
         confidential: confidentialKeys.has(card.key),
@@ -493,7 +492,7 @@ export function sendScan(
   ];
 }
 
-export interface HubOptions {
+export interface RoomOptions {
   /** How long a session is kept after its command disconnects, or before it first connects. */
   reconnectWindowMs: number;
   /** How long a change waits for the command to answer. */
@@ -502,155 +501,55 @@ export interface HubOptions {
   measureTimeoutMs: number;
 }
 
-export const DEFAULT_HUB_OPTIONS: HubOptions = {
+export const DEFAULT_ROOM_OPTIONS: RoomOptions = {
   reconnectWindowMs: 5 * 60 * 1000,
   changeTimeoutMs: 30 * 1000,
   measureTimeoutMs: 120 * 1000,
 };
 
-const UNLINKED = "This computer was unlinked from Crosswalk.";
+export const UNLINKED = "This computer was unlinked from Crosswalk.";
 
-function ownersHalf(userId: string, firstHalf: Buffer): Buffer {
-  return createHash("sha256")
-    .update(`${userId}:${firstHalf.toString("hex")}`)
-    .digest()
-    .subarray(0, 8);
+async function ownersHalf(userId: string, firstHalf: Uint8Array): Promise<Uint8Array> {
+  return (await sha256(`${userId}:${toHex(firstHalf)}`)).subarray(0, 8);
+}
+
+function asUuid(bytes: Uint8Array): string {
+  const hex = toHex(bytes);
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
 /**
  * A new session id that only its user can open again: a UUID whose second
  * half is worked out from the user and its first half. It needs no secret,
- * since an account can only ever open ids for itself.
+ * since an account can only ever open ids for itself. Because the id alone
+ * says whose it is, a request for another account's session is refused
+ * before any session is looked for.
  */
-export function sessionIdFor(userId: string): string {
+export async function sessionIdFor(userId: string): Promise<string> {
+  const bytes = new Uint8Array(16);
   const first = randomBytes(8);
   first[6] = ((first[6] ?? 0) & 0x0f) | 0x80;
-  const bytes = Buffer.concat([first, ownersHalf(userId, first)]);
+  bytes.set(first);
+  bytes.set(await ownersHalf(userId, first), 8);
   bytes[8] = ((bytes[8] ?? 0) & 0x3f) | 0x80;
-  const hex = bytes.toString("hex");
-  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+  return asUuid(bytes);
 }
 
 /** Whether `id` is one `sessionIdFor` gave the user. */
-export function isSessionIdOf(userId: string, id: string): boolean {
-  const bytes = Buffer.from(id.replaceAll("-", ""), "hex");
-  if (bytes.length !== 16) {
+export async function isSessionIdOf(userId: string, id: string): Promise<boolean> {
+  const bytes = fromHex(id.replaceAll("-", ""));
+  if (bytes?.length !== 16 || asUuid(bytes) !== id) {
     return false;
   }
-  const expected = ownersHalf(userId, bytes.subarray(0, 8));
+  const expected = await ownersHalf(userId, bytes.subarray(0, 8));
   expected[0] = ((expected[0] ?? 0) & 0x3f) | 0x80;
-  return expected.equals(bytes.subarray(8));
+  return expected.every((byte, index) => byte === bytes[8 + index]);
 }
 
-/** Every live session, by id. It lives in memory, which is enough while one server process serves everyone. */
-export class SessionHub {
-  private readonly sessions = new Map<string, LiveSession>();
-  private readonly timers = new Map<string, ReturnType<typeof setTimeout>>();
-
-  constructor(private readonly options: HubOptions = DEFAULT_HUB_OPTIONS) {}
-
-  /**
-   * Opens a session for a command. A command that opens the session it held
-   * before, even after the server forgot it, gets the same id back, so an
-   * open tab finds it again; an id made for another account is never given
-   * out, live or not.
-   */
-  open(userId: string, deviceId: string, body: OpenSessionBody): LiveSession {
-    const wanted = body.sessionId?.toLowerCase() ?? null;
-    const id = wanted !== null && isSessionIdOf(userId, wanted) ? wanted : sessionIdFor(userId);
-    const before = this.sessions.get(id);
-    if (before !== undefined) {
-      before.link?.close();
-      this.forget(before);
-    }
-    const session = new LiveSession(
-      id,
-      userId,
-      deviceId,
-      body,
-      this.options.changeTimeoutMs,
-      this.options.measureTimeoutMs,
-    );
-    this.sessions.set(id, session);
-    this.expireLater(session);
-    return session;
-  }
-
+/** Where the routes of a session find it. */
+export interface SessionLookup {
   /** The session, when it is live and belongs to the user. */
-  get(userId: string, id: string): LiveSession | null {
-    const session = this.sessions.get(id);
-    return session !== undefined && session.userId === userId ? session : null;
-  }
-
-  forUser(userId: string): LiveSession[] {
-    return [...this.sessions.values()].filter((session) => session.userId === userId);
-  }
-
-  /** Records that the session's command holds its stream open, and returns what to call when it ends. */
-  connect(session: LiveSession, link: CommandLink): () => void {
-    // The same command reconnected. Its old stream is already dead.
-    session.link?.close();
-    session.link = link;
-    session.deviceId = link.deviceId;
-    this.cancelExpiry(session.id);
-    session.publish("folder");
-    return () => {
-      if (session.link !== link) {
-        return;
-      }
-      session.link = null;
-      session.abandonPending();
-      session.publish("folder");
-      this.expireLater(session);
-    };
-  }
-
-  /** Stops every command a computer runs, once it has been unlinked, and drops its sessions. */
-  unlinkDevice(deviceId: string): void {
-    for (const session of [...this.sessions.values()]) {
-      if (session.deviceId === deviceId) {
-        session.link?.send({ type: "stop", reason: UNLINKED });
-        session.link?.close();
-        this.forget(session);
-      }
-    }
-  }
-
-  /** Drops every session, as a server that stops does. */
-  closeAll(): void {
-    for (const session of [...this.sessions.values()]) {
-      session.link?.close();
-      this.forget(session);
-    }
-  }
-
-  private expireLater(session: LiveSession): void {
-    this.cancelExpiry(session.id);
-    const timer = setTimeout(() => {
-      if (session.link === null) {
-        this.forget(session);
-      }
-    }, this.options.reconnectWindowMs);
-    // A session waiting to expire never keeps the server running.
-    timer.unref?.();
-    this.timers.set(session.id, timer);
-  }
-
-  private cancelExpiry(id: string): void {
-    const timer = this.timers.get(id);
-    if (timer !== undefined) {
-      clearTimeout(timer);
-      this.timers.delete(id);
-    }
-  }
-
-  private forget(session: LiveSession): void {
-    this.cancelExpiry(session.id);
-    if (this.sessions.get(session.id) === session) {
-      this.sessions.delete(session.id);
-    }
-    session.drop();
-  }
+  get(userId: string, id: string): LiveSession | null;
 }
 
 /** Where each of a canvas's datasets is, as the command reads them for a run or a measure. */

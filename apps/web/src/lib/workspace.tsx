@@ -15,8 +15,16 @@ import { createContext, type ReactNode, useContext, useMemo } from "react";
 import { useStore } from "zustand";
 import { create } from "zustand/react";
 import { OFFLINE } from "./mode";
-import { addLink, addOutputColumns, addOutputFile, joinBringOver, toggleMark } from "./plan-edit";
+import {
+  addLink,
+  addOutputColumns,
+  addOutputFile,
+  joinBringOver,
+  toggleMark,
+  updateLink,
+} from "./plan-edit";
 import type { PlanState, PlanStore } from "./plan-store";
+import { dropArm, type PendingArm } from "./second-pair";
 import { TOOLS, type ToolId } from "./tools";
 
 /** A column of a card, as the tools name it. */
@@ -53,12 +61,15 @@ interface CanvasUi {
   /** The first column of a two-column tool, Link or Bring over, until the second is chosen. */
   picked: Picked | null;
   panel: Panel | null;
+  /** The first arm of a link's second pair, held until the other card's is dropped. */
+  arm: PendingArm | null;
   /** The output file the Output tool puts columns on. */
   currentFileId: string | null;
   announcement: string;
   setTool: (tool: ToolId) => void;
   pick: (picked: Picked | null) => void;
   openPanel: (panel: Panel | null) => void;
+  holdArm: (arm: PendingArm | null) => void;
   setCurrentFile: (id: string | null) => void;
   announce: (message: string) => void;
 }
@@ -67,6 +78,7 @@ export const useCanvasUi = create<CanvasUi>((set) => ({
   tool: "move",
   picked: null,
   panel: null,
+  arm: null,
   currentFileId: null,
   announcement: "",
   setTool: (tool) => {
@@ -76,12 +88,14 @@ export const useCanvasUi = create<CanvasUi>((set) => ({
     set((state) => ({
       tool,
       picked: null,
+      arm: null,
       // A panel the old tool opened stays only while the tool that fills it is in hand.
       panel: state.panel?.kind === "link" || state.panel?.kind === "bring" ? state.panel : null,
     }));
   },
   pick: (picked) => set({ picked }),
   openPanel: (panel) => set({ panel }),
+  holdArm: (arm) => set({ arm }),
   setCurrentFile: (currentFileId) => set({ currentFileId }),
   announce: (announcement) => set({ announcement }),
 }));
@@ -92,6 +106,7 @@ export function resetCanvasUi(): void {
     tool: "move",
     picked: null,
     panel: null,
+    arm: null,
     currentFileId: null,
     announcement: "",
   });
@@ -112,6 +127,11 @@ interface Workspace {
   applyToColumn: (cardId: string, columnId: string, via?: "pointer" | "keyboard") => void;
   /** Draws a link between two columns of different cards and opens it. */
   linkColumns: (left: Picked, right: Picked) => void;
+  /**
+   * Drops an arm of a link on a column of one of its cards, named by its id or
+   * its row: the two arms are the link's second pair, which must agree too.
+   */
+  armColumn: (linkId: string, cardId: string, column: string | number) => void;
   /** Applies the tool in hand to a whole card, as a click on its header does. */
   applyToCard: (cardId: string) => void;
   /** Puts every column of a card on the current file, as the Output strip does. */
@@ -224,6 +244,40 @@ export function WorkspaceProvider({
           ? `Those columns are already link ${link?.number}.`
           : `Link ${link?.number} joins ${nameOf(left)} of ${r.name(left.cardId)} and ${nameOf(right)} of ${r.name(right.cardId)}.`,
       );
+    };
+
+    const armColumn = (linkId: string, cardId: string, column: string | number) => {
+      const link = store.getState().plan.links.find((item) => item.id === linkId);
+      if (link === undefined) {
+        return;
+      }
+      const r = reader();
+      const side = (id: string) => ({ name: r.name(id), state: r.final(id) });
+      const columnId = typeof column === "number" ? r.final(cardId).columns[column]?.id : column;
+      if (columnId === undefined) {
+        return;
+      }
+      const made = dropArm(
+        link,
+        side(link.left.cardId),
+        side(link.right.cardId),
+        { cardId, columnId },
+        ui().arm,
+      );
+      if (made.outcome === "pending") {
+        ui().holdArm(made.arm);
+      }
+      if (made.outcome === "set") {
+        change((plan) => {
+          const now = plan.links.find((item) => item.id === linkId) ?? link;
+          return updateLink(plan, linkId, {
+            rule: { ...now.rule, confirmWith: made.confirmWith },
+          });
+        });
+        ui().holdArm(null);
+        ui().openPanel({ kind: "link", linkId });
+      }
+      ui().announce(made.message);
     };
 
     const applyToCard = (cardId: string) => {
@@ -405,6 +459,7 @@ export function WorkspaceProvider({
       applyToCard,
       applyToColumn,
       linkColumns,
+      armColumn,
       pickAll: (cardId) => {
         const columns = liveColumns(reader().final(cardId)).map((column) => column.id);
         if (columns.length > 0) {

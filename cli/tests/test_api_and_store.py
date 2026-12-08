@@ -1,4 +1,5 @@
 import json
+from contextlib import contextmanager
 from pathlib import Path
 
 import httpx
@@ -12,9 +13,9 @@ from crosswalk_cli.api import (
     Disconnected,
     Event,
     NotSignedIn,
+    Refused,
     SessionGone,
     parse_command,
-    read_events,
     user_agent,
 )
 
@@ -208,25 +209,76 @@ def test_an_answer_that_is_not_crosswalks_is_a_connection_problem_not_a_crash():
         client(odd, "t").open_session({})
 
 
-def test_server_sent_events_are_read_from_their_lines():
-    lines = [
-        "event: ready",
-        "data: ",
-        "",
-        ": a comment line",
-        "event: command",
-        'data: {"type":',
-        'data: "stop"}',
-        "",
-        "data: no name",
-        "",
-        "",
-    ]
-    assert list(read_events(lines)) == [
+def socket_of(*texts: str, then: Exception | None = None, seen: list | None = None):
+    """A dial that gives these messages and then closes, or fails with `then`."""
+
+    @contextmanager
+    def dial(url: str, headers: dict[str, str]):
+        if seen is not None:
+            seen.append((url, headers))
+
+        def messages():
+            yield from texts
+            if then is not None:
+                raise then
+
+        yield messages()
+
+    return dial
+
+
+def test_the_commands_socket_is_asked_for_as_this_computer_and_read_message_by_message():
+    seen: list = []
+    dial = socket_of(
+        '{"event": "ready"}',
+        '{"event": "ping"}',
+        '{"event": "command", "data": {"type": "stop", "reason": "x"}}',
+        "not Crosswalk's",
+        '{"data": "no name"}',
+        seen=seen,
+    )
+    events = list(Client("https://crosswalk.test", "t", dial=dial).commands("s1"))
+    assert events == [
         Event("ready", ""),
-        Event("command", '{"type":\n"stop"}'),
-        Event("message", "no name"),
+        Event("ping", ""),
+        Event("command", '{"type": "stop", "reason": "x"}'),
     ]
+    assert parse_command(events[2].data) == {"type": "stop", "reason": "x"}
+    [(url, headers)] = seen
+    # https becomes wss, and the socket carries the same token and name as every request.
+    assert url == "wss://crosswalk.test/api/sessions/s1/commands"
+    assert headers["authorization"] == "Bearer t"
+    assert headers["user-agent"] == user_agent()
+
+
+def test_a_refused_or_broken_commands_socket_says_what_happened():
+    def refusing(status: int, body: bytes):
+        @contextmanager
+        def dial(url: str, headers: dict[str, str]):
+            raise Refused(status, body)
+            yield
+
+        return dial
+
+    def commands(dial) -> list[Event]:
+        return list(Client(SERVER, "t", dial=dial).commands("s1"))
+
+    with pytest.raises(NotSignedIn):
+        commands(refusing(401, b"{}"))
+    with pytest.raises(SessionGone, match="not open"):
+        commands(refusing(404, b'{"error": "This canvas is not open."}'))
+    with pytest.raises(Disconnected, match="restarting"):
+        commands(refusing(503, b'{"error": "Crosswalk is restarting."}'))
+    # A server that has moved on tells an older command to update, in its own words.
+    with pytest.raises(ApiError, match="too old") as refused:
+        commands(refusing(426, b'{"error": "This version of crosswalk is too old."}'))
+    assert not isinstance(refused.value, Disconnected | SessionGone)
+    with pytest.raises(ApiError, match=r"an error \(400\)"):
+        commands(refusing(400, b"<html>"))
+    with pytest.raises(Disconnected, match="went quiet"):
+        commands(socket_of('{"event": "ready"}', then=TimeoutError()))
+    with pytest.raises(Disconnected, match="dropped"):
+        commands(socket_of('{"event": "ready"}', then=ConnectionResetError()))
 
 
 def test_a_command_must_have_a_type_and_the_fields_its_type_needs():

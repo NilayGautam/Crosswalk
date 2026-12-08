@@ -291,18 +291,24 @@ def _load(
     return plan
 
 
+# The kinds of match that can ask a second pair of columns to agree too, as
+# `takesSecondPair` in cards.ts says.
+SECOND_PAIR_KINDS = ("exact", "normalized_id")
+
+
 def rule_problems(rule: Raw, label: str) -> list[str]:
     """What is wrong with a match rule by itself, as `ruleProblems` in cards.ts says it."""
     problems: list[str] = []
     kind = rule["kind"]
-    if kind == "exact" and (
-        rule.get("normalize") is not None or rule.get("confirmWith") is not None
-    ):
-        problems.append(f"{label} is exact, so it cannot clean keys or confirm with other columns.")
+    if kind == "exact" and rule.get("normalize") is not None:
+        problems.append(f"{label} is exact, so it cannot clean keys.")
     if kind == "normalized_id" and rule.get("normalize") is None:
         problems.append(f"{label} needs to say how its keys are cleaned.")
-    if kind != "normalized_id" and rule.get("confirmWith") is not None:
-        problems.append(f"{label} confirms with other columns, which only a cleaned ID does.")
+    if kind not in SECOND_PAIR_KINDS and rule.get("confirmWith") is not None:
+        problems.append(
+            f"{label} checks a second pair of columns, "
+            "which only an exact match or a cleaned ID does."
+        )
     name_match = rule.get("nameMatch")
     if kind == "name_match" and name_match is None:
         problems.append(f"{label} needs its name match settings.")

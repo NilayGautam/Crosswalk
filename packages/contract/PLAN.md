@@ -107,12 +107,15 @@ Two cells agree through a link by the link's kind:
 
 - **exact**: the key cells are equal as text.
   Blank never agrees with anything, including blank.
+  When `confirmWith` is set, the two cells of that second pair of columns must also be equal as text, and not blank.
 - **normalized_id**: both keys are cleaned with `normalize`, in this order: trim, strip punctuation, change case, pad with zeros to the given width.
   Padding never shortens a key.
   A key with nothing left after stripping is blank, and padding does not turn it into zeros.
   They agree when the cleaned keys are equal and not blank.
   When `confirmWith` is set, the two confirming cells must also be equal after the same cleaning, and not blank; a pair whose keys agree but whose confirming cells differ is not a partner.
+- **`confirmWith`**, a second pair of columns, is for exact and normalized_id only: an ID that repeats, such as one row per firm and year, pairs by the ID and the year together.
   The confirming columns are on the two cards the link joins: `confirmWith.left` on the left key's card and `confirmWith.right` on the right key's.
+  A link has at most one second pair, and `ruleProblems` reports one on a name_match or a time_aware rule.
 - **name_match**: rules only in v2, set by the name match settings the user answers when choosing it.
   - `expectExact`: when true, names are compared as read, trimmed, with no further cleaning.
   - `clean`: otherwise, the cleanings to apply to both names, in this order: change case, strip punctuation, strip legal suffixes (such as Inc, Corp, and LLC), and collapse extra spaces.

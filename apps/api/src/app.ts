@@ -1,7 +1,5 @@
-import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
 import type { PublicConfig } from "@crosswalk/contract";
-import { serveStatic } from "@hono/node-server/serve-static";
+import { type OpenSessionResponse, openSessionBodySchema } from "@crosswalk/contract/folder";
 import { and, desc, eq, like } from "drizzle-orm";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
@@ -10,22 +8,27 @@ import type { OpenRouterFetch } from "./ai/openrouter";
 import type { Auth } from "./auth";
 import type { Database } from "./db/client";
 import { session as sessionTable } from "./db/schema";
-import { type AppEnv, CLI_USER_AGENT_PREFIX, logError } from "./http";
-import type { SessionHub } from "./live";
-import { type AnthropicFactory, aiRoutes } from "./routes/ai";
-import { runRoutes } from "./routes/runs";
-import { sessionRoutes } from "./routes/sessions";
-
-const MAX_BODY_BYTES = 16 * 1024 * 1024;
+import type { Identity, SessionGateway } from "./gateway";
+import {
+  type AppEnv,
+  CLI_USER_AGENT_PREFIX,
+  firstIssue,
+  logError,
+  MAX_BODY_BYTES,
+  readJson,
+} from "./http";
+import { isSessionIdOf, sessionIdFor } from "./live";
+import { type AnthropicFactory, keyRoutes } from "./routes/ai";
+import { NO_SESSION } from "./routes/sessions";
 
 export interface AppDeps {
   db: Database;
   auth: Auth;
-  /** The live sessions of running commands, held in memory only. */
-  hub: SessionHub;
+  /** The live sessions of running commands, each held in memory only, in its own room. */
+  sessions: SessionGateway;
   /** The users' sealed AI keys. */
   keys: KeyStore;
-  /** Makes the client the chat and the key check call Anthropic with. */
+  /** Makes the client the key check calls Anthropic with. */
   anthropic: AnthropicFactory;
   /** Calls OpenRouter for the key check. */
   openrouter: OpenRouterFetch;
@@ -36,11 +39,15 @@ export interface AppDeps {
   /** Whether a new account must confirm its email before it can log in. */
   emailVerification: boolean;
   publicUrl: string;
-  webDist: string | null;
 }
 
+/**
+ * The API, which is everything under /api. The built web app is not served
+ * here: the Worker's static assets answer every other address without running
+ * any code.
+ */
 export function createApp(deps: AppDeps) {
-  const { db, auth, hub } = deps;
+  const { db, auth, sessions } = deps;
   const app = new Hono<AppEnv>();
 
   app.onError((error, c) => {
@@ -85,6 +92,7 @@ export function createApp(deps: AppDeps) {
     c.set("userName", current.user.name);
     c.set("userEmail", current.user.email);
     c.set("sessionId", current.session.id);
+    c.set("cli", current.session.userAgent?.startsWith(CLI_USER_AGENT_PREFIX) ?? false);
     await next();
   });
 
@@ -94,15 +102,63 @@ export function createApp(deps: AppDeps) {
     c.json({ id: c.get("userId"), name: c.get("userName"), email: c.get("userEmail") }),
   );
 
-  api.route("/", sessionRoutes({ db, hub, publicUrl: deps.publicUrl }));
-  api.route(
-    "/",
-    runRoutes({
-      db,
-      hub,
-      keys: deps.keys,
-    }),
-  );
+  const identityOf = (c: { get: (name: keyof AppEnv["Variables"]) => unknown }): Identity => ({
+    userId: c.get("userId") as string,
+    userName: c.get("userName") as string,
+    userEmail: c.get("userEmail") as string,
+    sessionId: c.get("sessionId") as string,
+    cli: c.get("cli") as boolean,
+  });
+
+  // The command opens a session. One that opens the session it held before,
+  // even after the server forgot it, gets the same id back, so an open tab
+  // finds it again; an id made for another account is never given out.
+  api.post("/sessions", async (c) => {
+    if (!c.get("cli")) {
+      return c.json({ error: "Only the crosswalk command opens a session." }, 403);
+    }
+    const parsed = openSessionBodySchema.safeParse(await readJson(c));
+    if (!parsed.success) {
+      return c.json({ error: firstIssue(parsed.error) }, 400);
+    }
+    const body = parsed.data;
+    if (new Set(body.datasets.map((card) => card.key)).size !== body.datasets.length) {
+      return c.json({ error: "Two datasets in the request have the same key." }, 400);
+    }
+    const userId = c.get("userId");
+    const wanted = body.sessionId?.toLowerCase() ?? null;
+    const id =
+      wanted !== null && (await isSessionIdOf(userId, wanted))
+        ? wanted
+        : await sessionIdFor(userId);
+    const opened = await sessions.open(id, identityOf(c), body);
+    const response: OpenSessionResponse = {
+      sessionId: id,
+      url: `${deps.publicUrl}/canvas/?session=${encodeURIComponent(id)}`,
+      needsApproval: opened.needsApproval,
+      upgraded: opened.upgraded,
+    };
+    return c.json(response, 201);
+  });
+
+  api.get("/sessions", async (c) => c.json({ sessions: await sessions.list(c.get("userId")) }));
+
+  // Everything else about a session is answered where the session is held.
+  // Its id says whose it is, so another account's is refused right here.
+  api.all("/sessions/:sessionId/*", async (c) => {
+    const id = c.req.param("sessionId");
+    if (!(await isSessionIdOf(c.get("userId"), id))) {
+      return c.json({ error: NO_SESSION }, 404);
+    }
+    return sessions.forward(id, identityOf(c), c.req.raw);
+  });
+  api.all("/sessions/:sessionId", async (c) => {
+    const id = c.req.param("sessionId");
+    if (!(await isSessionIdOf(c.get("userId"), id))) {
+      return c.json({ error: NO_SESSION }, 404);
+    }
+    return sessions.forward(id, identityOf(c), c.req.raw);
+  });
 
   // A linked device is a session that was opened by the CLI.
   api.get("/devices", async (c) => {
@@ -146,15 +202,13 @@ export function createApp(deps: AppDeps) {
     if (deleted.length === 0) {
       return c.json({ error: "That device is not linked." }, 404);
     }
-    hub.unlinkDevice(c.req.param("deviceId"));
+    await sessions.unlinkDevice(c.get("userId"), c.req.param("deviceId"));
     return c.json({ ok: true });
   });
 
   api.route(
     "/",
-    aiRoutes({
-      db,
-      hub,
+    keyRoutes({
       keys: deps.keys,
       anthropic: deps.anthropic,
       openrouter: deps.openrouter,
@@ -164,25 +218,6 @@ export function createApp(deps: AppDeps) {
 
   app.route("/api", api);
   app.all("/api/*", (c) => c.json({ error: "There is nothing at this address." }, 404));
-
-  if (deps.webDist !== null) {
-    const root = deps.webDist;
-    app.use(
-      "/_next/static/*",
-      serveStatic({
-        root,
-        onFound: (_path, c) => {
-          c.header("Cache-Control", "public, max-age=31536000, immutable");
-        },
-      }),
-    );
-    app.use("*", serveStatic({ root }));
-    const notFoundPath = join(root, "404.html");
-    const notFoundPage = existsSync(notFoundPath) ? readFileSync(notFoundPath, "utf8") : null;
-    app.notFound((c) =>
-      notFoundPage === null ? c.text("Not found", 404) : c.html(notFoundPage, 404),
-    );
-  }
 
   return app;
 }

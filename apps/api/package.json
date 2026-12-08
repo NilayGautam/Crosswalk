@@ -4,12 +4,14 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "CROSSWALK_PUBLIC_URL=http://localhost:3210 CROSSWALK_WEB_DIST=none tsx watch src/index.ts",
-    "start": "tsx src/index.ts",
-    "typecheck": "tsc --noEmit",
+    "dev": "CROSSWALK_PUBLIC_URL=http://localhost:3210 node scripts/serve.mjs --live",
+    "start": "node scripts/serve.mjs",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.worker.json",
     "test": "vitest run",
     "db:generate": "drizzle-kit generate",
     "reset-password": "tsx scripts/reset-password.ts",
+    "copy-accounts": "tsx scripts/copy-from-postgres.ts",
+    "deploy": "wrangler d1 migrations apply crosswalk --remote && wrangler deploy",
     "bench:live": "tsx bench/live.ts",
     "bench:rescore": "tsx bench/rescore.ts",
     "bench:compare": "tsx bench/compare.ts"
@@ -17,20 +19,20 @@
   "dependencies": {
     "@anthropic-ai/sdk": "^1.14.0",
     "@crosswalk/contract": "workspace:*",
-    "@electric-sql/pglite": "^0.6.0",
-    "@hono/node-server": "^2.1.11",
     "better-auth": "^1.7.28",
     "drizzle-orm": "^0.45.4",
     "hono": "^4.13.23",
-    "pg": "^8.23.1",
     "resend": "^6.41.0",
-    "tsx": "^4.23.15",
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261203.1",
     "@types/node": "^24.19.4",
     "@types/pg": "^8.23.1",
     "drizzle-kit": "^0.31.11",
-    "vitest": "^5.1.2"
+    "pg": "^8.23.1",
+    "tsx": "^4.23.15",
+    "vitest": "^5.1.2",
+    "wrangler": "^4.171.1"
   }
 }

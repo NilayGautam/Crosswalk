@@ -67,6 +67,16 @@ export function routeLine(
 }
 
 /**
+ * An arm of a link's second pair: from the link's number to a column's
+ * square, which it reaches level from `side` (1 for the card's right, -1 for
+ * its left), so it reads as a branch of the link's line.
+ */
+export function armPath(from: Point, to: Point, side: 1 | -1): string {
+  const reach = Math.max(24, Math.abs(to.x - from.x) / 2);
+  return `M ${from.x} ${from.y} C ${from.x} ${to.y}, ${to.x + side * reach} ${to.y}, ${to.x} ${to.y}`;
+}
+
+/**
  * A derivation line's path. From the source's side it runs a short way into
  * the gap beside the card, straight down or up that gap, and across into the
  * new card, with square corners, so it reads as a rule rather than a match.

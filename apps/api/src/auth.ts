@@ -31,6 +31,8 @@ export interface AuthSettings {
    * new account in right away.
    */
   emailVerification: boolean;
+  /** Keeps the server going until this is done, after the answer has been sent. */
+  background?: (work: Promise<unknown>) => void;
 }
 
 export function createAuth(db: Database, settings: AuthSettings) {
@@ -40,7 +42,7 @@ export function createAuth(db: Database, settings: AuthSettings) {
     basePath: "/api/auth",
     secret: settings.secret,
     trustedOrigins: settings.trustedOrigins,
-    database: drizzleAdapter(db, { provider: "pg", schema }),
+    database: drizzleAdapter(db, { provider: "sqlite", schema }),
     emailAndPassword: {
       enabled: true,
       minPasswordLength: 8,
@@ -56,7 +58,7 @@ export function createAuth(db: Database, settings: AuthSettings) {
       sendResetPassword: async ({ user, token }) => {
         // The link opens the web app's page, which sends the token back with the new password.
         const url = `${settings.publicUrl}/reset-password/?token=${encodeURIComponent(token)}`;
-        sendInBackground(settings.mailer, resetPasswordEmail(user.email, url));
+        sendInBackground(settings.mailer, resetPasswordEmail(user.email, url), settings.background);
       },
       onPasswordReset: async ({ user }) => {
         // The link reached the address, which confirms it as well as a confirmation link would.
@@ -73,6 +75,7 @@ export function createAuth(db: Database, settings: AuthSettings) {
         sendInBackground(
           settings.mailer,
           existingAccountEmail(user.email, `${settings.publicUrl}/login/`),
+          settings.background,
         );
       },
     },
@@ -81,7 +84,7 @@ export function createAuth(db: Database, settings: AuthSettings) {
       autoSignInAfterVerification: true,
       expiresIn: VERIFY_LINK_SECONDS,
       sendVerificationEmail: async ({ user, url }) => {
-        sendInBackground(settings.mailer, verificationEmail(user.email, url));
+        sendInBackground(settings.mailer, verificationEmail(user.email, url), settings.background);
       },
     },
     socialProviders: settings.google

@@ -84,7 +84,9 @@ resource "azurerm_container_app" "main" {
 
   template {
     # Live sessions are held in this one process's memory, so there is never more than one.
-    min_replicas = 0
+    # One copy stays awake, so nobody waits for the container to start, until the
+    # site has moved to Cloudflare Workers and this container is removed.
+    min_replicas = 1
     max_replicas = 1
 
     container {

@@ -1,1 +1,0 @@
-ALTER TABLE "ai_key" ADD COLUMN "workspace_id" text;

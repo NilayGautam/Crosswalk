@@ -1,6 +1,5 @@
 import { emptyPlan } from "@crosswalk/contract";
 import type { RunRecord } from "@crosswalk/contract/folder";
-import { sql } from "drizzle-orm";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { sse } from "./anthropic";
 import { card, EventReader, openCanvas, startTestServer, type TestServer } from "./harness";
@@ -161,17 +160,16 @@ describe("what the server keeps of a canvas", () => {
     };
     expect(chat.entries.map((entry) => entry.text)).toEqual(["axolotl request", "quokka reply"]);
 
-    const tables = await server.db.execute<{ tablename: string }>(
-      sql`select tablename from pg_tables where schemaname = 'public'`,
-    );
-    const names = tables.rows.map((row) => row.tablename).sort();
-    expect(names).toEqual(["account", "ai_key", "device_code", "session", "user", "verification"]);
-    const everything: string[] = [];
-    for (const name of names) {
-      const rows = await server.db.execute(sql.raw(`select * from "${name}"`));
-      everything.push(JSON.stringify(rows.rows));
-    }
-    const stored = everything.join("\n");
+    const kept = server.stored();
+    expect(Object.keys(kept)).toEqual([
+      "account",
+      "ai_key",
+      "device_code",
+      "session",
+      "user",
+      "verification",
+    ]);
+    const stored = JSON.stringify(kept);
     const said = logged.join("\n");
     for (const mark of MARKS) {
       expect(stored, `the database holds ${mark}`).not.toContain(mark);

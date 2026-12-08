@@ -1,4 +1,3 @@
-import { randomUUID } from "node:crypto";
 import {
   aiStepsOf,
   auditProblems,
@@ -18,22 +17,19 @@ import { findModel, MODEL_PROVIDER_NAMES, type ModelProvider } from "@crosswalk/
 import type { Context } from "hono";
 import { Hono } from "hono";
 import type { KeyStore } from "../ai/keys";
-import type { Database } from "../db/client";
 import { type AppEnv, firstIssue, readJson } from "../http";
 import {
   type LiveSession,
   runDatasets,
   runFinished,
   runIsStale,
-  type SessionHub,
+  type SessionLookup,
   toRecord,
 } from "../live";
-import { fromCli } from "../sessions";
 import { DISCONNECTED, NO_SESSION } from "./sessions";
 
 export interface RunRouteDeps {
-  db: Database;
-  hub: SessionHub;
+  rooms: SessionLookup;
   keys: KeyStore;
 }
 
@@ -106,21 +102,21 @@ async function unsealFor(
 }
 
 /**
- * Estimates and runs of a session's plan. The command carries them out on
+ * Estimates and runs of a session's plan, which run in the session's room. The command carries them out on
  * the user's machine and reports on them; the server keeps only the latest,
  * in memory, for the canvas to show.
  */
 export function runRoutes(deps: RunRouteDeps) {
-  const { db, hub, keys } = deps;
+  const { rooms, keys } = deps;
   const routes = new Hono<AppEnv>();
 
   function found(c: Context<AppEnv>): LiveSession | Response {
-    const session = hub.get(c.get("userId"), c.req.param("sessionId") ?? "");
+    const session = rooms.get(c.get("userId"), c.req.param("sessionId") ?? "");
     return session ?? c.json({ error: NO_SESSION }, 404);
   }
 
   routes.post("/sessions/:sessionId/runs", async (c) => {
-    if (await fromCli(db, c.get("sessionId"))) {
+    if (c.get("cli")) {
       return c.json({ error: "A run is started in the browser, not by the command." }, 403);
     }
     const session = found(c);
@@ -196,7 +192,7 @@ export function runRoutes(deps: RunRouteDeps) {
     }
     const now = new Date();
     const run = {
-      id: randomUUID(),
+      id: crypto.randomUUID(),
       kind,
       state: kind === "estimate" ? ("estimating" as const) : ("running" as const),
       step: "Waiting for the folder",
@@ -242,7 +238,7 @@ export function runRoutes(deps: RunRouteDeps) {
 
   // A report for another run, or one after the run finished, is taken and ignored.
   routes.post("/sessions/:sessionId/reports", async (c) => {
-    if (!(await fromCli(db, c.get("sessionId")))) {
+    if (!c.get("cli")) {
       return c.json({ error: "Only the crosswalk command reports on runs." }, 403);
     }
     const session = found(c);

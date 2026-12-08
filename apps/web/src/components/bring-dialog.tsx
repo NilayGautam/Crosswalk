@@ -20,6 +20,7 @@ import { unmatchedNames, withMatcher } from "@/lib/matcher";
 import { useMeasure } from "@/lib/measure";
 import { OFFLINE } from "@/lib/mode";
 import { addBringOver, type BringChoice, bringOverOntoFile } from "@/lib/plan-edit";
+import type { ColumnPair } from "@/lib/second-pair";
 import {
   columnName,
   useCanvasUi,
@@ -35,6 +36,7 @@ import { NameMatchSettings } from "./name-match";
 import { Check, Choice, Counts, Input, MeasuredNote, Pick, Question, ToolPanel } from "./panel";
 import { Chip } from "./plan-ui";
 import { SamplePairs } from "./sample-pairs";
+import { SecondPair } from "./second-pair";
 import { Button } from "./ui";
 
 type Way = MatchKind | "link";
@@ -138,6 +140,8 @@ export function BringDialog({
   const linkId =
     !OFFLINE || links.some((link) => link.id === chosenLink && runsHere(link)) ? chosenLink : "";
   const [normalize, setNormalize] = useState<Normalize>(DEFAULT_NORMALIZE);
+  // A second pair of columns that must agree too, for an exact match or a cleaned identifier.
+  const [confirmWith, setConfirmWith] = useState<ColumnPair | null>(null);
   const [nameMatch, setNameMatch] = useState<NameMatch>(DEFAULT_NAME_MATCH);
   const [dates, setDates] = useState({
     left: "",
@@ -169,9 +173,9 @@ export function BringDialog({
   const rule = (kind: MatchKind): MatchRule | null => {
     switch (kind) {
       case "exact":
-        return { kind, normalize: null, confirmWith: null, nameMatch: null, window: null };
+        return { kind, normalize: null, confirmWith, nameMatch: null, window: null };
       case "normalized_id":
-        return { kind, normalize, confirmWith: null, nameMatch: null, window: null };
+        return { kind, normalize, confirmWith, nameMatch: null, window: null };
       case "name_match":
         return { kind, normalize: null, confirmWith: null, nameMatch, window: null };
       case "time_aware": {
@@ -206,7 +210,7 @@ export function BringDialog({
   const idRule: MatchRule = {
     kind: "normalized_id",
     normalize,
-    confirmWith: null,
+    confirmWith,
     nameMatch: null,
     window: null,
   };
@@ -295,6 +299,16 @@ export function BringDialog({
         onChange={setRight}
       />
     </div>
+  );
+  const secondPair = (cleaned: boolean) => (
+    <SecondPair
+      value={confirmWith}
+      onChange={setConfirmWith}
+      left={{ name: nearName, columns: nearColumns }}
+      right={{ name: farName, columns: farColumns }}
+      keys={{ left, right }}
+      cleaned={cleaned}
+    />
   );
   const nameFor = (id: string) =>
     columnName(farColumns.find((column) => column.id === id)?.name ?? "");
@@ -408,9 +422,11 @@ export function BringDialog({
               ) : (
                 <div className="flex flex-col gap-3">
                   {keys}
+                  {item.way === "exact" && secondPair(false)}
                   {item.way === "normalized_id" && (
                     <>
                       <NormalizeFields value={normalize} onChange={setNormalize} />
+                      {secondPair(true)}
                       <MatchEvidence
                         near={near}
                         far={far}

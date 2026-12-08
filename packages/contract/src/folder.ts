@@ -41,12 +41,14 @@ import {
  * 2. It opens a session with `POST /api/sessions`, sending the cards it could
  *    read, the list of what it did not read, and the saved canvas when it
  *    resumes one, or null for a new one. The answer names the page to open.
- * 3. It holds `GET /api/sessions/:id/commands` open as a server-sent event
- *    stream for as long as it runs, reconnecting with a growing wait when it
- *    drops. While it is open, the canvas shows the command as connected. The
- *    stream starts with a `ready` event, sends a `ping` event when it has been
- *    quiet for a while, and carries each command as a `command` event whose
- *    data is the command as JSON.
+ * 3. It holds a WebSocket to `/api/sessions/:id/commands` open for as long
+ *    as it runs, reconnecting with a growing wait when it drops. While it is
+ *    open, the canvas shows the command as connected. Each message is a
+ *    `SocketMessage` as JSON text: the socket starts with `ready`, sends a
+ *    `ping` when it has been quiet for a while, and carries each command as
+ *    a `command` whose data is the command. An open tab holds a socket to
+ *    `/api/sessions/:id/events` the same way, whose messages name the part
+ *    of the session to read again and carry no data.
  * 4. Every change from the browser reaches the command as a `change` command.
  *    The command saves canvas.json and answers with
  *    `POST /api/sessions/:id/changes/:changeId`; only then is the change
@@ -71,6 +73,11 @@ import {
  *    the person's computer, and answers with counts and the file's name only,
  *    with `POST /api/sessions/:id/pairs/:pairsId`. The browser asks for it
  *    with `POST /api/sessions/:id/pairs`, which answers `{ answer }`.
+ *
+ * On the site each session is one Durable Object, named by the session's id,
+ * which relays between those sockets and never writes the session to its
+ * storage. The Offline page is served by the command itself, which keeps the
+ * same addresses and sends the open tab its signals as server-sent events.
  *
  * When the command disconnects, the canvas is read-only. The server keeps the
  * session for 5 minutes, so a network blip or a laptop sleeping does not end
@@ -457,6 +464,14 @@ export interface SessionView {
   takenNames: string[];
   /** The run of the canvas that can be resumed, until a run is started, or null. */
   incompleteRun: string | null;
+}
+
+/** One message down a session's socket, sent as JSON text. */
+export interface SocketMessage {
+  /** `ready`, `ping`, `command`, or the part of the session an open tab should read again. */
+  event: string;
+  /** The command, for a `command`. */
+  data?: unknown;
 }
 
 /** A live session, as the account page lists them. */

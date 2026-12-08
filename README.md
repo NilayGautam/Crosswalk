@@ -47,6 +47,7 @@ pnpm start
 ```
 
 `pnpm start` builds the web app and serves it, with the API, at <http://localhost:8787>.
+It runs the same Worker as the hosted site, in the local Workers runtime, so nothing is sent to Cloudflare and no Cloudflare account is needed.
 The database is created on first run in `apps/api/.data/`.
 
 Crosswalk is also live at <https://crosswalk.nilaygautam.com>, which the command line tool uses by default.
@@ -191,6 +192,11 @@ Click one, or press its letter, and the cursor shows it; Escape puts it down aga
   It also asks what to do when several rows match: take the first, keep them all as extra rows, count them, or list them in one cell.
   Keeping them all asks whether to make a new card with one row per pair or to grow the card in place, with a picture of each.
   Crosswalk recommends none of these.
+- An exact match or a cleaned identifier can ask a second pair of columns to agree too, for an ID that repeats, such as one row per firm and year: the rows pair only when the ID and the year both agree.
+  Tick "The rows must also agree on a second pair of columns" in the Bring over dialog or in a link's panel and choose the column on each card.
+  On the canvas, drag from a link's number to a column of either card to drop an arm there; the two arms, one to each card, are the second pair, and every Bring over through that link uses it.
+  When the other card has a column of the same name, its arm is drawn for you; otherwise the first arm waits, dashed, until you drag the second.
+  The second pair is compared as written for an exact match and cleaned like the keys for a cleaned identifier, and a blank never agrees.
 - Each choice shows counts the command measured on your computer: the pairs found, the rows with more than one partner, and the rows with none.
   Only the counts leave your computer.
 - The built-in name match is by rules: it cleans the names as you choose, and can check other identifiers in both cards, such as state, ticker, or CUSIP.
@@ -312,7 +318,7 @@ It is checked the first time Crosswalk uses it.
 pnpm dev
 ```
 
-This runs the API on port 8787 and the web app with live reload on <http://localhost:3210>.
+This runs the API on port 8787, in the local Workers runtime, and the web app with live reload on <http://localhost:3210>.
 The web app forwards `/api` to the API, so the browser sees one origin.
 
 | Command                       | What it does                                                                      |
@@ -321,7 +327,7 @@ The web app forwards `/api` to the API, so the browser sees one origin.
 | `pnpm typecheck`              | Type checks every TypeScript package.                                             |
 | `pnpm test`                   | Unit tests: Vitest and pytest.                                                    |
 | `pnpm e2e`                    | Builds the app and runs the real server, browser, and command line tool together. |
-| `pnpm reset-password <email>` | Sets a new password without email. Stop the server first.                         |
+| `pnpm reset-password <email>` | Sets a new password without email, on this computer's server.                     |
 
 `apps/api/bench/README.md` covers the chat test bench, whose scripted replay runs with `pnpm test` and whose live runner needs an Anthropic key and a dollar cap.
 
@@ -335,27 +341,34 @@ Once the checks pass on the merge, the CI workflow publishes a GitHub release wi
 A pull request titled exactly `chore: release 1.0.0` publishes the version it names.
 Each pull request's Release preview check names the version its merge would publish, and fails a title not in `type: summary` form.
 The source always says `0.0.0.dev0`; the release writes the real version into both packages while building them, and the command requires that exact runtime.
-After changing the database schema in `apps/api/src/db/schema.ts`, run `pnpm --filter @crosswalk/api db:generate`.
+After changing the database schema in `apps/api/src/db/schema.ts`, run `pnpm --filter @crosswalk/api db:generate`, which writes the next migration into `apps/api/drizzle/`.
+`pnpm start` and `pnpm dev` apply the migrations to this computer's database before the server starts, and the deploy applies them to the site's.
+
+The API is a Cloudflare Worker (`apps/api/src/worker.ts`, described by `apps/api/wrangler.jsonc`).
+Its accounts are in D1, which is SQLite, and each live session is a Durable Object that the command and the open tabs hold a WebSocket to.
+`pnpm test` runs most of the API's tests in Node, with the same session code held in memory, and one test (`apps/api/test/worker.test.ts`) against the real Worker in the local Workers runtime.
+`infra/README.md` covers the hosted site.
 
 ## Settings
 
-All settings are environment variables, and none are required, except the two secrets and the email settings when `DATABASE_URL` is set.
+These are the settings of a server on this computer, read by `pnpm start` and `pnpm dev` from the environment.
+None are required.
+The hosted site's are the Worker's variables and secrets; see `infra/README.md`.
 
 | Variable                       | Default                             | Purpose                                                                                                                                 |
 | ------------------------------ | ----------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
 | `CROSSWALK_PORT`               | `8787`                              | Port of the server.                                                                                                                     |
-| `CROSSWALK_HOST`               | `127.0.0.1`                         | The address the server listens on. The container sets `0.0.0.0`.                                                                        |
+| `CROSSWALK_HOST`               | `127.0.0.1`                         | The address the server listens on.                                                                                                      |
 | `CROSSWALK_DATA_DIR`           | `apps/api/.data`                    | Where the database, the signing secret, and the secret that seals AI keys are kept.                                                     |
 | `CROSSWALK_PUBLIC_URL`         | The server's own address            | The address people open in a browser.                                                                                                   |
-| `DATABASE_URL`                 | Not set                             | A Postgres server to keep accounts in, as the hosted site does. Without it, the embedded database in the data folder is used.           |
-| `CROSSWALK_AUTH_SECRET`        | Made in the data folder             | The signing secret. Required when `DATABASE_URL` is set.                                                                                |
-| `CROSSWALK_AI_KEY_SECRET`      | Made in the data folder             | The secret that seals AI keys. Required when `DATABASE_URL` is set.                                                                     |
+| `CROSSWALK_AUTH_SECRET`        | Made in the data folder             | The signing secret.                                                                                                                     |
+| `CROSSWALK_AI_KEY_SECRET`      | Made in the data folder             | The secret that seals AI keys.                                                                                                          |
 | `CROSSWALK_RESEND_API_KEY`     | Not set                             | Sends email through Resend and turns on email verification. Without it, email is printed to the console.                                |
 | `CROSSWALK_EMAIL_FROM`         | Not set                             | The address email comes from. Required with `CROSSWALK_RESEND_API_KEY`.                                                                 |
 | `GOOGLE_CLIENT_ID`             | Not set                             | Turns on Google sign-in, with the secret below.                                                                                         |
 | `GOOGLE_CLIENT_SECRET`         | Not set                             | The Google OAuth client secret.                                                                                                         |
 | `CROSSWALK_SERVER`             | `https://crosswalk.nilaygautam.com` | The server the command line tool talks to. `--server` overrides it. Set it to `http://localhost:8787` to use a server you run yourself. |
-| `CROSSWALK_MAIL_OUTBOX`        | Not set                             | For tests only: a file each printed email is also added to. The end-to-end tests read the links from it.                                |
+| `CROSSWALK_MAIL_OUTBOX_URL`    | Not set                             | For tests only: an address on this machine each printed email is also posted to. The end-to-end tests read the links from it.           |
 | `CROSSWALK_ANTHROPIC_BASE_URL` | Not set                             | For tests only: the address the server calls the Anthropic API at. The end-to-end tests point it at a stand-in.                         |
 
 For Google sign-in, create an OAuth client in Google Cloud with the redirect address `<public URL>/api/auth/callback/google`.

@@ -1,8 +1,14 @@
 name: Deploy
 
-# Builds the server image, pushes it to Crosswalk's registry, and rolls the
-# container app onto it. Signs in to Azure with OpenID Connect: no Azure secret
-# is stored in GitHub. See infra/README.md.
+# Puts the site on Cloudflare Workers: builds the web app, brings the D1
+# database up to the latest migration, and then deploys the Worker, which
+# serves the web app as static assets and answers /api. The database is
+# migrated before the new code goes live, never when the server starts.
+# See infra/README.md.
+#
+# It runs only once the repository variable CLOUDFLARE_DEPLOY is "true",
+# which is set when the site moves from Azure, so nothing is deployed before
+# the accounts have been copied across.
 on:
   push:
     branches: [main]
@@ -14,48 +20,40 @@ concurrency:
 
 permissions:
   contents: read
-  id-token: write
 
 jobs:
   deploy:
+    if: vars.CLOUDFLARE_DEPLOY == 'true'
     runs-on: ubuntu-latest
     environment: production
     env:
-      REGISTRY: ${{ vars.ACR_NAME }}.azurecr.io
-      IMAGE: ${{ vars.ACR_NAME }}.azurecr.io/crosswalk:${{ github.sha }}
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+      WRANGLER_SEND_METRICS: "false"
     steps:
       - uses: actions/checkout@v4
-      - uses: azure/login@v2
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
         with:
-          client-id: ${{ vars.AZURE_CLIENT_ID }}
-          tenant-id: ${{ vars.AZURE_TENANT_ID }}
-          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
-      - name: Build and push the image
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Build the web app
+        run: pnpm build
+      - name: Bring the database up to date
+        run: pnpm --filter @crosswalk/api exec wrangler d1 migrations apply crosswalk --remote
+      - name: Deploy the Worker
+        run: pnpm --filter @crosswalk/api exec wrangler deploy
+      - name: Check the site answers
         run: |
-          az acr login --name "${{ vars.ACR_NAME }}"
-          docker build -t "$IMAGE" .
-          docker push "$IMAGE"
-      - name: Roll the container app onto it
-        run: |
-          az containerapp update --resource-group rg-crosswalk --name ca-crosswalk --image "$IMAGE" --output none
-      - name: Check the new revision is live
-        # Azure keeps the old revision serving until the new one is ready, so the
-        # site answering is not enough: the newest revision must also be the ready one.
-        run: |
-          for attempt in $(seq 1 30); do
-            answered=false
-            if curl -fsS "https://${{ vars.APP_HOSTNAME }}/api/auth/get-session" > /dev/null; then
-              answered=true
-            fi
-            revisions=$(az containerapp show --resource-group rg-crosswalk --name ca-crosswalk \
-              --query "[properties.latestRevisionName, properties.latestReadyRevisionName]" --output tsv)
-            latest=$(echo "$revisions" | sed -n 1p)
-            ready=$(echo "$revisions" | sed -n 2p)
-            if [ "$answered" = true ] && [ "$latest" = "$ready" ]; then
-              echo "Live on $latest."
+          for attempt in $(seq 1 12); do
+            if curl -fsS "https://${{ vars.APP_HOSTNAME }}/api/health" > /dev/null \
+              && curl -fsS "https://${{ vars.APP_HOSTNAME }}/api/auth/get-session" > /dev/null \
+              && curl -fsS "https://${{ vars.APP_HOSTNAME }}/login/" > /dev/null; then
+              echo "The site answers."
               exit 0
             fi
-            sleep 10
+            sleep 5
           done
-          echo "The new revision ($latest) did not become ready; the site is still on $ready." >&2
+          echo "The site did not answer after the deploy." >&2
           exit 1

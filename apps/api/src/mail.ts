@@ -1,4 +1,3 @@
-import { appendFileSync } from "node:fs";
 import { Resend } from "resend";
 
 /** One email, with a plain text part and a minimal HTML part saying the same. */
@@ -50,14 +49,18 @@ export class ResendMailer implements Mailer {
  * a laptop the person running Crosswalk can still open the link.
  */
 export class LoggingMailer implements Mailer {
-  /** With a file, each email is also added to it as one line of JSON, for the end-to-end tests to read. */
+  /** With an address, each email is also posted there as JSON, for the end-to-end tests to read. */
   constructor(private readonly outbox: string | null = null) {}
 
   async send(email: Email): Promise<void> {
     console.log(`\nAn email to ${email.to} was not sent, because no email service is set up.`);
     console.log(`Subject: ${email.subject}\n\n${email.text}\n`);
     if (this.outbox !== null) {
-      appendFileSync(this.outbox, `${JSON.stringify(email)}\n`);
+      await fetch(this.outbox, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(email),
+      });
     }
   }
 }
@@ -72,8 +75,12 @@ export function createMailer(settings: EmailSettings | null, outbox: string | nu
  * would also take longer for an address that has an account than for one
  * that has not, which tells a stranger which addresses do.
  */
-export function sendInBackground(mailer: Mailer, email: Email): void {
-  mailer.send(email).catch((error: unknown) => {
+export function sendInBackground(
+  mailer: Mailer,
+  email: Email,
+  background: (work: Promise<unknown>) => void = () => undefined,
+): void {
+  const sending = mailer.send(email).catch((error: unknown) => {
     // The message may quote the address, which stays out of the logs.
     const kind = error instanceof Error ? error.name : typeof error;
     const code =
@@ -82,6 +89,8 @@ export function sendInBackground(mailer: Mailer, email: Email): void {
         : "";
     console.error(`An email with the subject "${email.subject}" was not sent: ${kind}${code}`);
   });
+  // A Worker stops when its response is sent, unless it is told what is still going.
+  background(sending);
 }
 
 function escapeHtml(text: string): string {

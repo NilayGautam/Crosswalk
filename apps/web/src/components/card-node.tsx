@@ -14,6 +14,7 @@ import {
   resolveColumn,
   type Step,
   startsOf,
+  takesSecondPair,
 } from "@crosswalk/contract";
 import { Handle, type Node, type NodeProps, Position, useUpdateNodeInternals } from "@xyflow/react";
 import { type KeyboardEvent, useEffect, useMemo, useRef, useState } from "react";
@@ -206,14 +207,23 @@ export function CardView({ data, dragging }: NodeProps<CardNode>) {
 
   // Handles exist for the rows in sight and for every linked row.
   const links = usePlan((s) => s.plan.links);
+  const heldArm = useCanvasUi((s) => s.arm);
   const linkedRows = useMemo(
     () =>
-      links.flatMap((link) =>
-        [link.left, link.right]
-          .filter((end) => end.cardId === cardId)
-          .map((end) => ({ columnId: end.columnId, color: link.color })),
-      ),
-    [links, cardId],
+      links.flatMap((link) => {
+        // A link's second pair wears its colour too, and so does an arm held for it.
+        const second = takesSecondPair(link.rule.kind) ? link.rule.confirmWith : null;
+        const held = second === null && heldArm?.linkId === link.id ? heldArm : null;
+        return (["left", "right"] as const)
+          .filter((side) => link[side].cardId === cardId)
+          .flatMap((side) => [
+            link[side].columnId,
+            ...(second === null ? [] : [second[side]]),
+            ...(held?.side === side ? [held.columnId] : []),
+          ])
+          .map((columnId) => ({ columnId, color: link.color }));
+      }),
+    [links, cardId, heldArm],
   );
   const linked = useMemo(() => {
     const colors = new Map<number, number>();

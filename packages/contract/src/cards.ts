@@ -12,6 +12,7 @@ import {
   LEXICAL_VERSION,
   type Link,
   MATCH_WRITER_VERSION,
+  type MatchKind,
   type MatchRule,
   orientedPairing,
   type Plan,
@@ -994,17 +995,27 @@ export function writtenProblems(link: Link, label: string): string[] {
   return problems;
 }
 
+/**
+ * The kinds of match that can ask a second pair of columns to agree too: the
+ * two that compare one key with another, as written or cleaned.
+ */
+export function takesSecondPair(kind: MatchKind): boolean {
+  return kind === "exact" || kind === "normalized_id";
+}
+
 /** What is wrong with a match rule by itself. */
 export function ruleProblems(rule: MatchRule, label: string): string[] {
   const problems: string[] = [];
-  if (rule.kind === "exact" && (rule.normalize !== null || rule.confirmWith !== null)) {
-    problems.push(`${label} is exact, so it cannot clean keys or confirm with other columns.`);
+  if (rule.kind === "exact" && rule.normalize !== null) {
+    problems.push(`${label} is exact, so it cannot clean keys.`);
   }
   if (rule.kind === "normalized_id" && rule.normalize === null) {
     problems.push(`${label} needs to say how its keys are cleaned.`);
   }
-  if (rule.kind !== "normalized_id" && rule.confirmWith !== null) {
-    problems.push(`${label} confirms with other columns, which only a cleaned ID does.`);
+  if (!takesSecondPair(rule.kind) && rule.confirmWith !== null) {
+    problems.push(
+      `${label} checks a second pair of columns, which only an exact match or a cleaned ID does.`,
+    );
   }
   if (rule.kind === "name_match" && rule.nameMatch === null) {
     problems.push(`${label} needs its name match settings.`);

@@ -1,6 +1,3 @@
-import { mkdtempSync, readFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import {
   existingAccountEmail,
@@ -29,20 +26,39 @@ describe("the emails", () => {
 });
 
 describe("LoggingMailer", () => {
-  it("prints the email with its link, and adds it to the outbox when given one", async () => {
-    const outbox = join(mkdtempSync(join(tmpdir(), "crosswalk-mail-")), "outbox.jsonl");
+  it("prints the email with its link, and posts it to the outbox when given one", async () => {
+    const outbox = "http://127.0.0.1:8896/";
     const printed: string[] = [];
+    const posted: { url: string; body: string }[] = [];
     const log = vi.spyOn(console, "log").mockImplementation((line: string) => {
       printed.push(line);
+    });
+    const sent = vi.spyOn(globalThis, "fetch").mockImplementation(async (url, init) => {
+      posted.push({ url: String(url), body: String(init?.body) });
+      return new Response(null, { status: 204 });
     });
     try {
       await new LoggingMailer(outbox).send(resetPasswordEmail("ada@example.com", LINK));
     } finally {
       log.mockRestore();
+      sent.mockRestore();
     }
     expect(printed.join("\n")).toContain(LINK);
-    const saved = JSON.parse(readFileSync(outbox, "utf8").trim()) as { to: string; text: string };
+    expect(posted.map((post) => post.url)).toEqual([outbox]);
+    const saved = JSON.parse(posted[0]?.body ?? "null") as { to: string; text: string };
     expect(saved.to).toBe("ada@example.com");
     expect(saved.text).toContain(LINK);
+  });
+
+  it("only prints, and calls nothing, without an outbox", async () => {
+    const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
+    const sent = vi.spyOn(globalThis, "fetch");
+    try {
+      await new LoggingMailer().send(resetPasswordEmail("ada@example.com", LINK));
+      expect(sent).not.toHaveBeenCalled();
+    } finally {
+      log.mockRestore();
+      sent.mockRestore();
+    }
   });
 });

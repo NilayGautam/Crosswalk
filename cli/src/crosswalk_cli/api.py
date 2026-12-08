@@ -7,19 +7,24 @@ import platform
 import re
 import socket
 import time
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Iterator
+from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass
 
 import httpx
+from websockets.exceptions import ConnectionClosed, InvalidStatus, WebSocketException
+from websockets.sync.client import connect
 
 from crosswalk_cli import __version__
 
 CLIENT_ID = "crosswalk-cli"
 DEVICE_GRANT = "urn:ietf:params:oauth:grant-type:device_code"
 TIMEOUT_SECONDS = 60.0
-# The server sends a heartbeat every 20 seconds, so a stream that says nothing
-# for this long has gone.
-STREAM_SILENCE_SECONDS = 60.0
+# The server sends a ping every 20 seconds, so a socket that says nothing for
+# this long has gone.
+SOCKET_SILENCE_SECONDS = 60.0
+# A command carries a whole plan, and the server takes requests up to 16 MB.
+SOCKET_MESSAGE_BYTES = 32 * 1024 * 1024
 
 
 class ApiError(Exception):
@@ -69,10 +74,54 @@ class Session:
 
 @dataclass(frozen=True)
 class Event:
-    """One server-sent event: its name and its data."""
+    """One message from the session's socket: its name, and its data as JSON text."""
 
     name: str
     data: str
+
+
+class Refused(Exception):
+    """The server answered a socket's opening with an error instead of a socket."""
+
+    def __init__(self, status: int, body: bytes) -> None:
+        super().__init__(f"The server refused the socket ({status}).")
+        self.status = status
+        self.body = body
+
+
+# Opens a socket at an address with these headers, and gives its messages as they
+# arrive, until it closes. Raises Refused when the server answers with an error,
+# TimeoutError when the socket goes quiet, and OSError when the connection fails.
+Dial = Callable[[str, dict[str, str]], AbstractContextManager[Iterator[str]]]
+
+
+@contextmanager
+def dial_websocket(url: str, headers: dict[str, str]) -> Iterator[Iterator[str]]:
+    """A WebSocket to the server, as the real command holds it."""
+    try:
+        socket = connect(
+            url,
+            additional_headers=headers,
+            user_agent_header=None,
+            open_timeout=TIMEOUT_SECONDS,
+            max_size=SOCKET_MESSAGE_BYTES,
+        )
+    except InvalidStatus as error:
+        raise Refused(error.response.status_code, error.response.body or b"") from None
+
+    def messages() -> Iterator[str]:
+        while True:
+            try:
+                message = socket.recv(timeout=SOCKET_SILENCE_SECONDS)
+            except ConnectionClosed:
+                return
+            if isinstance(message, str):
+                yield message
+
+    try:
+        yield messages()
+    finally:
+        socket.close()
 
 
 class Client:
@@ -81,11 +130,14 @@ class Client:
         server: str,
         token: str | None = None,
         transport: httpx.BaseTransport | None = None,
+        dial: Dial = dial_websocket,
     ) -> None:
         self.server = server
+        self._dial = dial
         headers = {"user-agent": user_agent()}
         if token:
             headers["authorization"] = f"Bearer {token}"
+        self._headers = headers
         self._http = httpx.Client(
             base_url=server, headers=headers, timeout=TIMEOUT_SECONDS, transport=transport
         )
@@ -180,20 +232,27 @@ class Client:
             raise Disconnected("Crosswalk answered in an unexpected form.") from None
 
     def commands(self, session_id: str) -> Iterator[Event]:
-        """The session's events, as they arrive, until the stream ends.
+        """The session's messages, as they arrive, until the socket closes.
 
         Raises Disconnected when the connection fails or goes quiet, and
         NotSignedIn or SessionGone when the server refuses it.
         """
-        timeout = httpx.Timeout(TIMEOUT_SECONDS, read=STREAM_SILENCE_SECONDS)
         path = f"/api/sessions/{session_id}/commands"
+        # http becomes ws, and https becomes wss.
+        url = f"ws{self.server.removeprefix('http')}{path}"
         try:
-            with self._http.stream("GET", path, timeout=timeout) as response:
-                if response.is_error:
-                    response.read()
-                    _raise_for(response)
-                yield from read_events(response.iter_lines())
-        except httpx.TransportError as error:
+            with self._dial(url, dict(self._headers)) as messages:
+                for text in messages:
+                    event = _socket_event(text)
+                    if event is not None:
+                        yield event
+        except Refused as refused:
+            _raise_for_status(refused.status, _message_of(refused.status, refused.body), path)
+        except TimeoutError as error:
+            raise Disconnected(
+                f"The connection to Crosswalk at {self.server} went quiet."
+            ) from error
+        except (OSError, WebSocketException) as error:
             raise Disconnected(f"The connection to Crosswalk at {self.server} dropped.") from error
 
     def report(self, session_id: str, body: dict) -> None:
@@ -222,24 +281,16 @@ class Client:
         self._json("POST", f"/api/sessions/{session_id}/pairs/{pairs_id}", body)
 
 
-def read_events(lines: Iterable[str]) -> Iterator[Event]:
-    """Server-sent events from the lines of a stream."""
-    name = "message"
-    data: list[str] = []
-    for line in lines:
-        if line == "":
-            if data or name != "message":
-                yield Event(name, "\n".join(data))
-            name, data = "message", []
-        elif line.startswith(":"):
-            continue
-        else:
-            field, _, value = line.partition(":")
-            value = value.removeprefix(" ")
-            if field == "event":
-                name = value
-            elif field == "data":
-                data.append(value)
+def _socket_event(text: str) -> Event | None:
+    """The event a socket's message carries, or None when it is not one of Crosswalk's."""
+    try:
+        message = json.loads(text)
+    except ValueError:
+        return None
+    if not isinstance(message, dict) or not isinstance(message.get("event"), str):
+        return None
+    data = message.get("data")
+    return Event(message["event"], "" if data is None else json.dumps(data))
 
 
 # The fields each command must carry, as commandSchema in folder.ts gives them.
@@ -274,14 +325,18 @@ def parse_command(data: str) -> dict:
 
 
 def _raise_for(response: httpx.Response) -> None:
-    if response.status_code == 401:
-        raise NotSignedIn("This computer is not linked to Crosswalk.")
-    if response.status_code == 404 and "/api/sessions/" in response.request.url.path:
-        raise SessionGone(_message(response))
-    if response.status_code >= 500 or response.status_code in (408, 429):
-        raise Disconnected(_message(response))
     if response.is_error:
-        raise ApiError(_message(response))
+        _raise_for_status(response.status_code, _message(response), response.request.url.path)
+
+
+def _raise_for_status(status: int, message: str, path: str) -> None:
+    if status == 401:
+        raise NotSignedIn("This computer is not linked to Crosswalk.")
+    if status == 404 and "/api/sessions/" in path:
+        raise SessionGone(message)
+    if status >= 500 or status in (408, 429):
+        raise Disconnected(message)
+    raise ApiError(message)
 
 
 def _error_code(response: httpx.Response) -> str | None:
@@ -292,11 +347,17 @@ def _error_code(response: httpx.Response) -> str | None:
 
 
 def _message(response: httpx.Response) -> str:
+    return _message_of(response.status_code, response.content)
+
+
+def _message_of(status: int, content: bytes) -> str:
     try:
-        body = response.json()
+        body = json.loads(content)
     except ValueError:
+        body = {}
+    if not isinstance(body, dict):
         body = {}
     detail = body.get("error_description") or body.get("message") or body.get("error")
     if isinstance(detail, str) and detail:
         return detail
-    return f"Crosswalk answered with an error ({response.status_code})."
+    return f"Crosswalk answered with an error ({status})."

@@ -10,6 +10,7 @@ import {
   type MatchKind,
   type MatchRule,
   resolveColumn,
+  takesSecondPair,
 } from "@crosswalk/contract";
 import { useState } from "react";
 import { readDays } from "@/lib/format";
@@ -33,6 +34,7 @@ import { NameMatchSettings } from "./name-match";
 import { Check, Choice, Counts, Input, MeasuredNote, Pick, Question, ToolPanel } from "./panel";
 import { Chip, ProposedControls } from "./plan-ui";
 import { SamplePairs } from "./sample-pairs";
+import { SecondPair } from "./second-pair";
 import { Button } from "./ui";
 
 const KINDS: { kind: MatchKind; label: string; hint: string }[] = [
@@ -44,7 +46,7 @@ const KINDS: { kind: MatchKind; label: string; hint: string }[] = [
   {
     kind: "normalized_id",
     label: "Normalized ID",
-    hint: "The same identifier in different formats, checked against a second field to catch collisions.",
+    hint: "The same identifier in different formats, cleaned before it is compared.",
   },
   {
     kind: "name_match",
@@ -121,10 +123,22 @@ function LinkForm({ link }: { link: Link }) {
       left: leftColumns[0]?.id ?? "",
       right: rightColumns[0]?.id ?? "",
     });
+    // A second pair stays through a change between the two kinds that take one.
+    const kept = takesSecondPair(kind) ? { ...base, confirmWith: rule.confirmWith } : base;
     setRule(
-      kind === "name_match" ? { ...base, nameMatch: rule.nameMatch ?? DEFAULT_NAME_MATCH } : base,
+      kind === "name_match" ? { ...kept, nameMatch: rule.nameMatch ?? DEFAULT_NAME_MATCH } : kept,
     );
   };
+  const secondPair = (
+    <SecondPair
+      value={rule.confirmWith}
+      onChange={(confirmWith) => setRule({ ...rule, confirmWith })}
+      left={{ name: leftName, columns: leftColumns }}
+      right={{ name: rightName, columns: rightColumns }}
+      keys={{ left: link.left.columnId, right: link.right.columnId }}
+      cleaned={rule.kind === "normalized_id"}
+    />
+  );
 
   return (
     <ToolPanel
@@ -220,44 +234,12 @@ function LinkForm({ link }: { link: Link }) {
               value={rule.normalize ?? DEFAULT_NORMALIZE}
               onChange={(normalize) => setRule({ ...rule, normalize })}
             />
-            <Check
-              label="Also check a second pair of columns, to catch keys shared by different things"
-              checked={rule.confirmWith !== null}
-              onChange={(on) =>
-                setRule({
-                  ...rule,
-                  confirmWith: on
-                    ? { left: leftColumns[0]?.id ?? "", right: rightColumns[0]?.id ?? "" }
-                    : null,
-                })
-              }
-            />
-            {rule.confirmWith !== null && (
-              <div className="grid grid-cols-2 gap-2">
-                <Pick
-                  label={`In ${leftName}`}
-                  mono
-                  value={rule.confirmWith.left}
-                  options={options(leftColumns)}
-                  onChange={(left) =>
-                    setRule({
-                      ...rule,
-                      confirmWith: { left, right: rule.confirmWith?.right ?? "" },
-                    })
-                  }
-                />
-                <Pick
-                  label={`In ${rightName}`}
-                  mono
-                  value={rule.confirmWith.right}
-                  options={options(rightColumns)}
-                  onChange={(right) =>
-                    setRule({ ...rule, confirmWith: { left: rule.confirmWith?.left ?? "", right } })
-                  }
-                />
-              </div>
-            )}
+            {secondPair}
           </Question>
+        )}
+
+        {rule.kind === "exact" && (
+          <Question title="Must anything else agree?">{secondPair}</Question>
         )}
 
         {rule.kind === "normalized_id" && (

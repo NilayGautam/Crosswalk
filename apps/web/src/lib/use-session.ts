@@ -3,6 +3,7 @@
 import type { RunRecord, SessionView } from "@crosswalk/contract/folder";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, api, at } from "./api";
+import { OFFLINE } from "./mode";
 
 export type SessionState =
   | { status: "loading" }
@@ -14,7 +15,7 @@ export type SessionState =
 /**
  * How many times the server has said each part of the session changed. A
  * reconnection counts for all of them, since anything may have changed while
- * the stream was down.
+ * the connection was down.
  */
 export interface SessionSignals {
   /** What the canvas holds, or whether it is named and sent yet. */
@@ -41,9 +42,69 @@ const NO_SIGNALS: SessionSignals = { session: 0, plan: 0, chat: 0, folder: 0, ru
 
 /** How often a tab whose session is gone looks for it again, so it comes back when the command does. */
 export const LOOK_AGAIN_MS = 3000;
+/** How long a tab whose socket closed waits before it looks for the session again. */
+export const REDIAL_MS = 1000;
+
+/** What a tab is told: the name of a signal, and what it carries, which only `ended` does. */
+type Told = (name: string, data: unknown) => void;
 
 /**
- * A live session, kept current over the tab's one event stream. The server
+ * Listens to a session on the hosted server: one WebSocket, whose messages
+ * are `{ event }` as JSON. A socket does not open itself again, so any end
+ * is reported as closed. Returns what stops listening.
+ */
+function listenToSocket(path: string, told: Told, lost: (closed: boolean) => void): () => void {
+  const url = new URL(path, window.location.href);
+  url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
+  const socket = new WebSocket(url);
+  let over = false;
+  const end = () => {
+    if (!over) {
+      over = true;
+      lost(true);
+    }
+  };
+  socket.addEventListener("message", (event) => {
+    try {
+      const message = JSON.parse(String(event.data)) as { event?: unknown; data?: unknown };
+      if (typeof message.event === "string") {
+        told(message.event, message.data);
+      }
+    } catch {
+      // Not one of Crosswalk's messages.
+    }
+  });
+  socket.addEventListener("close", end);
+  socket.addEventListener("error", end);
+  return () => {
+    over = true;
+    socket.close();
+  };
+}
+
+/**
+ * Listens to a session on the command's own server, which the Offline page
+ * is served by: a server-sent event stream, which opens itself again unless
+ * the server refuses it. Returns what stops listening.
+ */
+function listenToStream(path: string, told: Told, lost: (closed: boolean) => void): () => void {
+  const source = new EventSource(path);
+  for (const name of ["ready", "session", "folder", "plan", "chat", "runs"]) {
+    source.addEventListener(name, () => told(name, undefined));
+  }
+  source.addEventListener("ended", (event) => {
+    try {
+      told("ended", JSON.parse((event as MessageEvent<string>).data));
+    } catch {
+      // Nothing usable was sent; the run is read again when the command is back.
+    }
+  });
+  source.addEventListener("error", () => lost(source.readyState === EventSource.CLOSED));
+  return () => source.close();
+}
+
+/**
+ * A live session, kept current over the tab's one connection. The server
  * says what changed, and the session is read again. When the session is
  * gone, the tab keeps looking for it, and opens it again once the command
  * opens it again with the same id.
@@ -53,7 +114,7 @@ export function useLiveSession(sessionId: string | null): LiveSession {
   const [live, setLive] = useState(false);
   const [signals, setSignals] = useState<SessionSignals>(NO_SIGNALS);
   const [ended, setEnded] = useState<RunRecord | null>(null);
-  // Bumped to open the event stream again once a session that was gone is back.
+  // Bumped to connect again once a session that was gone is back.
   const [attempt, setAttempt] = useState(0);
   const latest = useRef(0);
 
@@ -84,7 +145,7 @@ export function useLiveSession(sessionId: string | null): LiveSession {
     }
   }, [sessionId]);
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: each attempt opens the stream again
+  // biome-ignore lint/correctness/useExhaustiveDependencies: each attempt connects again
   useEffect(() => {
     if (sessionId === null) {
       return;
@@ -92,7 +153,6 @@ export function useLiveSession(sessionId: string | null): LiveSession {
     void reload();
     let timer: ReturnType<typeof setTimeout> | null = null;
     let stopped = false;
-    const source = new EventSource(at(sessionId, "/events"));
     const bump = (...names: (keyof SessionSignals)[]) =>
       setSignals((current) => {
         const next = { ...current };
@@ -101,54 +161,55 @@ export function useLiveSession(sessionId: string | null): LiveSession {
         }
         return next;
       });
-    source.addEventListener("ready", () => {
-      setLive(true);
-      // Anything sent while the connection was down is picked up here.
-      bump("session", "plan", "chat", "folder", "runs");
-      void reload();
-    });
-    for (const name of ["session", "folder"] as const) {
-      source.addEventListener(name, () => {
+    const told: Told = (name, data) => {
+      if (name === "ready") {
+        setLive(true);
+        // Anything sent while the connection was down is picked up here.
+        bump("session", "plan", "chat", "folder", "runs");
+        void reload();
+      } else if (name === "session" || name === "folder") {
         bump(name);
         void reload();
-      });
-    }
-    for (const name of ["plan", "chat", "runs"] as const) {
-      source.addEventListener(name, () => bump(name));
-    }
-    source.addEventListener("ended", (event) => {
-      try {
-        const body = JSON.parse((event as MessageEvent<string>).data) as { run: RunRecord | null };
-        setEnded(body.run);
-      } catch {
-        // Nothing usable was sent; the run is read again when the command is back.
+      } else if (name === "plan" || name === "chat" || name === "runs") {
+        bump(name);
+      } else if (name === "ended") {
+        setEnded((data as { run?: RunRecord | null } | null)?.run ?? null);
       }
-    });
-    source.addEventListener("error", () => {
+    };
+    const lost = (closed: boolean) => {
       setLive(false);
-      if (source.readyState !== EventSource.CLOSED) {
+      if (!closed || stopped) {
         return;
       }
-      // The stream is refused once the session is gone. Look for it again until it is back.
+      // The connection is refused once the session is gone. Look for it again until it is back.
       const look = async () => {
         try {
           await api.session(sessionId);
           if (!stopped) {
             setAttempt((count) => count + 1);
           }
-        } catch {
+        } catch (error) {
           if (stopped) {
             return;
           }
-          setState((current) => (current.status === "gone" ? current : { status: "gone" }));
+          // A socket also closes when the network drops, which does not mean the session is gone.
+          if (OFFLINE || (error instanceof ApiError && error.status === 404)) {
+            setState((current) => (current.status === "gone" ? current : { status: "gone" }));
+          }
           timer = setTimeout(() => void look(), LOOK_AGAIN_MS);
         }
       };
-      void look();
-    });
+      if (OFFLINE) {
+        void look();
+      } else {
+        timer = setTimeout(() => void look(), REDIAL_MS);
+      }
+    };
+    const path = at(sessionId, "/events");
+    const stop = OFFLINE ? listenToStream(path, told, lost) : listenToSocket(path, told, lost);
     return () => {
       stopped = true;
-      source.close();
+      stop();
       if (timer !== null) {
         clearTimeout(timer);
       }

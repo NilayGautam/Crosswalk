@@ -3,5 +3,7 @@
   "compilerOptions": {
     "types": ["node"]
   },
-  "include": ["src", "scripts", "test", "bench", "drizzle.config.ts"]
+  "include": ["src", "scripts", "test", "bench", "drizzle.config.ts"],
+  // The Worker's entry is checked against the Workers runtime's types instead: tsconfig.worker.json.
+  "exclude": ["src/worker.ts"]
 }

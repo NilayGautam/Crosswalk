@@ -16,29 +16,23 @@ import {
   examplesRequestSchema,
   measureAnswerSchema,
   measureBodySchema,
-  type OpenSessionResponse,
-  openSessionBodySchema,
   pairsAnswerSchema,
   pairsBodySchema,
 } from "@crosswalk/contract/folder";
 import type { Context } from "hono";
 import { Hono } from "hono";
-import type { Database } from "../db/client";
 import { type AppEnv, firstIssue, readJson } from "../http";
 import {
   type ChangeOutcome,
   type LiveSession,
   runDatasets,
-  type SessionHub,
+  type SessionLookup,
   sendScan,
 } from "../live";
-import { fromCli } from "../sessions";
-import { holdStream } from "../stream";
 
 export interface SessionRouteDeps {
-  db: Database;
-  hub: SessionHub;
-  publicUrl: string;
+  /** Where the session a request names is found. */
+  rooms: SessionLookup;
 }
 
 export const NO_SESSION =
@@ -84,81 +78,36 @@ export function answerChange<T>(
 }
 
 /**
- * The live sessions between running `crosswalk` commands and the browser, as
- * packages/contract/src/folder.ts describes them. Mounted inside the
- * signed-in API.
+ * What the browser and the command ask of one live session, as
+ * packages/contract/src/folder.ts describes it. These run where the session
+ * is held, in its room, behind the signed-in API. Opening a session and
+ * listing an account's sessions are in ../app.ts, and the two sockets in
+ * ../room.ts.
  */
 export function sessionRoutes(deps: SessionRouteDeps) {
-  const { db, hub, publicUrl } = deps;
+  const { rooms } = deps;
   const routes = new Hono<AppEnv>();
-
-  const canvasUrl = (sessionId: string) =>
-    `${publicUrl}/canvas/?session=${encodeURIComponent(sessionId)}`;
 
   /** The session, or the answer to give when it is not live or not the user's. */
   function found(c: Context<AppEnv>): LiveSession | Response {
-    const session = hub.get(c.get("userId"), c.req.param("sessionId") ?? "");
+    const session = rooms.get(c.get("userId"), c.req.param("sessionId") ?? "");
     return session ?? c.json({ error: NO_SESSION }, 404);
   }
 
-  async function cliOnly(c: Context<AppEnv>, what: string): Promise<Response | null> {
-    return (await fromCli(db, c.get("sessionId")))
-      ? null
-      : c.json({ error: `Only the crosswalk command ${what}.` }, 403);
+  function cliOnly(c: Context<AppEnv>, what: string): Response | null {
+    return c.get("cli") ? null : c.json({ error: `Only the crosswalk command ${what}.` }, 403);
   }
 
-  async function browserOnly(c: Context<AppEnv>): Promise<Response | null> {
-    return (await fromCli(db, c.get("sessionId")))
+  function browserOnly(c: Context<AppEnv>): Response | null {
+    return c.get("cli")
       ? c.json({ error: "Changes to a canvas are made in the browser, not by the command." }, 403)
       : null;
   }
 
   // The command's side.
 
-  routes.post("/sessions", async (c) => {
-    const refused = await cliOnly(c, "opens a session");
-    if (refused !== null) {
-      return refused;
-    }
-    const parsed = openSessionBodySchema.safeParse(await readJson(c));
-    if (!parsed.success) {
-      return c.json({ error: firstIssue(parsed.error) }, 400);
-    }
-    const body = parsed.data;
-    if (new Set(body.datasets.map((card) => card.key)).size !== body.datasets.length) {
-      return c.json({ error: "Two datasets in the request have the same key." }, 400);
-    }
-    const session = hub.open(c.get("userId"), c.get("sessionId"), body);
-    const response: OpenSessionResponse = {
-      sessionId: session.id,
-      url: canvasUrl(session.id),
-      needsApproval: session.stage === "approve",
-      upgraded: session.upgraded,
-    };
-    return c.json(response, 201);
-  });
-
-  routes.get("/sessions/:sessionId/commands", async (c) => {
-    const refused = await cliOnly(c, "listens for commands");
-    if (refused !== null) {
-      return refused;
-    }
-    const session = found(c);
-    if (session instanceof Response) {
-      return session;
-    }
-    const deviceId = c.get("sessionId");
-    return holdStream(c, (sink) =>
-      hub.connect(session, {
-        deviceId,
-        send: (command) => sink.send({ event: "command", data: JSON.stringify(command) }),
-        close: sink.close,
-      }),
-    );
-  });
-
   routes.post("/sessions/:sessionId/changes/:changeId", async (c) => {
-    const refused = await cliOnly(c, "answers a change");
+    const refused = cliOnly(c, "answers a change");
     if (refused !== null) {
       return refused;
     }
@@ -178,30 +127,13 @@ export function sessionRoutes(deps: SessionRouteDeps) {
 
   // The browser's side.
 
-  routes.get("/sessions", (c) =>
-    c.json({ sessions: hub.forUser(c.get("userId")).map((session) => session.summary()) }),
-  );
-
   routes.get("/sessions/:sessionId", (c) => {
     const session = found(c);
     return session instanceof Response ? session : c.json(session.view());
   });
 
-  // One long-lived response per open tab. It carries no data, only the
-  // signal that the tab should read part of the session again. It ends when
-  // the session is dropped.
-  routes.get("/sessions/:sessionId/events", (c) => {
-    const session = found(c);
-    if (session instanceof Response) {
-      return session;
-    }
-    return holdStream(c, (sink) =>
-      session.subscribe((event) => sink.send({ event, data: "" }), sink.close),
-    );
-  });
-
   routes.post("/sessions/:sessionId/approve", async (c) => {
-    const refused = await browserOnly(c);
+    const refused = browserOnly(c);
     if (refused !== null) {
       return refused;
     }
@@ -293,7 +225,7 @@ export function sessionRoutes(deps: SessionRouteDeps) {
   // revision is passed to the command, so two open tabs cannot silently
   // overwrite each other.
   routes.put("/sessions/:sessionId/plan", async (c) => {
-    const refused = await browserOnly(c);
+    const refused = browserOnly(c);
     if (refused !== null) {
       return refused;
     }
@@ -352,7 +284,7 @@ export function sessionRoutes(deps: SessionRouteDeps) {
   // A card moved: a dataset's card moves its dataset, and a derived card its own position.
   // A move is shown where it was made; other tabs keep their cards where they are.
   routes.patch("/sessions/:sessionId/cards/:cardId", async (c) => {
-    const refused = await browserOnly(c);
+    const refused = browserOnly(c);
     if (refused !== null) {
       return refused;
     }
@@ -405,7 +337,7 @@ export function sessionRoutes(deps: SessionRouteDeps) {
   });
 
   routes.delete("/sessions/:sessionId/datasets/:datasetId", async (c) => {
-    const refused = await browserOnly(c);
+    const refused = browserOnly(c);
     if (refused !== null) {
       return refused;
     }
@@ -443,7 +375,7 @@ export function sessionRoutes(deps: SessionRouteDeps) {
   // the counts under each cleaning, is kept for the live session so the chat
   // sees it; nothing else about a measure is kept once it is answered.
   routes.post("/sessions/:sessionId/measure", async (c) => {
-    const refused = await browserOnly(c);
+    const refused = browserOnly(c);
     if (refused !== null) {
       return refused;
     }
@@ -490,7 +422,7 @@ export function sessionRoutes(deps: SessionRouteDeps) {
   });
 
   routes.post("/sessions/:sessionId/measures/:measureId", async (c) => {
-    const refused = await cliOnly(c, "answers a measure");
+    const refused = cliOnly(c, "answers a measure");
     if (refused !== null) {
       return refused;
     }
@@ -512,7 +444,7 @@ export function sessionRoutes(deps: SessionRouteDeps) {
   // and opened on the person's computer; only the file's name and counts
   // come back, and nothing about them is kept once they are answered.
   routes.post("/sessions/:sessionId/examples", async (c) => {
-    const refused = await browserOnly(c);
+    const refused = browserOnly(c);
     if (refused !== null) {
       return refused;
     }
@@ -543,7 +475,7 @@ export function sessionRoutes(deps: SessionRouteDeps) {
   });
 
   routes.post("/sessions/:sessionId/examples/:examplesId", async (c) => {
-    const refused = await cliOnly(c, "answers examples");
+    const refused = cliOnly(c, "answers examples");
     if (refused !== null) {
       return refused;
     }
@@ -565,7 +497,7 @@ export function sessionRoutes(deps: SessionRouteDeps) {
   // drawn, written, and opened on the person's computer; only the file's name
   // and counts come back, and nothing about them is kept once they are answered.
   routes.post("/sessions/:sessionId/pairs", async (c) => {
-    const refused = await browserOnly(c);
+    const refused = browserOnly(c);
     if (refused !== null) {
       return refused;
     }
@@ -600,7 +532,7 @@ export function sessionRoutes(deps: SessionRouteDeps) {
   });
 
   routes.post("/sessions/:sessionId/pairs/:pairsId", async (c) => {
-    const refused = await cliOnly(c, "answers sample pairs");
+    const refused = cliOnly(c, "answers sample pairs");
     if (refused !== null) {
       return refused;
     }

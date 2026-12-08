@@ -432,7 +432,10 @@ export const matchRuleSchema = z.object({
   kind: z.enum(MATCH_KINDS),
   /** For normalized_id, and optionally for time_aware keys. Null otherwise. */
   normalize: normalizeSchema.nullable(),
-  /** For normalized_id: a second pair of columns that must agree too. Null for none. */
+  /**
+   * For exact and normalized_id: a second pair of columns that must agree too,
+   * such as a year beside an ID that repeats each year. Null for none.
+   */
   confirmWith: pairOfColumns.nullable(),
   /** For name_match only. */
   nameMatch: nameMatchSchema.nullable(),

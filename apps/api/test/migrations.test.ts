@@ -1,82 +1,142 @@
-import { cpSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { PGlite } from "@electric-sql/pglite";
 import { eq } from "drizzle-orm";
-import { drizzle } from "drizzle-orm/pglite";
-import { migrate } from "drizzle-orm/pglite/migrator";
 import { describe, expect, it } from "vitest";
+import { insertsFor, TABLES } from "../scripts/copy-from-postgres";
 import * as schema from "../src/db/schema";
-
-const MIGRATIONS = join(import.meta.dirname, "..", "drizzle");
-
-/** A copy of the migrations folder that stops before the migration with this tag. */
-function migrationsBefore(tag: string): string {
-  const folder = join(mkdtempSync(join(tmpdir(), "crosswalk-migrations-")), "drizzle");
-  cpSync(MIGRATIONS, folder, { recursive: true });
-  const journalPath = join(folder, "meta", "_journal.json");
-  const journal = JSON.parse(readFileSync(journalPath, "utf8")) as {
-    entries: { tag: string }[];
-  };
-  const index = journal.entries.findIndex((entry) => entry.tag === tag);
-  expect(index).toBeGreaterThan(0);
-  journal.entries = journal.entries.slice(0, index);
-  writeFileSync(journalPath, JSON.stringify(journal));
-  return folder;
-}
+import { openMemoryDatabase } from "./memory";
 
 describe("migrations", () => {
-  it("marks every account made before email verification as confirmed, so none is locked out", async () => {
-    const client = new PGlite();
-    const db = drizzle(client, { schema });
+  it("make the accounts tables and nothing else, so nothing about a canvas has a place to go", () => {
+    const database = openMemoryDatabase();
     try {
-      await migrate(db, { migrationsFolder: migrationsBefore("0006_verify_existing_users") });
-      await db.insert(schema.user).values([
-        { id: "u1", name: "Ada", email: "ada@example.com", emailVerified: false },
-        { id: "u2", name: "Grace", email: "grace@example.com", emailVerified: true },
+      const tables = database.raw
+        .prepare("select name from sqlite_master where type = 'table' order by name")
+        .all()
+        .map((row) => row.name);
+      expect(tables).toEqual([
+        "account",
+        "ai_key",
+        "device_code",
+        "session",
+        "user",
+        "verification",
       ]);
-
-      await migrate(db, { migrationsFolder: MIGRATIONS });
-
-      const users = await db
-        .select({ id: schema.user.id, emailVerified: schema.user.emailVerified })
-        .from(schema.user)
-        .orderBy(schema.user.id);
-      expect(users).toEqual([
-        { id: "u1", emailVerified: true },
-        { id: "u2", emailVerified: true },
-      ]);
-      // An account made afterwards still starts unconfirmed.
-      await db.insert(schema.user).values({ id: "u3", name: "Lin", email: "lin@example.com" });
-      const [later] = await db
-        .select({ emailVerified: schema.user.emailVerified })
-        .from(schema.user)
-        .where(eq(schema.user.id, "u3"));
-      expect(later?.emailVerified).toBe(false);
+      expect(Object.keys(TABLES).sort()).toEqual(tables);
     } finally {
-      await client.close();
+      database.close();
     }
   });
 
-  it("deletes saved TypeSafe keys, which nothing calls since OpenRouter took its place", async () => {
-    const client = new PGlite();
-    const db = drizzle(client, { schema });
+  it("start a new account unconfirmed, with the time it was made", async () => {
+    const database = openMemoryDatabase();
     try {
-      await migrate(db, { migrationsFolder: migrationsBefore("0007_forget_typesafe_keys") });
-      await db.insert(schema.user).values({ id: "u1", name: "Ada", email: "ada@example.com" });
-      const sealed = { userId: "u1", sealed: "sealed-elsewhere", last4: "1234" };
-      await db.insert(schema.aiKey).values([
-        { ...sealed, provider: "anthropic" },
-        // Saved before OpenRouter replaced TypeSafe; the column's type no longer names it.
-        { ...sealed, provider: "typesafe" as "openrouter" },
-      ]);
-
-      await migrate(db, { migrationsFolder: MIGRATIONS });
-
-      const kept = await db.select({ provider: schema.aiKey.provider }).from(schema.aiKey);
-      expect(kept).toEqual([{ provider: "anthropic" }]);
+      const before = Date.now();
+      await database.db
+        .insert(schema.user)
+        .values({ id: "u1", name: "Lin", email: "lin@example.com" });
+      const [made] = await database.db.select().from(schema.user).where(eq(schema.user.id, "u1"));
+      expect(made?.emailVerified).toBe(false);
+      expect(made?.createdAt.getTime()).toBeGreaterThanOrEqual(before - 1000);
+      expect(made?.createdAt.getTime()).toBeLessThanOrEqual(Date.now() + 1000);
     } finally {
-      await client.close();
+      database.close();
+    }
+  });
+});
+
+describe("copying the accounts from Postgres", () => {
+  const linked = new Date("2026-11-30T10:15:30.123Z");
+  // Rows as the Postgres driver gives them: times as dates, a yes or no as a boolean.
+  const rows = {
+    user: [
+      {
+        id: "u1",
+        name: "Ada O'Neil",
+        email: "ada@example.com",
+        email_verified: true,
+        image: null,
+        created_at: linked,
+        updated_at: linked,
+      },
+    ],
+    account: [
+      {
+        id: "a1",
+        account_id: "u1",
+        provider_id: "credential",
+        user_id: "u1",
+        access_token: null,
+        refresh_token: null,
+        id_token: null,
+        access_token_expires_at: null,
+        refresh_token_expires_at: null,
+        scope: null,
+        password: "salt:hash",
+        created_at: linked,
+        updated_at: linked,
+      },
+    ],
+    session: [
+      {
+        id: "s1",
+        expires_at: new Date("2027-02-28T10:15:30.000Z"),
+        token: "token-1",
+        created_at: linked,
+        updated_at: linked,
+        ip_address: null,
+        user_agent: "crosswalk-cli/0.9.0 (Ada's MacBook; macOS)",
+        user_id: "u1",
+      },
+    ],
+    ai_key: [
+      {
+        user_id: "u1",
+        provider: "anthropic",
+        sealed: "iv.tag.body",
+        last4: "WXYZ",
+        workspace_id: null,
+        created_at: linked,
+        updated_at: linked,
+      },
+    ],
+  };
+
+  it("keeps every account, linked computer, and sealed key as it was", async () => {
+    const database = openMemoryDatabase();
+    try {
+      for (const [table, tableRows] of Object.entries(rows)) {
+        for (const statement of insertsFor(table, tableRows)) {
+          database.raw.exec(statement);
+        }
+      }
+      const [user] = await database.db.select().from(schema.user);
+      expect(user).toMatchObject({ name: "Ada O'Neil", emailVerified: true, createdAt: linked });
+      const [account] = await database.db.select().from(schema.account);
+      expect(account).toMatchObject({ providerId: "credential", password: "salt:hash" });
+      const [session] = await database.db.select().from(schema.session);
+      expect(session).toMatchObject({
+        token: "token-1",
+        userAgent: "crosswalk-cli/0.9.0 (Ada's MacBook; macOS)",
+        expiresAt: new Date("2027-02-28T10:15:30.000Z"),
+      });
+      const [key] = await database.db.select().from(schema.aiKey);
+      expect(key).toMatchObject({ sealed: "iv.tag.body", last4: "WXYZ", updatedAt: linked });
+    } finally {
+      database.close();
+    }
+  });
+
+  it("copies every column the tables have", () => {
+    const database = openMemoryDatabase();
+    try {
+      for (const [table, columns] of Object.entries(TABLES)) {
+        const made = database.raw
+          .prepare(`select name from pragma_table_info('${table}')`)
+          .all()
+          .map((row) => row.name);
+        expect([...columns].sort(), table).toEqual(made.sort());
+      }
+    } finally {
+      database.close();
     }
   });
 });

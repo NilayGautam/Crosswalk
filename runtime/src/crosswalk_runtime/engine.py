@@ -22,6 +22,7 @@ from crosswalk_runtime.formula import canonical, column_key
 from crosswalk_runtime.outbound import AiStep, CardRows, StepChoice, run_choices
 from crosswalk_runtime.plan import (
     AI_ROW_TOOLS,
+    SECOND_PAIR_KINDS,
     Card,
     Dataset,
     Plan,
@@ -281,7 +282,7 @@ def resolve_pairing(
     key = "pairs rows by a key column"
     rule = dict(rule)
     confirm = rule.get("confirmWith")
-    if confirm is not None and rule["kind"] == "normalized_id":
+    if confirm is not None and rule["kind"] in SECOND_PAIR_KINDS:
         rule["confirmWith"] = {
             "left": on(near, confirm["left"], "confirms with a column"),
             "right": on(far, confirm["right"], "confirms with a column"),
