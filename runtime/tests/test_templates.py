@@ -82,6 +82,15 @@ def test_exact_compares_text_and_blank_never_agrees() -> None:
     assert partners(rule(), near, far, "k", "k", 3) == [[1, 3], [0], []]
 
 
+def test_exact_with_a_second_pair_needs_both_to_agree_as_written() -> None:
+    near, far = near_far(
+        {"k": ["7", "7", "7", "8"], "y": ["2020", "2021", None, "2020 "]},
+        {"k": ["7", "7", "8", "7"], "y": ["2021", "2020", "2020", None]},
+    )
+    found = partners(rule(confirm=("y", "y")), near, far, "k", "k", 4)
+    assert found == [[1], [0], [], []]
+
+
 def test_a_normalized_id_pads_both_sides_and_checks_the_confirming_columns() -> None:
     cleaning = {"trim": True, "stripPunctuation": True, "case": "upper", "padZerosTo": 6}
     near, far = near_far(

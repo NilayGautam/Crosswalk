@@ -63,7 +63,7 @@ Crosswalk must serve both without asking either to configure anything.
 ## How it works
 
 1. **Install once and make an account, or work offline with none.**
-   The account only keeps the user's AI keys and the computers they linked.
+   The account only keeps the user's AI keys, the computers they linked, and copies of the custom tools they made.
    The account is only needed Online: Offline, which the command offers at every start, uses no account, no internet and no AI.
    At every start the command first looks up the newest release number on GitHub, and when a newer release is out it asks whether to update, with nothing for the person to run; saying no leaves Offline on the installed version, and choosing Online updates first; `--offline` skips the look-up, and `crosswalk update` updates at any time.
 2. **Put the input files in a folder, open a terminal there, and run `crosswalk`.**
@@ -106,6 +106,8 @@ Deleting the `crosswalk` folder forgets everything.
 The account exists so the user can sign in, link their computers, and keep their AI keys from one session to the next.
 Later it will also hold credits bought from us, and what they were spent on.
 It holds no canvases, datasets, plans, chats, or runs, and the website has no list of past work.
+The one thing a user makes that the account does keep is a custom tool, so the user's toolbar is the same on every computer they link.
+A custom tool is not work on a dataset: its copy on the account holds no file name, no column name, and no value from the user's files.
 Signing in on the website without the command running shows the account, and says to open a terminal in a data folder and run `crosswalk`.
 
 ### No main dataset
@@ -167,6 +169,82 @@ A row missing from the other card is not the same as a row with nothing to count
 Classify and Extract go through every rule for AI steps below: the columns they would send are shown, the user agrees, confidential columns are refused or sent only as tokens, the cost is estimated, and their accuracy is audited.
 Extract reads text, so it never takes a column sent as tokens.
 
+The toolbar is the user's own.
+They can put the tools in any order, hide the ones they never use, and dock the toolbar on any edge of the canvas or let it float.
+Move cannot be hidden, and a hidden tool is one click away in the toolbar's own list.
+The arrangement is kept with the account, and on the computer for working offline.
+
+### Custom tools
+
+No set of built-in tools covers every job, so a user can add tools of their own to the toolbar.
+A custom tool is a template the user owns: they describe what they want in plain words, the tool builder makes it, and they test it and keep asking for changes until it does exactly what they need.
+It then sits in the toolbar with a mark and a key, and works like any built-in tool: click columns or cards, fill in its settings, and it adds a step or makes a new card.
+
+Every custom tool is one of a few kinds, and each kind has a fixed shape the builder starts from:
+
+- **Column:** reads columns of one card and adds new columns beside them, as Clean and Formula do. The rows stay as they are.
+- **Rows:** keeps some of a card's rows and drops the rest, as Keep, Dedupe, and Sample do. The columns stay as they are.
+- **New card:** makes a new card from one or more cards and says what one row of it is, as Split, Count, and Stack do.
+- **AI for each row:** asks an AI about each row, as Classify and Extract do, under every rule for AI steps: the columns it would send are shown, the user agrees, the cost is estimated, the answers are cached, and the accuracy is audited.
+- **Analysis:** writes a table or a chart from a card, beside the output files.
+
+A custom tool can do anything of its kind except three things.
+It cannot write or run new code while it works.
+It cannot open a file or reach the internet: it is handed tables and hands tables back.
+It cannot change how rows pair in a Link or a Bring over, which stays with the built-in match kinds for now.
+
+A custom tool is saved on the user's computer, for every canvas on it, and copied to the account so it follows them to their other computers.
+A canvas that uses a custom tool keeps its own copy of the exact version it used, so the canvas's folder still holds everything needed to make its files again.
+Changing a tool makes a new version and never changes a plan that already used the old one.
+
+### The tool builder
+
+The tool builder is the AI that turns a request into a custom tool.
+It is only as good as how reliably it understands a request and makes a tool that works, so it works in fixed phases, each finished before the next begins.
+The user does not have to see the phases; they are how the builder is built.
+
+1. **Understand.**
+   The user describes what they want, the way they would explain it to a research assistant.
+   The builder works out what goes in, what should come out, and what it must not do, and asks about anything it cannot settle on its own.
+2. **Check what is already there.**
+   Before making anything, the builder checks whether the built-in tools, the user's own custom tools, and their workflows can already do it.
+   If they can, it says so, shows the steps, and offers to save them as a workflow instead (see "Workflows you can reuse").
+   Nothing new is built unless the user still wants a tool.
+3. **Blueprint.**
+   The builder chooses the closest kind and writes a short blueprint the user can read: the tool's name, what the user clicks, its settings, what it adds, a small made-up example of rows before and after, and what it will not do.
+   Nothing is built until the user agrees to the blueprint.
+4. **Fill the template.**
+   The builder writes the tool and its tests into the starter template of its kind.
+5. **Check.**
+   Crosswalk checks the tool: it must have the shape of its kind, use nothing it is not allowed to, and pass its own tests.
+   The builder fixes what fails, and says so plainly when it cannot make the tool.
+6. **Finish.**
+   The user picks a mark for the toolbar from a few the builder offers, drawn from Crosswalk's own set.
+7. **Hone.**
+   The user tries the tool and asks for changes in plain words for as long as they like; each change goes back to the blueprint.
+
+How a tool is tried is the user's choice: on made-up rows the builder writes, on rows the user types in or a file they point to, or not at all.
+The builder itself sees only what the user gives it.
+Rows from the user's own files go to the builder's AI only when the user says so, column by column, and never from a confidential column.
+
+The user never edits the tool's code and never has to read it.
+It is one click away for anyone who wants to: the code is split into short sections, each with a plain explanation beside it of what that section does.
+
+A custom tool can be made without opening a canvas.
+When `crosswalk` asks Online or Offline, a third choice, Tools, opens the place where tools are made, tried, and arranged.
+
+### The marketplace
+
+A user can publish a custom tool to the marketplace, where anyone signed in can find it and add it to their own toolbar.
+Publishing is always the user's choice, tool by tool.
+What is published is the tool, its explanations, and its made-up tests, never a test made from the user's own rows and never the conversation that built it.
+
+Each tool in the marketplace shows what it does, its kind, who made it, its version, and whether its tests pass.
+See the code opens beside the listing, with the marketplace still on the left and the code on the right, one tab per file, each section with its explanation.
+Adding someone else's tool asks the user to agree that they use it at their own risk, unless Crosswalk made it.
+Crosswalk checks a tool again on the computer that adds it, whoever published it, and runs it closed off from the user's files and the internet like every other custom tool.
+An added tool stays at the version the user added until they choose to update it.
+
 ### Changed columns
 
 A tool that changes a column, such as Clean, or Bring over replacing a column, adds the new column beside the old one.
@@ -201,6 +279,7 @@ Lines are drawn only between cards on the canvas.
 | Derivation line | A card to the card it was made from         | This card's rows were made from that one.  |
 
 Each match line gets a number and a colour, and a column brought over through it wears that number and colour wherever it appears, on a card or on an output card.
+A match line with a second pair of columns that must agree too (see Match kinds) has two arms from its number to those columns, in its colour.
 Lines and steps the AI proposes are dashed until the user accepts them.
 
 ### One plan, two editors
@@ -215,12 +294,18 @@ A user who never wants to use a tool can describe every file in words.
 Every match line has a kind, chosen first, and an optional note describing the nuance.
 The same kinds are the ways Bring over can pair rows.
 
-| Match kind    | When to use it                                                                                |
-| ------------- | --------------------------------------------------------------------------------------------- |
-| Exact         | The two columns hold the same values in the same format.                                      |
-| Normalized ID | The same identifier in different formats, checked against a second field to catch collisions. |
-| Name match    | Company, person, or organization names that are written differently.                          |
-| Time-aware    | The link only holds in certain years or within a window around a date.                        |
+| Match kind    | When to use it                                                           |
+| ------------- | ------------------------------------------------------------------------ |
+| Exact         | The two columns hold the same values in the same format.                 |
+| Normalized ID | The same identifier in different formats, cleaned before it is compared. |
+| Name match    | Company, person, or organization names that are written differently.     |
+| Time-aware    | The link only holds in certain years or within a window around a date.   |
+
+An Exact or a Normalized ID match can ask a second pair of columns to agree too.
+It is for an ID that repeats, such as one row per firm and year, where the ID and the year together say which row is meant, and for an ID that different things share, where a second field catches the collision.
+It is one match with two pairs of columns, not two match lines: a line from year to year alone would claim that a year identifies a row.
+On the canvas the second pair is two thinner arms from the line's number to the two columns, dragged from the number, so a link with one has four legs, and every Bring over through that link pairs by both.
+The same choice is a tick box in the link's panel and in the Bring over dialog.
 
 ### Name match settings
 
@@ -248,6 +333,9 @@ Using a name match, in Bring over or as a Link's kind, opens a settings panel th
 Each option shows counts the command measured on the user's machine, so the user can compare them before choosing: the pairs found, the rows with several partners, and the rows with none.
 In v2 the name match is rules only: rows are paired by the names cleaned as asked and the identifiers combined as chosen.
 Later, an AI matcher chooses among close candidates for the names left over, and uses the same identifiers.
+With the AI step, every close name scoring above a threshold the user can edit (up to a number of candidates the user can edit, 10 by default) goes to the AI, which chooses the best one.
+Without it, the best lexical match is picked only when it scores above a minimum score the user can edit, else the row has no match.
+Each number has a default we set.
 Later still, a name match can also take a list of reviewed pairs the user already trusts, such as an alias table, brought as a card.
 The listed pairs are taken first, a pair the list says is wrong is never made, and only the names the list does not settle go on to the rules and the AI.
 Clicking the line of a name match opens the same settings, to change them.
@@ -260,13 +348,24 @@ The command reads the two columns on the user's machine and measures how many ke
 A suggested match shows that evidence, for example "92% of gvkey in cases.csv found in firms.xlsx after padding to 6 digits".
 Only the counts and percentages leave the machine, never a key.
 
-### Definitions you can reuse
+### Workflows you can reuse
 
-Research groups use the same ideas again and again: an S&P 500 firm, a filing year, the link from Compustat to CRSP.
-A confirmed match, formula, or Keep rule can be saved as a named definition, with a plain description, who reviewed it, and when.
-A saved definition can be added to any canvas in one step and shows where it came from.
-Changing a definition never changes a plan that already used it; the plan keeps the version it was built with.
-Definitions are saved on the user's own computer, not on the account, and are shared by sending the file.
+Research groups do the same things again and again: mark the S&P 500 firms, take the filing year, link Compustat to CRSP.
+One or more confirmed steps of a canvas can be saved as a named workflow, with a plain description, who saved it, and when.
+A workflow is made only of tools the user already has, so it holds no new code.
+The tool builder offers one whenever a request turns out to be possible already.
+
+Workflows are kept in a list of their own, not in the toolbar, which stays for tools.
+Using a workflow opens a dialog that asks which columns it should work on.
+The dialog has one button for each column the workflow needs, so a bigger workflow has more buttons.
+Each button starts on the column the workflow was saved with, when the canvas has one of that name.
+To change one, the user clicks the button and then clicks the column on the canvas, and the button shows the column chosen.
+The columns are never fixed: every use asks again.
+The steps are then added to the canvas as proposed parts, dashed until accepted, and show which workflow they came from.
+
+Changing a workflow never changes a plan that already used it; the plan keeps the version it was built with.
+Workflows are saved on the user's own computer, not on the account, and are shared by sending the file.
+A workflow is not a custom tool: a workflow reuses the tools there are, and a custom tool is a new tool.
 
 ### Runs you can watch, stop, and resume
 
@@ -280,7 +379,9 @@ Ending a run for good is as simple as deleting its folder.
 ### Templates, not generated code
 
 Crosswalk is deterministic.
-Every step of a plan is carried out by a tested template, and no code written by an AI is ever run.
+Every step of a plan is carried out by a tested template, and no code is ever written while a plan is built or run.
+A built-in template is written and tested by us.
+A custom tool's template is written by the tool builder once, ahead of time, checked and tested, shown to the user, and saved under a version; from then on it is the same code every time, like any other template.
 
 An AI may shape a plan in exactly three ways:
 
@@ -293,7 +394,7 @@ An AI may shape a plan in exactly three ways:
   For an AI name match the user can have Claude Opus 5.5 write the matcher's instructions from the note, for that matcher in particular, and read them before anything runs.
 
 The same plan always produces the same script.
-When no template fits a request, Crosswalk says so plainly, does the part it can, and records the request so a template can be added.
+When no template fits a request, Crosswalk says so plainly, does the part it can, offers to make a custom tool for the rest, and records the request so a template can be added.
 The request is kept with the canvas, in the data folder, and is never sent to the website.
 
 ### Every row gets an answer
@@ -364,6 +465,19 @@ A user adds their own key for each AI provider once, in their account, and it wo
 Crosswalk only offers the models of providers the user has added a key for.
 Later, users will be able to buy credits instead and never handle a key.
 
+A key is paid for by use, which suits the steps that ask an AI about every row, and is a costly way to hold a long conversation.
+So for the chat and the tool builder a user can instead use the AI plan they already pay for, in one of two ways.
+
+- **From their own assistant.**
+  Crosswalk can be added as a connector to Claude or ChatGPT, in the chat app or in Claude Code or Codex.
+  The user then asks in their assistant's own window, and the canvas in the browser changes as they talk, with everything proposed and dashed as usual.
+  The assistant runs under the user's own sign-in, in its maker's own program, and Crosswalk never sees or keeps that sign-in.
+- **With a ChatGPT plan, inside Crosswalk.**
+  OpenAI lets an app ask the user's permission to use their ChatGPT plan, so the chat box in the browser can run on it.
+  Anthropic does not allow this for Claude plans, so a Claude plan works the first way only.
+
+A key still works for both, and is the only way to run a step that asks an AI about every row.
+
 ### Language is inferred, not asked
 
 Scripts can be produced for more than one language.
@@ -381,7 +495,7 @@ A non-technical user is never asked and never told, and gets the default.
   The website forgets them once the command stops.
 - **Deterministic.**
   Templates, settings, formulas, and prompts.
-  Never generated code.
+  Never code written at run time: a custom tool's code is written once, checked, and then never changes under a plan.
 - **Confirm before run.**
   No step executes that the user has not seen and accepted.
 - **Deterministic before fuzzy before AI.**

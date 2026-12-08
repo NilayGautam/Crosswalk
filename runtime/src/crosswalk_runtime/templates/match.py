@@ -1,8 +1,9 @@
 """Which far rows agree with each near row, by a link's or a Bring over's rule.
 
-The four kinds of PLAN.md: exact, normalized ID with its confirming
-columns, the name match by rules only, and time-aware. A near row's
-partners are the far rows that agree with it, in the far card's order.
+The four kinds of PLAN.md: exact and normalized ID, each with its second
+pair of columns when it has one, the name match by rules only, and
+time-aware. A near row's partners are the far rows that agree with it, in
+the far card's order.
 A name match also says, for each near row, whether it is a match or no
 match, where that came from, and why: its decisions.
 """
@@ -17,6 +18,7 @@ from typing import Any
 
 import polars as pl
 
+from crosswalk_runtime.plan import SECOND_PAIR_KINDS
 from crosswalk_runtime.templates.fuzzy import FLOOR, candidates_found, close_names, shown
 from crosswalk_runtime.templates.lexical import MARGIN, SPELLING_MARGIN, Stage, signal_words
 from crosswalk_runtime.templates.text import blank, clean_name
@@ -100,7 +102,7 @@ def partners(
     near_keys: list[Any] = keys(near(left))
     far_keys: list[Any] = keys(far(right))
     confirm = rule.get("confirmWith")
-    if kind == "normalized_id" and confirm is not None:
+    if kind in SECOND_PAIR_KINDS and confirm is not None:
         near_confirm = keys(near(str(confirm["left"])))
         far_confirm = keys(far(str(confirm["right"])))
         near_keys = [

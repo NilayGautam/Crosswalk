@@ -1,11 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { ruleProblems } from "./cards";
+import { ruleProblems, takesSecondPair } from "./cards";
 import { runResultSchema } from "./folder";
 import {
   AI_MATCH_PROMPT_VERSION,
   DEFAULT_AI_MATCH,
   DEFAULT_FUZZY,
   DEFAULT_NAME_MATCH,
+  DEFAULT_NORMALIZE,
   defaultLexical,
   defaultRule,
   emptyPlan,
@@ -336,6 +337,28 @@ describe("how far a name match goes", () => {
     expect(settings).not.toHaveProperty("depth");
     expect(settings === null ? null : matchDepth(settings)).toEqual(RULES_ONLY);
     expect(DEFAULT_NAME_MATCH.depth).toEqual({ fuzzy: null, ai: null });
+  });
+
+  it("takes a second pair of columns on an exact match and a cleaned ID, and on no other kind", () => {
+    const second = { left: "year", right: "fyear" };
+    for (const kind of ["exact", "normalized_id"] as const) {
+      const rule = { ...defaultRule(kind), confirmWith: second };
+      expect(takesSecondPair(kind)).toBe(true);
+      expect(ruleProblems(rule, "Link 1")).toEqual([]);
+      expect(flipRule(rule).confirmWith).toEqual({ left: "fyear", right: "year" });
+    }
+    const dated = {
+      ...defaultRule("time_aware", { left: "filed", right: "start" }),
+      confirmWith: second,
+    };
+    expect(takesSecondPair("time_aware")).toBe(false);
+    expect(takesSecondPair("name_match")).toBe(false);
+    expect(ruleProblems(dated, "Link 1")).toEqual([
+      "Link 1 checks a second pair of columns, which only an exact match or a cleaned ID does.",
+    ]);
+    expect(
+      ruleProblems({ ...defaultRule("exact"), normalize: DEFAULT_NORMALIZE }, "Link 1"),
+    ).toEqual(["Link 1 is exact, so it cannot clean keys."]);
   });
 
   it("takes fuzzy matching on raw or cleaned names, and keeps it when a link is turned about", () => {

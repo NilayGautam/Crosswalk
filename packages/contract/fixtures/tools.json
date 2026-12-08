@@ -1385,6 +1385,103 @@
       ]
     },
     {
+      "name": "an exact match with a second pair of columns pairs an ID that repeats each year, as written",
+      "datasets": [
+        {
+          "id": "near",
+          "name": "near.csv",
+          "columns": ["key", "year"],
+          "rows": [["A1", "2020"], ["A1", "2021"], ["A1", null], ["A1", "2020 "], ["B2", "2021"]]
+        },
+        {
+          "id": "far",
+          "name": "far.csv",
+          "columns": ["key", "year", "v"],
+          "rows": [["A1", "2021", "x"], ["A1", "2020", "y"], ["B2", "2020", "z"], ["A1", null, "w"]]
+        }
+      ],
+      "plan": {
+        "version": 2,
+        "cards": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "near",
+            "name": null,
+            "origin": {
+              "kind": "dataset",
+              "datasetId": "near"
+            },
+            "steps": [
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "b1",
+                "tool": "bring_over",
+                "far": "far",
+                "columns": ["v"],
+                "pairing": {
+                  "kind": "columns",
+                  "left": "key",
+                  "right": "key",
+                  "rule": {
+                    "kind": "exact",
+                    "normalize": null,
+                    "confirmWith": {
+                      "left": "year",
+                      "right": "year"
+                    },
+                    "nameMatch": null,
+                    "window": null
+                  }
+                },
+                "multiple": "first",
+                "number": 1,
+                "color": 0,
+                "restored": []
+              }
+            ]
+          }
+        ],
+        "links": [],
+        "outputs": [
+          {
+            "status": "confirmed",
+            "createdBy": "user",
+            "id": "f",
+            "fileName": "f",
+            "format": "csv",
+            "cardId": "near",
+            "columns": [
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "f-0",
+                "columnId": "key",
+                "name": null
+              },
+              {
+                "status": "confirmed",
+                "createdBy": "user",
+                "id": "f-1",
+                "columnId": "b1:0",
+                "name": null
+              }
+            ],
+            "order": []
+          }
+        ],
+        "marks": []
+      },
+      "outputs": [
+        {
+          "fileName": "f",
+          "columns": ["key", "v"],
+          "rows": [["A1", "y"], ["A1", "x"], ["A1", null], ["A1", null], ["B2", null]]
+        }
+      ]
+    },
+    {
       "name": "name match: the name agrees and no identifier disagrees, the most agreeing kept",
       "datasets": [
         {

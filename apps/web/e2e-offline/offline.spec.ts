@@ -285,6 +285,8 @@ interface Canvas {
   runs: { kind: RunRecord["kind"]; plan: Plan }[];
   /** Replaces the saved plan, as another window's edit pushed to this page would. */
   push: (plan: Plan) => void;
+  /** The plan as it was last saved. */
+  saved: () => Plan;
 }
 
 /** Answers the canvas's addresses the way the command's page server will, from a plan held here. */
@@ -302,6 +304,7 @@ async function openCanvas(
     push: (next) => {
       stored = { plan: next, revision: stored.revision + 1, updatedAt: NOW };
     },
+    saved: () => stored.plan,
   };
   const pushed = options.pushed === true;
   let stage = firstStage;
@@ -720,6 +723,53 @@ test.describe("the offline page", () => {
     await page.waitForTimeout(800);
     expect(canvas.requests.filter((request) => request.startsWith("PUT"))).toEqual([]);
     await page.screenshot({ path: join(SCREENS, "join-online-only.png") });
+  });
+
+  test("an exact link takes a second pair of columns, by arms dragged from its number or in its panel", async ({
+    page,
+  }) => {
+    const plan = addLink(
+      rulesPlan(),
+      { cardId: "cases", columnId: "gvkey" },
+      { cardId: "firms", columnId: "gvkey" },
+      { kind: "exact", normalize: null, confirmWith: null, nameMatch: null, window: null },
+    ).plan;
+    const canvas = await openCanvas(page, "canvas", plan);
+    const second = () => canvas.saved().links[0]?.rule.confirmWith;
+    const number = page.getByRole("button", { name: /^Link 1:/ });
+    const dragTo = async (row: RegExp) => {
+      const from = await number.boundingBox();
+      const to = await page.getByRole("button", { name: row }).boundingBox();
+      if (from === null || to === null) {
+        throw new Error("The link's number or the column is not on the page.");
+      }
+      await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(to.x + to.width / 2, to.y + to.height / 2, { steps: 8 });
+      await page.mouse.up();
+    };
+
+    // No column of firms.csv is named case_id, so the first arm waits for the second.
+    await dragTo(/^case_id Text/);
+    await expect(page.getByText(/Link 1 has an arm to case_id of cases\.csv/)).toBeAttached();
+    expect(second()).toBeNull();
+    await expect(page.getByRole("dialog", { name: "Link 1" })).toHaveCount(0);
+    await dragTo(/^sector Text/);
+    await expect.poll(second).toEqual({ left: "case_id", right: "sector" });
+
+    // The drop opened the link's panel, which shows the pair and can take it off again.
+    const check = page.getByRole("checkbox", {
+      name: /^The rows must also agree on a second pair of columns/,
+    });
+    await expect(check).toBeChecked();
+    await expect(page.getByLabel("Also in firms.csv")).toHaveValue("sector");
+    await page.getByLabel("Also in firms.csv").selectOption("name");
+    await expect.poll(second).toEqual({ left: "case_id", right: "name" });
+    await check.uncheck();
+    await expect.poll(second).toBeNull();
+    await check.check();
+    await expect.poll(second).toEqual({ left: "case_id", right: "name" });
+    await page.screenshot({ path: join(SCREENS, "link-second-pair.png") });
   });
 
   test("the Bring over dialog chooses a single accepted link that runs here", async ({ page }) => {
