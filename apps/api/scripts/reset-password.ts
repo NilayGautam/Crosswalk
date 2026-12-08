@@ -10,6 +10,8 @@
 
 import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { Writable } from "node:stream";
@@ -49,8 +51,8 @@ function quoted(text: string): string {
 
 class DatabaseFailed extends Error {}
 
-/** Runs SQL on the accounts database and gives back the rows of its last statement. */
-function sql(command: string, remote: boolean): Record<string, unknown>[] {
+/** Runs wrangler d1 execute on the accounts database and gives back what it printed. */
+function execute(source: string[], remote: boolean): string {
   const where = remote
     ? ["--remote"]
     : [
@@ -60,14 +62,33 @@ function sql(command: string, remote: boolean): Record<string, unknown>[] {
       ];
   const ran = spawnSync(
     join(ROOT, "node_modules", ".bin", "wrangler"),
-    ["d1", "execute", "crosswalk", ...where, "--json", "--yes", "--command", command],
+    ["d1", "execute", "crosswalk", ...where, "--json", "--yes", ...source],
     { cwd: ROOT, encoding: "utf8", env: { ...process.env, WRANGLER_SEND_METRICS: "false" } },
   );
   if (ran.status !== 0) {
     throw new DatabaseFailed();
   }
-  const answers = JSON.parse(ran.stdout) as { results?: Record<string, unknown>[] }[];
+  return ran.stdout;
+}
+
+/** Runs a query on the accounts database and gives back the rows of its last statement. */
+function query(command: string, remote: boolean): Record<string, unknown>[] {
+  const answers = JSON.parse(execute(["--command", command], remote)) as {
+    results?: Record<string, unknown>[];
+  }[];
   return answers.at(-1)?.results ?? [];
+}
+
+/** Runs SQL from a private file, so what it holds is not on the command line. */
+function change(statements: string, remote: boolean): void {
+  const folder = mkdtempSync(join(tmpdir(), "crosswalk-reset-"));
+  try {
+    const file = join(folder, "reset.sql");
+    writeFileSync(file, statements, { mode: 0o600 });
+    execute(["--file", file], remote);
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
 }
 
 async function main(): Promise<number> {
@@ -82,7 +103,7 @@ async function main(): Promise<number> {
     return 2;
   }
   try {
-    const [found] = sql(`select id from "user" where lower(email) = ${quoted(email)}`, remote);
+    const [found] = query(`select id from "user" where lower(email) = ${quoted(email)}`, remote);
     if (found === undefined) {
       console.error(`There is no account for ${email}.`);
       return 1;
@@ -100,12 +121,12 @@ async function main(): Promise<number> {
     const hash = quoted(await hashPassword(password));
     const user = quoted(userId);
     // An account made with Google only has no password yet, so it is given one.
-    sql(
+    change(
       [
         `update account set password = ${hash}, updated_at = cast(unixepoch('subsecond') * 1000 as integer) where user_id = ${user} and provider_id = 'credential'`,
         `insert into account (id, account_id, provider_id, user_id, password) select ${quoted(randomBytes(16).toString("hex"))}, ${user}, 'credential', ${user}, ${hash} where not exists (select 1 from account where user_id = ${user} and provider_id = 'credential')`,
         `delete from session where user_id = ${user}`,
-      ].join("; "),
+      ].join(";\n") + ";\n",
       remote,
     );
     console.log(`The password for ${email} was changed, and every device was signed out.`);
