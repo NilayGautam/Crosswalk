@@ -466,7 +466,6 @@ export interface SessionView {
   incompleteRun: string | null;
 }
 
-/** A live session, as the account page lists them. */
 /** One message down a session's socket, sent as JSON text. */
 export interface SocketMessage {
   /** `ready`, `ping`, `command`, or the part of the session an open tab should read again. */
@@ -475,6 +474,7 @@ export interface SocketMessage {
   data?: unknown;
 }
 
+/** A live session, as the account page lists them. */
 export interface SessionSummary {
   id: string;
   folderName: string;
