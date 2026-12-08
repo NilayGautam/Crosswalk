@@ -24,7 +24,7 @@
       "binding": "DB",
       "database_name": "crosswalk",
       // Made once with `wrangler d1 create crosswalk`. Not a secret.
-      "database_id": "00000000-0000-0000-0000-000000000000",
+      "database_id": "d9286db0-c555-40f5-9f0e-d394b9aac729",
       "migrations_dir": "drizzle"
     }
   ],
